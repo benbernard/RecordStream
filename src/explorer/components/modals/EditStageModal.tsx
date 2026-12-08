@@ -310,10 +310,11 @@ export function EditStageModal({
   );
 
   // Intercept | character: confirm current args and pipe to a new stage
+  // Only unquoted pipes trigger the pipe behavior; pipes inside quotes are literal.
   const handleArgsChange = useCallback(
     (newValue: string) => {
-      if (newValue.includes("|")) {
-        const clean = newValue.replace(/\|/g, "").trimEnd();
+      if (hasUnquotedPipe(newValue)) {
+        const clean = stripUnquotedPipes(newValue).trimEnd();
         if (onPipe) {
           onPipe(parseArgs(clean));
         }
@@ -826,6 +827,41 @@ export function EditStageModal({
       </Box>
     </Box>
   );
+}
+
+/** Returns true if the string contains a `|` outside of single/double quotes. */
+function hasUnquotedPipe(value: string): boolean {
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = 0; i < value.length; i++) {
+    const ch = value[i]!;
+    if (ch === "'" && !inDouble) inSingle = !inSingle;
+    else if (ch === '"' && !inSingle) inDouble = !inDouble;
+    else if (ch === "|" && !inSingle && !inDouble) return true;
+  }
+  return false;
+}
+
+/** Strips only unquoted `|` characters, leaving quoted ones intact. */
+function stripUnquotedPipes(value: string): string {
+  let result = "";
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = 0; i < value.length; i++) {
+    const ch = value[i]!;
+    if (ch === "'" && !inDouble) {
+      inSingle = !inSingle;
+      result += ch;
+    } else if (ch === '"' && !inSingle) {
+      inDouble = !inDouble;
+      result += ch;
+    } else if (ch === "|" && !inSingle && !inDouble) {
+      // skip unquoted pipe
+    } else {
+      result += ch;
+    }
+  }
+  return result;
 }
 
 /**

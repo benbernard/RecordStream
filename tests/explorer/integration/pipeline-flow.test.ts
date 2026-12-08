@@ -453,7 +453,7 @@ describe("Input op integration", () => {
     expect(result.records[2]!.get("name")).toBe("Bob");
 
     // Clean up
-    const fs = await import("node:fs");
+    const fs = await import("node:fs"); // dynamic-import-ok
     fs.unlinkSync(tmpFile);
   });
 });

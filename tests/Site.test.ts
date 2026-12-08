@@ -133,7 +133,7 @@ export default class UpperOperation extends Operation {
     const collector = new CollectorReceiver();
     const op = createOperation("my-noop", [], collector);
 
-    const { Record } = await import("../src/Record.ts");
+    const { Record } = await import("../src/Record.ts"); // dynamic-import-ok
     op.acceptRecord(new Record({ greeting: "hello" }));
     op.finish();
 

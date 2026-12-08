@@ -211,7 +211,7 @@ export class FromDb extends Operation {
   }
 
   async runPostgres(): Promise<void> {
-    const { Client } = await import("pg");
+    const { Client } = await import("pg"); // dynamic-import-ok
 
     const config: {
       database: string;
@@ -255,7 +255,7 @@ export class FromDb extends Operation {
   }
 
   async runMysql(): Promise<void> {
-    const mysql = await import("mysql2/promise");
+    const mysql = await import("mysql2/promise"); // dynamic-import-ok
 
     const config: {
       host: string;
@@ -295,7 +295,7 @@ export class FromDb extends Operation {
   async runOracle(): Promise<void> {
     let oracledb;
     try {
-      oracledb = await import("oracledb");
+      oracledb = await import("oracledb"); // dynamic-import-ok
     } catch {
       throw new Error(
         "Oracle support requires the 'oracledb' package. Install with: bun add oracledb"

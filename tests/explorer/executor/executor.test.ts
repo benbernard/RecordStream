@@ -365,7 +365,7 @@ describe("executeToStage", () => {
     expect(result.records[2]!.get("name")).toBe("Charlie");
 
     // Clean up
-    const fs = await import("node:fs");
+    const fs = await import("node:fs"); // dynamic-import-ok
     fs.unlinkSync(tmpFile);
   });
 

@@ -47,7 +47,7 @@ export function useVimIntegration(): UseVimIntegrationResult {
       } finally {
         // Clean up temp file
         try {
-          const { unlinkSync } = await import("node:fs");
+          const { unlinkSync } = await import("node:fs"); // dynamic-import-ok
           unlinkSync(tmpFile);
         } catch {
           // Ignore cleanup errors

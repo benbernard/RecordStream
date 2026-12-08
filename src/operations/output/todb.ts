@@ -307,7 +307,7 @@ export class ToDb extends Operation {
   }
 
   async flushPostgres(): Promise<void> {
-    const { Client } = await import("pg");
+    const { Client } = await import("pg"); // dynamic-import-ok
 
     const config: {
       database: string;
@@ -370,7 +370,7 @@ export class ToDb extends Operation {
   }
 
   async flushMysql(): Promise<void> {
-    const mysql = await import("mysql2/promise");
+    const mysql = await import("mysql2/promise"); // dynamic-import-ok
 
     const config: {
       host: string;

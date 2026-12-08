@@ -64,9 +64,9 @@ if (command === "--version" || command === "-V") {
 }
 
 if (command === "install-manpages") {
-  const { generateManPages } = await import("../scripts/generate-manpages.ts");
-  const { join } = await import("node:path");
-  const { homedir } = await import("node:os");
+  const { generateManPages } = await import("../scripts/generate-manpages.ts"); // dynamic-import-ok
+  const { join } = await import("node:path"); // dynamic-import-ok
+  const { homedir } = await import("node:os"); // dynamic-import-ok
   const manDir = join(homedir(), ".local", "share", "man", "man1");
   const count = await generateManPages(manDir);
   console.log(`Installed ${count} man pages to ${manDir}`);
@@ -89,8 +89,8 @@ if (command === "--list" || command === "-l" || command === "list") {
 }
 
 if (command === "examples") {
-  const { readFileSync } = await import("node:fs");
-  const { join } = await import("node:path");
+  const { readFileSync } = await import("node:fs"); // dynamic-import-ok
+  const { join } = await import("node:path"); // dynamic-import-ok
   const docsDir = join(import.meta.dir, "..", "docs", "guide");
   try {
     const content = readFileSync(join(docsDir, "examples.md"), "utf-8");
@@ -103,8 +103,8 @@ if (command === "examples") {
 }
 
 if (command === "story") {
-  const { readFileSync } = await import("node:fs");
-  const { join } = await import("node:path");
+  const { readFileSync } = await import("node:fs"); // dynamic-import-ok
+  const { join } = await import("node:path"); // dynamic-import-ok
   const docsDir = join(import.meta.dir, "..", "docs", "guide");
   try {
     const content = readFileSync(join(docsDir, "story.md"), "utf-8");
@@ -120,10 +120,10 @@ if (command === "story") {
 if (command === "explorer") {
   const explorerArgs = args.slice(1);
   // Dynamically import the explorer entry point so it works in compiled binaries
-  const explorerModule = await import("../src/explorer/index.tsx");
+  const explorerModule = await import("../src/explorer/index.tsx"); // dynamic-import-ok
   const launchExplorer = explorerModule.launchExplorer;
   type ExplorerOptions = import("../src/explorer/index.tsx").ExplorerOptions;
-  const { SessionManager } = await import("../src/explorer/session/session-manager.ts");
+  const { SessionManager } = await import("../src/explorer/session/session-manager.ts"); // dynamic-import-ok
 
   const sessionManager = new SessionManager();
 
@@ -137,7 +137,8 @@ if (command === "explorer") {
       for (const s of sessions) {
         const label = s.name || s.sessionId;
         console.log(`  ${label}`);
-        console.log(`    ${s.stageCount} stages, last used ${formatAge(Date.now() - s.lastAccessedAt)}`);
+        const cwdInfo = s.cwd ? ` in ${s.cwd}` : "";
+        console.log(`    ${s.stageCount} stages, last used ${formatAge(Date.now() - s.lastAccessedAt)}${cwdInfo}`);
         console.log();
       }
     }
@@ -161,20 +162,58 @@ if (command === "explorer") {
       explorerOptions.sessionId = explorerArgs[++i];
     } else if (arg === "--pipeline" || arg === "-p") {
       explorerOptions.pipeline = explorerArgs[++i];
+    } else if (arg === "--pipeline-file" || arg === "-P") {
+      const filePath = explorerArgs[++i];
+      if (!filePath) {
+        console.error("--pipeline-file requires a file path");
+        process.exit(1);
+      }
+      const { readFileSync } = await import("node:fs"); // dynamic-import-ok
+      explorerOptions.pipeline = readFileSync(filePath, "utf-8").trim();
+    } else if (arg === "--pipeline-clipboard") {
+      const proc = Bun.spawn(["pbpaste"], { stdout: "pipe" });
+      const text = await new Response(proc.stdout).text();
+      await proc.exited;
+      explorerOptions.pipeline = text.trim();
     } else if (arg === "--help" || arg === "-h") {
       console.log(`Usage: recs explorer [options] [inputfile]
 
 Options:
-  --session, -s <id>     Resume a saved session
-  --pipeline, -p <cmd>   Start with an initial pipeline command
-  --list                 List saved sessions
-  --clean                Remove sessions older than 7 days
+  --session, -s <name>         Resume a saved session (by name or ID)
+  --pipeline, -p <cmd>         Start with an initial pipeline command
+  --pipeline-file, -P <path>   Load initial pipeline from a file
+  --pipeline-clipboard         Load initial pipeline from clipboard
+  --list                       List saved sessions
+  --clean                      Remove sessions older than 7 days
 
 Supported file types: .csv, .tsv, .xml, .jsonl, .json, .ndjson`);
       process.exit(0);
     } else if (!arg.startsWith("-")) {
       explorerOptions.inputFile = arg;
     }
+  }
+
+  // Resolve session name/ID and load the session state
+  if (explorerOptions.sessionId) {
+    const match = await sessionManager.findByNameOrId(explorerOptions.sessionId);
+    if (!match) {
+      console.error(`Session not found: "${explorerOptions.sessionId}"`);
+      console.error(`Run 'recs explorer --list' to see saved sessions.`);
+      process.exit(1);
+    }
+    const sessionFile = await sessionManager.load(match.sessionId);
+
+    // Restore the working directory from the session so relative paths resolve
+    if (sessionFile.cwd) {
+      try {
+        process.chdir(sessionFile.cwd);
+      } catch {
+        console.error(`Warning: saved working directory no longer exists: ${sessionFile.cwd}`);
+      }
+    }
+
+    explorerOptions.loadedState = sessionManager.hydrate(sessionFile);
+    explorerOptions.sessionId = match.sessionId;
   }
 
   try {

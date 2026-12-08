@@ -15,6 +15,8 @@ export interface ExplorerOptions {
   sessionId?: string;
   /** Initial pipeline command (e.g., "grep x=1 | sort --key y") */
   pipeline?: string;
+  /** Pre-loaded pipeline state from a resumed session */
+  loadedState?: import("./model/types.ts").PipelineState;
 }
 
 /**

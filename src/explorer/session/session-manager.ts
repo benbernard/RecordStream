@@ -62,6 +62,7 @@ export class SessionManager {
       version: 1,
       sessionId: state.sessionId,
       name: state.sessionName,
+      cwd: process.cwd(),
       createdAt: Date.now(),
       lastAccessedAt: Date.now(),
       pipeline: serializeSnapshot(snapshot),
@@ -89,7 +90,7 @@ export class SessionManager {
    * Returns the new session ID.
    */
   async saveAs(state: PipelineState, name: string): Promise<string> {
-    const { nanoid } = await import("nanoid");
+    const { nanoid } = await import("nanoid"); // dynamic-import-ok
     const newSessionId = nanoid();
     const namedState: PipelineState = {
       ...state,
@@ -203,6 +204,33 @@ export class SessionManager {
     } catch {
       return [];
     }
+  }
+
+  /**
+   * Find a session by name or ID. Tries exact ID match first,
+   * then searches session names (case-insensitive).
+   * Returns the most recently accessed matching session, or null.
+   */
+  async findByNameOrId(nameOrId: string): Promise<SessionMetadata | null> {
+    // Try exact ID match first
+    const dir = this.sessionDir(nameOrId);
+    const metaPath = join(dir, "meta.json");
+    try {
+      const content = await Bun.file(metaPath).text();
+      return JSON.parse(content) as SessionMetadata;
+    } catch {
+      // Not a valid session ID — fall through to name search
+    }
+
+    // Search by name (case-insensitive)
+    const sessions = await this.list();
+    const lower = nameOrId.toLowerCase();
+    for (const session of sessions) {
+      if (session.name?.toLowerCase() === lower) {
+        return session;
+      }
+    }
+    return null;
   }
 
   /**
@@ -412,6 +440,7 @@ function buildMetadata(
   return {
     sessionId: state.sessionId,
     name: state.sessionName,
+    cwd: process.cwd(),
     createdAt: Date.now(),
     lastAccessedAt: Date.now(),
     inputPaths,

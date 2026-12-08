@@ -245,7 +245,7 @@ describe("AddStageModal stream preview", () => {
 
   describe("module import", () => {
     test("AddStageModal can be imported without error", async () => {
-      const mod = await import("../../../src/explorer/components/modals/AddStageModal.tsx");
+      const mod = await import("../../../src/explorer/components/modals/AddStageModal.tsx"); // dynamic-import-ok
       expect(mod.AddStageModal).toBeDefined();
       expect(typeof mod.AddStageModal).toBe("function");
     });
@@ -253,7 +253,7 @@ describe("AddStageModal stream preview", () => {
     test("AddStageModalProps type accepts records and fieldNames", async () => {
       // Verify the module exports what we expect — the function signature
       // accepts records/fieldNames as optional props (compile-time check).
-      const mod = await import("../../../src/explorer/components/modals/AddStageModal.tsx");
+      const mod = await import("../../../src/explorer/components/modals/AddStageModal.tsx"); // dynamic-import-ok
       // Function exists and has correct arity (at least 1 for props)
       expect(mod.AddStageModal.length).toBeGreaterThanOrEqual(0);
     });

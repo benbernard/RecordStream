@@ -30,7 +30,7 @@ const INSERT_SQL = `INSERT INTO recs (id, foo) VALUES ${TEST_ROWS.map((r) => `($
 
 let pgAvailable = false;
 try {
-  const { Client } = await import("pg");
+  const { Client } = await import("pg"); // dynamic-import-ok
   const client = new Client({ database: "recs_test" });
   await client.connect();
   await client.query(
@@ -48,7 +48,7 @@ try {
 
 let mysqlAvailable = false;
 try {
-  const mysql = await import("mysql2/promise");
+  const mysql = await import("mysql2/promise"); // dynamic-import-ok
   const conn = await mysql.createConnection({
     host: "127.0.0.1",
     user: "root",

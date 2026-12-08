@@ -175,7 +175,8 @@ describe("exportAsPipeScript", () => {
     const state = makePipelineState(stages, input);
     const result = exportAsPipeScript(state);
 
-    expect(result).toContain("recs grep '{{x}} > 2' /tmp/data.jsonl");
+    expect(result).toContain("cat /tmp/data.jsonl");
+    expect(result).toContain("| recs grep '{{x}} > 2'");
   });
 
   test("skips disabled stages", () => {

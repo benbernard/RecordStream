@@ -38,7 +38,7 @@ import type { ExplorerOptions } from "../index.tsx";
 import type { PipelineAction, StageConfig, FileSizeWarning } from "../model/types.ts";
 import { pipelineReducer, createInitialState } from "../model/reducer.ts";
 import { getCursorStage, getCursorOutput, getStageOutput, getDownstreamStages } from "../model/selectors.ts";
-import { exportAsPipeScript, exportAsChainCommand, exportAsOneLiner, copyToClipboard, shellEscape } from "../model/serialization.ts";
+import { exportAsPipeScript, exportAsChainCommand, exportAsOneLiner, copyToClipboard, shellEscape, parsePipelineString } from "../model/serialization.ts";
 import { detectInputOperation } from "../utils/file-detect.ts";
 import { useExecution } from "../hooks/useExecution.ts";
 import { useUndoRedo } from "../hooks/useUndoRedo.ts";
@@ -89,14 +89,19 @@ type ModalState =
 
 export function App({ options, sessions = [], sessionMatches = [] }: AppProps) {
   const { exit } = useApp();
-  const hasInput = Boolean(options.inputFile || options.sessionId);
+  const hasInput = Boolean(options.inputFile || options.sessionId || options.loadedState || options.pipeline);
   const [welcomeDismissed, setWelcomeDismissed] = useState(false);
 
   const [state, dispatch] = useReducer(pipelineReducer, undefined, () => {
-    const initial = createInitialState();
+    // If a pre-loaded session state is provided, use it directly
+    if (options.loadedState) {
+      return options.loadedState;
+    }
+
+    let s = createInitialState();
     // If input file provided, add it as an input source
     if (options.inputFile) {
-      let s = pipelineReducer(initial, {
+      s = pipelineReducer(s, {
         type: "ADD_INPUT",
         source: { kind: "file", path: options.inputFile },
         label: options.inputFile.split("/").pop() ?? options.inputFile,
@@ -110,9 +115,23 @@ export function App({ options, sessions = [], sessionMatches = [] }: AppProps) {
           config: autoStage,
         });
       }
-      return s;
     }
-    return initial;
+
+    // If a pipeline string was provided, parse and add stages
+    if (options.pipeline) {
+      const stages = parsePipelineString(options.pipeline);
+      for (const config of stages) {
+        const fork = s.forks.get(s.activeForkId);
+        const lastStageId = fork?.stageIds[fork.stageIds.length - 1] ?? null;
+        s = pipelineReducer(s, {
+          type: "ADD_STAGE",
+          afterStageId: lastStageId,
+          config,
+        });
+      }
+    }
+
+    return s;
   });
 
   const [modal, setModal] = useState<ModalState>(() =>

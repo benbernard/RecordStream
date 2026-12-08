@@ -261,7 +261,7 @@ describe("File type auto-detection → execution", () => {
     expect(result.records[1]!.get("name")).toBe("Bob");
 
     // Cleanup
-    const fs = await import("node:fs");
+    const fs = await import("node:fs"); // dynamic-import-ok
     fs.unlinkSync(tmpFile);
   });
 });

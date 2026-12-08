@@ -52,3 +52,4 @@ docs/.vitepress/cache/
 
 # test-generated xlsx fixtures
 tests/fixtures/*.xlsx
+.last-build

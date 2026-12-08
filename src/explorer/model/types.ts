@@ -183,6 +183,7 @@ export interface SessionFile {
   version: 1;
   sessionId: string;
   name?: string;
+  cwd?: string;
   createdAt: number;
   lastAccessedAt: number;
   pipeline: PipelineSnapshot;
@@ -195,6 +196,7 @@ export interface SessionFile {
 export interface SessionMetadata {
   sessionId: string;
   name?: string;
+  cwd?: string;
   createdAt: number;
   lastAccessedAt: number;
   inputPaths: string[];

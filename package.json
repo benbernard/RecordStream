@@ -9,7 +9,7 @@
     "test": "bun test",
     "test:e2e": "RUN_E2E=1 bun test tests/explorer/e2e/",
     "bench": "bun tests/perf/run.ts",
-    "lint": "bunx oxlint src/ tests/ bin/ scripts/ && bun scripts/check-no-private.ts",
+    "lint": "bunx oxlint src/ tests/ bin/ scripts/ && bun scripts/check-no-private.ts && bun scripts/check-no-dynamic-import.ts",
     "typecheck": "tsc --noEmit",
     "prepare": "lefthook install",
     "check-docs": "bun scripts/check-docs.ts",

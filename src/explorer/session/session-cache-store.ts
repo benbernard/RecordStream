@@ -112,7 +112,7 @@ export class SessionCacheStore {
     const fileName = `${inputId}-${stageId}.jsonl`;
     const filePath = join(this.cacheDir, fileName);
     try {
-      const { unlink } = await import("node:fs/promises");
+      const { unlink } = await import("node:fs/promises"); // dynamic-import-ok
       await unlink(filePath);
     } catch {
       // File may not exist — that's fine
@@ -124,7 +124,7 @@ export class SessionCacheStore {
    */
   async clearAll(): Promise<void> {
     try {
-      const { rm } = await import("node:fs/promises");
+      const { rm } = await import("node:fs/promises"); // dynamic-import-ok
       await rm(this.cacheDir, { recursive: true, force: true });
     } catch {
       // Directory may not exist

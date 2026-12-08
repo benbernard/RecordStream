@@ -539,7 +539,7 @@ describe("SessionCacheStore", () => {
     await store.clearAll();
 
     const cacheDir = join(tempDir, "cache");
-    const { stat } = await import("node:fs/promises");
+    const { stat } = await import("node:fs/promises"); // dynamic-import-ok
     await expect(stat(cacheDir)).rejects.toThrow();
   });
 

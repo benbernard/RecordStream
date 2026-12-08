@@ -53,7 +53,7 @@ export async function loadPlugins(): Promise<LoadedPlugin[]> {
     const fullPath = join(pluginDir, entry);
     const name = entry.replace(/\.(ts|js)$/, "");
 
-    const mod = (await import(fullPath)) as PluginModule;
+    const mod = (await import(fullPath)) as PluginModule; // dynamic-import-ok
 
     // Prefer an explicit factory; fall back to default-exported constructor
     if (mod.factory) {

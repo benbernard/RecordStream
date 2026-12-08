@@ -136,7 +136,7 @@ export class FromMongo extends Operation {
     }
 
     // Dynamically import mongodb (optional dependency, not bundled)
-    const { MongoClient } = await import("mongodb");
+    const { MongoClient } = await import("mongodb"); // dynamic-import-ok
 
     let uri = this.host!;
     if (this.user && this.password) {

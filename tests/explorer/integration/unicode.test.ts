@@ -1050,7 +1050,7 @@ describe("File I/O with unicode content", () => {
     expect(result.fieldNames).toContain("年齢");
     expect(result.fieldNames).toContain("市");
 
-    const fs = await import("node:fs");
+    const fs = await import("node:fs"); // dynamic-import-ok
     fs.unlinkSync(tmpFile);
   });
 
@@ -1080,7 +1080,7 @@ describe("File I/O with unicode content", () => {
     expect(result.records[1]!.get("名前")).toBe("花子");
     expect(result.records[1]!.get("emoji")).toBe("🌸");
 
-    const fs = await import("node:fs");
+    const fs = await import("node:fs"); // dynamic-import-ok
     fs.unlinkSync(tmpFile);
   });
 
@@ -1108,7 +1108,7 @@ describe("File I/O with unicode content", () => {
     const hasBomName = fieldNames.includes(`${bom}name`);
     expect(hasPlainName || hasBomName).toBe(true);
 
-    const fs = await import("node:fs");
+    const fs = await import("node:fs"); // dynamic-import-ok
     fs.unlinkSync(tmpFile);
   });
 });

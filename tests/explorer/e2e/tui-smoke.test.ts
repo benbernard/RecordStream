@@ -241,7 +241,7 @@ describeE2E("Explorer E2E (tmux)", () => {
 
       expect(hasData).not.toBeNull();
     } finally {
-      const fs = await import("node:fs");
+      const fs = await import("node:fs"); // dynamic-import-ok
       try { fs.unlinkSync(testFile); } catch {}
     }
   }, 20000);

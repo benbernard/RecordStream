@@ -3,7 +3,7 @@
  * or a recs chain command. Also provides clipboard integration.
  */
 
-import type { PipelineState, InputSource, Stage } from "./types.ts";
+import type { PipelineState, InputSource, Stage, StageConfig } from "./types.ts";
 import { getEnabledStages } from "./selectors.ts";
 import { allDocs } from "../../cli/operation-registry.ts";
 
@@ -56,9 +56,14 @@ export function exportAsPipeScript(
 
   const lines = stages.map((stage) => formatStageCommand(stage));
 
-  // Append input file path to the first stage if applicable
+  // Include input file path: append to first stage for from* ops, or prepend cat for others
   if (input?.source.kind === "file") {
-    lines[0] = `${lines[0]} ${shellEscape(input.source.path)}`;
+    const firstStageOp = stages[0]!.config.operationName;
+    if (firstStageOp.startsWith("from")) {
+      lines[0] = `${lines[0]} ${shellEscape(input.source.path)}`;
+    } else {
+      lines.unshift(`cat ${shellEscape(input.source.path)}`);
+    }
   }
 
   const shebang = "#!/usr/bin/env bash";
@@ -128,10 +133,112 @@ export function exportAsOneLiner(
   const parts = stages.map((stage) => formatStageCommand(stage));
 
   if (input?.source.kind === "file") {
-    parts[0] = `${parts[0]} ${shellEscape(input.source.path)}`;
+    const firstStageOp = stages[0]!.config.operationName;
+    if (firstStageOp.startsWith("from")) {
+      parts[0] = `${parts[0]} ${shellEscape(input.source.path)}`;
+    } else {
+      parts.unshift(`cat ${shellEscape(input.source.path)}`);
+    }
   }
 
   return parts.join(" | ");
+}
+
+/**
+ * Split a string on `|` characters that are outside single/double quotes.
+ */
+function splitOnUnquotedPipe(str: string): string[] {
+  const segments: string[] = [];
+  let current = "";
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i]!;
+    if (ch === "'" && !inDouble) {
+      inSingle = !inSingle;
+      current += ch;
+    } else if (ch === '"' && !inSingle) {
+      inDouble = !inDouble;
+      current += ch;
+    } else if (ch === "|" && !inSingle && !inDouble) {
+      segments.push(current);
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  segments.push(current);
+  return segments;
+}
+
+/**
+ * Split a string on whitespace outside single/double quotes, stripping quote
+ * characters from the resulting tokens.
+ */
+function parseTokens(str: string): string[] {
+  const tokens: string[] = [];
+  let current = "";
+  let inSingle = false;
+  let inDouble = false;
+
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i]!;
+    if (ch === "'" && !inDouble) {
+      inSingle = !inSingle;
+    } else if (ch === '"' && !inSingle) {
+      inDouble = !inDouble;
+    } else if (ch === " " && !inSingle && !inDouble) {
+      if (current.length > 0) {
+        tokens.push(current);
+        current = "";
+      }
+    } else {
+      current += ch;
+    }
+  }
+
+  if (current.length > 0) {
+    tokens.push(current);
+  }
+
+  return tokens;
+}
+
+/**
+ * Parse a pipeline string into an array of StageConfig objects.
+ * Splits on unquoted `|`, parses each segment into operation + args.
+ *
+ * Supports formats like:
+ * - "recs fromcsv --header data.csv | recs xform '...' | recs collate --key Model"
+ * - "fromcsv --header data.csv | xform '...' | collate --key Model"
+ * - "cat data.json | recs grep 'x > 1' | recs sort --key y"
+ */
+export function parsePipelineString(pipeline: string): StageConfig[] {
+  const segments = splitOnUnquotedPipe(pipeline);
+  const stages: StageConfig[] = [];
+
+  for (const segment of segments) {
+    const trimmed = segment.trim();
+    if (!trimmed) continue;
+
+    const tokens = parseTokens(trimmed);
+    if (tokens.length === 0) continue;
+
+    let opIndex = 0;
+    // Skip "recs" prefix
+    if (tokens[0] === "recs" && tokens.length > 1) {
+      opIndex = 1;
+    }
+    // Skip "cat" segments (input source, not a stage)
+    if (tokens[0] === "cat") continue;
+
+    const operationName = tokens[opIndex]!;
+    const args = tokens.slice(opIndex + 1);
+
+    stages.push({ operationName, args, enabled: true });
+  }
+
+  return stages;
 }
 
 /**
