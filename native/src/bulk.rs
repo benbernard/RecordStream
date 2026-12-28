@@ -1,7 +1,7 @@
 //! Operators which need the end of the stream before they can emit output.
 use crate::value::Value;
 use crate::{
-    expr::{key, scalar, Row},
+    expr::{scalar, Row},
     stream::decode,
 };
 use rayon::prelude::*;
@@ -163,27 +163,7 @@ impl Bulk {
         let kind = match cmd {
             "sort" => Kind::Sort(crate::sort::Sort::parse(opts)?),
             "collate" => Kind::Group(Aggregate::parse(opts)?),
-            "multiplex" => {
-                let [opt, k, sub, rest @ ..] = opts else {
-                    return None;
-                };
-                if sub != "recs-collate" {
-                    return None;
-                }
-                let mut spec = vec![];
-                match opt.as_str() {
-                    "-k" | "--key" if key(k) => spec.extend_from_slice(&opts[..2]),
-                    // --size limits the number of active keys. Without a
-                    // grouping key Perl has a single global bucket.
-                    "-n" | "--size" if k.parse::<u32>().is_ok() => {}
-                    _ => return None,
-                }
-                if rest.iter().any(|s| s == "-k" || s == "--key") {
-                    return None;
-                }
-                spec.extend_from_slice(rest);
-                Kind::Group(Aggregate::parse(&spec)?)
-            }
+            "multiplex" => Kind::Group(Aggregate::multiplex(opts)?),
             "totable" => {
                 let mut patterns = vec![];
                 let mut header = true;
@@ -231,7 +211,7 @@ impl Bulk {
     }
 
     pub fn run(mut self, _args: &[String], out: &mut impl Write) -> io::Result<i32> {
-        let src: Box<dyn Read> = if let Some(path) = self.file {
+        let src: Box<dyn Read> = if let Some(path) = self.file.take() {
             Box::new(File::open(path)?)
         } else {
             Box::new(io::stdin())
@@ -300,11 +280,38 @@ impl Bulk {
         if !ok {
             return Ok(crate::json::invalid(&block, false));
         }
+        self.finish(out)?;
+        Ok(0)
+    }
+    pub fn push(&mut self, line: &[u8], out: &mut Vec<u8>) -> io::Result<()> {
+        if let Kind::Sort(s) = &mut self.kind {
+            if !s.push_line(line)? {
+                return Err(io::Error::other("invalid sort record"));
+            }
+            return Ok(());
+        }
+        let row = decode(line, false).ok_or_else(|| io::Error::other("invalid JSON record"))?;
+        self.push_row(&row, out)
+    }
+    pub fn push_row(&mut self, row: &Row, out: &mut Vec<u8>) -> io::Result<()> {
+        match &mut self.kind {
+            Kind::Group(a) => a.push(row, out),
+            Kind::Table(t) => t.push(row).map(|_| ()),
+            Kind::Sort(s) => {
+                let mut line = vec![];
+                crate::value::write_row(&mut line, row)?;
+                s.push_line(&line)?
+                    .then_some(())
+                    .ok_or_else(|| io::Error::other("invalid sort record"))
+            }
+        }
+    }
+    pub fn finish(self, out: &mut impl Write) -> io::Result<()> {
         match self.kind {
             Kind::Group(a) => a.finish(out)?,
             Kind::Table(t) => t.finish(out)?,
             Kind::Sort(s) => s.finish(out)?,
         }
-        Ok(0)
+        Ok(())
     }
 }

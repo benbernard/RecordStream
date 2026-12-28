@@ -9,22 +9,104 @@ use regex::Regex;
 use std::io::Write;
 use unicode_width::UnicodeWidthStr;
 
-// Rust accepts some Perl constructs with different meanings. Restrict this
-// optimization to a common grammar. Group repetition is particularly subtle
-// because the engines retain different captures from previous iterations.
-pub(crate) fn pattern(s: &str) -> Option<Regex> {
-    if [
-        r"\<", r"\>", "(?", "*+", "++", "?+", "}+", "&&", "--", "~~", ")*", ")+", ")?", "){", "[[",
-        "[:", r"\p", r"\P", r"\x{", r"\u",
-    ]
-    .iter()
-    .any(|part| s.contains(part))
-    {
-        return None;
-    }
-    Regex::new(s).ok()
+// PCRE2 implements the Perl range, lookaround and possessive-quantifier
+// grammar. In a repeated group, Perl clears nested captures from earlier
+// iterations. Track outer spans so we can do this after PCRE2 matches.
+struct Pattern {
+    regex: pcre2::bytes::Regex,
+    fields: Vec<(usize, Vec<usize>)>,
 }
-
+impl Pattern {
+    fn new(s: &str) -> Option<Self> {
+        let build = |p: &str| {
+            pcre2::bytes::RegexBuilder::new()
+                .utf(true)
+                .ucp(true)
+                .build(p)
+                .ok()
+        };
+        let re = build(s)?;
+        let plain = || Self {
+            fields: (0..re.captures_len()).map(|i| (i, vec![])).collect(),
+            regex: re.clone(),
+        };
+        if !s.contains(['*', '+', '{'])
+            || !s.contains('(')
+            || s.contains(r"\k")
+            || s.contains(r"\g")
+            || s.as_bytes()
+                .windows(2)
+                .any(|b| b[0] == b'\\' && b[1].is_ascii_digit())
+        {
+            return Some(plain());
+        }
+        let mut stack = vec![];
+        let mut fields = vec![(0, vec![])];
+        let mut n = 0;
+        let mut rewritten = String::new();
+        let mut class = false;
+        let mut it = s.char_indices();
+        while let Some((pos, c)) = it.next() {
+            rewritten.push(c);
+            match c {
+                '\\' => rewritten.push(it.next()?.1),
+                '[' => class = true,
+                ']' => class = false,
+                '(' if !class => {
+                    let hidden = s[pos..].starts_with("(?:");
+                    if hidden {
+                        it.next();
+                        it.next();
+                    } else if s[pos..].starts_with("(?") {
+                        return Some(plain());
+                    }
+                    n += 1;
+                    if !hidden {
+                        fields.push((n, vec![]))
+                    }
+                    stack.push((n, fields.len()));
+                }
+                ')' if !class => {
+                    let (parent, first) = stack.pop()?;
+                    if s[pos + 1..].starts_with(['*', '+', '{']) {
+                        for (_, parents) in &mut fields[first..] {
+                            parents.push(parent)
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if fields.len() != re.captures_len() {
+            return Some(plain());
+        }
+        Some(Self {
+            regex: build(&rewritten)?,
+            fields,
+        })
+    }
+    fn captures(&self, line: &str) -> Option<Vec<Value>> {
+        let caps = self.regex.captures(line.as_bytes()).ok()??;
+        let mut values = Vec::with_capacity(self.fields.len().max(2));
+        for (i, parents) in &self.fields {
+            let v = caps.get(*i).filter(|m| {
+                parents.iter().all(|j| {
+                    caps.get(*j)
+                        .is_some_and(|p| p.start() <= m.start() && m.end() <= p.end())
+                })
+            });
+            values.push(Value::from(v.map(|m| &line[m.start()..m.end()])));
+        }
+        if values.len() == 1 {
+            values.push(if *crate::value::PURE {
+                "1".into()
+            } else {
+                Value::Bool(true)
+            });
+        }
+        Some(values)
+    }
+}
 fn fromre(args: &[String]) -> Option<Operation> {
     let mut fields = vec![];
     let mut pattern = None;
@@ -32,24 +114,17 @@ fn fromre(args: &[String]) -> Option<Operation> {
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--key" | "-k" | "--field" | "-f" => fields.extend(keys(it.next()?)?),
-            s if pattern.is_none() && !s.starts_with('-') => pattern = Some(self::pattern(s)?),
+            s if pattern.is_none() && !s.starts_with('-') => pattern = Some(Pattern::new(s)?),
             _ => return None,
         }
     }
     let re = pattern?;
-    if re.captures_len() == 1 {
-        // Perl represents this successful match as a dual-valued scalar.
-        return None;
-    }
     Some(Box::new(move |data, out| {
         if let Some(line) = data {
             if let Some(found) = re.captures(std::str::from_utf8(line).ok()?) {
                 let mut row = Row::new();
-                for (i, v) in found.iter().skip(1).enumerate() {
-                    row.insert(
-                        fields.get(i).cloned().unwrap_or_else(|| i.to_string()),
-                        v.map(|m| m.as_str()).into(),
-                    );
+                for (i, v) in found.into_iter().skip(1).enumerate() {
+                    row.insert(fields.get(i).cloned().unwrap_or_else(|| i.to_string()), v);
                 }
                 json(out, &row)?;
             }
@@ -84,10 +159,7 @@ fn multi(args: &[String]) -> Option<Operation> {
         };
         let spec = it.next()?;
         let (names, pattern) = spec.split_once('=').unwrap_or(("", spec));
-        let re = self::pattern(pattern)?;
-        if re.captures_len() == 1 {
-            return None;
-        }
+        let re = Pattern::new(pattern)?;
         let fields = if names.is_empty() {
             vec![]
         } else {
@@ -127,8 +199,8 @@ fn multi(args: &[String]) -> Option<Operation> {
                 if let Some(n) = name.strip_prefix('$') {
                     let n = n.parse::<usize>().ok()?;
                     *used.get_mut(n)? = true;
-                    let field = caps.get(n)?.as_str();
-                    if !key(field) {
+                    let field = caps.get(n)?.text();
+                    if !key(&field) {
                         return None;
                     }
                     fields.push(field.to_owned());
@@ -151,7 +223,7 @@ fn multi(args: &[String]) -> Option<Operation> {
                 if !clobber && !row.entry(k.clone()).or_insert(Value::Null).is_null() {
                     pre = true;
                 }
-                pairs.push((k, Value::from(matched.map(|m| m.as_str()))));
+                pairs.push((k, matched.clone()));
             }
             if pre {
                 flush(&mut row, out)?;
@@ -180,7 +252,7 @@ fn kv(args: &[String]) -> Option<Operation> {
     if pair.is_empty() || entry.is_empty() || record.is_empty() {
         return None;
     }
-    let re = pattern(&pair)?;
+    let re = Regex::new(&pair).ok()?;
     if re.captures_len() != 1 {
         return None;
     }

@@ -26,18 +26,34 @@ sub slot {
     return $ref;
 }
 sub compile_snippet {
-    my ($code,$suffix)=@_;
+    my ($code,$suffix,$scope)=@_;
     my $src='sub { my ($r,$filename,$B,$A,$line,$i)=@_; my $d=$r; '.
             $init->{imports}."\n".$code."\n;".$suffix."\n}";
+    if($scope){
+        my $pkg="main::RecsGroup$scope";
+        for my $method (qw(slot push_input push_output push_record)){
+            *{"${pkg}::$method"}=\&{"main::$method"};
+        }
+        $src="package $pkg; $src";
+    }
     my $fn=eval $src;
     die $@ if $@;
     return $fn;
 }
 my $suffix=$mode eq 'join'?'$d':($mode eq 'xform'||$mode eq 'annotate'||($sdk && $mode ne 'grep'))?'$r':'';
 my %fn=map {$_=>compile_snippet($init->{$_},$_ eq 'code'?$suffix:'')} qw(pre code post);
+my %scopes=(0=>\%fn);
 print "{}\n";
 while(defined(my $msg=<STDIN>)){
     my $q=$codec->decode($msg);
+    if(my $id=$q->{release}){
+        delete $scopes{$id};
+        delete $main::{"RecsGroup${id}::"};
+        print "{}\n";
+        next;
+    }
+    my $scope=$q->{scope}||0;
+    my $functions=$scopes{$scope} //= {map {$_=>compile_snippet($init->{$_},$_ eq 'code'?$suffix:'',$scope)} qw(pre code post)};
     $paths=$q->{paths} if exists $q->{paths};
     my $r=RecsSDK->new($q->{r});
     @inputs=();@outputs=();$suppress=0;
@@ -46,7 +62,7 @@ while(defined(my $msg=<STDIN>)){
         local *STDOUT;
         open STDOUT,'>',\$printed or die $!;
         binmode STDOUT,':utf8';
-        $result=$fn{$q->{phase}}->($r,$q->{filename},$q->{before},$q->{after},$q->{line},$q->{other});
+        $result=$functions->{$q->{phase}}->($r,$q->{filename},$q->{before},$q->{after},$q->{line},$q->{other});
     }
     utf8::decode($printed);
     my $truth=$result ? 1 : 0;

@@ -217,6 +217,15 @@ def data_cases(tmp):
         text = (value + "\n").encode()
         yield Case("regex " + label, ["fromre", pattern], text)
         yield Case("multi regex " + label, ["frommultire","--re","key=" + pattern], text)
+    for cmd in [
+        "chain recs-collate -k team -a count | recs-sort -k team",
+        "chain recs-sort -k id=n | recs-totable -k team,id",
+        "chain -n recs-grep 1 | grep b | recs-xform 1",
+        "multiplex -k team recs-collate -a count -a sum,id",
+        "multiplex -n 2 recs-xform '{{serial}} = ++$n'",
+        "multiplex -k team recs-sort -k id=n",
+    ]:
+        yield Case(cmd, shlex.split(cmd), b'{"team":"b","id":3}\n{"team":"a","id":2}\n{"team":"b","id":1}\n')
     yield Case("split escaped angle", ["fromsplit","-d",r"\<"], b"a<b\n")
     yield Case("numeric pivot strings", ["toptable","-x","x","-y","y","-v","v","--sort","y=numeric"],
                b"".join((json.dumps(dict(x="a",y=y,v=i))+"\n").encode()
@@ -556,10 +565,10 @@ def main():
         # JSON::PP releases differ in their native integer width threshold
         # and exception wording. Probe the reference once before running any
         # cases. The executable itself never invokes Perl to detect a mode.
-        old_pp = not HAVE_XS and sp.check_output([
-            "perl", "-MJSON::PP", "-e",
-            'print encode_json(decode_json("[-9223372036854775808]"))'
-        ]).startswith(b'["')
+        # Probe the executable, whose bundled decoder can override the
+        # system JSON::PP loaded by a standalone perl -MJSON::PP invocation.
+        old_pp = not HAVE_XS and b'"18446744073709551617"' in sp.check_output(
+            PERL + ["grep", "1"], input=b'{"n":18446744073709551617}\n')
         os.environ["RECS_JSON_BACKEND"] = "XS" if HAVE_XS else ("PP19" if old_pp else "PP")
         cases = []
         if opts.group in ("all","help"):

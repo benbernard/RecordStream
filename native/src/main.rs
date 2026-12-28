@@ -15,6 +15,7 @@ mod json;
 mod logs;
 mod ordered;
 mod pcap;
+mod pipeline;
 mod pivot;
 mod processes;
 mod snippets;
@@ -165,6 +166,7 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
         }
         if !fast {
             let direct = match command {
+                "chain" => Some(pipeline::chain(flags, &mut out)?),
                 "fromcsv" | "fromsplit" => files::delimited(&args, &mut out)?,
                 "eval" | "grep" | "xform" => files::run(&args, &mut out)?,
                 "generate" => match generate::Generator::parse(flags) {

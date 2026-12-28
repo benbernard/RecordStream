@@ -65,7 +65,7 @@ impl Language {
         cmd
     }
 }
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Options {
     mode: String,
     language: Language,
@@ -238,7 +238,7 @@ impl Evaluator {
             .ok_or_else(|| io::Error::other("invalid snippet response"))
     }
     fn eval(&mut self, phase: &str, row: &Row, mut context: Row) -> io::Result<Row> {
-        if !self.bound {
+        if !self.bound || context.contains_key("scope") {
             let mut paths = vec![];
             for name in &self.keys {
                 let k = if matches!(self.language, Language::Perl | Language::Javascript) {
@@ -309,9 +309,10 @@ fn objects(value: Option<Value>) -> Vec<Row> {
         _ => vec![],
     }
 }
-struct Runner {
+pub struct Runner {
     options: Options,
-    vm: Evaluator,
+    vm: std::rc::Rc<std::cell::RefCell<Evaluator>>,
+    scope: u64,
     before: VecDeque<Row>,
     pending: VecDeque<(Row, String)>,
     line: u64,
@@ -320,6 +321,56 @@ struct Runner {
     forced: usize,
 }
 impl Runner {
+    pub fn for_stage(args: &[String]) -> Option<Self> {
+        let options = Options::parse(args)?;
+        let vm = std::rc::Rc::new(std::cell::RefCell::new(Evaluator::new(&options).ok()?));
+        Some(Self {
+            options,
+            vm,
+            scope: 0,
+            before: VecDeque::new(),
+            pending: VecDeque::new(),
+            line: 0,
+            cache: HashMap::new(),
+            seen: false,
+            forced: 0,
+        })
+    }
+    pub fn scoped(&self, id: u64) -> Self {
+        Self {
+            options: self.options.clone(),
+            vm: self.vm.clone(),
+            scope: id,
+            before: VecDeque::new(),
+            pending: VecDeque::new(),
+            line: 0,
+            cache: HashMap::new(),
+            seen: false,
+            forced: 0,
+        }
+    }
+    pub fn push(&mut self, row: Row, out: &mut Vec<u8>) -> io::Result<()> {
+        if self.line == 0 && self.pending.is_empty() && !self.options.pre.is_empty() {
+            self.evaluate(&Row::new(), "-", "pre", out)?;
+        }
+        self.pending.push_back((row, "-".into()));
+        self.drain(false, out)?;
+        Ok(())
+    }
+    pub fn finish(&mut self, out: &mut Vec<u8>) -> io::Result<()> {
+        self.drain(true, out)?;
+        if !self.options.post.is_empty() {
+            self.evaluate(&Row::new(), "-", "post", out)?;
+            self.drain(true, out)?;
+        }
+        if self.scope > 0 && self.options.language == Language::Perl {
+            self.vm
+                .borrow_mut()
+                .exchange(&Row::from([("release".into(), self.scope.into())]))?;
+        }
+        Ok(())
+    }
+
     fn evaluate(
         &mut self,
         row: &Row,
@@ -369,7 +420,10 @@ impl Runner {
                 ),
             );
         }
-        let mut result = self.vm.eval(phase, row, context)?;
+        if self.scope > 0 {
+            context.insert("scope".into(), self.scope.into());
+        }
+        let mut result = self.vm.borrow_mut().eval(phase, row, context)?;
         let passed = result.get("truth").is_some_and(truth);
         let mutated = result
             .remove("r")
@@ -565,7 +619,8 @@ pub fn run(args: &[String], out: &mut impl Write) -> io::Result<Option<i32>> {
     };
     let runner = Runner {
         options,
-        vm,
+        vm: std::rc::Rc::new(std::cell::RefCell::new(vm)),
+        scope: 0,
         before: VecDeque::new(),
         pending: VecDeque::new(),
         line: 0,

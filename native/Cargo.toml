@@ -20,3 +20,4 @@ rusqlite = { version = "0.44.0", features = ["bundled"] }
 quick-xml = { version = "0.43.0", features = ["encoding"] }
 linked-hash-map = "0.5.6"
 chrono = { version = "0.4.46", default-features = false, features = ["std", "clock"] }
+pcre2 = "0.2.11"

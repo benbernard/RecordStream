@@ -520,12 +520,14 @@ impl Level {
 }
 #[derive(Default)]
 struct Plan {
+    subcommand: Option<crate::pipeline::Factory>,
     functions: Vec<Function>,
     incremental: bool,
     originals: bool,
 }
 #[derive(Default)]
 struct Bucket {
+    stage: Option<Box<crate::pipeline::Stage>>,
     keys: Row,
     count: u64,
     state: Vec<Cell>,
@@ -564,6 +566,12 @@ impl Bucket {
         out: &mut impl Write,
     ) -> io::Result<()> {
         let Some((first, rest)) = levels.split_first() else {
+            if let Some(factory) = &plan.subcommand {
+                if self.stage.is_none() {
+                    self.stage = Some(Box::new(factory.stage()?))
+                }
+                return factory.feed(self.stage.as_deref_mut().unwrap(), row, &self.keys, out);
+            }
             self.count += 1;
             if plan.originals {
                 self.history.push_back(row.clone())
@@ -655,6 +663,13 @@ impl Bucket {
             }
             Ok(())
         } else {
+            if let Some(factory) = &plan.subcommand {
+                let stage = match self.stage {
+                    Some(s) => *s,
+                    None => factory.stage()?,
+                };
+                return factory.finish(stage, &self.keys, out);
+            }
             self.emit(plan, out)
         }
     }
@@ -669,6 +684,36 @@ pub struct Aggregate {
     bound: bool,
 }
 impl Aggregate {
+    pub fn multiplex(opts: &[String]) -> Option<Self> {
+        let mut i = 0;
+        let mut clump = vec![];
+        let mut line_key = None;
+        while i < opts.len() {
+            let flag = opts[i].as_str();
+            if flag == "--" {
+                i += 1;
+                break;
+            }
+            if !flag.starts_with('-') {
+                break;
+            }
+            if matches!(flag, "-L" | "--line-key") {
+                line_key = Some(opts.get(i + 1)?.clone());
+                i += 2;
+                continue;
+            }
+            clump.push(opts[i].clone());
+            i += 1;
+            if !matches!(flag, "-1" | "--adjacent" | "--cube") {
+                clump.push(opts.get(i)?.clone());
+                i += 1;
+            }
+        }
+        let mut a = Self::parse(&clump)?;
+        a.plan.subcommand = Some(crate::pipeline::Factory::new(&opts[i..], line_key)?);
+        Some(a)
+    }
+
     pub fn parse(args: &[String]) -> Option<Self> {
         let mut a = Self::default();
         let mut it = args.iter().map(String::as_str);

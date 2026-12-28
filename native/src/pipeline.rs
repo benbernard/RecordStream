@@ -1,0 +1,288 @@
+//! In-process chain stages share an ordered stream of records. A clumper
+//! creates separate operator state for each multiplex key. Its snippet VM is
+//! shared, with independent user variables and context windows per clump.
+use crate::{
+    bulk::Bulk,
+    expr::lookup,
+    json::decode,
+    ordered::{self, Flow, Operation},
+    snippets::Runner,
+    value::{write_row, Row, Value},
+};
+use std::{
+    cell::{Cell, RefCell},
+    fs::File,
+    io::{self, BufRead, BufReader, Read, Seek, Write},
+    process::{Command, Stdio},
+};
+use tempfile::{spooled_tempfile, SpooledTempFile};
+const SPOOL: usize = 4 * 1024 * 1024;
+fn invalid() -> io::Error {
+    io::Error::other("invalid pipeline stage or record")
+}
+fn normal(args: &[String]) -> Option<Vec<String>> {
+    let mut cmd = args.to_vec();
+    let name = cmd
+        .first()?
+        .strip_prefix("recs-")
+        .unwrap_or(&cmd[0])
+        .to_owned();
+    cmd[0] = name;
+    Some(cmd)
+}
+pub enum Stage {
+    Ordered(Operation),
+    Bulk(Box<Bulk>),
+    Script(Box<Runner>),
+    Program(Vec<String>, File),
+}
+impl Stage {
+    fn parse(args: &[String]) -> Option<Self> {
+        if let Some(op) = ordered::parse(args) {
+            return Some(Self::Ordered(op));
+        }
+        if let Some(b) = Bulk::parse(args) {
+            return Some(Self::Bulk(Box::new(b)));
+        }
+        if matches!(
+            args[0].as_str(),
+            "xform" | "grep" | "eval" | "annotate" | "assert" | "generate"
+        ) {
+            return Runner::for_stage(args).map(Box::new).map(Self::Script);
+        }
+        None
+    }
+    fn feed(&mut self, line: &[u8], out: &mut Vec<u8>) -> io::Result<()> {
+        match self {
+            Self::Ordered(op) => {
+                if let Flow::Exit(n) = op(Some(line), out).ok_or_else(invalid)? {
+                    if n != 0 {
+                        return Err(invalid());
+                    }
+                }
+                Ok(())
+            }
+            Self::Bulk(b) => b.push(line, out),
+            Self::Script(r) => r.push(decode(line, false).ok_or_else(invalid)?, out),
+            Self::Program(_, f) => {
+                f.write_all(line)?;
+                writeln!(f)
+            }
+        }
+    }
+    fn close(self, out: &mut SpooledTempFile) -> io::Result<()> {
+        let mut buf = vec![];
+        match self {
+            Self::Ordered(mut op) => {
+                op(None, &mut buf).ok_or_else(invalid)?;
+            }
+            Self::Bulk(b) => return b.finish(out),
+            Self::Script(mut r) => r.finish(&mut buf)?,
+            Self::Program(cmd, mut f) => {
+                f.rewind()?;
+                let mut child = Command::new(&cmd[0])
+                    .args(&cmd[1..])
+                    .stdin(f)
+                    .stdout(Stdio::piped())
+                    .spawn()?;
+                io::copy(&mut child.stdout.take().unwrap(), out)?;
+                if !child.wait()?.success() {
+                    return Err(io::Error::other("pipeline command failed"));
+                }
+            }
+        }
+        out.write_all(&buf)
+    }
+}
+pub struct Factory {
+    args: Vec<String>,
+    line_key: Option<String>,
+    record_output: bool,
+    first: RefCell<Option<Stage>>,
+    scope: Cell<u64>,
+}
+impl Factory {
+    pub fn new(args: &[String], line_key: Option<String>) -> Option<Self> {
+        let args = normal(args)?;
+        let stage = Stage::parse(&args)?;
+        let record_output = !matches!(
+            args[0].as_str(),
+            "eval" | "totable" | "tocsv" | "tohtml" | "toprettyprint"
+        ) && (args[0] != "toptable"
+            || args.iter().any(|s| s == "--records" || s == "--recs"));
+        Some(Self {
+            args,
+            line_key,
+            record_output,
+            first: RefCell::new(Some(stage)),
+            scope: Cell::new(0),
+        })
+    }
+    pub fn stage(&self) -> io::Result<Stage> {
+        let mut first = self.first.borrow_mut();
+        if let Some(Stage::Script(template)) = first.as_ref() {
+            let id = self.scope.get() + 1;
+            self.scope.set(id);
+            return Ok(Stage::Script(Box::new(template.scoped(id))));
+        }
+        first
+            .take()
+            .or_else(|| Stage::parse(&self.args))
+            .ok_or_else(invalid)
+    }
+    fn forward(&self, data: &[u8], keys: &Row, out: &mut impl Write) -> io::Result<()> {
+        if keys.is_empty() || !self.record_output {
+            return out.write_all(data);
+        }
+        for line in data.split(|b| *b == 10).filter(|s| !s.is_empty()) {
+            let mut row = decode(line, false).ok_or_else(invalid)?;
+            row.extend(keys.clone());
+            write_row(out, &row)?;
+            writeln!(out)?;
+        }
+        Ok(())
+    }
+    pub fn feed(
+        &self,
+        stage: &mut Stage,
+        row: &Row,
+        keys: &Row,
+        out: &mut impl Write,
+    ) -> io::Result<()> {
+        let mut buf = vec![];
+        if let Some(k) = &self.line_key {
+            let line = lookup(row, k).map(Value::text).unwrap_or_default();
+            stage.feed(line.as_bytes(), &mut buf)?;
+        } else if let Stage::Bulk(b) = stage {
+            b.push_row(row, &mut buf)?;
+        } else if let Stage::Script(s) = stage {
+            s.push(row.clone(), &mut buf)?;
+        } else {
+            let mut line = vec![];
+            write_row(&mut line, row)?;
+            stage.feed(&line, &mut buf)?;
+        }
+        self.forward(&buf, keys, out)
+    }
+    pub fn finish(&self, stage: Stage, keys: &Row, out: &mut impl Write) -> io::Result<()> {
+        let mut buf = spooled_tempfile(SPOOL);
+        stage.close(&mut buf)?;
+        buf.rewind()?;
+        let mut reader = BufReader::new(buf);
+        let mut line = vec![];
+        while reader.read_until(10, &mut line)? != 0 {
+            self.forward(&line, keys, out)?;
+            line.clear()
+        }
+        Ok(())
+    }
+}
+fn feed(stages: &mut [Stage], line: &[u8], out: &mut impl Write) -> io::Result<()> {
+    let Some((head, tail)) = stages.split_first_mut() else {
+        out.write_all(line)?;
+        return writeln!(out);
+    };
+    let mut buf = vec![];
+    head.feed(line, &mut buf)?;
+    if tail.is_empty() {
+        return out.write_all(&buf);
+    }
+    for next in buf.split_inclusive(|b| *b == 10) {
+        feed(tail, next.strip_suffix(b"\n").unwrap_or(next), out)?;
+    }
+    Ok(())
+}
+fn pump(stages: &mut [Stage], stream: impl Read, out: &mut impl Write) -> io::Result<()> {
+    let mut reader = BufReader::new(stream);
+    let mut line = vec![];
+    if reader.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
+        reader.consume(3)
+    }
+    while reader.read_until(10, &mut line)? != 0 {
+        feed(stages, line.strip_suffix(b"\n").unwrap_or(&line), out)?;
+        line.clear()
+    }
+    Ok(())
+}
+pub fn chain(args: &[String], out: &mut impl Write) -> io::Result<i32> {
+    let dry = args.first().is_some_and(|s| s == "-n" || s == "--n");
+    let show = dry || args.first().is_some_and(|s| s == "--show-chain");
+    let args = &args[usize::from(show)..];
+    let mut stages = vec![];
+    let mut files = vec![];
+    let mut indent = 1;
+    let mut last_recs = true;
+    if show {
+        writeln!(out, "Chain Starts with:")?
+    }
+    for (i, stage) in args.split(|s| s == "|").enumerate() {
+        let Some(name) = stage.first() else {
+            return Err(invalid());
+        };
+        let recs = name.starts_with("recs-");
+        if i == 0 && !recs {
+            return Err(io::Error::other(
+                "First chained command must be standard recs command not shell command!",
+            ));
+        }
+        if show {
+            let prefix = if i == 0 {
+                ""
+            } else if last_recs && recs {
+                "Passed in memory to "
+            } else {
+                indent += 1;
+                "Passed through a pipe to "
+            };
+            writeln!(
+                out,
+                "{}{prefix}{} command: {}",
+                "  ".repeat(indent),
+                if recs { "Recs" } else { "Shell" },
+                stage.join(" ")
+            )?;
+        }
+        last_recs = recs;
+        if dry {
+            continue;
+        }
+        if !recs {
+            stages.push(Stage::Program(stage.to_vec(), tempfile::tempfile()?));
+            continue;
+        }
+        let mut cmd = normal(stage).ok_or_else(invalid)?;
+        if i == 0 {
+            while cmd.len() > 1
+                && cmd
+                    .last()
+                    .is_some_and(|s| std::path::Path::new(s).is_file())
+                && !matches!(cmd[cmd.len() - 2].as_str(), "-E" | "--snippet-file")
+                && cmd[0] != "join"
+            {
+                files.insert(0, cmd.pop().unwrap());
+            }
+        }
+        stages.push(Stage::parse(&cmd).ok_or_else(invalid)?);
+    }
+    if dry {
+        return Ok(0);
+    }
+    if files.is_empty() {
+        pump(&mut stages, io::stdin(), out)?
+    } else {
+        for name in files {
+            pump(&mut stages, File::open(name)?, out)?
+        }
+    }
+    while !stages.is_empty() {
+        let mut spool = spooled_tempfile(SPOOL);
+        stages.remove(0).close(&mut spool)?;
+        spool.rewind()?;
+        if stages.is_empty() {
+            io::copy(&mut spool, out)?;
+        } else {
+            pump(&mut stages, spool, out)?;
+        }
+    }
+    Ok(0)
+}

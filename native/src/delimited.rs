@@ -6,7 +6,6 @@ use crate::{
     ordered::{json, Flow, Operation},
     stream::decode,
 };
-use regex::Regex;
 
 fn one(s: &str) -> Option<char> {
     let mut chars = s.chars();
@@ -125,14 +124,11 @@ fn input(args: &[String], csv: bool) -> Option<Operation> {
         } else {
             delim
         };
-        let re = if parser.strict {
-            Regex::new(&re).ok()?
-        } else {
-            crate::text::pattern(&re)?
-        };
-        if re.captures_len() != 1 || re.is_match("") {
-            return None;
-        }
+        let re = pcre2::bytes::RegexBuilder::new()
+            .utf(true)
+            .ucp(true)
+            .build(&re)
+            .ok()?;
         Some(re)
     };
     Some(Box::new(move |data, out| {
@@ -140,12 +136,31 @@ fn input(args: &[String], csv: bool) -> Option<Operation> {
             return (parser.state != State::Quoted).then_some(Flow::Next);
         };
         let line = std::str::from_utf8(bytes).ok()?;
+        let mut undefined = vec![];
         let values = if let Some(re) = &pattern {
-            if line.is_empty() {
-                vec![]
-            } else {
-                re.split(line).map(str::to_owned).collect()
+            let mut fields = vec![];
+            let mut start = 0;
+            for caps in re.captures_iter(bytes) {
+                let caps = caps.ok()?;
+                let m = caps.get(0)?;
+                if m.start() == start && m.end() == start {
+                    continue;
+                }
+                fields.push(line[start..m.start()].to_owned());
+                for i in 1..caps.len() {
+                    if let Some(m) = caps.get(i) {
+                        fields.push(line[m.start()..m.end()].to_owned())
+                    } else {
+                        undefined.push(fields.len());
+                        fields.push(String::new())
+                    }
+                }
+                start = m.end();
             }
+            if !line.is_empty() {
+                fields.push(line[start..].to_owned())
+            }
+            fields
         } else if let Some(v) = parser.line(line)? {
             v
         } else {
@@ -163,7 +178,11 @@ fn input(args: &[String], csv: bool) -> Option<Operation> {
                 .filter(|k| !csv || !(k.is_empty() || k.as_str() == "0"))
                 .cloned()
                 .unwrap_or_else(|| i.to_string());
-            *crate::expr::path_mut(&mut row, &name)? = v.into();
+            *crate::expr::path_mut(&mut row, &name)? = if undefined.contains(&i) {
+                crate::value::Value::Null
+            } else {
+                v.into()
+            };
         }
         json(out, &row)
     }))
