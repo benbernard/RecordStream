@@ -1,7 +1,10 @@
+mod array;
 mod bulk;
 mod compat;
+mod delimited;
 mod expr;
 mod flat;
+mod help;
 mod json;
 mod ordered;
 mod sort;
@@ -37,6 +40,9 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
         print!("{}", include_str!("../fast.txt"));
         return Ok(0);
     }
+    if let Some(code) = help::show(&args)? {
+        return Ok(code);
+    }
     if command == "todb"
         && matches!(
             flags.first().map(String::as_str).unwrap_or(""),
@@ -60,6 +66,7 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
                 | "fromatomfeed"
                 | "fromdb"
                 | "frommongo"
+                | "fromps"
                 | "fromtcpdump"
                 | "fromxferlog"
                 | "fromxml"
@@ -132,6 +139,11 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
             return Ok(code);
         }
         if !fast {
+            if let Some(plan) = array::Import::parse(&args) {
+                let code = plan.run(&args, &mut out)?;
+                out.flush()?;
+                return Ok(code);
+            }
             if let Some(op) = ordered::parse(&args) {
                 let code = ordered::run(op, &args, &mut out)?;
                 out.flush()?;

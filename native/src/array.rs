@@ -1,0 +1,195 @@
+//! Drop each item as soon as it has been encoded. Staging the encoded output
+//! preserves Perl's all-or-nothing behavior on invalid arrays and lets us
+//! retry uncommon scalar formats without retaining a file-sized DOM.
+use crate::{
+    bulk::Source,
+    compat,
+    expr::Row,
+    flat::Flat,
+    stream::{decode, keys},
+};
+use serde_json::Value;
+use std::io::{self, BufRead, BufReader, BufWriter, Seek, Write};
+use tempfile::spooled_tempfile;
+
+#[derive(PartialEq)]
+enum State {
+    Array,
+    First,
+    Next,
+    Object,
+    Separator,
+}
+
+// Framing is independent of interpretation. Scan only structural characters
+// while looking for the end of an object. Decode and validate every byte of
+// that object before making its fields available.
+fn arrays(mut input: impl BufRead, fields: &[String], mut out: impl Write) -> io::Result<bool> {
+    use State::*;
+    let mut state = Array;
+    let mut raw = Vec::new();
+    let mut encoded = Vec::new();
+    let (mut depth, mut quoted, mut escaped) = (0usize, false, false);
+    loop {
+        let buf = input.fill_buf()?;
+        if buf.is_empty() {
+            return Ok(state == Array);
+        }
+        let mut pos = 0;
+        while pos < buf.len() {
+            if state != Object {
+                let c = buf[pos];
+                pos += 1;
+                state = match (&state, c) {
+                    (_, b' ' | b'\t' | b'\n' | b'\r') => continue,
+                    (Array, b'[') => First,
+                    (First | Separator, b']') => Array,
+                    (Separator, b',') => Next,
+                    (First | Next, b'{') => {
+                        raw.push(b'{');
+                        depth = 1;
+                        Object
+                    }
+                    _ => return Ok(false),
+                };
+                continue;
+            }
+            let start = pos;
+            while pos < buf.len() && depth != 0 {
+                if escaped {
+                    pos += 1;
+                    escaped = false;
+                    continue;
+                }
+                let special = if quoted {
+                    memchr::memchr2(b'"', b'\\', &buf[pos..])
+                } else {
+                    memchr::memchr3(b'"', b'{', b'}', &buf[pos..])
+                };
+                let Some(offset) = special else {
+                    pos = buf.len();
+                    break;
+                };
+                pos += offset;
+                match buf[pos] {
+                    b'"' => quoted = !quoted,
+                    b'\\' => escaped = true,
+                    b'{' => depth += 1,
+                    b'}' => depth -= 1,
+                    _ => unreachable!(),
+                }
+                pos += 1;
+            }
+            raw.extend_from_slice(&buf[start..pos]);
+            if depth != 0 {
+                continue;
+            }
+            encoded.clear();
+            if let Some(flat) = fields.is_empty().then(|| Flat::parse(&raw)).flatten() {
+                flat.write(&mut encoded, None);
+            } else {
+                let Some(mut row) = decode(&raw, false) else {
+                    return Ok(false);
+                };
+                if !fields.is_empty() {
+                    let mut selected = Row::new();
+                    for k in fields {
+                        selected.insert(k.clone(), row.remove(k).unwrap_or(Value::Null));
+                    }
+                    row = selected;
+                }
+                sonic_rs::to_writer(&mut encoded, &row).map_err(io::Error::other)?;
+                encoded.push(10);
+            }
+            out.write_all(&encoded)?;
+            raw.clear();
+            state = Separator;
+        }
+        input.consume(pos);
+    }
+}
+
+pub struct Import {
+    fields: Vec<String>,
+    file: Option<String>,
+}
+impl Import {
+    pub fn parse(args: &[String]) -> Option<Self> {
+        if args[0] != "fromjsonarray" {
+            return None;
+        }
+        let mut fields = vec![];
+        let mut it = args[1..].iter();
+        let mut file = None;
+        while let Some(a) = it.next() {
+            match a.as_str() {
+                "-k" | "--key" => fields.extend(keys(it.next()?)?),
+                path if !path.starts_with('-')
+                    && file.is_none()
+                    && std::path::Path::new(path).is_file() =>
+                {
+                    file = Some(a.clone())
+                }
+                _ => return None,
+            }
+        }
+        if fields
+            .iter()
+            .enumerate()
+            .any(|(i, k)| fields[..i].contains(k))
+        {
+            return None;
+        }
+        Some(Self { file, fields })
+    }
+    pub fn run(self, args: &[String], out: &mut impl Write) -> io::Result<i32> {
+        let mut source = Source::open(self.file.as_deref())?;
+        let mut input = BufReader::with_capacity(128 * 1024, &mut source.reader);
+        if input.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
+            input.consume(3)
+        }
+        let mut data = spooled_tempfile(8 * 1024 * 1024);
+        let mut sink = BufWriter::with_capacity(128 * 1024, &mut data);
+        if !arrays(input, &self.fields, &mut sink)? {
+            source.rewind()?;
+            return compat::replay(
+                &args[..args.len() - usize::from(self.file.is_some())],
+                source.reader,
+            );
+        }
+        sink.flush()?;
+        drop(sink);
+        data.rewind()?;
+        io::copy(&mut data, out)?;
+        Ok(0)
+    }
+}
+
+#[test]
+fn split_in_any_byte() {
+    let input = r#"[{"s":"{}\\"},{"x":[{"s":"\"}🌙"}]}] [] [{"x":1}]"#;
+    for cap in 1..input.len() {
+        let mut out = Vec::new();
+        assert!(arrays(
+            BufReader::with_capacity(cap, input.as_bytes()),
+            &[],
+            &mut out
+        )
+        .unwrap());
+        let actual = std::str::from_utf8(&out)
+            .unwrap()
+            .lines()
+            .map(|s| serde_json::from_str::<Value>(s).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            actual,
+            serde_json::json!([{"s":"{}\\"},{"x":[{"s":"\"}🌙"}]},{"x":1}])
+                .as_array()
+                .unwrap()
+                .clone()
+        );
+    }
+    for bad in ["[{},]", "[{]", "[{}{}]", "[{\"x\":1}", "[1]", "[{}]??"] {
+        assert!(!arrays(bad.as_bytes(), &[], io::sink()).unwrap(), "{bad}");
+    }
+}

@@ -24,9 +24,18 @@ pub fn json(out: &mut Vec<u8>, row: &Row) -> Option<Flow> {
     Some(Flow::Next)
 }
 
-pub fn run(mut op: Operation, args: &[String], out: &mut impl Write) -> io::Result<i32> {
+pub fn run(op: Operation, args: &[String], out: &mut impl Write) -> io::Result<i32> {
+    resume(op, args, out, io::stdin())
+}
+
+pub fn resume(
+    mut op: Operation,
+    args: &[String],
+    out: &mut impl Write,
+    source: impl Read + Send + 'static,
+) -> io::Result<i32> {
     let mut history = spooled_tempfile(8 * 1024 * 1024);
-    let mut input = BufReader::new(io::stdin());
+    let mut input = BufReader::with_capacity(128 * 1024, source);
     if input.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
         input.consume(3);
     }
@@ -423,6 +432,7 @@ pub fn parse(args: &[String]) -> Option<Operation> {
                 json(out, &row)
             }))
         }
+        "fromcsv" | "fromsplit" | "tocsv" => crate::delimited::parse(cmd, &options(opts)),
         _ => crate::text::parse(cmd, opts),
     }
 }

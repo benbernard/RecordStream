@@ -9,6 +9,10 @@ no warnings 'redefine';
 local *App::RecordStream::OptionalRequire::import = sub {};
 local *App::RecordStream::OptionalRequire::require_done = sub {};
 local $INC{'MongoDB.pm'} = __FILE__;
+# fromps calls fields() even when rendering the built-in cross-platform list.
+local $ENV{GENERATING_STATIC_DOC} = 1 if $ARGV[0] eq 'fromps';
+sub Proc::ProcessTable::new { bless {}, shift }
+sub Proc::ProcessTable::fields { () }
 
 # Declarations needed at compile time by modules with optional imports.
 # No data operations or constructors are run by this script.

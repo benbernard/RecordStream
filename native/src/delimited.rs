@@ -1,0 +1,242 @@
+//! The simple byte-delimited case runs on parallel chunks in stream.rs.
+//! This scanner owns quote state across physical lines. On syntax it cannot
+//! interpret it yields to the installed Text::CSV implementation.
+use crate::{
+    expr::{key, scalar, Row},
+    ordered::{json, Flow, Operation},
+    stream::{decode, keys},
+};
+use regex::Regex;
+use serde_json::Value;
+
+fn one(s: &str) -> Option<char> {
+    let mut chars = s.chars();
+    let c = chars.next()?;
+    chars.next().is_none().then_some(c)
+}
+
+#[derive(PartialEq)]
+enum State {
+    Start,
+    Plain,
+    Quoted,
+    End,
+}
+
+struct Csv {
+    sep: char,
+    quote: Option<char>,
+    escape: char,
+    strict: bool,
+    state: State,
+    fields: Vec<String>,
+    value: String,
+}
+impl Csv {
+    fn finish_field(&mut self) {
+        if !self.strict && self.state == State::Plain {
+            self.value
+                .truncate(self.value.trim_end_matches([' ', '\t']).len());
+        }
+        self.fields.push(std::mem::take(&mut self.value));
+        self.state = State::Start;
+    }
+    fn line(&mut self, text: &str) -> Option<Option<Vec<String>>> {
+        let mut chars = text.strip_suffix('\r').unwrap_or(text).chars().peekable();
+        while let Some(c) = chars.next() {
+            if self.state == State::Quoted {
+                if c == self.escape
+                    && chars
+                        .peek()
+                        .is_some_and(|&n| Some(n) == self.quote || n == self.escape)
+                {
+                    self.value.push(chars.next()?);
+                } else if Some(c) == self.quote {
+                    self.state = State::End;
+                } else if c == self.escape && self.strict {
+                    return None;
+                } else {
+                    self.value.push(c);
+                }
+            } else if c == self.sep {
+                self.finish_field();
+            } else if !self.strict && matches!(c, ' ' | '\t') && self.state != State::Plain {
+                continue;
+            } else if self.state == State::Start && Some(c) == self.quote {
+                self.state = State::Quoted;
+            } else if self.state == State::End || (self.strict && Some(c) == self.quote) {
+                return None;
+            } else {
+                self.state = State::Plain;
+                self.value.push(c);
+            }
+        }
+        if self.state == State::Quoted {
+            self.value.push('\n');
+            return Some(None);
+        }
+        self.finish_field();
+        Some(Some(std::mem::take(&mut self.fields)))
+    }
+}
+
+fn input(args: &[String], csv: bool) -> Option<Operation> {
+    let mut fields = vec![];
+    let mut header = false;
+    let mut delim = ",".to_string();
+    let mut parser = Csv {
+        sep: ',',
+        quote: Some('"'),
+        escape: '"',
+        strict: false,
+        state: State::Start,
+        fields: vec![],
+        value: String::new(),
+    };
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--key" | "-k" | "--field" | "-f" => fields.extend(keys(it.next()?)?),
+            "--keys" if csv => fields.extend(keys(it.next()?)?),
+            "--header" => header = true,
+            "--strict" => parser.strict = true,
+            "--delim" | "-d" => delim = it.next()?.clone(),
+            "--quote" if csv => {
+                let q = it.next()?;
+                parser.quote = if q.is_empty() { None } else { Some(one(q)?) };
+            }
+            "--escape" if csv => parser.escape = one(it.next()?)?,
+            _ => return None,
+        }
+    }
+    let pattern = if csv {
+        parser.sep = one(&delim)?;
+        if Some(parser.sep) == parser.quote || parser.sep == parser.escape {
+            return None;
+        }
+        None
+    } else {
+        let re = if parser.strict {
+            regex::escape(&delim)
+        } else {
+            delim
+        };
+        let re = Regex::new(&re).ok()?;
+        if re.captures_len() != 1 || re.is_match("") {
+            return None;
+        }
+        Some(re)
+    };
+    Some(Box::new(move |data, out| {
+        let Some(bytes) = data else {
+            return (parser.state != State::Quoted).then_some(Flow::Next);
+        };
+        let line = std::str::from_utf8(bytes).ok()?;
+        let values = if let Some(re) = &pattern {
+            if line.is_empty() {
+                vec![]
+            } else {
+                re.split(line).map(str::to_owned).collect()
+            }
+        } else if let Some(v) = parser.line(line)? {
+            v
+        } else {
+            return Some(Flow::Next);
+        };
+        if header {
+            header = false;
+            if values.iter().any(|v| !v.is_empty() && !key(v)) {
+                return None;
+            }
+            fields.extend(values);
+            return Some(Flow::Next);
+        }
+        let mut row = Row::new();
+        for (i, v) in values.into_iter().enumerate() {
+            let name = fields
+                .get(i)
+                .filter(|k| !csv || !(k.is_empty() || k.as_str() == "0"))
+                .cloned()
+                .unwrap_or_else(|| i.to_string());
+            row.insert(name, v.into());
+        }
+        json(out, &row)
+    }))
+}
+
+fn output(args: &[String]) -> Option<Operation> {
+    let mut fields = vec![];
+    let mut sep = ',';
+    let mut header = true;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--noheader" | "--nh" => header = false,
+            "-d" | "--delim" => sep = one(it.next()?)?,
+            "-k" | "--key" => fields.extend(keys(it.next()?)?),
+            _ => return None,
+        }
+    }
+    if sep == '"'
+        || fields
+            .iter()
+            .enumerate()
+            .any(|(i, k)| fields[..i].contains(k))
+    {
+        return None;
+    }
+    let mut first = true;
+    let write = move |out: &mut Vec<u8>, s: &str| {
+        if s.chars().any(|c| c == sep || c <= ' ' || c == '"') {
+            out.push(b'"');
+            for b in s.bytes() {
+                if b == b'"' {
+                    out.push(b)
+                }
+                out.push(b);
+            }
+            out.push(b'"');
+        } else {
+            out.extend_from_slice(s.as_bytes());
+        }
+    };
+    Some(Box::new(move |data, out| {
+        let Some(line) = data else {
+            return Some(Flow::Next);
+        };
+        let row = decode(line, false)?;
+        if first {
+            if fields.is_empty() {
+                fields.extend(row.keys().cloned());
+            }
+            first = false;
+        }
+        let delim = sep.encode_utf8(&mut [0; 4]).as_bytes().to_owned();
+        if header {
+            for (i, k) in fields.iter().enumerate() {
+                if i > 0 {
+                    out.extend_from_slice(&delim)
+                }
+                write(out, k);
+            }
+            out.push(10);
+            header = false;
+        }
+        for (i, k) in fields.iter().enumerate() {
+            if i > 0 {
+                out.extend_from_slice(&delim)
+            }
+            write(out, &scalar(row.get(k).unwrap_or(&Value::Null))?);
+        }
+        out.push(10);
+        Some(Flow::Next)
+    }))
+}
+
+pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
+    match cmd {
+        "fromcsv" | "fromsplit" => input(args, cmd == "fromcsv"),
+        "tocsv" => output(args),
+        _ => None,
+    }
+}

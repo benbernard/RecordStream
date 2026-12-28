@@ -15,7 +15,7 @@ import time
 PERL = ["perl", "perl/recs"]
 TS = ["bin/recs"]
 NATIVE = [os.getenv("RECS_NATIVE", "native/target/release/recs")]
-OPTIONAL = {"fromdb", "fromapache", "fromatomfeed", "frommongo", "fromtcpdump",
+OPTIONAL = {"fromps", "fromdb", "fromapache", "fromatomfeed", "frommongo", "fromtcpdump",
             "fromxferlog", "fromxml", "todb", "togdgraph"}
 
 
@@ -210,12 +210,13 @@ def check(case):
     elif case.reference == "ts":
         reason = "TS extension"
     elif case.args[0] in OPTIONAL or (case.args[0] == "help" and case.args[-1] in OPTIONAL):
-        if perl[1] in ("dependency", "command") and native[0]:
+        if (perl[1] in ("dependency", "command") or "fromps" in case.args) and native[0] and ("--help" in case.args or case.args[0] == "help" or case.args[-1].startswith("--help-")):
             # Check the exact formatted Perl usage with data drivers disabled.
             cmd = case.args[0] if case.args[0] != "help" else case.args[1]
             flag = case.args[1] if case.args[0] != "help" else "--help"
             expected = invoke(PERL, Case("", [str(Path("native/help.pl").resolve()), cmd, flag]))
-            reason = "Perl help without optional drivers"
+            reason = ("Perl static Linux and OS X process fields instead of host-specific fields"
+                      if cmd == "fromps" else "Perl help without optional drivers")
     # Numeric conversion of a Perl reference returns its process-local
     # address. Only mask n in these two cases, after proving it varies.
     if case.name in ("deep xform {{n}} = {{x}} + 1", "array xform {{n}} = {{x}} + 1"):

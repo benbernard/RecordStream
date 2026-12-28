@@ -352,7 +352,7 @@ impl Plan {
             f
         };
         #[cfg(not(unix))]
-        let source: Box<dyn Read> = if let Some(name) = &self.file {
+        let source: Box<dyn Read + Send> = if let Some(name) = &self.file {
             Box::new(File::open(name)?)
         } else {
             Box::new(io::stdin())
@@ -421,6 +421,19 @@ impl Plan {
                 let mut tail_args = args[..args.len() - usize::from(self.file.is_some())].to_vec();
                 if emitted && matches!(self.actions[0], Action::Csv(_, _, true)) {
                     tail_args.push("--noheader".into());
+                }
+                if matches!(self.actions[0], Action::Input { .. }) {
+                    if let Some(op) = crate::ordered::parse(&tail_args) {
+                        if consumed != 0 {
+                            extra.clear();
+                        }
+                        return crate::ordered::resume(
+                            op,
+                            &tail_args,
+                            out,
+                            io::Cursor::new(extra).chain(reader),
+                        );
+                    }
                 }
                 let prefix = if consumed == 0 { extra.as_slice() } else { &[] };
                 let code = compat::replay(&tail_args, prefix.chain(reader))?;

@@ -18,15 +18,15 @@ use unicode_width::UnicodeWidthStr;
 
 const MEMORY: usize = 8 * 1024 * 1024;
 
-struct Source {
-    reader: Box<dyn ReadSeek>,
+pub(crate) struct Source {
+    pub(crate) reader: Box<dyn ReadSeek>,
     start: u64,
 }
-trait ReadSeek: Read + Seek {}
+pub(crate) trait ReadSeek: Read + Seek {}
 impl<R: Read + Seek> ReadSeek for R {}
 
 impl Source {
-    fn open(path: Option<&str>) -> io::Result<Self> {
+    pub(crate) fn open(path: Option<&str>) -> io::Result<Self> {
         if let Some(p) = path {
             return Ok(Self {
                 reader: Box::new(File::open(p)?),
@@ -53,7 +53,7 @@ impl Source {
             start: 0,
         })
     }
-    fn rewind(&mut self) -> io::Result<()> {
+    pub(crate) fn rewind(&mut self) -> io::Result<()> {
         self.reader.seek(SeekFrom::Start(self.start))?;
         Ok(())
     }

@@ -70,7 +70,7 @@ pub fn decode(line: &[u8], fast: bool) -> Option<Row> {
     }
     Some(row)
 }
-fn compatible(v: &Value) -> bool {
+pub(crate) fn compatible(v: &Value) -> bool {
     match v {
         Value::Number(n) => n
             .as_i64()
