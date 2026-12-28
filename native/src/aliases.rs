@@ -119,7 +119,7 @@ pub fn run(args: &[String]) -> io::Result<i32> {
             eprintln!("Alias not found: {name}");
             return Ok(1);
         }
-        println!("Removed alias: {name}");
+        writeln!(io::stdout(), "Removed alias: {name}")?;
     } else if let Some((name, opts)) = args.split_first() {
         let values = if opts.is_empty() {
             let Some(v) = load(&dir).remove(name) else {
@@ -131,16 +131,17 @@ pub fn run(args: &[String]) -> io::Result<i32> {
             set(&dir, name, opts)?;
             opts.to_vec()
         };
-        println!("{name} = {}", values.join(" "));
+        writeln!(io::stdout(), "{name} = {}", values.join(" "))?;
     } else {
         let aliases = load(&dir);
         if aliases.is_empty() {
-            println!(
+            writeln!(
+                io::stdout(),
                 "No aliases defined.\nUse 'recs alias <name> <command> [args...]' to create one."
-            )
+            )?
         }
         for (key, values) in aliases {
-            println!("{key} = {}", values.join(" "))
+            writeln!(io::stdout(), "{key} = {}", values.join(" "))?
         }
     }
     Ok(0)

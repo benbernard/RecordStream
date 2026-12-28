@@ -51,6 +51,7 @@ jobs:
           python native/tests/wiring.py --report wiring.json
           bun native/tests/js_api.ts js-api.json
           python native/tests/ts.py --verify-units --report ts-replay.json
+          python native/tests/pipes.py
           python native/tests/literals.py --report literals.json
           python native/diff.py --report differences.json
           python native/bench/run.py --sizes empty,ten,short --cases grep,xform,eval,sort,collate,fromcsv --runs 3 --require-native

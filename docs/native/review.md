@@ -171,3 +171,22 @@ order-independent choice. Seven generated Cpanel::JSON::XS cases differ
 only in the spelling of the exact whole operand. The comparison allows
 removing `.0` from the specific operand only. It still checks the bytes of
 every other field, including the untouched copy at a different depth.
+
+## File descriptors and pipes
+
+**High severity, fixed.** Some file arguments were checked with `is_file`,
+so named pipes and process substitutions failed before being read. The
+parallel reader now requires a regular file only where it needs to seek.
+A join cannot try the optimized lookup reader on a pipe and then reopen
+it. Nine Perl comparisons use a single writer for grep, xform, eval, sort,
+collate, tocsv, totable, fromcsv and the join lookup.
+
+**Medium severity, fixed.** Closing the read end of stdout could make
+additional help, alias and Explorer commands panic with exit 101. The
+writers now propagate the I/O error. For example, run `grep 1` on
+`{"v":1.5}` with the read end closed before launch. Perl receives SIGPIPE,
+TS exits 0 and Rust returns the equivalent shell status 141 with empty
+stderr. The test covers ten closed-reader cases. Three further cases place
+invalid UTF-8 after 600,000 valid lines. File arguments, redirects and pipes
+all preserve the complete prefix and return status 2. Reproduce on Linux
+with `python3 native/tests/pipes.py`.

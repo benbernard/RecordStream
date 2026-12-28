@@ -1,0 +1,150 @@
+"""Linux stream contracts including a writer that cannot seek or be reopened."""
+
+import errno
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess as sp
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+DATA = b'{"g":"a","v":1.5}\r\n{"g":"b","v":2.5}\n{"g":"a","v":3}'
+TRACE = b"recs-backend=rust\n"
+
+
+def fifo(cmd, env, path, data, stdin):
+    os.mkfifo(path)
+    try:
+        with sp.Popen(
+            cmd, stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE, env=env, cwd=path.parent
+        ) as p:
+            try:
+                deadline = time.monotonic() + 8
+                while p.poll() is None:
+                    if time.monotonic() > deadline:
+                        raise TimeoutError(cmd)
+                    try:
+                        fd = os.open(path, os.O_WRONLY | os.O_NONBLOCK)
+                    except OSError as e:
+                        if e.errno != errno.ENXIO:
+                            raise
+                        time.sleep(0.01)
+                        continue
+                    with os.fdopen(fd, "wb") as writer:
+                        writer.write(data)
+                    break
+                out, err = p.communicate(stdin, timeout=8)
+                return p.returncode, out, err
+            finally:
+                if p.poll() is None:
+                    p.kill()
+                    p.wait()
+    finally:
+        path.unlink()
+
+
+def main():
+    with tempfile.TemporaryDirectory() as name:
+        d = Path(name)
+        binary = d / "recs"
+        shutil.copy2(ROOT / "native/target/release/recs", binary)
+        env = dict(
+            PATH=name, HOME=name, TZ="UTC", RECS_TRACE_BACKEND="1", XDG_CONFIG_HOME=name
+        )
+        old = dict(
+            os.environ,
+            HOME=name,
+            TZ="UTC",
+            RECS_RUNTIME=str(ROOT),
+            HARNESS_ACTIVE="1",
+            PERL_HASH_SEED="0",
+            PERL_PERTURB_KEYS="0",
+        )
+        perl = ["perl", ROOT / "perl/recs"]
+        ts = [ROOT / "bin/recs"]
+        path = d / "pipe"
+        commands = [
+            ["grep", "{{v}} > 1"],
+            ["xform", "{{x}} = {{v}} + 1"],
+            ["eval", "{{v}}"],
+            ["sort", "-k", "v=n"],
+            ["collate", "-k", "g", "-a", "count"],
+            ["tocsv", "-k", "g,v"],
+            ["totable", "-k", "g,v"],
+            ["fromcsv", "-k", "g,v"],
+            ["join", "g", "g"],
+        ]
+        for args in commands:
+            data, stdin = DATA, b""
+            if args[0] == "fromcsv":
+                data = b"a,1.5\nb,2.5\n"
+            if args[0] == "join":
+                data, stdin = b'{"g":"a","extra":2}\n', DATA
+            ref = fifo([*perl, *args, path], old, path, data, stdin)
+            result = fifo([binary, *args, path], env, path, data, stdin)
+            assert ref[0] == 0 and ref[1] and not ref[2], (args, ref)
+            assert result == (0, ref[1], TRACE), (args, ref, result)
+        # Close the read end *before* launch so neither the kernel pipe size
+        # nor scheduling determines whether the first write succeeds.
+        for args in [
+            ["grep", "1"],
+            ["xform", "{{x}} = {{v}} + 1"],
+            ["eval", "{{v}}"],
+            ["collate", "-i", "-a", "count"],
+            ["--help"],
+            ["help", "--fast"],
+            ["help", "--sqlite"],
+            ["--ts", "alias"],
+            ["explorer", "--list"],
+            ["explorer", "--clean"],
+        ]:
+            statuses = []
+            for cmd, environment in [(perl, old), (ts, old), ([binary], env)]:
+                if args[0] in ("help", "--ts", "explorer") and cmd != [binary]:
+                    continue
+                read, write = os.pipe()
+                os.close(read)
+                with os.fdopen(write, "wb") as out:
+                    result = sp.run(
+                        [*cmd, *args],
+                        input=b'{"v":1.5}\n' * 500,
+                        cwd=d,
+                        env=environment,
+                        stdout=out,
+                        stderr=sp.PIPE,
+                        timeout=12,
+                    )
+                assert result.stderr == (TRACE if cmd == [binary] else b""), (
+                    args,
+                    result.stderr[:120],
+                )
+                statuses.append(result.returncode)
+            assert statuses in ([141], [-signal.SIGPIPE, 0, 141]), (args, statuses)
+        # Place invalid UTF-8 late in a full, multiworker block. The exact
+        # prefix is independent of how the OS splits reads and file cuts.
+        valid = b'{"v":1.5}\n' * 600_000
+        source = d / "late"
+        source.write_bytes(valid + b'{"v":"\xff"}\n{}\n')
+        for method in ["file", "redirect", "pipe"]:
+            with source.open("rb") as f:
+                r = sp.run(
+                    [binary, "grep", "1", *([source] if method == "file" else [])],
+                    input=source.read_bytes() if method == "pipe" else None,
+                    stdin=f if method == "redirect" else None,
+                    cwd=d,
+                    env=env,
+                    capture_output=True,
+                    timeout=15,
+                )
+            assert (
+                r.returncode == 2
+                and r.stdout == valid
+                and r.stderr == TRACE + b"recs: input is not valid UTF-8\n"
+            ), (method, r.returncode, len(r.stdout), r.stderr[:100])
+    print("9 FIFO comparisons, 10 closed pipes and 3 late UTF-8 checks passed")
+
+
+if __name__ == "__main__":
+    main()

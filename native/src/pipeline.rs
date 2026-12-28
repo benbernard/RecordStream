@@ -363,9 +363,7 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
         }
         if i == 0 {
             while cmd.len() > 1
-                && cmd
-                    .last()
-                    .is_some_and(|s| std::path::Path::new(s).is_file())
+                && cmd.last().is_some_and(|s| crate::files::is_input(s))
                 && !matches!(cmd[cmd.len() - 2].as_str(), "-E" | "--snippet-file")
                 && cmd[0] != "join"
             {

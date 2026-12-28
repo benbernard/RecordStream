@@ -135,14 +135,14 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
     if (command == "help" && flags == ["--sqlite"])
         || (matches!(command, "todb" | "fromdb") && flags == ["--help-sqlite"])
     {
-        print!("{}", include_str!("../sqlite.txt"));
+        io::stdout().write_all(include_bytes!("../sqlite.txt"))?;
         return Ok(0);
     }
     if command == "--help-fast"
         || (command == "help" && flags == ["--fast"])
         || (matches!(command, "grep" | "eval" | "xform") && flags == ["--help-fast"])
     {
-        print!("{}", include_str!("../fast.txt"));
+        io::stdout().write_all(include_bytes!("../fast.txt"))?;
         return Ok(0);
     }
     if let Some(code) = help::show(&args)? {

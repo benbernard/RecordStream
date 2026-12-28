@@ -153,7 +153,7 @@ impl Bulk {
         let mut file = None;
         if opts
             .last()
-            .is_some_and(|p| !p.starts_with('-') && std::path::Path::new(p).is_file())
+            .is_some_and(|p| !p.starts_with('-') && crate::files::is_input(p))
             && opts.len() % 2 == 1
             && matches!(cmd, "collate" | "sort" | "totable")
         {

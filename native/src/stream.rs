@@ -110,10 +110,12 @@ fn action(cmd: &str, args: &[String], fast: bool) -> Option<Action> {
                 return None;
             }
             let mut db: HashMap<String, Vec<Row>> = HashMap::new();
-            let f = File::open(file).ok()?;
-            if !f.metadata().ok()?.is_file() {
+            // Only an ordinary file can be probed here. Leave a FIFO
+            // unopened for the ordered join which must consume it once.
+            if !std::path::Path::new(file).is_file() {
                 return None;
             }
+            let f = File::open(file).ok()?;
             for line in BufReader::new(f).split(b'\n') {
                 let row = decode(&line.ok()?, false)?;
                 db.entry(scalar(row.get(right).unwrap_or(&Value::Null))?)
@@ -232,7 +234,7 @@ impl Plan {
             vec![a]
         } else {
             let (path, opts) = flags.split_last()?;
-            if path.starts_with('-') || !std::path::Path::new(path).is_file() {
+            if path.starts_with('-') || !crate::files::is_input(path) {
                 return None;
             }
             file = Some(path.to_owned());

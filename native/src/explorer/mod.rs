@@ -12,15 +12,15 @@ mod vim;
 
 use model::{initial, list, now, reduce, text};
 use serde_json::json;
-use std::io;
+use std::io::{self, Write};
 pub fn run(args: &[String]) -> io::Result<i32> {
     let base = session::base()?;
     if args.iter().any(|a| a == "--list") {
         let sessions = session::sessions(&base);
         if sessions.is_empty() {
-            println!("No saved sessions.");
+            writeln!(io::stdout(), "No saved sessions.")?;
         } else {
-            println!("Saved sessions:\n");
+            writeln!(io::stdout(), "Saved sessions:\n")?;
             for m in sessions {
                 let name = m["name"]
                     .as_str()
@@ -33,10 +33,11 @@ pub fn run(args: &[String]) -> io::Result<i32> {
                     3600000..86400000 => format!("{}h ago", age / 3600000),
                     _ => format!("{}d ago", age / 86400000),
                 };
-                println!(
+                writeln!(
+                    io::stdout(),
                     "  {name}\n    {} stages, last used {age}\n",
                     m["stageCount"]
-                );
+                )?;
             }
         }
         return Ok(0);
@@ -44,12 +45,13 @@ pub fn run(args: &[String]) -> io::Result<i32> {
     if args.iter().any(|a| a == "--clean") {
         let n = session::clean(&base, 604800000)?;
         if n == 0 {
-            println!("No sessions to clean up.");
+            writeln!(io::stdout(), "No sessions to clean up.")?;
         } else {
-            println!(
+            writeln!(
+                io::stdout(),
                 "Removed {n} session{} older than 7 days.",
                 if n == 1 { "" } else { "s" }
-            );
+            )?;
         }
         return Ok(0);
     }
@@ -60,7 +62,8 @@ pub fn run(args: &[String]) -> io::Result<i32> {
             "--session" | "-s" => key = options.next(),
             "--pipeline" | "-p" => pipeline = options.next(),
             "-h" | "--help" => {
-                println!(
+                writeln!(
+                    io::stdout(),
                     "Usage: recs explorer [options] [inputfile]
 
 Options:
@@ -70,7 +73,7 @@ Options:
   --clean                Remove sessions older than 7 days
 
 Supported file types: .csv, .tsv, .xml, .jsonl, .json, .ndjson"
-                );
+                )?;
                 return Ok(0);
             }
             v if !v.starts_with('-') => file = Some(arg),

@@ -626,7 +626,7 @@ fn join(args: &[String]) -> Option<Operation> {
     } else {
         None
     };
-    if !std::path::Path::new(path).is_file() {
+    if !crate::files::is_input(path) {
         return None;
     }
     fn group(row: &Row, fields: &[String]) -> Option<String> {

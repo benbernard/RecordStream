@@ -20,9 +20,9 @@ are required for the differential tests.
   These are medians of three runs at `b04208a` with
   `grep '{{value}} > 49'`. Each native run required an explicit Rust
   trace with no snippet interpreter. The rest of the matrix is running.
-* Local checks passed 731 comparisons with JSON::PP and 392 data cases
+* Local checks passed 833 comparisons with JSON::PP and 494 data cases
   with each XS decoder. Those totals include 9 intentional arithmetic
-  differences with PP, 18 with Cpanel::JSON::XS and 17 with JSON::XS. 42 optional driver cases passed.
+  differences with PP, 27 with Cpanel::JSON::XS and 17 with JSON::XS. 42 optional driver cases passed.
   The [isolated mixed-input checks](../../native/tests/mixed.py) passed
   38/38 with no executables on PATH, including no snippet interpreter.
   The [isolated install](results/isolated.json) passed 54/54 checks
@@ -196,7 +196,7 @@ python3 native/coverage.py differences.json drivers.json > coverage.md
 The [ledger](coverage.md#case-ledger) records each comparison, including
 Unicode fixes, TS extensions, driver differences and changing Perl
 reference addresses. The generated scalar cases ran against all three
-JSON encoders locally. Each variant passed all 392 data cases.
+JSON encoders locally. Each variant passed all 494 data cases.
 
 ## Remaining work
 

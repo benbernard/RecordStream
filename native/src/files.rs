@@ -11,6 +11,12 @@ use std::{
     path::Path,
 };
 
+/// Named pipes, process substitutions and /dev/stdin are readable inputs.
+/// Only the parallel file reader requires random access to a regular file.
+pub fn is_input(path: &str) -> bool {
+    Path::new(path).metadata().is_ok_and(|meta| !meta.is_dir())
+}
+
 fn annotate(name: &str, field: &str, cmd: &str, invert: bool, code: &str) -> Option<Operation> {
     let name = name.to_owned();
     let field = field.to_owned();
@@ -73,7 +79,7 @@ pub fn run(args: &[String], out: &mut impl Write) -> io::Result<Option<i32>> {
     for name in names {
         let mut single = args[..args.len() - names.len()].to_vec();
         if name != "-" {
-            if !Path::new(name).is_file() {
+            if !is_input(name) {
                 eprintln!("Can't open {name}: No such file or directory");
                 continue;
             }
@@ -234,7 +240,7 @@ pub fn operations(args: &[String], out: &mut impl Write) -> io::Result<Option<i3
         partial: vec![],
     };
     // Keep the parallel block reader for the common single-file case.
-    if paths.len() == 1 && paths[0] != "-" && Path::new(&paths[0]).is_file() {
+    if paths.len() == 1 && paths[0] != "-" && is_input(&paths[0]) {
         if let Some(plan) = crate::bulk::Bulk::parse(&opts) {
             sink.name = paths[0].clone();
             return plan.read(File::open(&paths[0])?, &mut sink).map(Some);
