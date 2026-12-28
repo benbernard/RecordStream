@@ -611,6 +611,9 @@ fn decollate(args: &[String]) -> Option<Operation> {
             Step::Array(src, dst) => {
                 if let Some(value) = crate::expr::lookup(row, src).filter(|v| !v.is_null()) {
                     let Some(a) = value.as_array() else {
+                        if crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+                            return Some(Flow::Next);
+                        }
                         eprintln!("Can't use scalar as an ARRAY ref");
                         return Some(Flow::Exit(255));
                     };

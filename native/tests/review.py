@@ -22,6 +22,16 @@ def cases(tmp, Case):
         ["chain", "recs-xform", "{{alpha}} = {{v}}", "|", "recs-grep", "{{alp}} == 2"],
         data,
     )
+    # Make the first survivor fall on either side of the first MiB. This
+    # checks binding across multiple read buffers on the stdin path.
+    wide = records({"v": 0, "data": "a" * 2048})
+    accepted = records({"v": 2, "name": "x"}, {"v": 3, "name": "y"})
+    for count in (500, 520):
+        yield Case(
+            f"first surviving row after {count} rejected rows",
+            ["chain", "recs-grep", "{{v}} > 1", "|", "recs-xform", '{{nam}} = "Z"'],
+            wide * count + accepted + wide * 530,
+        )
     paths = [tmp / "first fuzzy input", tmp / "second fuzzy input"]
     paths[0].write_bytes(records({"other": 1}, {"name": "p"}))
     paths[1].write_bytes(records({"name": "x", "v": 1}, {"name": "y", "v": 2}))
@@ -151,6 +161,12 @@ def cases(tmp, Case):
         yield Case("singleton " + command, shlex.split(command), records({"v": 5}))
     db = tmp / "join missing"
     db.write_bytes(records({"name": "x", "d": 1}))
+    for left, right in [
+        ("missing", "missing"),
+        ("left", "right"),
+        ("a/b", "nested/key"),
+    ]:
+        yield Case("join inner " + left, ["join", left, right, str(db)], data)
     for key in ["missing", "a/b", "a/#1", "@nam"]:
         yield Case(
             "join " + key,
@@ -173,6 +189,10 @@ def cases(tmp, Case):
         b'{"v":18446744073709551615}\n',
         "ts",
     )
+    for code in ['r["z"]=1', 'r["z"]=1;emit(r)']:
+        yield Case(
+            "Python output " + code, ["xform", "--lang", "py", code], b"{}\n" * 65, "ts"
+        )
     yield Case("worker numbers", ["xform", "my $n=1; $r->{q}=$n; 1"], original * 100)
     yield Case("worker order", ["xform", "$r->{index}=++$i; 1"], data * 89)
     yield Case("worker early exit", ["eval", "exit 3 if $line == 12; $line"], data * 20)

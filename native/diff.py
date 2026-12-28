@@ -364,7 +364,8 @@ def driver_cases(tmp):
     png = tmp / "graph.png"
     yield Case("GD line graph", ["togdgraph","--type","line","--key","a,value","--png-file",str(png),
                                  "--dump-use-spec"], data, artifact=png)
-    for spec in ("n/a,n/b", "c d,e.f"):
+    for i, spec in enumerate(("n/a,n/b", "c d,e.f")):
+        png = tmp / f"graph-selector-{i}.png"
         yield Case("GD keyspec " + spec, ["togdgraph","-k",spec,"--png-file",str(png),
                    "--dump-use-spec"], b'{"n":{"a":1,"b":2},"c d":1,"e.f":2}\n'
                    b'{"n":{"a":2,"b":1},"c d":2,"e.f":1}\n', artifact=png)
@@ -504,6 +505,14 @@ def check(case):
         first, last = snapshot(native), snapshot(invoke(NATIVE, case))
         stable = sorted(k for k,v in before.items()
                         if after.get(k) == v and first.get(k) == last.get(k))
+        # A still-running process can change its name and change back
+        # between two samples. Recheck unstable snapshots with each CLI.
+        # A persistent cross-CLI difference must still fail the comparison.
+        if any(before[k] != first.get(k) for k in stable):
+            third_perl = snapshot(invoke(PERL, case))
+            third_native = snapshot(invoke(NATIVE, case))
+            stable = [k for k in stable if before[k] == third_perl.get(k)
+                      and first.get(k) == third_native.get(k)]
         assert os.getpid() in stable
         def projection(result):
             current = snapshot(result)

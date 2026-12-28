@@ -1,6 +1,128 @@
 # Compatibility review
 
-This is the running audit. Independent review of the final commit is pending.
+## Independent review
+
+The independent, read-only review covered
+[`ea9caa98ab5f63596b7adaf2f5af340c84c7b115`](https://github.com/benbernard/RecordStream/tree/ea9caa98ab5f63596b7adaf2f5af340c84c7b115).
+The reviewer rejected a general Perl compatibility claim. The review found
+six high-priority problems and no data-dependent handoff. The fixes and
+measurements below are the implementer's follow-up. The reviewer did not
+certify the revised binary. The claim supported here is agreement on the
+selected cases, subject to the [exception ledger](coverage.md#case-ledger).
+
+### Scope and evidence
+
+The reviewer read the implementation and test harnesses, compared the CLIs
+with generated data and arguments, and repeated the 615 data cases then in
+the suite. The reviewer also reproduced 117 selector checks, 38 Unicode
+checks and 96 property checks at each of four seeds. These overlap. All
+1,008 large-file consistency probes agreed across file arguments, redirects
+and pipes, three thread settings, 14 files of 2–17 MiB and eight commands.
+Sixteen closed-pipe probes succeeded. The remaining `generate` probe used
+an invalid invocation. SQLite probes covered creation, append, unusual names
+and rollback.
+
+Exploratory agreement counts apply to the **old build**. The strict probes
+included formatting and the presence of diagnostics. The looser ones also
+compared parsed data. They include invalid arguments, deliberate differences
+and some probe mistakes. The reviewer sampled disagreements by category
+without classifying every row. These are neither new passing test counts
+nor a baseline for calculating a compatibility percentage.
+
+| Area | Agreements / trials |
+|---|---|
+| Expressions, Cpanel XS | 2,839/3,000 strict, 3,951/4,000 loose |
+| Expressions, PP | 497/500, plus 3,000 without a recorded total |
+| Mixed commands | 1,426/2,000 |
+| Sort, table, collate, other | 615, 580, 458, 569 of 700 each |
+| Collate, PP | 221/350 |
+| CSV, split, single and multiple regex import | 380, 468, 393 of 500 each |
+| Key-value import | 600/600 |
+| Valid values, malformed JSON | 445 and 497 of 600 each |
+| JSON arrays, join | 365 and 342 of 500 each |
+| Numeric aggregates | 438/500 |
+| Fuzzy and nested keys | 861/1,200 plus 92 using an interpreter |
+
+Other probes included 236 regex/flag combinations over 46 values and 15
+Perl snippets. The reviewer did not run the upstream suites, server database
+tests, other platforms or new builds. Explorer, updater, packet, XML, feed,
+log, spreadsheet and chart code received limited or no independent coverage.
+See [mapped tests](tests.md) and [database checks](databases.md) for the
+separate automated coverage.
+
+### Reproductions and fixes
+
+Run `python3 native/diff.py --group review` from the repository root after
+[building the CLIs](README.md#build-and-run). The 111 [review cases](../../native/tests/review.py)
+run in the normal CI suite too. They compare stdout bytes, stderr category
+and status. The driver suite adds two PNG and graph specification checks.
+The [arithmetic checks](../../native/tests/arithmetic.py) add three
+permutations of the wide samples below.
+
+| Severity | Finding on the reviewed build | Change and verification |
+|---|---|---|
+| High | A filtered-out row bound fuzzy keys for a later chain stage. A new file reset the binding. | Bind each stage to the first row it sees, after upstream changes. Reuse the binding across files. The tests include a new field created by the previous stage. |
+| High | An assignment of two comparisons joined by `&&` or `\|\|` produced a number or empty string with XS. | Keep the selected operand's type, including a boolean from `defined`. Check both boolean and nonboolean results with each decoder. |
+| High | Valid selectors produced usage in pretty printing, flattening, table conversion, regex import and charts. Duplicate CSV columns disappeared. | Exercise names with spaces, dots and hyphens, nested, fuzzy and group selection, repeated CSV columns, slash separators and a leading `@` in split. Graph commands follow the distinct Perl field selection rules. |
+| High | Sending a record through an evaluator rewrote untouched floating-point fields. A large JS number could come back as a quoted string. | Restore matching numeric projections recursively for Perl. Preserve JS numeric tokens and transport overflow with an exponent. Check nested arrays and objects, signed zero, overflow and the JS rounding of 2⁶⁴−1. |
+| High | An external command returning 1 prevented later chain stages from finishing. | Treat the end of the external stream as EOF. For `grep nomatch` followed by `collate -a count`, Perl and Rust emit `{"count":null}` with status 0. Also check a child that writes rows before exiting 1. |
+| High | Interpreted expressions could cost 15 times the Perl CLI time on short rows. | Compile more common expressions, batch eligible requests and use the XS wire codec when available. [Paired timings](performance.md#snippet-overhead) show the remaining cost. The mixed-filter result applies to compiled expressions. |
+| Medium | Regex final-newline, vertical whitespace and bracket expressions had different semantics. | PCRE2 handles the tested comparison patterns, multiline anchors, `m//` and extended mode. It is not a complete Perl compiler. |
+| Medium | Chained comparisons used the previous boolean as the next left operand. | Test adjacent operand pairs for numeric range and equality chains. |
+| Medium | Integer conversion rounded 9,007,199,254,740,993. Remainder rounded its dividend before converting 10.5. | Keep the integer operand. The tested remainder of 9,223,372,036,854,775,807 is 7. |
+| Medium | Substream used the global line number for the end expression. | Count start and end evaluations separately. With start 2 and end 4, all three emit rows 2 through 5. |
+| Medium | Negative expressions were mistaken for options. | Check `grep '-1'` and `eval '-7 % 3'` against Perl. |
+| Medium | An ordered chain turned malformed JSON and failed assertions into a generic error with status 1. | Preserve the failing stage's diagnostic and status 255. |
+| Medium | Nested paths through a scalar silently produced blank values. A missing parent could start yielding values later. | Verify when sort actually compares, check scalar traversal and omit unavailable group paths at binding time for CSV, topn and collate. |
+| Medium | Division by zero, invalid snippet syntax and an explicit exit produced the wrong diagnostic or status. | Track arithmetic errors, report compile failure with usage and propagate explicit status. Check output up to an exit in a batch. |
+| Medium | A trailing slash created an empty field. | `{{value/}} = 7` updates `value`. |
+| Low | Invalid unarray, out-of-range substring and missing fields differed. | Check scalar unarray failure, null substring results and which lookups add nulls in singleton sort, topn, inner and outer join and retained aggregate rows. |
+| Low | Unfinished arrays, invalid count arguments, CSV DEL and nested overflow differed. | Discard unfinished array output, reject `count,v`, quote DEL and check nested overflow in pretty output. |
+| Low | Numeric aggregates sometimes differed in the last significant digit. | See the wide examples below. Exact integer offsets avoid catastrophic cancellation. Other binary64 rounding differences can remain. |
+
+The fast file reader and the ordered join both have regression cases for
+unmatched keys. An empty database field and an absent input field compare
+as empty strings in Perl. Looking them up can add explicit nulls to both
+records. The additional inner-join probes caught a second code path during
+follow-up. The TypeScript replay checks the recorded grep exit
+status. It uses `--ts` for the TS-only count registration syntax and
+for decollate. With `{"items":"text"}`, `decollate -d unarray,items,item`
+fails with status 255 in Perl and the default native CLI. TS and the native
+`--ts` route skip that row and exit 0. Perl prints usage and exits 1 for
+`collate -a result=count,x`, while TS and `--ts` count the records.
+
+Some evaluator limits remain. Matching a codec's numeric projection cannot
+distinguish an intentional rewrite to exactly the same projected number.
+JavaScript user code still sees binary64 numbers. Snippets using arbitrary
+Perl, Node or Python require those interpreters. For example, assigning
+`r["z"]=1` in a Python xform produced no row in both TS and native during
+review. Adding `emit(r)` then produced `{"z":1}` in both. Warnings may differ beyond
+the tested categories, and an uncommon combination of options can still
+behave differently. No unclassified exploratory result is counted as a pass.
+
+### Statistics with a large common offset
+
+**High impact for tightly clustered integers.** Take four pairs with
+`x = 10000000000000000 + k` and `y = 10000000000000006 - k` for
+`k = 0, 2, 4, 6`. For each row of the table run `collate -a SPEC` on
+the same four JSON records. The entries show the values under the generated
+field names.
+
+| SPEC | Perl Cpanel XS | TS | Rust XS |
+|---|---:|---:|---:|
+| `var,x` | −1.8014398509482e+16 | 18014398509481984 | 5 |
+| `cov,x,y` | −1.8014398509482e+16 | 18014398509481984 | −5 |
+| `corr,x,y` | −1.0 | 1 | −1.0 |
+| `linreg,x,y` slope | 1 | 1 | −1.0 |
+| `linreg,x,y` intercept | 0 | 0 | 2e+16 |
+
+The mean offset is 3. The squared deviations sum to 20, so the population
+variance is 5. The line is decreasing with slope −1 and zero residuals.
+Forming the second moment at the original scale and subtracting the square
+of the mean loses the small difference. Keep the native centered result for
+these exact integers. This is part of the deliberate arithmetic exception.
+The underlying statistics still use binary64, and the printed intercept
+has 15 significant digits.
 
 ## Number literals
 

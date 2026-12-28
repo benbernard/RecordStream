@@ -137,7 +137,14 @@ fn action(cmd: &str, args: &[String], fast: bool) -> Option<Action> {
             }
             let f = File::open(file).ok()?;
             for line in BufReader::new(f).split(b'\n') {
-                let row = decode(&line.ok()?, false)?;
+                let mut row = decode(&line.ok()?, false)?;
+                // Like the ordered join, Perl takes a reference to both
+                // keys before merging, so absent keys become explicit nulls.
+                if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default()
+                    && !row.contains_key(right)
+                {
+                    row.insert(right.clone(), Value::Null);
+                }
                 db.entry(scalar(row.get(right).unwrap_or(&Value::Null))?)
                     .or_default()
                     .push(row);
@@ -370,6 +377,9 @@ impl Plan {
                 }
                 Action::Join(key, db) => {
                     if let Some(matches) = db.get(&scalar(row.get(key).unwrap_or(&Value::Null))?) {
+                        if !self.typescript && !row.contains_key(key) {
+                            row.insert(key.clone(), Value::Null);
+                        }
                         for r in matches {
                             let mut merged = row.clone();
                             merged.extend(r.clone());

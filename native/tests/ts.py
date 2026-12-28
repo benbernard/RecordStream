@@ -74,7 +74,10 @@ def adapt(c):
             if not args[n].startswith("recs-"):
                 args[n]="recs-"+args[n]
             if args[n]=="recs-xform":args[n+1:n+1]=["--lang","js"]
-    if k in ("grep","xform","assert","eval","annotate","generate","join","substream") and "--shell" not in args:
+    # TS accepts the extra count argument in its clumper registration
+    # probe and skips scalar inputs to unarray. Perl rejects both.
+    if (k in ("grep","xform","assert","eval","annotate","generate","join","substream","decollate")
+            or (k=="collate" and "result=count,x" in args)) and "--shell" not in args:
         args.insert(0,"--ts")
     return args
 
