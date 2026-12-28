@@ -1,6 +1,12 @@
-// Build with bun build --target=node --outfile=native/snippets/worker.js native/snippets/worker.ts
-import {Record} from "../../src/Record.ts";
-import {autoReturn} from "../../src/Executor.ts";
+// Build with bun build --target=node --minify-syntax --outfile=native/snippets/worker.js native/snippets/worker.ts
+import {Record,clearSortCache} from "../../src/Record.ts";
+import {autoReturn,Executor,transformCode} from "../../src/Executor.ts";
+import {KeyGroups} from "../../src/KeyGroups.ts";
+import {KeySpec,findKey,setKey,NoSuchKeyError,clearKeySpecCaches} from "../../src/KeySpec.ts";
+// Available to user JS only. CLI keys and {{...}} are resolved by Rust.
+Object.defineProperty(Record,"sdk",{value:Object.freeze({
+  Record,clearSortCache,Executor,transformCode,KeyGroups,KeySpec,findKey,setKey,NoSuchKeyError,clearKeySpecCaches
+})});
 import {createInterface} from "node:readline";
 import {once} from "node:events";
 

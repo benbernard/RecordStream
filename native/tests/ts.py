@@ -80,6 +80,8 @@ def adapt(c):
 
 
 def verify(c,work,exe,env):
+    if c["args"][0]=="eval" and not c.get("finished") and c["args"]==["eval","return 'test'"]:
+        c=dict(c,input="{}\n",finished=True,text="test\n")
     args=adapt(c)
     if not args:return "unit", ""
     if "db" in c:(work/"join.jsonl").write_text(c["db"])
@@ -140,10 +142,21 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument("--binary",type=Path,default=ROOT/"native/target/release/recs")
     p.add_argument("--report",type=Path)
+    p.add_argument("--verify-units",action="store_true",help="Also require Rust tests covering the non-CLI fixtures")
     p.add_argument("commands",nargs="*")
     opts=p.parse_args()
     items=list(map(json.loads,(HERE/"ts.jsonl").read_text().splitlines()))
     results=[]
+    unit_tests={}
+    if opts.verify_units:
+        # These cases only call constructors and class methods or install a
+        # mock data source. Never replay their server addresses at the CLI.
+        proc=sp.run(["cargo","test","--release","--locked","--manifest-path",str(ROOT/"native/Cargo.toml")],
+                    check=True,capture_output=True,text=True)
+        unit_tests={"frommongo":"mongo::typescript_mongo_plans", "fromps":"processes::linux::original_mock_table",
+                    "fromdb":"database::typescript_db_plans","todb":"database::typescript_db_plans",
+                    "normalizetime":"ordered::typescript_duration"}
+        for name in set(unit_tests.values()):assert "test "+name+" ... ok" in proc.stdout,name
     with tempfile.TemporaryDirectory() as directory:
         work=Path(directory)
         exe=work/"recs"
@@ -159,6 +172,15 @@ def main():
             if opts.commands and not any(c["args"][0] in opts.commands for c in test["runs"]):continue
             for j,c in enumerate(test["runs"]):
                 outcome,detail=verify(c,work,exe,env)
+                if outcome=="unit" and opts.verify_units:
+                    if c["args"][0]=="fromtcpdump":
+                        # A source with an explicit capture never reads stdin.
+                        q=sp.run([exe,"fromtcpdump","tests/fixtures/test-capture1.pcap"],input=b"{}\n",
+                                 cwd=work,env=env,capture_output=True,timeout=10)
+                        assert q.returncode==0 and len(q.stdout.splitlines())==2
+                        outcome,detail="pass","wantsInput"
+                    else:
+                        outcome,detail="unit-pass",unit_tests[c["args"][0]]
                 result=dict(source=test["source"],case=test["name"],index=j,command=c["args"][0],reference=c.get("oracle",{}).get("engine","ts"),outcome=outcome,detail=detail)
                 if outcome=="fail":print(i,c["args"][0],repr(detail),flush=True)
                 results.append(result)

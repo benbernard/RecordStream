@@ -84,8 +84,8 @@ def main():
         ties=b'{"team":"a"}\n{"team":"b"}\n{"team":"a"}\n{"team":"b"}\n{"team":"c"}\n'
         for cmd, env, native in [(['perl','perl/recs'],ref,False),([str(exe)],isolated,True)]:
             answer,codes,err=run([[*cmd,'collate','-a','mode,team']],ties,env,native)
-            assert json.loads(answer)['mode_team'] in ('a','b') and codes==[0] and err==[b'']
-        results.append({'case':'tied modes (any most frequent key)','engine':'rust','passed':True})
+            assert json.loads(answer)['mode_team'] in (('b',) if native else ('a','b')) and codes==[0] and err==[b'']
+        results.append({'case':'tied modes (Rust selects lexicographically last)','engine':'rust','passed':True})
     if args.report:
         args.report.write_text(json.dumps(results,indent=2)+'\n')
     n=sum(row['passed'] for row in results)

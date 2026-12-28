@@ -1,3 +1,4 @@
+mod aliases;
 mod arguments;
 mod array;
 mod bulk;
@@ -53,6 +54,10 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
     let ts = args.first().is_some_and(|s| s == "--ts");
     if ts {
         args.remove(0);
+        if args.first().is_some_and(|s| s == "alias") {
+            return aliases::run(&args[1..]);
+        }
+        aliases::expand(&mut args);
         if let Some(code) = help::typescript(&args)? {
             return Ok(code);
         }
@@ -124,6 +129,24 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
     if let Some(code) = help::show(&args)? {
         return Ok(code);
     }
+    if ts && command == "fromdb" {
+        if !flags
+            .iter()
+            .any(|s| matches!(s.split('=').next(), Some("--table" | "--sql")))
+        {
+            eprintln!("Must define --table or --sql");
+            return Ok(1);
+        }
+        if !flags.iter().any(|s| {
+            matches!(
+                s.split('=').next(),
+                Some("--dbfile" | "--type" | "--sqlite")
+            ) || s.ends_with(".db")
+        }) {
+            eprintln!("--dbfile is required");
+            return Ok(1);
+        }
+    }
     let snippets = matches!(
         command,
         "grep" | "eval" | "xform" | "annotate" | "generate" | "assert"
@@ -151,7 +174,8 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
                 return Ok(code);
             }
         }
-        if let Some(plan) = stream::Plan::parse(&args, fast) {
+        if let Some(mut plan) = stream::Plan::parse(&args, fast) {
+            plan.typescript = ts;
             let code = plan.run(&args, &mut out)?;
             out.flush()?;
             return Ok(code);
@@ -261,4 +285,16 @@ fn main() {
         }
     };
     std::process::exit(status);
+}
+
+#[test]
+fn upstream_api() {
+    use serde_json::json;
+    if env::var_os("RECS_TEST_QUERY").is_none() {
+        return;
+    }
+    let q: serde_json::Value = serde_json::from_reader(io::stdin()).unwrap();
+    let method = q["method"].as_str().unwrap();
+    let value = aliases::api(method, &q["params"]);
+    println!("RECS_TEST_RESULT={}", json!(value));
 }

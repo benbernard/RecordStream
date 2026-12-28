@@ -77,6 +77,38 @@
     "exception": "Perl wide character warning"
   },
   {
+    "driver": "pg",
+    "case": "dump entire table via --type pg",
+    "source": "tests/operations/input/fromdb.test.ts",
+    "engine": "rust",
+    "native_status": 0,
+    "reference": "upstream TS assertion"
+  },
+  {
+    "driver": "pg",
+    "case": "run SQL query with WHERE clause",
+    "source": "tests/operations/input/fromdb.test.ts",
+    "engine": "rust",
+    "native_status": 0,
+    "reference": "upstream TS assertion"
+  },
+  {
+    "driver": "pg",
+    "case": "supports --port option",
+    "source": "tests/operations/input/fromdb.test.ts",
+    "engine": "rust",
+    "native_status": 0,
+    "reference": "upstream TS assertion"
+  },
+  {
+    "driver": "pg",
+    "case": "connects via Unix socket by default (no --host)",
+    "source": "tests/operations/input/fromdb.test.ts",
+    "engine": "rust",
+    "native_status": 0,
+    "reference": "upstream TS assertion"
+  },
+  {
     "driver": "mysql",
     "case": "typed columns",
     "engine": "rust",
@@ -152,5 +184,29 @@
     "ts_matches_perl": true,
     "native_matches_perl": true,
     "exception": null
+  },
+  {
+    "driver": "mysql",
+    "case": "dump entire table via --type mysql",
+    "source": "tests/operations/input/fromdb.test.ts",
+    "engine": "rust",
+    "native_status": 0,
+    "reference": "upstream TS assertion"
+  },
+  {
+    "driver": "mysql",
+    "case": "run SQL query with WHERE clause",
+    "source": "tests/operations/input/fromdb.test.ts",
+    "engine": "rust",
+    "native_status": 0,
+    "reference": "upstream TS assertion"
+  },
+  {
+    "driver": "mysql",
+    "case": "supports --port option",
+    "source": "tests/operations/input/fromdb.test.ts",
+    "engine": "rust",
+    "native_status": 0,
+    "reference": "upstream TS assertion"
   }
 ]

@@ -1,13 +1,14 @@
 // Adapt upstream JS test interfaces to stdin, stdout and the trace of the
 // isolated executable. No legacy implementation is imported in this process.
 export class Record {
+  static fromJSON(s:string){return new Record(JSON.parse(s))}
   constructor(public data:any={}) {}
   get(key:string){return this.data[key]}
   toJSON(){return this.data}
 }
-function invoke(args:string[], input:Record[]) {
+function invoke(args:string[], input:Record[], raw?:string) {
   const run=Bun.spawnSync([process.env.RECS_BINARY!,"--ts",...args],{
-    stdin:Buffer.from(input.map(r=>JSON.stringify(r)+"\n").join("")),
+    stdin:Buffer.from(raw ?? input.map(r=>JSON.stringify(r)+"\n").join("")),
     stdout:"pipe", stderr:"pipe", timeout:10000
   });
   const err=run.stderr.toString();
@@ -31,9 +32,19 @@ class Operation {
   records:Record[]=[];
   constructor(public next:any,public command:string){}
   init(args:string[]){this.args=args}
-  acceptRecord(r:Record){this.records.push(r)}
+  filenames:string[]=[];
+  filenameKey="";
+  setFilenameKey(key:string){this.filenameKey=key}
+  updateCurrentFilename(path:string){this.filenames.push(path)}
+  acceptRecord(r:Record){
+    if(this.filenames.length>0){
+      const name=this.filenames.at(-1)!;
+      if(!name.startsWith("tests/fixtures/"))appendFileSync(name,JSON.stringify(r)+"\n");
+    }else this.records.push(r);
+  }
   finish(){
-    const {lines}=invoke([this.command,...this.args],this.records);
+    const flags=this.filenameKey?["--filename-key",this.filenameKey]:[];
+    const {lines}=invoke([this.command,...flags,...this.args,...this.filenames],this.records);
     for (const line of lines){
       if(this.command==="eval")this.next.acceptLine(line);
       else this.next.acceptRecord(new Record(JSON.parse(line)));
@@ -89,3 +100,64 @@ export function createSnippetRunner(lang:string) {
   }
 }
 export function isJsLang(lang:string){return createSnippetRunner(lang).name==="javascript"}
+
+import {appendFileSync} from "node:fs";
+export class FromDb extends Operation {
+  constructor(next:any){super(next,"fromdb")}
+  init(args:string[]){
+    // Upstream constructors validate before finishing.
+    if(!args.includes("--table")&&!args.includes("--sql"))invoke(["fromdb",...args],[]);
+    super.init(args);
+  }
+}
+export class InputStream{
+  constructor(public rows:Record[]){}
+  static fromString(text:string,more?:InputStream){
+    const {lines}=invoke(["grep","--lang","fast","1"],[],text);
+    return new InputStream([...lines.map(Record.fromJSON),...more?.rows??[]]);
+  }
+  getFilename(){return "STRING_INPUT"}
+  getRecord(){return this.rows.shift()??null}
+  toArray(){return this.rows}
+  async *[Symbol.asyncIterator](){yield* this.rows}
+}
+export class OutputStream{
+  writer:WritableStreamDefaultWriter<string>;
+  constructor(stream:WritableStream<string>){this.writer=stream.getWriter()}
+  static recordToString(r:Record){return invoke(["grep","--lang","fast","1"],[r]).lines[0]!}
+  write(r:Record){return this.writer.write(OutputStream.recordToString(r)+"\n")}
+  writeLine(s:string){
+    const result=invoke(["eval","return r.get('value').replace(/\\n$/, '')"],[new Record({value:s})]);
+    return this.writer.write(result.lines.join("\n")+"\n");
+  }
+  close(){return this.writer.close()}
+}
+
+// Feed the same records into the native clumper. The records aggregator
+// preserves every membership and its order, including overlapping windows.
+class Clumper {
+  rows:Record[]=[];
+  constructor(public spec:string){}
+  acceptRecord(row:Record){this.rows.push(row)}
+  streamDone(cb:any){
+    const {lines}=invoke(["collate","-c",this.spec,"-a","group=records"],this.rows);
+    for(const line of lines){
+      const id=cb.clumperCallbackBegin({});
+      for(const row of JSON.parse(line).group)cb.clumperCallbackPushRecord(id,new Record(row));
+      cb.clumperCallbackEnd(id);
+    }
+  }
+}
+export class KeyPerfectClumper extends Clumper{constructor(key:string){super("keyperfect,"+key)}}
+export class CubeKeyPerfectClumper extends Clumper{constructor(key:string){super("cubekeyperfect,"+key)}}
+export class KeyAdjacentClumper extends Clumper{constructor(key:string){super("key,"+key)}}
+export class KeyLRUClumper extends Clumper{constructor(key:string,n:string){super("keylru,"+key+","+n)}}
+export class WindowClumper extends Clumper{constructor(n:string){super("window,"+n)}}
+export const makeKeyPerfectInitialState=()=>({});
+export const makeKeyAdjacentInitialState=makeKeyPerfectInitialState;
+export const makeKeyLRUInitialState=makeKeyPerfectInitialState;
+export const makeWindowInitialState=makeKeyPerfectInitialState;
+export const clumperRegistry={has(name:string) {
+  const param=name==="window"?"1":name==="keylru"?"x,2":"x";
+  return invoke(["collate","-c",name+","+param,"-a","count"],[new Record({x:1})]).lines.length>0;
+}};

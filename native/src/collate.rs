@@ -885,7 +885,7 @@ impl Level {
                 Some(Self::Key {
                     name: name.clone(),
                     source,
-                    capacity: None,
+                    capacity: (op == "key" && !dl).then_some(1),
                     cube: op.starts_with("cube"),
                 })
             }

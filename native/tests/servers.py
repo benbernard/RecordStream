@@ -15,7 +15,7 @@ ROOT=Path(__file__).resolve().parents[2]
 
 
 @contextlib.contextmanager
-def service(pg):
+def service(pg,folder):
     secret=secrets.token_hex(24)
     if pg:
         image,port='postgres:16-alpine',5432
@@ -27,6 +27,11 @@ def service(pg):
                       MARIADB_ROOT_PASSWORD=secrets.token_hex(24))
         data='/var/lib/mysql'
     flags=[s for key in settings for s in ['--env',key]]
+    if pg:
+        # Only the private socket directory is shared with the container.
+        socket=folder/"socket"
+        socket.mkdir()
+        flags+=["--mount",f"type=bind,src={socket},dst=/var/run/postgresql"]
     cid=sp.check_output(['docker','run','--rm','-d','--tmpfs',data,'-p',f'127.0.0.1::{port}',
                          *flags,image],env=dict(os.environ,**settings)).decode().strip()
     try:
@@ -50,19 +55,24 @@ def check(pg,folder,endpoint):
         if engine=='perl':
             host+=';port='+port
         flags=['--type',kind,'--user','records']
-        if engine!='perl':
+        if engine!='perl' and auth!="socket":
             flags+=['--port',port]
         env=dict(os.environ,RECS_RUNTIME=str(ROOT),XDG_CONFIG_HOME=str(folder/"recs-config"),HARNESS_ACTIVE='1',
                  PERL_HASH_SEED='0',PERL_PERTURB_KEYS='0',LC_ALL='C')
         if engine=='native':
             env={'PATH':str(folder),'HOME':str(folder),'RECS_TRACE_BACKEND':'1'}
-        if auth=='env':
+        if auth=='socket':
+            assert engine=="native" and pg
+            env["PGHOST"]=str(folder/"socket")
+            env["PGPASSWORD"]=secret
+        elif auth=='env':
             env['PGPASSWORD' if pg else 'MYSQL_PWD']=secret
         elif auth=='file':
             env['PGPASSFILE']=str(folder/'passfile')
         else:
             flags+=['--password',secret if auth=='argument' else secret+'invalid']
-        flags+=['--db' if pg else '--dbname','sampledb','--host',host]
+        flags+=['--db' if pg else '--dbname','sampledb']
+        if auth!='socket':flags+=['--host',host]
         # No exceptions or process representations with argv in a failure log.
         proc=sp.Popen([*engines[engine],cmd,*options,*flags],stdin=sp.PIPE,stdout=sp.PIPE,stderr=sp.PIPE,env=env)
         try:
@@ -144,6 +154,21 @@ def check(pg,folder,endpoint):
     compare('ordered rows','fromdb',['--sql','select * from rows_native order by n desc'])
     assert invoke('native','todb',['--table','odd table','-k','select=TEXT'],b'{"select":"quoted"}\n')[0]==0
     assert json.loads(invoke('native','fromdb',['--table','odd table'])[1])['select']=='quoted'
+    # Run the seven original server-dependent tests without the probes
+    # for pre-existing developer databases in the upstream test module.
+    rows=[dict(id=i,foo=str(i)) for i in range(1,11)]
+    lines=b"".join(json.dumps({"foo":r["foo"]}).encode()+b"\n" for r in rows)
+    assert invoke("native","todb",["--table","recs","--key","foo=TEXT","--drop"],lines)==(0,b"",False)
+    def original(label,opts,expected,auth="argument"):
+        status,out,err=invoke("native","fromdb",opts,auth=auth)
+        assert status==0 and not err and list(map(json.loads,out.splitlines()))==expected,(kind,label)
+        results.append(dict(driver=kind,case=label,source="tests/operations/input/fromdb.test.ts",
+                            engine="rust",native_status=0,reference="upstream TS assertion"))
+    original("dump entire table via --type "+kind,["--table","recs"],rows)
+    original("run SQL query with WHERE clause",["--sql","SELECT * FROM recs WHERE id > 6 ORDER BY id"],rows[6:])
+    original("supports --port option",["--sql","SELECT 1 AS val"],[{"val":1}])
+    if pg:
+        original("connects via Unix socket by default (no --host)",["--sql","SELECT 1 AS val"],[{"val":1}],"socket")
     print(kind,len(results),'comparisons plus authentication and quoted identifiers passed',flush=True)
     return results
 
@@ -159,7 +184,7 @@ def main():
         (folder/'recs-config/recs').mkdir(parents=True)
         (folder/'recs-config/recs/last-update-check').write_text(str(int(time.time()*1000)))
         for pg in [True,False]:
-            with service(pg) as endpoint:
+            with service(pg,folder) as endpoint:
                 results.extend(check(pg,folder,endpoint))
     if args.report:
         args.report.write_text(json.dumps(results,indent=2)+'\n')

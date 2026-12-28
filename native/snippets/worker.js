@@ -8,32 +8,27 @@ class Record {
     return this.data[key];
   }
   set(key, value) {
-    const old = this.data[key];
-    this.data[key] = value;
-    return old;
+    let old = this.data[key];
+    return this.data[key] = value, old;
   }
   remove(...keys) {
     return keys.map((key) => {
-      const old = this.data[key];
-      delete this.data[key];
-      return old;
+      let old = this.data[key];
+      return delete this.data[key], old;
     });
   }
   has(key) {
     return key in this.data;
   }
   rename(oldKey, newKey) {
-    const value = this.has(oldKey) ? this.data[oldKey] : null;
-    this.set(newKey, value);
-    this.remove(oldKey);
+    let value = this.has(oldKey) ? this.data[oldKey] : null;
+    this.set(newKey, value), this.remove(oldKey);
   }
   pruneTo(...keys) {
-    const keep = new Set(keys);
-    for (const key of this.keys()) {
-      if (!keep.has(key)) {
+    let keep = new Set(keys);
+    for (let key of this.keys())
+      if (!keep.has(key))
         delete this.data[key];
-      }
-    }
   }
   keys() {
     return Object.keys(this.data);
@@ -51,85 +46,61 @@ class Record {
     return JSON.stringify(this.data);
   }
   static fromJSON(line) {
-    const parsed = JSON.parse(line);
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-      throw new Error(`Record.fromJSON expects a JSON object, got: ${typeof parsed}`);
-    }
+    let parsed = JSON.parse(line);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
+      throw Error(`Record.fromJSON expects a JSON object, got: ${typeof parsed}`);
     return new Record(parsed);
   }
   cmp(that, ...specs) {
-    const comparators = Record.getComparators(specs);
-    for (const comparator of comparators) {
-      const val = comparator(this, that);
+    let comparators = Record.getComparators(specs);
+    for (let comparator of comparators) {
+      let val = comparator(this, that);
       if (val !== 0)
         return val;
     }
     return 0;
   }
   static sort(records, ...specs) {
-    const comparators = Record.getComparators(specs);
-    const indexed = records.map((r, i) => ({ record: r, index: i }));
-    indexed.sort((a, b) => {
-      for (const comparator of comparators) {
-        const val = comparator(a.record, b.record);
+    let comparators = Record.getComparators(specs), indexed = records.map((r, i) => ({ record: r, index: i }));
+    return indexed.sort((a, b) => {
+      for (let comparator of comparators) {
+        let val = comparator(a.record, b.record);
         if (val !== 0)
           return val;
       }
       return a.index - b.index;
-    });
-    return indexed.map((x) => x.record);
+    }), indexed.map((x) => x.record);
   }
   static getComparators(specs) {
     return specs.map((spec) => Record.getComparator(spec));
   }
   static getComparator(spec) {
-    const { comparator } = Record.getComparatorAndField(spec);
+    let { comparator } = Record.getComparatorAndField(spec);
     return comparator;
   }
   static getComparatorAndField(spec) {
-    const cached = comparatorCache.get(spec);
+    let cached = comparatorCache.get(spec);
     if (cached)
       return cached;
-    let field;
-    let direction;
-    let comparatorName;
-    let allHack;
+    let field, direction, comparatorName, allHack;
     if (spec.includes("=")) {
-      const match = spec.match(/^(.*)=([-+]?)(.*?)(\*?)$/);
+      let match = spec.match(/^(.*)=([-+]?)(.*?)(\*?)$/);
       if (!match)
-        throw new Error(`Invalid sort spec: ${spec}`);
-      field = match[1];
-      direction = match[2] || "+";
-      comparatorName = match[3];
-      allHack = match[4] === "*";
-    } else {
-      field = spec;
-      direction = "+";
-      comparatorName = "lexical";
-      allHack = false;
-    }
-    const cmpFn = COMPARATOR_TYPES[comparatorName];
-    if (!cmpFn) {
-      throw new Error(`Not a valid comparator: ${comparatorName}`);
-    }
-    const parts = field.split("/");
-    const isSimple = parts.length === 1 && !parts[0].startsWith("#");
-    const simpleKey = isSimple ? parts[0] : "";
-    const reverse = direction === "-";
-    let comparator;
-    if (isSimple && !allHack && !reverse) {
+        throw Error(`Invalid sort spec: ${spec}`);
+      field = match[1], direction = match[2] || "+", comparatorName = match[3], allHack = match[4] === "*";
+    } else
+      field = spec, direction = "+", comparatorName = "lexical", allHack = !1;
+    let cmpFn = COMPARATOR_TYPES[comparatorName];
+    if (!cmpFn)
+      throw Error(`Not a valid comparator: ${comparatorName}`);
+    let parts = field.split("/"), isSimple = parts.length === 1 && !parts[0].startsWith("#"), simpleKey = isSimple ? parts[0] : "", reverse = direction === "-", comparator;
+    if (isSimple && !allHack && !reverse)
+      comparator = (a, b) => cmpFn(a.data[simpleKey], b.data[simpleKey]);
+    else if (isSimple && !allHack && reverse)
+      comparator = (a, b) => -cmpFn(a.data[simpleKey], b.data[simpleKey]);
+    else
       comparator = (a, b) => {
-        return cmpFn(a.data[simpleKey], b.data[simpleKey]);
-      };
-    } else if (isSimple && !allHack && reverse) {
-      comparator = (a, b) => {
-        return -cmpFn(a.data[simpleKey], b.data[simpleKey]);
-      };
-    } else {
-      comparator = (a, b) => {
-        const aVal = isSimple ? a.data[simpleKey] : getNestedValueFromParts(a.data, parts);
-        const bVal = isSimple ? b.data[simpleKey] : getNestedValueFromParts(b.data, parts);
-        let val;
+        let aVal = isSimple ? a.data[simpleKey] : getNestedValueFromParts(a.data, parts), bVal = isSimple ? b.data[simpleKey] : getNestedValueFromParts(b.data, parts), val;
         if (allHack) {
           if (aVal === "ALL" && bVal !== "ALL")
             val = 1;
@@ -138,21 +109,20 @@ class Record {
           if (aVal === "ALL" && bVal === "ALL")
             return 0;
         }
-        if (val === undefined) {
+        if (val === void 0)
           val = cmpFn(aVal, bVal);
-        }
         return reverse ? -val : val;
       };
-    }
-    const result = { comparator, field };
-    comparatorCache.set(spec, result);
-    return result;
+    let result = { comparator, field };
+    return comparatorCache.set(spec, result), result;
   }
 }
-var comparatorCache = new Map;
+var comparatorCache = /* @__PURE__ */ new Map;
+function clearSortCache() {
+  comparatorCache.clear();
+}
 function cmpLex(a, b) {
-  const sa = String(a ?? "");
-  const sb = String(b ?? "");
+  let sa = String(a ?? ""), sb = String(b ?? "");
   if (sa < sb)
     return -1;
   if (sa > sb)
@@ -160,8 +130,7 @@ function cmpLex(a, b) {
   return 0;
 }
 function cmpNumeric(a, b) {
-  const na = Number(a);
-  const nb = Number(b);
+  let na = Number(a), nb = Number(b);
   if (isNaN(na) && isNaN(nb))
     return 0;
   if (isNaN(na))
@@ -182,88 +151,663 @@ var COMPARATOR_TYPES = {
   numeric: cmpNumeric
 };
 function cloneJsonObject(obj) {
-  const keys = Object.keys(obj);
-  const out = {};
-  let needsDeep = false;
+  let keys = Object.keys(obj), out = {}, needsDeep = !1;
   for (let i = 0;i < keys.length; i++) {
-    const v = obj[keys[i]];
+    let v = obj[keys[i]];
     if (v !== null && typeof v === "object") {
-      needsDeep = true;
+      needsDeep = !0;
       break;
     }
     out[keys[i]] = v;
   }
   if (!needsDeep)
     return out;
-  const result = {};
-  for (let i = 0;i < keys.length; i++) {
+  let result = {};
+  for (let i = 0;i < keys.length; i++)
     result[keys[i]] = cloneJsonValue(obj[keys[i]]);
-  }
   return result;
 }
 function cloneJsonValue(val) {
   if (val === null || typeof val !== "object")
     return val;
   if (Array.isArray(val)) {
-    const arr = Array.from({ length: val.length });
+    let arr = Array.from({ length: val.length });
     for (let i = 0;i < val.length; i++)
       arr[i] = cloneJsonValue(val[i]);
     return arr;
   }
-  const keys = Object.keys(val);
-  const out = {};
-  for (let i = 0;i < keys.length; i++) {
+  let keys = Object.keys(val), out = {};
+  for (let i = 0;i < keys.length; i++)
     out[keys[i]] = cloneJsonValue(val[keys[i]]);
-  }
   return out;
 }
 function getNestedValueFromParts(data, parts) {
   let current = data;
-  for (const part of parts) {
-    if (current === null || current === undefined)
+  for (let part of parts) {
+    if (current === null || current === void 0)
       return;
     if (part.charCodeAt(0) === 35) {
-      const index = parseInt(part.slice(1), 10);
-      if (Array.isArray(current)) {
+      let index = parseInt(part.slice(1), 10);
+      if (Array.isArray(current))
         current = current[index];
-      } else {
+      else
         return;
-      }
-    } else if (typeof current === "object" && !Array.isArray(current)) {
+    } else if (typeof current === "object" && !Array.isArray(current))
       current = current[part];
-    } else {
+    else
       return;
-    }
   }
   return current;
 }
 
 // src/KeySpec.ts
-var specRegistry = new Map;
-var fuzzyKeyCache = new Map;
+function isSimpleKey(spec) {
+  if (spec.length === 0 || spec.charCodeAt(0) === 64)
+    return !1;
+  for (let i = 0;i < spec.length; i++) {
+    let ch = spec.charCodeAt(i);
+    if (ch === 47 || ch === 92 || ch === 35)
+      return !1;
+  }
+  return !0;
+}
+var specRegistry = /* @__PURE__ */ new Map, fuzzyKeyCache = /* @__PURE__ */ new Map;
+function resolveStep(key) {
+  if (key.length > 1 && key.charCodeAt(0) === 35) {
+    let n = parseInt(key.slice(1), 10);
+    if (n === n)
+      return n;
+  }
+  return key;
+}
+function compileGetter(keys) {
+  let steps = keys.map(resolveStep), len = steps.length;
+  if (len === 1) {
+    let k0 = steps[0];
+    return (data) => data[k0];
+  }
+  if (len === 2) {
+    let k0 = steps[0], k1 = steps[1];
+    return (data) => {
+      let v0 = data[k0];
+      if (v0 == null)
+        return;
+      return v0[k1];
+    };
+  }
+  if (len === 3) {
+    let k0 = steps[0], k1 = steps[1], k2 = steps[2];
+    return (data) => {
+      let v0 = data[k0];
+      if (v0 == null)
+        return;
+      let v1 = v0[k1];
+      if (v1 == null)
+        return;
+      return v1[k2];
+    };
+  }
+  if (len === 4) {
+    let k0 = steps[0], k1 = steps[1], k2 = steps[2], k3 = steps[3];
+    return (data) => {
+      let v0 = data[k0];
+      if (v0 == null)
+        return;
+      let v1 = v0[k1];
+      if (v1 == null)
+        return;
+      let v2 = v1[k2];
+      if (v2 == null)
+        return;
+      return v2[k3];
+    };
+  }
+  return (data) => {
+    let current = data;
+    for (let i = 0;i < len; i++) {
+      if (current == null)
+        return;
+      current = current[steps[i]];
+    }
+    return current;
+  };
+}
+function compileSetter(keys) {
+  let steps = keys.map(resolveStep), len = steps.length;
+  if (len === 2) {
+    let k0 = steps[0], k1 = steps[1], viv0 = typeof steps[1] === "number";
+    return (data, value) => {
+      let v0 = data[k0];
+      if (v0 == null || typeof v0 !== "object")
+        v0 = viv0 ? [] : {}, data[k0] = v0;
+      v0[k1] = value;
+    };
+  }
+  if (len === 3) {
+    let k0 = steps[0], k1 = steps[1], k2 = steps[2], viv0 = typeof steps[1] === "number", viv1 = typeof steps[2] === "number";
+    return (data, value) => {
+      let v0 = data[k0];
+      if (v0 == null || typeof v0 !== "object")
+        v0 = viv0 ? [] : {}, data[k0] = v0;
+      let v1 = v0[k1];
+      if (v1 == null || typeof v1 !== "object")
+        v1 = viv1 ? [] : {}, v0[k1] = v1;
+      v1[k2] = value;
+    };
+  }
+  return (data, value) => {
+    let current = data;
+    for (let i = 0;i < len - 1; i++) {
+      let next = current[steps[i]];
+      if (next == null || typeof next !== "object")
+        next = typeof steps[i + 1] === "number" ? [] : {}, current[steps[i]] = next;
+      current = next;
+    }
+    current[steps[len - 1]] = value;
+  };
+}
+
+class KeySpec {
+  spec;
+  parsedKeys;
+  fuzzy;
+  compiledGetter = null;
+  compiledSetter = null;
+  constructor(spec) {
+    let cached = specRegistry.get(spec);
+    if (cached) {
+      this.spec = cached.spec, this.parsedKeys = cached.parsedKeys, this.fuzzy = cached.fuzzy, this.compiledGetter = cached.compiledGetter, this.compiledSetter = cached.compiledSetter;
+      return;
+    }
+    if (this.spec = spec, isSimpleKey(spec))
+      this.parsedKeys = [spec], this.fuzzy = !1;
+    else {
+      let { keys, fuzzy } = parseKeySpec(spec);
+      this.parsedKeys = keys, this.fuzzy = fuzzy;
+    }
+    if (!this.fuzzy && this.parsedKeys.length > 1)
+      this.compiledGetter = compileGetter(this.parsedKeys), this.compiledSetter = compileSetter(this.parsedKeys);
+    specRegistry.set(spec, this);
+  }
+  resolve(data, noVivify = !1, throwError = !1) {
+    if (this.parsedKeys.length === 1 && !this.fuzzy) {
+      let key = this.parsedKeys[0], exists = key in data;
+      if (!exists && throwError)
+        throw new NoSuchKeyError;
+      if (!exists && noVivify)
+        return { value: void 0, found: !1 };
+      return { value: data[key], found: !0 };
+    }
+    if (this.compiledGetter && noVivify && !throwError) {
+      let value = this.compiledGetter(data);
+      if (value !== void 0)
+        return { value, found: !0 };
+      return { value: void 0, found: !1 };
+    }
+    let result = guessKeyRecurse(data, [], this.parsedKeys, 0, noVivify, throwError, this.fuzzy, !1);
+    if (this.fuzzy && !this.compiledGetter && result.found) {
+      let resolvedKeys = this.getKeyListForSpec(data);
+      if (resolvedKeys.length > 0)
+        this.compiledGetter = compileGetter(resolvedKeys), this.compiledSetter = compileSetter(resolvedKeys);
+    }
+    return result;
+  }
+  resolveValue(data, throwError = !1) {
+    if (this.parsedKeys.length === 1 && !this.fuzzy) {
+      let key = this.parsedKeys[0];
+      if (throwError && !(key in data))
+        throw new NoSuchKeyError;
+      return data[key];
+    }
+    if (this.compiledGetter) {
+      let value = this.compiledGetter(data);
+      if (value !== void 0)
+        return value;
+      if (throwError)
+        throw new NoSuchKeyError;
+      return;
+    }
+    return this.resolve(data, !0, throwError).value;
+  }
+  setValue(data, value) {
+    if (this.parsedKeys.length === 1 && !this.fuzzy) {
+      data[this.parsedKeys[0]] = value;
+      return;
+    }
+    if (this.compiledSetter) {
+      this.compiledSetter(data, value);
+      return;
+    }
+    if (setNestedValue(data, this.parsedKeys, value, this.fuzzy), this.fuzzy && !this.compiledSetter) {
+      let resolvedKeys = this.getKeyListForSpec(data);
+      if (resolvedKeys.length > 0)
+        this.compiledGetter = compileGetter(resolvedKeys), this.compiledSetter = compileSetter(resolvedKeys);
+    }
+  }
+  hasKeySpec(data) {
+    try {
+      return this.resolve(data, !0, !0), !0;
+    } catch (e) {
+      if (e instanceof NoSuchKeyError)
+        return !1;
+      throw e;
+    }
+  }
+  getKeyListForSpec(data) {
+    return guessKeyRecurse(data, [], this.parsedKeys, 0, !0, !1, this.fuzzy, !0);
+  }
+}
+
+class NoSuchKeyError extends Error {
+  constructor(message = "NoSuchKey") {
+    super(message), this.name = "NoSuchKeyError";
+  }
+}
+function findKey(data, spec, noVivify = !1, throwError = !1) {
+  if (isSimpleKey(spec)) {
+    if (throwError && !(spec in data))
+      throw new NoSuchKeyError;
+    return data[spec];
+  }
+  let ks = new KeySpec(spec);
+  if (noVivify)
+    return ks.resolveValue(data, throwError);
+  return ks.resolve(data, noVivify, throwError).value;
+}
+function setKey(data, spec, value) {
+  if (isSimpleKey(spec)) {
+    data[spec] = value;
+    return;
+  }
+  new KeySpec(spec).setValue(data, value);
+}
+function parseKeySpec(spec) {
+  let fuzzy = !1, rawSpec = spec;
+  if (rawSpec.startsWith("@"))
+    fuzzy = !0, rawSpec = rawSpec.slice(1);
+  let keys = [], currentKey = "", lastChar = "";
+  for (let i = 0;i < rawSpec.length; i++) {
+    let ch = rawSpec[i];
+    if (ch === "/" && lastChar !== "\\") {
+      keys.push(currentKey), currentKey = "", lastChar = "";
+      continue;
+    } else {
+      if (ch === "/")
+        currentKey = currentKey.slice(0, -1);
+      currentKey += ch, lastChar = ch;
+    }
+  }
+  if (currentKey !== "")
+    keys.push(currentKey);
+  return { keys, fuzzy };
+}
+function guessKeyNameRaw(data, keyChain, searchString, fuzzy) {
+  if (Array.isArray(data)) {
+    let match = searchString.match(/^#(\d+)$/);
+    if (match)
+      return match[1];
+    throw Error(`Cannot select non-numeric index: ${searchString} (did you forget to prefix with a '#'?) for array`);
+  }
+  if (!fuzzy)
+    return searchString;
+  let chainKey = keyChain.join("-"), chainCache = fuzzyKeyCache.get(chainKey);
+  if (chainCache) {
+    let cached = chainCache.get(searchString);
+    if (cached !== void 0)
+      return cached;
+  }
+  let obj = data, foundKey;
+  if (obj[searchString] !== void 0)
+    foundKey = searchString;
+  else {
+    let sortedKeys = Object.keys(obj).sort(), lowerSearch = searchString.toLowerCase();
+    for (let key of sortedKeys)
+      if (key.toLowerCase().startsWith(lowerSearch))
+        foundKey = key;
+    if (!foundKey)
+      try {
+        let regex = new RegExp(searchString, "i");
+        for (let key of sortedKeys)
+          if (regex.test(key))
+            foundKey = key;
+      } catch {}
+  }
+  if (!foundKey)
+    foundKey = searchString;
+  if (!chainCache)
+    chainCache = /* @__PURE__ */ new Map, fuzzyKeyCache.set(chainKey, chainCache);
+  return chainCache.set(searchString, foundKey), foundKey;
+}
+function guessKeyRecurse(data, keyChain, parsedKeys, keyIndex, noVivify, throwError, fuzzy, returnKeyChain) {
+  if (keyIndex >= parsedKeys.length) {
+    if (returnKeyChain)
+      return keyChain;
+    return { value: data, found: !0 };
+  }
+  let searchString = parsedKeys[keyIndex];
+  if (data === null || data === void 0) {
+    if (throwError)
+      throw new NoSuchKeyError;
+    if (noVivify)
+      return returnKeyChain ? [] : { value: void 0, found: !1 };
+  }
+  if (typeof data !== "object" && data !== null && data !== void 0)
+    throw Error(`Cannot look for ${searchString} in scalar: ${JSON.stringify(data)}`);
+  let key = guessKeyNameRaw(data, keyChain, searchString, fuzzy), value, resolvedKey;
+  if (Array.isArray(data)) {
+    let index = parseInt(key, 10);
+    value = data[index], resolvedKey = `#${key}`;
+  } else {
+    let obj = data;
+    if (!(key in obj)) {
+      if (throwError)
+        throw new NoSuchKeyError;
+      if (noVivify)
+        return returnKeyChain ? [] : { value: void 0, found: !1 };
+    }
+    value = obj[key], resolvedKey = key;
+  }
+  if (keyIndex !== parsedKeys.length - 1) {
+    if (value === null || value === void 0) {
+      if (throwError)
+        throw new NoSuchKeyError;
+      if (noVivify)
+        return returnKeyChain ? [] : { value: void 0, found: !1 };
+      if (parsedKeys[keyIndex + 1].startsWith("#"))
+        value = [];
+      else
+        value = {};
+      if (Array.isArray(data)) {
+        let idx = parseInt(key, 10);
+        data[idx] = value;
+      } else
+        data[key] = value;
+    }
+    return guessKeyRecurse(value, [...keyChain, resolvedKey], parsedKeys, keyIndex + 1, noVivify, throwError, fuzzy, returnKeyChain);
+  }
+  if (returnKeyChain)
+    return [...keyChain, resolvedKey];
+  return { value, found: !0 };
+}
+function setNestedValue(data, parsedKeys, value, fuzzy) {
+  let current = data;
+  for (let i = 0;i < parsedKeys.length - 1; i++) {
+    let searchString = parsedKeys[i], key = guessKeyNameRaw(current, [], searchString, fuzzy), next;
+    if (Array.isArray(current)) {
+      let idx = parseInt(key, 10);
+      next = current[idx];
+    } else
+      next = current[key];
+    if (next === null || next === void 0)
+      if (next = parsedKeys[i + 1].startsWith("#") ? [] : {}, Array.isArray(current)) {
+        let idx = parseInt(key, 10);
+        current[idx] = next;
+      } else
+        current[key] = next;
+    current = next;
+  }
+  let lastKey = parsedKeys[parsedKeys.length - 1], finalKey = guessKeyNameRaw(current, [], lastKey, fuzzy);
+  if (Array.isArray(current)) {
+    let idx = parseInt(finalKey, 10);
+    current[idx] = value;
+  } else
+    current[finalKey] = value;
+}
+function clearKeySpecCaches() {
+  specRegistry.clear(), fuzzyKeyCache.clear();
+}
 
 // src/Executor.ts
+class Executor {
+  snippets;
+  lineCounter = 0;
+  currentFilename = "NONE";
+  state = {};
+  closureVars;
+  constructor(codeOrSnippets, closureVars) {
+    if (this.snippets = /* @__PURE__ */ new Map, this.closureVars = closureVars ?? {}, typeof codeOrSnippets === "string")
+      this.addSnippet("__DEFAULT", {
+        code: codeOrSnippets,
+        argNames: ["r"]
+      });
+    else
+      for (let [name, def] of Object.entries(codeOrSnippets))
+        this.addSnippet(name, def);
+  }
+  addSnippet(name, def) {
+    let transformedCode = transformCode(def.code), argNames = def.argNames ?? ["r"], fn = compileSnippet(transformedCode, argNames, this.state, this.closureVars);
+    this.snippets.set(name, { fn, argNames });
+  }
+  executeCode(record) {
+    return this.executeMethod("__DEFAULT", record);
+  }
+  executeMethod(name, ...args) {
+    let snippet = this.snippets.get(name);
+    if (!snippet)
+      throw Error(`No such snippet: ${name}`);
+    return this.lineCounter++, snippet.fn(...args, this.lineCounter, this.currentFilename);
+  }
+  setCurrentFilename(filename) {
+    this.currentFilename = filename;
+  }
+  getCurrentFilename() {
+    return this.currentFilename;
+  }
+  getLine() {
+    return this.lineCounter;
+  }
+  resetLine() {
+    this.lineCounter = 0;
+  }
+}
+function transformCode(code, style = "accessor") {
+  return code.replace(/\{\{(.*?)\}\}/g, (_match, keyspec) => {
+    let ks = JSON.stringify(keyspec);
+    if (style === "lvalue")
+      return `_f(${ks})`;
+    return `__F[${ks}]`;
+  });
+}
 function autoReturn(code) {
-  const trimmed = code.trim();
+  let trimmed = code.trim();
   if (/\breturn\b/.test(trimmed))
     return trimmed;
-  const stripped = trimmed.replace(/;+$/, "");
+  let stripped = trimmed.replace(/;+$/, "");
   if (stripped.includes(";")) {
-    const lastSemi = stripped.lastIndexOf(";");
-    const prefix = stripped.substring(0, lastSemi + 1);
-    const lastExpr = stripped.substring(lastSemi + 1).trim();
-    if (lastExpr) {
+    let lastSemi = stripped.lastIndexOf(";"), prefix = stripped.substring(0, lastSemi + 1), lastExpr = stripped.substring(lastSemi + 1).trim();
+    if (lastExpr)
       return `${prefix}
 return (${lastExpr})`;
-    }
     return stripped;
   }
   return `return (${stripped})`;
+}
+function compileSnippet(code, argNames, state, closureVars) {
+  let allArgNames = [...argNames, "$line", "$filename"], fnBody = `
+    ${code.includes("__F[") ? `
+    const __data = typeof r === 'object' && r !== null && 'dataRef' in r ? r.dataRef() : r;
+    const __F = new Proxy(Object.create(null), {
+      get(_, prop) {
+        if (typeof prop === 'string') return __findKey(__data, '@' + prop);
+        return undefined;
+      },
+      set(_, prop, value) {
+        if (typeof prop === 'string') __setKey(__data, '@' + prop, value);
+        return true;
+      },
+    });
+  ` : ""}
+    ${code}
+  `, closureNames = Object.keys(closureVars ?? {}), closureValues = Object.values(closureVars ?? {});
+  try {
+    return Function("__findKey", "__setKey", "Proxy", "state", ...closureNames, `return function(${allArgNames.join(", ")}) { ${fnBody} }`)((data, spec) => findKey(data, spec), (data, spec, value) => setKey(data, spec, value), Proxy, state, ...closureValues);
+  } catch (e) {
+    throw Error(`Failed to compile code snippet: ${e instanceof Error ? e.message : String(e)}
+Code: ${code}`);
+  }
+}
+
+// src/KeyGroups.ts
+var VALID_OPTIONS = {
+  d: "depth",
+  depth: "depth",
+  s: "sort",
+  sort: "sort",
+  f: "full_match",
+  full: "full_match",
+  rr: "return_refs",
+  returnrefs: "return_refs"
+};
+
+class KeyGroups {
+  groups = [];
+  cachedSpecs = null;
+  constructor(...args) {
+    for (let arg of args)
+      this.addGroups(arg);
+  }
+  hasAnyGroup() {
+    return this.groups.length > 0;
+  }
+  addGroups(groups) {
+    for (let groupSpec of groups.split(","))
+      if (groupSpec.startsWith("!"))
+        this.groups.push(new KeyGroupRegex(groupSpec));
+      else
+        this.groups.push(new KeyGroupKeySpec(groupSpec));
+    this.cachedSpecs = null;
+  }
+  getKeyspecsForRecord(record) {
+    let specs = [];
+    for (let group of this.groups)
+      specs.push(...group.getFields(record));
+    return specs;
+  }
+  getKeyspecs(record) {
+    if (this.cachedSpecs === null)
+      this.cachedSpecs = this.getKeyspecsForRecord(record);
+    return this.cachedSpecs;
+  }
+}
+
+class KeyGroupKeySpec {
+  keySpec;
+  constructor(spec) {
+    this.keySpec = new KeySpec(spec);
+  }
+  getFields(record) {
+    if (this.keySpec.hasKeySpec(record)) {
+      let keyList = this.keySpec.getKeyListForSpec(record);
+      if (keyList.length > 0)
+        return [keyList.join("/")];
+    }
+    return [];
+  }
+}
+
+class KeyGroupRegex {
+  regex = "";
+  options = {};
+  constructor(spec) {
+    this.parseGroup(spec);
+  }
+  parseGroup(spec) {
+    if (spec[0] !== "!")
+      throw Error(`Malformed group spec: '${spec}', does not start with '!'`);
+    if (spec.length < 2)
+      throw Error(`Malformed group spec: '${spec}', does not have enough length`);
+    let regex = "", lastChar = "", foundEnd = !1, startOptionIndex = 1;
+    for (let index = 1;index < spec.length; index++) {
+      startOptionIndex++;
+      let currentChar = spec[index];
+      if (currentChar === "!" && lastChar !== "\\") {
+        foundEnd = !0;
+        break;
+      }
+      lastChar = currentChar, regex += currentChar;
+    }
+    if (!foundEnd)
+      throw Error(`Malformed group spec: Did not find terminating '!' in '${spec}'`);
+    let optionsString = spec.slice(startOptionIndex), options = {};
+    if (optionsString.length > 0)
+      for (let optionGroup of optionsString.split("!")) {
+        if (optionGroup === "")
+          continue;
+        let eqIndex = optionGroup.indexOf("="), optionName, optionValue;
+        if (eqIndex >= 0)
+          optionName = optionGroup.slice(0, eqIndex), optionValue = optionGroup.slice(eqIndex + 1);
+        else
+          optionName = optionGroup, optionValue = void 0;
+        let normalizedOption = VALID_OPTIONS[optionName];
+        if (!normalizedOption)
+          throw Error(`Malformed group spec: Unrecognized option: '${optionName}' in '${spec}'`);
+        if (normalizedOption in options)
+          throw Error(`Already specified option '${optionName}'. Bad option: '${optionGroup}' in '${spec}'`);
+        options[normalizedOption] = optionValue;
+      }
+    this.regex = regex, this.options = options;
+  }
+  hasOption(name) {
+    return name in this.options;
+  }
+  optionValue(name) {
+    return this.options[name];
+  }
+  getFields(record) {
+    let specs = [], regex = new RegExp(this.regex), allSpecs = this.getSpecs(record);
+    for (let spec of allSpecs)
+      if (regex.test(spec))
+        specs.push(spec);
+    if (this.hasOption("sort"))
+      specs.sort();
+    return specs;
+  }
+  getSpecs(record) {
+    let minDepth = 1, maxDepth = 1;
+    if (this.hasOption("full_match"))
+      maxDepth = -1;
+    else if (this.hasOption("depth")) {
+      let depth = parseInt(this.optionValue("depth") ?? "1", 10);
+      minDepth = depth, maxDepth = depth;
+    }
+    let paths = [];
+    return this.getPaths(record, 1, minDepth, maxDepth, [], paths), paths.map((p) => p.join("/"));
+  }
+  getPaths(data, currentDepth, minDepth, maxDepth, currentKeys, foundPaths) {
+    if (currentDepth >= minDepth) {
+      if (typeof data !== "object" || data === null || this.hasOption("return_refs")) {
+        if (currentKeys.length > 0)
+          foundPaths.push([...currentKeys]);
+      }
+    }
+    if (Array.isArray(data)) {
+      for (let index = 0;index < data.length; index++)
+        if (currentDepth <= maxDepth || maxDepth === -1)
+          this.getPaths(data[index], currentDepth + 1, minDepth, maxDepth, [...currentKeys, `#${index}`], foundPaths);
+    }
+    if (typeof data === "object" && data !== null && !Array.isArray(data)) {
+      for (let key of Object.keys(data))
+        if (currentDepth <= maxDepth || maxDepth === -1)
+          this.getPaths(data[key], currentDepth + 1, minDepth, maxDepth, [...currentKeys, key], foundPaths);
+    }
+  }
 }
 
 // native/snippets/worker.ts
 import { createInterface } from "node:readline";
 import { once } from "node:events";
+Object.defineProperty(Record, "sdk", { value: Object.freeze({
+  Record,
+  clearSortCache,
+  Executor,
+  transformCode,
+  KeyGroups,
+  KeySpec,
+  findKey,
+  setKey,
+  NoSuchKeyError,
+  clearKeySpecCaches
+}) });
 var write = process.stdout.write.bind(process.stdout);
 async function send(data) {
   if (!write(JSON.stringify(data) + `
@@ -271,73 +815,55 @@ async function send(data) {
     await once(process.stdout, "drain");
 }
 async function main() {
-  const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
-  const methods = new Map;
-  let paths = [];
-  const states = new Map;
-  for await (const text of lines) {
-    const q = JSON.parse(text);
+  let lines = createInterface({ input: process.stdin, crlfDelay: 1 / 0 }), methods = /* @__PURE__ */ new Map, paths = [], states = /* @__PURE__ */ new Map;
+  for await (let text of lines) {
+    let q = JSON.parse(text);
     if (!methods.size) {
-      for (const phase of ["pre", "code", "post"]) {
-        const code = phase !== "code" ? q[phase] : q.mode === "xform" || q.mode === "annotate" ? q.code + `
+      for (let phase of ["pre", "code", "post"]) {
+        let code = phase !== "code" ? q[phase] : q.mode === "xform" || q.mode === "annotate" ? q.code + `
 ;return r;` : q.mode === "join" ? q.code + `
 ;return d;` : autoReturn(q.code);
-        methods.set(phase, new Function("r", "$line", "$filename", "state", "__F", "push_input", "push_output", "B", "A", "filename", "d", "i", "Record", code));
+        methods.set(phase, Function("r", "$line", "$filename", "state", "__F", "push_input", "push_output", "B", "A", "filename", "d", "i", "Record", code));
       }
       await send({});
       continue;
     }
     if (q.release) {
-      states.delete(q.release);
-      await send({});
+      states.delete(q.release), await send({});
       continue;
     }
-    const scope = q.scope ?? 0;
+    let scope = q.scope ?? 0;
     if (!states.has(scope))
       states.set(scope, {});
     paths = q.paths ?? paths;
-    const r = new Record(q.r), output = [], input = [];
-    let suppress = 0, printed = "";
-    const access = (i, put, v) => {
-      let o = r.dataRef();
-      const parts = paths[Number(i)];
+    let r = new Record(q.r), output = [], input = [], suppress = 0, printed = "", access = (i, put, v) => {
+      let o = r.dataRef(), parts = paths[Number(i)];
       for (let j = 0;j < parts.length; j++) {
-        const part = parts[j], k = Array.isArray(part) ? part[0] : part;
+        let part = parts[j], k = Array.isArray(part) ? part[0] : part;
         if (!put) {
           o = o?.[k];
           continue;
         }
-        if (j === parts.length - 1) {
-          Object.defineProperty(o, k, { value: v, writable: true, enumerable: true, configurable: true });
-          return true;
-        }
+        if (j === parts.length - 1)
+          return Object.defineProperty(o, k, { value: v, writable: !0, enumerable: !0, configurable: !0 }), !0;
         if (!Object.hasOwn(o, k) || o[k] == null || typeof o[k] !== "object")
-          Object.defineProperty(o, k, { value: Array.isArray(parts[j + 1]) ? [] : {}, writable: true, enumerable: true, configurable: true });
+          Object.defineProperty(o, k, { value: Array.isArray(parts[j + 1]) ? [] : {}, writable: !0, enumerable: !0, configurable: !0 });
         o = o[k];
       }
       return o;
-    };
-    const accessor = new Proxy(Object.create(null), {
-      get: (_, i) => access(i, false),
-      set: (_, i, v) => access(i, true, v)
-    });
-    const asRecords = (rows) => rows?.map((v) => new Record(v)) ?? [];
-    process.stdout.write = (chunk) => {
-      printed += String(chunk);
-      return true;
-    };
-    const value = methods.get(q.phase)(r, q.line, q.filename, states.get(scope), accessor, (...a) => {
-      suppress = 1;
-      input.push(...a);
+    }, accessor = new Proxy(Object.create(null), {
+      get: (_, i) => access(i, !1),
+      set: (_, i, v) => access(i, !0, v)
+    }), asRecords = (rows) => rows?.map((v) => new Record(v)) ?? [];
+    process.stdout.write = (chunk) => (printed += String(chunk), !0);
+    let value = methods.get(q.phase)(r, q.line, q.filename, states.get(scope), accessor, (...a) => {
+      suppress = 1, input.push(...a);
     }, (...a) => {
-      suppress = 1;
-      output.push(...a);
+      suppress = 1, output.push(...a);
     }, asRecords(q.before), asRecords(q.after), q.filename, r.dataRef(), q.other, Record);
-    process.stdout.write = write;
-    await send({ r, value, truth: Number(!!value), output, input, suppress, printed });
+    process.stdout.write = write, await send({ r, value, truth: Number(!!value), output, input, suppress, printed });
   }
 }
 main().catch((e) => {
-  console.error(e.message);
-  process.exit(1);
+  console.error(e.message), process.exit(1);
 });

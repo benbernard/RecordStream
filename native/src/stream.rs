@@ -26,6 +26,7 @@ pub struct Plan {
     actions: Vec<Action>,
     file: Option<String>,
     fast: bool,
+    pub typescript: bool,
 }
 
 pub fn keys(s: &str) -> Option<Vec<String>> {
@@ -241,6 +242,7 @@ impl Plan {
             actions,
             file,
             fast,
+            typescript: false,
         })
     }
 
@@ -260,6 +262,12 @@ impl Plan {
         }
     }
     fn record(&self, line: &[u8], out: &mut Vec<u8>) -> Option<()> {
+        if self.typescript
+            && line.iter().all(u8::is_ascii_whitespace)
+            && !matches!(self.actions[0], Action::Input { .. })
+        {
+            return Some(());
+        }
         if let [Action::Grep(expr, _) | Action::Eval(expr) | Action::Xform(expr)] =
             self.actions.as_slice()
         {
