@@ -93,9 +93,15 @@ export class DecollateOperation extends Operation {
       const deaggregator = this.deaggregators[depth]!;
       const results = deaggregator.deaggregate(record);
 
+      const base = record.toJSON();
+      for (const name of deaggregator.omitFields ?? []) {
+        delete base[name];
+      }
       for (const deaggregated of results) {
         let merged: Record;
-        if (this.onlyDeaggregated) {
+        if (this.onlyDeaggregated && deaggregator.omitFields) {
+          merged = deaggregated;
+        } else if (this.onlyDeaggregated) {
           // Extract only the fields that differ from the original record
           const origData = record.toJSON();
           const deaggData = deaggregated.toJSON();
@@ -108,7 +114,7 @@ export class DecollateOperation extends Operation {
           merged = new Record(onlyNew);
         } else {
           merged = new Record({
-            ...record.toJSON(),
+            ...base,
             ...deaggregated.toJSON(),
           });
         }

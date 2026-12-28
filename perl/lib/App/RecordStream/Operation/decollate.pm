@@ -81,9 +81,15 @@ sub accept_record_aux
   {
     my $deaggregator = $this->{'DEAGGREGATORS'}->[$depth];
 
+    my $base = $record;
+    if ($deaggregator->can('omit_fields'))
+    {
+      $base = {%$record};
+      delete @$base{$deaggregator->omit_fields()};
+    }
     for my $deaggregated_record (@{$deaggregator->deaggregate($record)})
     {
-      $this->accept_record_aux($depth + 1, App::RecordStream::Record->new({%$record, %$deaggregated_record}));
+      $this->accept_record_aux($depth + 1, App::RecordStream::Record->new({%$base, %$deaggregated_record}));
     }
   }
   else
