@@ -37,7 +37,60 @@ pub fn perl() -> io::Result<Command> {
     let mut cmd = Command::new("perl");
     // Request the canonical serializer used by the Perl test harness.
     cmd.env("HARNESS_ACTIVE", "1")
+        .arg(
+            if matches!(
+                env::args_os().nth(1).as_deref().and_then(|s| s.to_str()),
+                Some("togdgraph" | "fromtcpdump")
+            ) {
+                "-C0"
+            } else {
+                "-CSDA"
+            },
+        )
         .arg(root()?.join("perl/recs"));
+    Ok(cmd)
+}
+
+pub fn text(args: &[String]) -> io::Result<Command> {
+    let mut cmd = perl()?;
+    if args.first().is_some_and(|s| {
+        matches!(
+            s.as_str(),
+            "annotate"
+                | "assert"
+                | "chain"
+                | "collate"
+                | "decollate"
+                | "delta"
+                | "eval"
+                | "flatten"
+                | "fromcsv"
+                | "fromjsonarray"
+                | "fromkv"
+                | "frommultire"
+                | "fromre"
+                | "fromsplit"
+                | "generate"
+                | "grep"
+                | "join"
+                | "multiplex"
+                | "normalizetime"
+                | "sort"
+                | "stream2table"
+                | "substream"
+                | "tocsv"
+                | "tohtml"
+                | "tojsonarray"
+                | "topn"
+                | "toprettyprint"
+                | "toptable"
+                | "totable"
+                | "xform"
+        )
+    }) && !args.iter().any(|s| s.starts_with("--help"))
+    {
+        cmd.arg(root()?.join("native/unicode.pl"));
+    }
     Ok(cmd)
 }
 
@@ -66,7 +119,7 @@ pub fn exec(mut cmd: Command, args: &[String]) -> io::Result<i32> {
 }
 
 pub fn replay(args: &[String], mut input: impl Read) -> io::Result<i32> {
-    let mut child = perl()?.args(args).stdin(Stdio::piped()).spawn()?;
+    let mut child = text(args)?.args(args).stdin(Stdio::piped()).spawn()?;
     let mut pipe = child.stdin.take().unwrap();
     let result = io::copy(&mut input, &mut pipe);
     drop(pipe);

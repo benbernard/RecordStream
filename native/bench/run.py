@@ -138,6 +138,10 @@ def main():
                 runs = opts.runs or (11 if count <= 10 else 3)
                 for name in cases:
                     for engine in opts.engines.split(","):
+                        if engine == "ts" and size == "10GB" and name == "fromcsv":
+                            print("Skipping 10 GB TS CSV, which reads the entire file into a JS string",
+                                  file=sys.stderr)
+                            continue
                         cmd = command(name, engine, db)
                         no_match = (name == "identity" and not count) or (
                             name in ("grep", "pipe") and count <= 1)

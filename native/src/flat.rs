@@ -22,7 +22,9 @@ fn quoted(s: &[u8]) -> Option<(&[u8], &[u8])> {
         return None;
     }
     let value = &rest[..end];
-    if !value.is_ascii() || value.iter().copied().min().is_some_and(|b| b < 32) {
+    if (!value.is_ascii() && simdutf8::basic::from_utf8(value).is_err())
+        || value.iter().copied().min().is_some_and(|b| b < 32)
+    {
         return None;
     }
     Some((value, &rest[end + 1..]))

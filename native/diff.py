@@ -25,6 +25,7 @@ class Case:
     args: list
     data: bytes = b""
     reference: str = "perl"
+    expected: tuple | None = None
 
 
 def invoke(cmd, case):
@@ -135,7 +136,7 @@ def data_cases(tmp):
          "Name: Ada Lovelace\nAddress: London\n"),
         ("fromjsonarray", '[{"id":1},{"id":2}]\n'), ("fromkv", "name=sample\n"),
         ("flatten --deep x", '{"x":{"a":1}}\n'),
-        ("decollate -d unarray,x", '{"x":[1,2,3]}\n'),
+        ("decollate -d unarray,x,a", '{"x":[1,2,3]}\n'),
         ("generate 'echo {}'", "{}\n"),
         ("tocsv -k x,y", '{"x":"hello world","y":"a,b"}\n{}\n'),
     ]:
@@ -159,11 +160,54 @@ def data_cases(tmp):
         yield Case("lang "+lang, ["grep","--lang",lang,expr], data, "ts")
 
 
+def unicode_cases(tmp):
+    # The UTF-8 contract deliberately supersedes legacy byte handling.
+    def fixture(label, args, data, result, code=0):
+        if isinstance(data, str):
+            data = data.encode()
+        return Case("Unicode " + label, args, data, "utf8",
+                    (result.encode(), "silent" if not code else "diagnostic", code))
+
+    text = 'é🌙é東京'
+    raw = '{"x":"' + text + '"}\n'
+    escaped = '{"x":"\\u00e9\\ud83c\\udf19e\\u0301東京"}\n'
+    yield fixture("literal", ["grep","1"], raw, raw)
+    yield fixture("surrogate pair", ["grep","1"], escaped, raw)
+    yield fixture("combining length", ["eval","length({{x}})"], raw, "6\n")
+    yield fixture("Perl case", ["eval","uc({{x}})"], raw, 'É🌙É東京\n')
+    yield fixture("key", ["eval","{{名}}"], '{"名":"李"}\n', '李\n')
+    yield fixture("nested key spec", ["eval","{{住所/市}}"], '{"住所":{"市":"東京"}}\n', '東京\n')
+    yield fixture("literal argument", ["grep",'{{x}} eq "'+text+'"'], raw, raw)
+    yield fixture("fast key", ["eval","--lang","fast","length(.名)"], '{"名":"é🌙"}\n', '3\n')
+    yield fixture("fast assignment", ["xform","--lang","fast",'.都市 = "東京"'], '{}\n', '{"都市":"東京"}\n')
+    yield fixture("comparison", ["sort","-k","x"], '{"x":"東京"}\n{"x":"é"}\n', '{"x":"é"}\n{"x":"東京"}\n')
+    yield fixture("regex", ["fromre","-k","語","^名=(.+)$"], "名=Åsa🌙\n", '{"語":"Åsa🌙"}\n')
+    yield fixture("CSV header", ["fromcsv","--header"], "姓名,都市\nAda,東京\n", '{"姓名":"Ada","都市":"東京"}\n')
+    yield fixture("CSV quoted", ["fromcsv","-k","名,x"], '"é,🌙",中\n', '{"x":"中","名":"é,🌙"}\n')
+    yield fixture("CSV output", ["tocsv","-k","名,x"], '{"名":"東京","x":"é"}\n', "名,x\n東京,é\n")
+    yield fixture("split", ["fromsplit","-k","名,x"], '東京,🌙\n', '{"x":"🌙","名":"東京"}\n')
+    yield fixture("table cells", ["totable","-k","x,y"], '{"x":"自🌙","y":1}\n{"x":"é","y":4}\n',
+                  "x      y\n----   -\n自🌙   1\né      4\n")
+    yield fixture("BOM", ["grep","1"], b"\xef\xbb\xbf"+raw.encode(), raw)
+    yield fixture("invalid UTF-8", ["grep","1"], b'{"x":"\xff"}\n', "", 2)
+    path = tmp / "文書 🌙.jsonl"
+    path.write_text(raw, encoding="utf8")
+    yield fixture("filename", ["grep","1",str(path)], "", raw)
+    for lang, op in [("js","==="),("ts","==="),("py","=="),("pl","eq")]:
+        yield fixture(lang + " snippet", ["grep","--lang",lang,'{{x}} '+op+' "'+text+'"'], raw, raw)
+
+
 def check(case):
     perl, ts, native = (invoke(c, case) for c in [PERL, TS, NATIVE])
     expected = perl if case.reference == "perl" else ts
     reason = ""
-    if case.reference == "ts":
+    if case.reference == "utf8":
+        expected = case.expected
+        reason = "UTF-8 contract, code point length and terminal cell width"
+    elif case.name.startswith("escaped "):
+        expected = (perl[0].replace(b"\xe9", "é".encode()), *perl[1:])
+        reason = "Encode escaped Latin-1 as valid UTF-8"
+    elif case.reference == "ts":
         reason = "TS extension"
     elif case.args[0] in OPTIONAL or (case.args[0] == "help" and case.args[-1] in OPTIONAL):
         if perl[1] in ("dependency", "command") and native[0]:
@@ -186,12 +230,16 @@ def check(case):
         print("FAIL", case.name, "expected", str(expected[0][:125]), expected[1:],
               "got", str(native[0][:125]), native[1:], flush=True)
     differences = [k for k, a, b in zip(["stdout", "stderr", "exit"], perl, ts) if a != b]
-    return (case.name, expected == native, differences, reason)
+    result = (case.name, expected == native, differences, reason)
+    if case.reference == "utf8":
+        result += ({k: [v[0].decode("utf-8", "backslashreplace"), *v[1:]]
+                    for k, v in zip(["perl", "ts", "native"], (perl, ts, native))},)
+    return result
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--group", choices=["help","data","all"], default="all")
+    parser.add_argument("--group", choices=["help","data","unicode","all"], default="all")
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--report")
     opts = parser.parse_args()
@@ -207,10 +255,12 @@ def main():
                           COLUMNS="100", LINES="30", LC_ALL="C", TZ="UTC", PAGER="cat",
                           XDG_CONFIG_HOME=directory, RECS_RUNTIME=str(Path.cwd()))
         cases = []
-        if opts.group != "data":
+        if opts.group in ("help","all"):
             cases.extend(help_cases())
-        if opts.group != "help":
+        if opts.group in ("data","all"):
             cases.extend(data_cases(tmp))
+        if opts.group in ("unicode", "all"):
+            cases.extend(unicode_cases(tmp))
         with ThreadPoolExecutor(opts.jobs) as pool:
             results = list(pool.map(check, cases))
         if opts.report:

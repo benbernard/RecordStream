@@ -27,12 +27,19 @@ pub fn json(out: &mut Vec<u8>, row: &Row) -> Option<Flow> {
 pub fn run(mut op: Operation, args: &[String], out: &mut impl Write) -> io::Result<i32> {
     let mut history = spooled_tempfile(8 * 1024 * 1024);
     let mut input = BufReader::new(io::stdin());
+    if input.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
+        input.consume(3);
+    }
     let mut line = Vec::new();
     let mut bytes = Vec::new();
     let mut written = 0u64;
     loop {
         line.clear();
         let eof = input.read_until(10, &mut line)? == 0;
+        if simdutf8::basic::from_utf8(&line).is_err() {
+            eprintln!("recs: input is not valid UTF-8");
+            return Ok(2);
+        }
         history.write_all(&line)?;
         bytes.clear();
         let data = (!eof).then(|| line.strip_suffix(b"\n").unwrap_or(&line));
@@ -45,7 +52,7 @@ pub fn run(mut op: Operation, args: &[String], out: &mut impl Write) -> io::Resu
             }
             // Restore operation state without printing the committed prefix
             // twice. Read and write concurrently to avoid pipe backpressure.
-            let mut child = compat::perl()?
+            let mut child = compat::text(args)?
                 .args(args)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
@@ -200,10 +207,10 @@ fn top(args: &[String]) -> Option<Operation> {
         return None;
     }
     let mut seen = HashMap::new();
-    Some(records(move |mut row, out| {
+    Some(records(move |row, out| {
         let mut group = String::new();
         for k in &fields {
-            group.push_str(&scalar(row.entry(k).or_insert(Value::Null))?);
+            group.push_str(&scalar(row.get(k).filter(|v| !v.is_null())?)?);
             group.push_str(&sep);
         }
         let count = seen.entry(group).or_insert(0i64);
@@ -416,6 +423,6 @@ pub fn parse(args: &[String]) -> Option<Operation> {
                 json(out, &row)
             }))
         }
-        _ => None,
+        _ => crate::text::parse(cmd, opts),
     }
 }

@@ -11,3 +11,7 @@ rayon = "1"
 tempfile = "3"
 
 sonic-rs = "0.5"
+regex = "1"
+unicode-width = "0.2.3"
+simdutf8 = "0.1.5"
+serde = "1.0.230"

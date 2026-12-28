@@ -14,6 +14,7 @@ use std::{
     io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write},
 };
 use tempfile::{spooled_tempfile, SpooledTempFile};
+use unicode_width::UnicodeWidthStr;
 
 const MEMORY: usize = 8 * 1024 * 1024;
 
@@ -166,9 +167,9 @@ impl Table {
                 Value::Bool(_) | Value::Object(_) | Value::Array(_) => v.to_string(),
                 _ => scalar(v).unwrap(),
             };
-            *w = (*w).max(text.len());
+            *w = (*w).max(text.width());
+            self.lines.write_all(&(text.len() as u64).to_le_bytes())?;
             self.lines.write_all(text.as_bytes())?;
-            self.lines.write_all(b"\n")?;
         }
         Ok(true)
     }
@@ -180,7 +181,7 @@ impl Table {
                 return out.write_all(b"\n\n");
             }
             for (name, w) in self.names.iter().zip(&mut self.widths) {
-                *w = (*w).max(name.len());
+                *w = (*w).max(name.width());
             }
             for underline in [false, true] {
                 for (i, (k, &w)) in self.names.iter().zip(&self.widths).enumerate() {
@@ -190,7 +191,7 @@ impl Table {
                     if underline {
                         write!(out, "{:-<w$}", "")?;
                     } else {
-                        write!(out, "{k:<w$}")?;
+                        write!(out, "{k}{:pad$}", "", pad = w - k.width())?;
                     }
                 }
                 writeln!(out)?;
@@ -198,18 +199,23 @@ impl Table {
         }
         self.lines.rewind()?;
         let mut buf = BufReader::new(self.lines);
-        let mut value = String::new();
+        let mut storage = Vec::new();
         let mut i = 0;
-        loop {
-            value.clear();
-            if buf.read_line(&mut value)? == 0 {
-                break;
-            }
-            value.pop();
+        while !buf.fill_buf()?.is_empty() {
+            let mut size = [0; 8];
+            buf.read_exact(&mut size)?;
+            storage.resize(u64::from_le_bytes(size) as usize, 0);
+            buf.read_exact(&mut storage)?;
+            let value = std::str::from_utf8(&storage).map_err(io::Error::other)?;
             if i != 0 {
                 out.write_all(b"   ")?;
             }
-            write!(out, "{value:<w$}", w = self.widths[i])?;
+            write!(
+                out,
+                "{value}{:pad$}",
+                "",
+                pad = self.widths[i] - value.width()
+            )?;
             i += 1;
             if i == self.names.len() {
                 writeln!(out)?;
@@ -304,6 +310,9 @@ impl Bulk {
     pub fn run(mut self, args: &[String], out: &mut impl Write) -> io::Result<i32> {
         let mut src = Source::open(self.file.as_deref())?;
         let mut r = BufReader::with_capacity(128 * 1024, &mut src.reader);
+        if r.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
+            r.consume(3);
+        }
         let mut block = Vec::with_capacity(4 * 1024 * 1024);
         let mut ok = true;
         'batch: loop {
@@ -320,6 +329,10 @@ impl Bulk {
                 lines.par_iter().map(parse).collect()
             };
             let Some(rows) = rows else {
+                if simdutf8::basic::from_utf8(&block).is_err() {
+                    eprintln!("recs: input is not valid UTF-8");
+                    return Ok(2);
+                }
                 ok = false;
                 break;
             };

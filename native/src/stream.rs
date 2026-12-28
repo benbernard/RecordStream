@@ -115,30 +115,7 @@ fn action(cmd: &str, args: &[String], fast: bool) -> Option<Action> {
     }
 }
 
-pub fn decode(line: &[u8], fast: bool) -> Option<Row> {
-    // JSON::PP and Cpanel::JSON::XS differ on floating point formatting,
-    // large numbers, escapes and byte/character conversion. Leave those
-    // inputs to the exact installed Perl backend in compatibility mode.
-    if !fast && (!line.is_ascii() || memchr::memchr(b'\\', line).is_some()) {
-        return None;
-    }
-    let row: Row = sonic_rs::from_slice(line).ok()?;
-    if !fast && !row.values().all(compatible) {
-        return None;
-    }
-    Some(row)
-}
-
-fn compatible(v: &Value) -> bool {
-    match v {
-        Value::Number(n) => n
-            .as_i64()
-            .is_some_and(|i| i.unsigned_abs() <= 9_007_199_254_740_991),
-        Value::Array(a) => a.iter().all(compatible),
-        Value::Object(m) => m.values().all(compatible),
-        _ => true,
-    }
-}
+pub use crate::json::decode;
 
 fn json(out: &mut Vec<u8>, row: &Row) -> Option<()> {
     sonic_rs::to_writer(&mut *out, row).ok()?;
@@ -162,10 +139,7 @@ fn csv_field(out: &mut Vec<u8>, s: &str, sep: u8) {
 }
 
 fn input(line: &[u8], fields: &[String], sep: u8, csv: bool) -> Option<Row> {
-    if !line.is_ascii()
-        || line.contains(&b'\r')
-        || (csv && (line.contains(&b'"') || line.contains(&b'\\')))
-    {
+    if line.contains(&b'\r') || (csv && (line.contains(&b'"') || line.contains(&b'\\'))) {
         return None;
     }
     let mut row = Row::new();
@@ -384,6 +358,9 @@ impl Plan {
             Box::new(io::stdin())
         };
         let mut reader = BufReader::with_capacity(4 * 1024 * 1024, source);
+        if !emitted && reader.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
+            reader.consume(3);
+        }
         if matches!(self.actions[0], Action::Array) {
             return array(reader, out);
         }
@@ -422,6 +399,10 @@ impl Plan {
                 parts.par_iter().map(|part| self.chunk(part)).collect()
             };
             let Some(result) = result else {
+                if simdutf8::basic::from_utf8(block).is_err() {
+                    eprintln!("recs: input is not valid UTF-8");
+                    return Ok(2);
+                }
                 if self.fast {
                     for line in block.split_inclusive(|&b| b == 10) {
                         let mut v = vec![];
@@ -471,6 +452,10 @@ fn array(mut r: impl BufRead, out: &mut impl Write) -> io::Result<i32> {
         line.clear();
         if r.read_until(10, &mut line)? == 0 {
             break;
+        }
+        if simdutf8::basic::from_utf8(&line).is_err() {
+            eprintln!("recs: input is not valid UTF-8");
+            return Ok(2);
         }
         out.write_all(if first { b"[" } else { b"," })?;
         first = false;

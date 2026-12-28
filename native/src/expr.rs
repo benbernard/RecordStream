@@ -5,11 +5,17 @@ use serde_json::{Map, Value};
 
 pub type Row = Map<String, Value>;
 pub fn key(s: &str) -> bool {
-    !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    !s.is_empty() && s.chars().all(key_char)
 }
 
+fn key_char(c: char) -> bool {
+    c.is_ascii_alphanumeric()
+        || c == '_'
+        || (!c.is_ascii() && !c.is_control() && !c.is_whitespace())
+}
 #[derive(Debug)]
 enum Atom {
+    Length(String),
     Field(String),
     Literal(Value),
 }
@@ -27,6 +33,9 @@ fn field(s: &str, fast: bool) -> Option<&str> {
 
 impl Atom {
     fn parse(s: &str, fast: bool) -> Option<Self> {
+        if let Some(arg) = s.strip_prefix("length(").and_then(|s| s.strip_suffix(')')) {
+            return Some(Self::Length(field(arg.trim(), fast)?.into()));
+        }
         if let Some(name) = field(s, fast) {
             return Some(Self::Field(name.into()));
         }
@@ -39,7 +48,7 @@ impl Atom {
         let quote = s.chars().next()?;
         if matches!(quote, '\'' | '"') {
             let inner = s.strip_prefix(quote)?.strip_suffix(quote)?;
-            if inner.is_ascii() && !inner.contains([quote, '\\', '$', '@']) {
+            if !inner.contains([quote, '\\', '$', '@']) {
                 return Some(Self::Literal(inner.into()));
             }
         }
@@ -49,6 +58,7 @@ impl Atom {
     fn read(&self, get: &impl Fn(&str) -> Option<Value>, fast: bool) -> Option<Value> {
         match self {
             Self::Literal(v) => Some(v.clone()),
+            Self::Length(k) => Some(get(k)?.as_str()?.chars().count().into()),
             Self::Field(k) => get(k).or_else(|| fast.then_some(Value::Null)),
         }
     }
@@ -65,6 +75,8 @@ pub struct Expr {
 fn split_atom(s: &str, fast: bool) -> Option<(Atom, &str)> {
     let end = if let Some(q @ ('\'' | '"')) = s.chars().next() {
         s[1..].find(q)? + 2
+    } else if s.starts_with("length(") {
+        s.find(')')? + 1
     } else if s.starts_with("{{") {
         s.find("}}")? + 2
     } else if s.starts_with("$r->{") {
@@ -72,9 +84,10 @@ fn split_atom(s: &str, fast: bool) -> Option<(Atom, &str)> {
     } else {
         let skip = usize::from(s.starts_with(['-', '.']));
         skip + s[skip..]
-            .bytes()
-            .take_while(|c| c.is_ascii_alphanumeric() || *c == b'_')
-            .count()
+            .chars()
+            .take_while(|&c| key_char(c))
+            .map(char::len_utf8)
+            .sum::<usize>()
     };
     Some((Atom::parse(&s[..end], fast)?, s[end..].trim_start()))
 }

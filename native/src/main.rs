@@ -2,9 +2,11 @@ mod bulk;
 mod compat;
 mod expr;
 mod flat;
+mod json;
 mod ordered;
 mod sort;
 mod stream;
+mod text;
 
 use std::{
     env,
@@ -146,11 +148,17 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
             return Ok(2);
         }
     }
-    compat::exec(compat::perl()?, &args)
+    compat::exec(compat::text(&args)?, &args)
 }
 
 fn main() {
-    let status = match run(env::args().collect()) {
+    let args = env::args_os()
+        .map(|s| {
+            s.into_string()
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "arguments must be UTF-8"))
+        })
+        .collect::<io::Result<_>>();
+    let status = match args.and_then(run) {
         Ok(n) => n,
         Err(e) if e.kind() == io::ErrorKind::BrokenPipe => 141,
         Err(e) => {
