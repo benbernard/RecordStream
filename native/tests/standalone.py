@@ -41,6 +41,10 @@ def run(case, exe, work, env):
         # These original Perl tests wrap do_match in eval and check the
         # exception. They do not assert the keeper's partial output.
         args = case['args']
+        if case.get("cast_failure"):
+            if p.returncode == 1 and p.stdout.startswith(b"Usage: recs-collate") and b"invalid arguments for collate" in p.stderr:
+                return ""
+            return f"expected invalid cast, got {p.returncode} {p.stdout[:90]!r} {p.stderr[:90]!r}"
         errors = []
         if args[0] == "assert" and not case['expected']:
             errors = [r'\{\{zoo\}\}',r'Line:\s*2']

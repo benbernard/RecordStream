@@ -140,6 +140,9 @@ impl Database {
                     d.table = table.into();
                     has_table = true
                 }
+                // DBHandle consumes connection options and leaves positional
+                // arguments in ARGV. The Perl fromdb reader needs no input.
+                arg if !insert && !ts && !d.easy && !arg.starts_with('-') => (),
                 _ => return None,
             }
         }

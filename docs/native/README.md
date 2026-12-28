@@ -8,8 +8,8 @@ are required for the differential tests.
 * [Database commands](databases.md) include SQLite creation with
   `recs todb sales.db`, PostgreSQL and MySQL.
 * [Command examples and three-way differences](coverage.md) cover 44 Perl
-  command names. The examples demonstrate specific invocations. Full option
-  coverage and the mapping from the original test suites remain in progress.
+  command names. The examples demonstrate specific invocations. The option
+  audit is in progress.
 * [Parser research](parsing.md) and [earlier benchmarks](performance.md)
   describe the prototype. Its 0.606 s filter used wide integer-only data.
   The [mixed JSONL filter](results/mixed-filter.csv) measured **10.059 s**
@@ -19,12 +19,16 @@ are required for the differential tests.
   These are medians of three runs at `b04208a` with
   `grep '{{value}} > 49'`. Each native run required an explicit Rust
   trace with no snippet interpreter. The rest of the matrix is running.
-* Local checks passed 721 comparisons with JSON::PP and 382 data cases
+* Local checks passed 731 comparisons with JSON::PP and 392 data cases
   with each XS decoder. Those totals include 9 intentional arithmetic
   differences with PP, 18 with Cpanel::JSON::XS and 17 with JSON::XS. 42 optional driver cases passed.
   The [isolated mixed-input checks](../../native/tests/mixed.py) passed
   38/38 with no executables on PATH, including no snippet interpreter.
-  The suites overlap. Work to map every original test is ongoing.
+  The [isolated install](results/isolated.json) passed 54/54 checks
+  covering all 44 Perl commands, the four additional TS data commands,
+  TS aliases, help, version and Explorer sessions. The suites overlap.
+  The [original test mapping](tests.md) reports
+  2,564 checks across 75 Perl files and 1,898 TS cases in 100 files.
 
 ## Build and run
 
@@ -182,6 +186,7 @@ python3 native/diff.py --report differences.json
 python3 native/log_drivers.py .cache/drivers
 export PERL5LIB="$PWD/.cache/drivers${PERL5LIB:+:$PERL5LIB}"
 python3 native/tests/mixed.py --report mixed.json
+/usr/bin/python3 native/tests/isolated.py --report isolated.json
 python3 native/diff.py --group drivers --report drivers.json
 python3 native/diff.py --group data --report xs.json
 python3 native/coverage.py differences.json drivers.json > coverage.md
@@ -190,11 +195,11 @@ python3 native/coverage.py differences.json drivers.json > coverage.md
 The [ledger](coverage.md#case-ledger) records each comparison, including
 Unicode fixes, TS extensions, driver differences and changing Perl
 reference addresses. The generated scalar cases ran against all three
-JSON encoders locally. Each variant passed all 382 data cases.
+JSON encoders locally. Each variant passed all 392 data cases.
 
 ## Remaining work
 
-The full Perl and TS suite port, option audit, final benchmarks and
+The option audit, final benchmarks and
 independent review are still open. The command inventory is not a promise
 that every valid invocation works. Unimplemented options now fail locally.
 Custom site modules, interactive tools, uncommon graph settings and

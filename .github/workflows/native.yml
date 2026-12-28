@@ -20,7 +20,7 @@ jobs:
           - { runner: macos-15-intel, platform: darwin-x64 }
           - { runner: windows-2025, platform: windows-x64 }
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -64,7 +64,9 @@ jobs:
           export PERL5LIB="$RUNNER_TEMP/perl"
           bash native/check-options.sh
           python native/tests/servers.py --report servers.json
+          python native/tests/mapping.py . --output test-map.csv
           python native/tests/mixed.py --report mixed.json
+          /usr/bin/python3 native/tests/isolated.py --report isolated.json
           /usr/bin/python3 native/diff.py --group drivers --report drivers.json
           python native/coverage.py differences.json drivers.json > coverage.md
           python native/tests/literals.py --report literals-xs.json
@@ -76,11 +78,13 @@ jobs:
           path: |
             differences.json
             drivers.json
+            isolated.json
             coverage.md
             xs.json
             literals.json
             literals-xs.json
             measurements.csv
+            test-map.csv
             standalone.json
             perl-api.json
             legacy.json

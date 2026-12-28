@@ -32,18 +32,49 @@ impl Input {
         if !dl {
             return Some(Self::Key(s.into()));
         }
+        // In the domain language bare rec is a valuation of the entire
+        // record. A quoted 'rec' is still a field. Reject aggregators in
+        // scalar and valuation positions before compiling any inner code.
         let mut s = s;
-        for wrapper in ["val", "snip", "key", "field"] {
-            if let Some(arg) = s
-                .strip_prefix(wrapper)
-                .and_then(|s| s.strip_prefix('('))
-                .and_then(|s| s.strip_suffix(')'))
-            {
-                if wrapper == "snip" {
-                    return Self::snippet(snippet_text(arg), js);
-                }
-                s = arg.trim();
+        let mut scalar = false;
+        loop {
+            if s.starts_with(['\'', '"']) {
+                return Some(Self::Key(unquote(s).into()));
             }
+            if matches!(s, "rec" | "record" | "rec()" | "record()") {
+                return (!scalar).then_some(Self::Record);
+            }
+            if matches!(
+                s,
+                "firstrec"
+                    | "firstrecord"
+                    | "lastrec"
+                    | "lastrecord"
+                    | "count"
+                    | "ct"
+                    | "records"
+                    | "recs"
+            ) || s.starts_with(['$', '@', '%'])
+            {
+                return None;
+            }
+            if s.starts_with("<<")
+                || s.strip_prefix("sub")
+                    .is_some_and(|v| v.trim_start().starts_with('{'))
+                || !s.contains('(')
+            {
+                break;
+            }
+            let (wrapper, arg) = s.split_once('(')?;
+            let arg = arg.strip_suffix(')')?.trim();
+            match wrapper.trim() {
+                "type_valuation" if !scalar => {}
+                "snip" if !scalar => return Self::snippet(snippet_text(arg), js),
+                "val" | "valuation" if !scalar => scalar = true,
+                "type_scalar" | "scalar" | "key" | "field" => scalar = true,
+                _ => return None,
+            }
+            s = arg;
         }
         if let Some(code) = s.strip_prefix("<<").and_then(|s| s.strip_suffix(">>")) {
             return Self::snippet(code, js);
@@ -302,6 +333,10 @@ impl Function {
         } else {
             ("", s)
         };
+        let mut s = s.trim();
+        while dl && s.starts_with("type_agg(") {
+            s = s.strip_prefix("type_agg(")?.strip_suffix(')')?.trim();
+        }
         let (op, args) = call(s, dl)?;
         let op = if dl {
             op.strip_prefix('_').unwrap_or(op)

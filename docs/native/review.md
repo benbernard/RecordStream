@@ -72,3 +72,19 @@ an empty executable search path and a required Rust trace. Run
 Perl module on `PERL5LIB`. The harness detects the reference decoder.
 [Arithmetic tests](../../native/tests/arithmetic.py) check both record
 orders, sorting, deltas, sum, mean and variance with Python Decimal.
+
+## Aggregator and database options
+
+**High severity, fixed.** On input `{"rec":1,"x":2}`, Perl
+`collate -A 'r=array(rec)'` emits `{"r":[{"rec":1,"x":2}]}`.
+Native previously returned `{"r":[1]}`. The unquoted `rec` and `record`
+valuations now select the current record. The quoted key `'rec'` still
+selects the field. Rejecting an aggregator in a valuation or scalar
+position also prevents nested code from being mistaken for an ordinary
+snippet. The Perl domain tests now replay 109 invalid casts.
+
+**Low severity, fixed.** With the traditional `--dbfile` form, a trailing
+positional argument is left over after DBHandle consumes its options.
+Perl's fromdb operation does not read a record source. Native fromdb now
+accepts the trailing argument in this mode. The SQLite shorthand and TS
+argument rules are unchanged.

@@ -1,0 +1,272 @@
+[
+  {
+    "command": "annotate",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "assert",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "chain",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "collate",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "decollate",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "delta",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "eval",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "examples",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "flatten",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "fromapache",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "fromatomfeed",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "fromcsv",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "fromdb",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "fromjsonarray",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "fromkv",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "frommongo",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "frommultire",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "fromps",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "fromre",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "fromsplit",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "fromtcpdump",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "fromxferlog",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "fromxml",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "generate",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "grep",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "help",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "join",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "multiplex",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "normalizetime",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "sort",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "story",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "stream2table",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "substream",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "tocsv",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "todb",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "togdgraph",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "tognuplot",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "tohtml",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "tojsonarray",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "topn",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "toprettyprint",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "toptable",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "totable",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "xform",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "expandjson",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "parsedate",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "fromxls",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "tochart",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "fromdb",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "--ts help",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "--ts explorer",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "--ts alias",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "--ts high",
+    "engine": "rust",
+    "passed": true
+  },
+  {
+    "command": "--ts --version",
+    "engine": "rust",
+    "passed": true
+  }
+]

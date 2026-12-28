@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Port the CLI-visible assertions made outside the Perl keeper helpers."""
 import argparse
+from cli import rust_tests
 from pathlib import Path
 import json
 import re
@@ -58,7 +59,20 @@ def main():
               ['collate','-a','count','-a','sum,x','-a','sumy=sum,y','-a','biz/zap=count','-a','uuu/liz=firstrec'],
               '{"x":"1","y":"2"}\n{"x":"3","y":"4"}\n',records=[dict(sum_x=4,sumy=6,count=2,biz=dict(zap=2),uuu=dict(liz=dict(x='1',y='2')))])
         check('DBHandle','SQLite filename consumed before positional argument',
-              ['fromdb','--type','sqlite','--dbfile','tests/files/testDb','--sql','SELECT 1 AS foo'],records=[{'foo':1}])
+              ['fromdb','--sql','SELECT 1 AS foo','--type','sqlite','--dbfile','tests/files/testDb','foo'],records=[{'foo':1}])
+        rec='{"a":"b","c":"d"}\n'
+        rec2='{"0":"zero"}\n'
+        for title,code,lines,expected in [
+                ("Test special lookup","{{a}}",rec,"b\n"),
+                ("test special assign return","{{a}} = 3 . $line",rec,"31\n"),
+                ("test $r assign return",'$r->{foo} = "bar"',rec,"bar\n"),
+                ("test number only in special lookup","{{0}}",rec2,"zero\n"),
+                ("Test Global variables 1 and 4","$global += 2; $global",rec+rec2,"2\n4\n"),
+                ("Test named input and input2",'my $input=$line == 1 ? "bar" : "foo"; {{input}} = $input',
+                 rec+rec2,"bar\nfoo\n")]:
+            check('Executor',title,['eval',code],lines,expected)
+        check('Executor','test special assign',['xform','{{a}} = 3 . $line'],rec,records=[dict(a='31',c='d')])
+        check('Executor','test $r assign',['xform','$r->{foo} = "bar"'],rec,records=[dict(a='b',c='d',foo='bar')])
         spec=['recs-xform','$r->rename("foo", "zoo");','tests/files/testFile','|','recs-sort','--key','zoo=-n','|']
         text=(ROOT/(BASE+'Operation/chain.t')).read_text()
         for marker,args in [('SOLUTION',['--n',*spec,'recs-totable','|','recs-grep','|','bar']),
@@ -72,6 +86,15 @@ def main():
         packets=[json.loads(s) for s in text.split("<<SOLUTION;\n")[1].split("\nSOLUTION")[0].splitlines()]
         for row in packets:row["dns"]=None
         check("Operation/fromtcpdump","Net::DNS::Packet serialization (CLI)",["fromtcpdump","tests/files/test-capture1.pcap"],records=packets)
+        # The Perl test supplies a fake process table and UID converter.
+        # Use its four rows and converter in the native /proc test harness.
+        name="processes::linux::original_mock_table"
+        test=work/"units"
+        shutil.copy2(rust_tests(),test)
+        result=sp.run([test,"--exact",name],cwd=d,env=dict(PATH=d,HOME=d),capture_output=True,timeout=10)
+        passed=result.returncode==0 and b"1 passed;" in result.stdout
+        results.append(dict(source=BASE+"Operation/fromps.t",case="MockTable and UID converter",
+                            command="fromps",unit=name,error="" if passed else "mock table failed"))
         source='recs-fatpack'
         check(source,'fatpacked version reports fatpacked',['--version'],patterns=[('fatpacked',True)])
         check(source,'CSV json matches',['fromcsv'],'foo,bar,baz\n',records=[{'0':'foo','1':'bar','2':'baz'}])

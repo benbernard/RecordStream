@@ -149,6 +149,10 @@ def data_cases(tmp):
     path.write_bytes(data)
     # Adapted from perl/tests/RecordStream/Operation/grep.t and
     # tests/operations/transform/grep.test.ts.
+    for expr in ["array(rec)", "array(record)", "array('rec')", "array(valuation(x))",
+                 "array(type_valuation(rec))", "type_agg(sum(x))", "array(type_scalar(x))",
+                 "array(sum(x))", "array(firstrec)", "array(valuation(rec))"]:
+        yield Case("domain " + expr, ["collate","-A","r="+expr], b'{"x":2,"rec":1}\n')
     perl_rows = b"".join(('{"foo":%d,"zoo":"biz%d"}\n' % (i, i)).encode() for i in range(1, 6))
     for flag in [[], ["-v"], ["-A", "1"], ["-B", "1"], ["-C", "1"]]:
         yield Case("Perl grep " + " ".join(flag), ["grep", *flag, "$r->{foo} > 2"], perl_rows)
