@@ -29,7 +29,7 @@ def main():
         source=None
         for line in proc.stdout.splitlines():
             if line.endswith(".test.ts:"):source=line[:-1]
-            elif m:=re.match(r"^\((pass|fail)\) (.+?)(?: \[.*?ms\])?$",line):
+            elif m:=re.match(r"^\((pass|fail)\) (.+?)(?: \[[0-9.]+ms\])?$",line):
                 assert source
                 entry=dict(source=source,case=m[2],command="--ts",error="" if m[1]=="pass" else m[1])
                 if source=="tests/RecordStream.test.ts" and m[2].endswith("parses CSV with headers"):

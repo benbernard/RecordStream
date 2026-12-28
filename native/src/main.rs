@@ -6,6 +6,7 @@ mod chart;
 mod collate;
 mod database;
 mod delimited;
+mod explorer;
 mod expr;
 mod extensions;
 mod files;
@@ -63,6 +64,9 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
             return aliases::run(&args[1..]);
         }
         aliases::expand(&mut args);
+        if args.first().is_some_and(|s| s == "explorer") {
+            return explorer::run(&args[1..]);
+        }
         if let Some(code) = help::typescript(&args)? {
             return Ok(code);
         }
@@ -125,6 +129,9 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
         return Ok(0);
     }
     let flags = &args[1..];
+    if command == "explorer" {
+        return explorer::run(flags);
+    }
     if (command == "help" && flags == ["--sqlite"])
         || (matches!(command, "todb" | "fromdb") && flags == ["--help-sqlite"])
     {
@@ -311,6 +318,9 @@ fn upstream_api() {
     let method = q["method"].as_str().unwrap();
     let value = match method {
         "docToHelpText" | "loadAllDocs" | "loadDocForCommand" => ts_help::api(method, &q["params"]),
+        name if name.starts_with("explorer.") => {
+            explorer::test_api::query(&name[9..], &q["params"])
+        }
         "loadPlugins" => snippets::discover().unwrap(),
         "sdkSession" => snippets::test_session(&q["params"]),
         name if name.starts_with("update.") => update::api(&name[7..], &q["params"]),
