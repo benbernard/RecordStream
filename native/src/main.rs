@@ -49,6 +49,27 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
         if let Some(code) = help::typescript(&args)? {
             return Ok(code);
         }
+        if args.first().is_some_and(|s| s != "chain") && args.iter().any(|s| s == "|") {
+            args.insert(0, "chain".into());
+        }
+        if let Some(name) = args.first() {
+            if name == "help" && args.len() > 1 {
+                eprintln!("Unknown command: {}", args[1]);
+                return Ok(1);
+            }
+            if !name.starts_with('-')
+                && !include_str!("../options.tsv")
+                    .lines()
+                    .any(|s| s.split('\t').next() == Some(name))
+                && !matches!(
+                    name.as_str(),
+                    "expandjson" | "fromxls" | "parsedate" | "tochart" | "help"
+                )
+            {
+                eprintln!("Unknown command: {name}");
+                return Ok(1);
+            }
+        }
         if args.first().is_some_and(|s| {
             matches!(
                 s.as_str(),
@@ -103,6 +124,11 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
                 && flags.get(1).is_some_and(|a| a == "fast")));
     {
         let mut out = io::BufWriter::with_capacity(128 * 1024, io::stdout().lock());
+        if ts && command == "frommultire" {
+            if let Some(op) = text::multi(flags, true) {
+                return ordered::run(op, &args, &mut out);
+            }
+        }
         if !fast
             && snippets
             && flags

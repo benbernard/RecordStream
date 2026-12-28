@@ -1,6 +1,6 @@
 //! Stable external sort. Sequence numbers break ties across runs, including
 //! when -r reverses Perl's final (already stable) sequence.
-use crate::expr::{key, scalar, Row};
+use crate::expr::{key, lookup, path_mut, scalar, Row};
 use rayon::prelude::*;
 use std::{
     cmp::Ordering,
@@ -70,7 +70,7 @@ impl Sort {
                 "--key" | "-k" => {
                     for spec in it.next()?.split(',') {
                         let (name, kind) = spec.split_once('=').unwrap_or((spec, ""));
-                        if !key(name) {
+                        if name.is_empty() {
                             return None;
                         }
                         let descending = kind.starts_with('-');
@@ -106,10 +106,17 @@ impl Sort {
         })
     }
 
+    pub fn compare(&self, a: &Row, b: &Row) -> Ordering {
+        let key =
+            |row: &Row| self.make_key(|name| Some(lookup(row, name).cloned().unwrap_or_default()));
+        key(a).cmp(&key(b))
+    }
     pub fn push_line(&mut self, line: &[u8]) -> io::Result<bool> {
-        if let Some(flat) = crate::flat::Flat::parse(line)
-            .filter(|r| self.fields.iter().all(|f| r.get(&f.name).is_some()))
-        {
+        if let Some(flat) = crate::flat::Flat::parse(line).filter(|r| {
+            self.fields
+                .iter()
+                .all(|f| key(&f.name) && r.get(&f.name).is_some())
+        }) {
             let Some(k) = self.make_key(|name| flat.get(name)) else {
                 return Ok(false);
             };
@@ -121,7 +128,13 @@ impl Sort {
             return Ok(false);
         };
         for field in &self.fields {
-            let v = row.entry(field.name.clone()).or_default();
+            let name = field
+                .name
+                .strip_prefix('@')
+                .map(|s| crate::expr::fuzzy(&row, s));
+            let Some(v) = path_mut(&mut row, name.as_deref().unwrap_or(&field.name)) else {
+                continue;
+            };
             if v.is_null() && self.seq > 0 {
                 eprintln!("Use of uninitialized value in comparison");
             }
@@ -166,7 +179,8 @@ impl Sort {
         Some(Key::Bytes(bytes))
     }
     fn push(&mut self, row: &Row) -> io::Result<bool> {
-        let Some(k) = self.make_key(|name| row.get(name).cloned()) else {
+        let Some(k) = self.make_key(|name| Some(lookup(row, name).cloned().unwrap_or_default()))
+        else {
             return Ok(false);
         };
         let mut line = vec![];

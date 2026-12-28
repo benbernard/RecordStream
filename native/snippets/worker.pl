@@ -9,6 +9,15 @@ binmode STDIN, ':raw';
 binmode STDOUT, ':raw';
 $|=1;
 my $codec=JSON::PP->new->utf8->canonical->allow_blessed->convert_blessed;
+open my $rpc,'>&',\*STDOUT or die $!;
+$rpc->autoflush(1);
+sub record_method {
+    my ($method,$row,$spec,$other)=@_;
+    print $rpc $codec->encode({record_method=>$method,row=>$row,spec=>$spec,other=>$other}),"\n";
+    my $reply=$codec->decode(scalar <STDIN>);
+    die $reply->{error} if defined $reply->{error};
+    return $reply->{result};
+}
 my $init=$codec->decode(scalar <STDIN>);
 my $mode=$init->{mode};
 my $sdk=$init->{sdk};
@@ -62,7 +71,7 @@ while(defined(my $msg=<STDIN>)){
     my $scope=$q->{scope}||0;
     my $functions=$scopes{$scope} //= {map {$_=>compile_snippet($init->{$_},$_ eq 'code'?$suffix:'',$scope)} qw(pre code post)};
     $paths=$q->{paths} if exists $q->{paths};
-    my $r=RecsSDK->new($q->{r});
+    my $r=$sdk ? RecsSDK->new($q->{r}) : App::RecordStream::Record->new($q->{r});
     @inputs=();@outputs=();$suppress=0;
     my ($result,$printed)= (undef,'');
     {

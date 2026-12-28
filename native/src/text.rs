@@ -133,7 +133,7 @@ fn fromre(args: &[String]) -> Option<Operation> {
     }))
 }
 
-fn multi(args: &[String]) -> Option<Operation> {
+pub fn multi(args: &[String], ts: bool) -> Option<Operation> {
     let mut rules = vec![];
     let mut it = args.iter();
     let (mut keep, mut keep_all, mut clobber) = (vec![], false, false);
@@ -220,12 +220,18 @@ fn multi(args: &[String]) -> Option<Operation> {
                     .cloned()
                     .unwrap_or_else(|| format!("{index}-{n}"));
                 // Perl's lvalue lookup creates a null entry even on a miss.
-                if !clobber && !row.entry(k.clone()).or_insert(Value::Null).is_null() {
+                if !clobber
+                    && (if ts {
+                        row.contains_key(&k)
+                    } else {
+                        !row.entry(k.clone()).or_insert(Value::Null).is_null()
+                    })
+                {
                     pre = true;
                 }
                 pairs.push((k, matched.clone()));
             }
-            if pre {
+            if pre && (!ts || !row.is_empty()) {
                 flush(&mut row, out)?;
             }
             row.extend(pairs);
@@ -436,7 +442,7 @@ fn pretty(args: &[String]) -> Option<Operation> {
 pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
     match cmd {
         "fromre" => fromre(args),
-        "frommultire" => multi(args),
+        "frommultire" => multi(args, false),
         "fromkv" => kv(args),
         "tohtml" => html(args),
         "toprettyprint" => pretty(args),

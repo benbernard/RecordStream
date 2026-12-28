@@ -36,6 +36,8 @@ impl Language {
                 concat!(
                     include_str!("../../src/snippets/perl/RecsSDK.pm"),
                     "\n",
+                    include_str!("../snippets/record.pl"),
+                    "\n",
                     include_str!("../snippets/worker.pl")
                 ),
             ),
@@ -174,6 +176,48 @@ impl Options {
     }
 }
 
+// Dynamic SDK calls reuse the same key resolution and comparator logic as
+// the command line. Literal {{...}} references take the single-message path.
+fn record_method(op: &str, msg: &Row) -> io::Result<Value> {
+    let invalid = || io::Error::other("invalid record method arguments");
+    let r = msg
+        .get("row")
+        .and_then(Value::as_object)
+        .ok_or_else(invalid)?;
+    let spec = msg
+        .get("spec")
+        .and_then(Value::as_str)
+        .ok_or_else(invalid)?;
+    match op {
+        "compare" => {
+            let other = msg
+                .get("other")
+                .and_then(Value::as_object)
+                .ok_or_else(invalid)?;
+            let sort = crate::sort::Sort::parse(&["-k".into(), spec.into()]).ok_or_else(invalid)?;
+            Ok((sort.compare(r, other) as i32).into())
+        }
+        "group" => Ok(Value::Array(
+            crate::groups::expand(spec, r)?
+                .into_iter()
+                .map(Value::String)
+                .collect(),
+        )),
+        "keys" | "vivify" => {
+            let k = spec.strip_prefix('@').map(|s| fuzzy(r, s));
+            let k = k.as_deref().unwrap_or(spec);
+            if op == "keys" && crate::expr::lookup(r, k).is_none() {
+                return Ok(Value::Array(vec![]));
+            }
+            Ok(Value::Array(
+                crate::expr::components(k)
+                    .map(|s| Value::String(s.into_owned()))
+                    .collect(),
+            ))
+        }
+        _ => Err(invalid()),
+    }
+}
 pub struct Evaluator {
     child: Child,
     input: Option<ChildStdin>,
@@ -230,12 +274,26 @@ impl Evaluator {
         write_row(&mut buffer, msg)?;
         buffer.push(10);
         input.write_all(&buffer)?;
-        buffer.clear();
-        if self.output.read_until(10, &mut buffer)? == 0 {
-            return Err(io::Error::other("snippet interpreter exited"));
+        loop {
+            buffer.clear();
+            if self.output.read_until(10, &mut buffer)? == 0 {
+                return Err(io::Error::other("snippet interpreter exited"));
+            }
+            let response = crate::json::decode(&buffer, false)
+                .ok_or_else(|| io::Error::other("invalid snippet response"))?;
+            let Some(op) = response.get("record_method").and_then(Value::as_str) else {
+                return Ok(response);
+            };
+            let result = record_method(op, &response);
+            let reply = match result {
+                Ok(value) => Row::from([("result".to_owned(), value)]),
+                Err(e) => Row::from([("error".to_owned(), e.to_string().into())]),
+            };
+            buffer.clear();
+            write_row(&mut buffer, &reply)?;
+            buffer.push(10);
+            input.write_all(&buffer)?;
         }
-        crate::json::decode(&buffer, false)
-            .ok_or_else(|| io::Error::other("invalid snippet response"))
     }
     fn eval(&mut self, phase: &str, row: &Row, mut context: Row) -> io::Result<Row> {
         if !self.bound || context.contains_key("scope") {
@@ -247,11 +305,11 @@ impl Evaluator {
                     name.clone()
                 };
                 let mut parts = vec![];
-                for part in k.split('/') {
+                for part in crate::expr::components(&k) {
                     parts.push(
                         match part.strip_prefix('#').and_then(|v| v.parse::<usize>().ok()) {
                             Some(i) => Value::Array(vec![i.into()]),
-                            None => part.into(),
+                            None => part.into_owned().into(),
                         },
                     );
                 }

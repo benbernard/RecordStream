@@ -317,12 +317,43 @@ impl<'a> Parser<'a> {
         Some(left)
     }
 }
+// Borrow unescaped components on the hot path. A quoted slash is part
+// of the field name, including when it occurs inside an array path.
+pub fn components(mut k: &str) -> impl Iterator<Item = std::borrow::Cow<'_, str>> {
+    let mut done = false;
+    std::iter::from_fn(move || {
+        if done {
+            return None;
+        }
+        let mut start = 0;
+        while let Some(i) = k[start..].find('/') {
+            let at = start + i;
+            if at > 0 && k.as_bytes()[at - 1] == b'\\' {
+                start = at + 1;
+                continue;
+            }
+            let token = &k[..at];
+            k = &k[at + 1..];
+            return Some(if start == 0 {
+                token.into()
+            } else {
+                token.replace("\\/", "/").into()
+            });
+        }
+        done = true;
+        Some(if start == 0 {
+            k.into()
+        } else {
+            k.replace("\\/", "/").into()
+        })
+    })
+}
 pub fn path_mut<'a>(row: &'a mut Row, k: &str) -> Option<&'a mut Value> {
-    let mut parts = k.split('/');
-    let mut v = row.entry(parts.next()?.into()).or_default();
+    let mut parts = components(k);
+    let mut v = row.entry(parts.next()?.into_owned()).or_default();
     for part in parts {
         if let Some(i) = part.strip_prefix('#') {
-            let i = i.parse::<usize>().ok()?;
+            let i = i.parse::<usize>().ok().filter(|i| *i <= 1_000_000)?;
             if v.is_null() {
                 *v = Value::Array(vec![])
             }
@@ -335,19 +366,19 @@ pub fn path_mut<'a>(row: &'a mut Row, k: &str) -> Option<&'a mut Value> {
             if v.is_null() {
                 *v = Value::Object(Row::new())
             }
-            v = v.as_object_mut()?.entry(part.to_owned()).or_default();
+            v = v.as_object_mut()?.entry(part.into_owned()).or_default();
         }
     }
     Some(v)
 }
 fn path<'a>(row: &'a Row, k: &str) -> Option<&'a Value> {
-    let mut parts = k.split('/');
-    let mut v = row.get(parts.next()?)?;
+    let mut parts = components(k);
+    let mut v = row.get(parts.next()?.as_ref())?;
     for part in parts {
         v = if let Some(i) = part.strip_prefix('#') {
             v.as_array()?.get(i.parse::<usize>().ok()?)?
         } else {
-            v.as_object()?.get(part)?
+            v.as_object()?.get(part.as_ref())?
         };
     }
     Some(v)
@@ -774,7 +805,8 @@ pub fn fuzzy(row: &Row, k: &str) -> String {
     let mut output = String::new();
     let mut object = Some(row);
     let mut node = None;
-    for part in k.split('/') {
+    for part in components(k) {
+        let part = part.as_ref();
         if !output.is_empty() {
             output.push('/');
         }
@@ -798,7 +830,11 @@ pub fn fuzzy(row: &Row, k: &str) -> String {
                 .and_then(|a| a.get(part.strip_prefix('#')?.parse::<usize>().ok()?));
         }
         object = node.and_then(Value::as_object);
-        output.push_str(chosen);
+        if chosen.contains('/') {
+            output.push_str(&chosen.replace('/', "\\/"));
+        } else {
+            output.push_str(chosen);
+        }
     }
     output
 }
