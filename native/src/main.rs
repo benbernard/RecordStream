@@ -27,6 +27,7 @@ mod snippets;
 mod sort;
 mod stream;
 mod text;
+mod ts_help;
 mod value;
 mod xml;
 
@@ -93,6 +94,7 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
                     | "generate"
                     | "substream"
                     | "join"
+                    | "collate"
             )
         }) && !args
             .iter()
@@ -295,6 +297,9 @@ fn upstream_api() {
     }
     let q: serde_json::Value = serde_json::from_reader(io::stdin()).unwrap();
     let method = q["method"].as_str().unwrap();
-    let value = aliases::api(method, &q["params"]);
+    let value = match method {
+        "docToHelpText" | "loadAllDocs" | "loadDocForCommand" => ts_help::api(method, &q["params"]),
+        _ => aliases::api(method, &q["params"]),
+    };
     println!("RECS_TEST_RESULT={}", json!(value));
 }

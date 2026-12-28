@@ -441,9 +441,14 @@ impl Evaluator {
             ..Default::default()
         })
     }
-    pub fn aggregate(map: &str, combine: &str, end: &str) -> io::Result<Self> {
+    pub fn aggregate(map: &str, combine: &str, end: &str, js: bool) -> io::Result<Self> {
         Self::new(&Options {
             mode: "aggregate".into(),
+            language: if js {
+                Language::Javascript
+            } else {
+                Language::Perl
+            },
             pre: map.into(),
             code: combine.into(),
             post: end.into(),

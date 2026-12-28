@@ -18,3 +18,12 @@ export const getAlias=(...args:any[])=>unit("getAlias",...args)??undefined;
 export const setAlias=unit.bind(null,"setAlias");
 export const removeAlias=unit.bind(null,"removeAlias");
 export const resolveAlias=unit.bind(null,"resolveAlias");
+
+export const loadAllDocs=unit.bind(null,"loadAllDocs");
+export const loadDocForCommand=(name:string)=>unit("loadDocForCommand",name)??undefined;
+export const docToHelpText=unit.bind(null,"docToHelpText");
+export const formatCommandList=()=>{
+  const p=Bun.spawnSync([process.env.RECS_BINARY!,"--ts","help"]);
+  if(p.exitCode || p.stderr.toString()!=="recs-backend=rust\n")throw Error("native help failed");
+  return p.stdout.toString();
+};

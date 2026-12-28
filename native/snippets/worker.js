@@ -820,10 +820,10 @@ async function main() {
     let q = JSON.parse(text);
     if (!methods.size) {
       for (let phase of ["pre", "code", "post"]) {
-        let code = phase !== "code" ? q[phase] : q.mode === "xform" || q.mode === "annotate" ? q.code + `
+        let code = q.mode === "aggregate" ? q[phase] ? autoReturn(q[phase]) : "" : phase !== "code" ? q[phase] : q.mode === "xform" || q.mode === "annotate" ? q.code + `
 ;return r;` : q.mode === "join" ? q.code + `
 ;return d;` : autoReturn(q.code);
-        methods.set(phase, Function("r", "$line", "$filename", "state", "__F", "push_input", "push_output", "B", "A", "filename", "d", "i", "Record", code));
+        methods.set(phase, Function("r", "$line", "$filename", "state", "__F", "push_input", "push_output", "B", "A", "filename", "d", "i", "Record", "$a", "$b", code));
       }
       await send({});
       continue;
@@ -860,7 +860,7 @@ async function main() {
       suppress = 1, input.push(...a);
     }, (...a) => {
       suppress = 1, output.push(...a);
-    }, asRecords(q.before), asRecords(q.after), q.filename, r.dataRef(), q.other, Record);
+    }, asRecords(q.before), asRecords(q.after), q.filename, r.dataRef(), q.other, Record, q.a, q.b);
     process.stdout.write = write, await send({ r, value, truth: Number(!!value), output, input, suppress, printed });
   }
 }

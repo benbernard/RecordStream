@@ -161,3 +161,94 @@ export const clumperRegistry={has(name:string) {
   const param=name==="window"?"1":name==="keylru"?"x,2":"x";
   return invoke(["collate","-c",name+","+param,"-a","count"],[new Record({x:1})]).lines.length>0;
 }};
+
+// Application-level adapters for the original TS domain-language builders.
+// Construct public CLI expressions and ask collate to execute the whole fold.
+class Aggregate {
+  constructor(public spec:string){}
+  initial(){return []}
+  combine(state:Record[],row:Record){state.push(row);return state}
+  squish(state:Record[]){
+    const {lines}=invoke(["collate","-A","result="+this.spec],state);
+    if(lines.length!==1)throw Error("expected one group: "+this.spec);
+    return JSON.parse(lines[0]!).result;
+  }
+}
+export const parseDomainLanguage=(spec:string)=>new Aggregate(spec);
+export const aggregatorRegistry={
+  parse(spec:string){
+    const [op,...args]=spec.split(",");
+    return parseDomainLanguage(op+"("+args.join(",")+")");
+  }
+};
+export const compileSnippet=(code:string)=>(row:Record)=>{
+  const {lines}=invoke(["xform","r.set('answer', ("+code+") ?? null)"],[row]);
+  return JSON.parse(lines[0]!).answer;
+};
+export const snippetValuation=(code:string)=>({evaluateRecord:compileSnippet(code)});
+export class KeySpecValuation{
+  constructor(public key:string){}
+  evaluateRecord(row:Record){return compileSnippet("{{"+this.key+"}}")(row)}
+}
+export class RecordValuation{
+  evaluateRecord(row:Record){return compileSnippet("r.toJSON()")(row)}
+}
+function fold(op:string,args:string[]){return parseDomainLanguage(op+"("+args.map(s=>"<<"+s+">>").join(",")+")")}
+export const injectIntoAgg=(...args:string[])=>fold("ii_agg",args);
+export const mapReduceAgg=(...args:string[])=>fold("mr_agg",args);
+export const subsetAgg=(code:string,agg:Aggregate)=>parseDomainLanguage("subset_agg(<<"+code+">>,"+agg.spec+")");
+export const xformAgg=(agg:Aggregate,code:string)=>parseDomainLanguage("xform("+agg.spec+",<<"+code+">>)");
+export const forFieldAgg=(pattern:any,build:any)=>parseDomainLanguage("for_field("+pattern+",($f)=>"+build("$f").spec+")");
+export const forField2Agg=(a:any,b:any,build:any)=>parseDomainLanguage("for_field("+a+","+b+",($f1,$f2)=>"+build("$f1","$f2").spec+")");
+
+// Express the public RecordStream library calls in the CLI vocabulary.
+// The native CLI has no JS iterator ABI. Inputs, projections, order, filters,
+// aggregates and serialization are checked through the executable.
+export class RecordStream {
+  constructor(public rows:Record[],public header?:string[]){}
+  static run(args:string[],rows:Record[]=[],raw?:string){
+    return new RecordStream(invoke(args,rows,raw).lines.map(Record.fromJSON));
+  }
+  static fromJsonLines(s:string){return RecordStream.run(["grep","--lang","fast","1"],[],s)}
+  static fromJsonArray(value:any){
+    const text=typeof value==="string"?value:JSON.stringify(value);
+    const result=RecordStream.run(["fromjsonarray"],[],text);
+    result.header=Object.keys(JSON.parse(text)[0]??{});
+    return result;
+  }
+  static fromCsv(text:string){return RecordStream.run(["fromcsv","--header"],[],text)}
+  static fromRecords(rows:Record[]){return RecordStream.run(["grep","--lang","fast","1"],rows)}
+  static empty(){return RecordStream.fromRecords([])}
+  grep(code:string|Function){return RecordStream.run(["grep",typeof code==="string"?code:"("+code+")(r)"],this.rows)}
+  eval(code:string){return RecordStream.run(["xform",code],this.rows)}
+  sort(key:string){return RecordStream.run(["sort","-k",key],this.rows)}
+  uniq(key:string){
+    return RecordStream.run(["collate","-k",key,"-a","item=firstrec"],this.rows)
+      .map((r:Record)=>new Record(r.get("item")));
+  }
+  head(n:number){return this.grep("$line <= "+n)}
+  tail(n:number){return this.grep("$line > "+(this.rows.length-n))}
+  map(fn:Function){
+    return this.eval("const obj=("+fn+")(r).toJSON(); r.remove(...r.keys()); for(const k of Object.keys(obj))r.set(k,obj[k]);");
+  }
+  reverse(){return this.eval("r.set('__line',$line)").sort("__line=-n").eval("r.remove('__line')")}
+  decollate(key:string){
+    // RecordStream treats a scalar as a one-element array.
+    const q=JSON.stringify(key);
+    const input=this.eval("if(!Array.isArray(r.get("+q+")))r.set("+q+",[r.get("+q+")])");
+    return RecordStream.run(["decollate","-d","unarray,"+key+","+key],input.rows);
+  }
+  concat(other:RecordStream){return RecordStream.fromRecords([...this.rows,...other.rows])}
+  collate(opts:any){
+    const args=["collate"];
+    if(opts.keys)args.push("-k",opts.keys.join(","));
+    for(const [name,op] of opts.aggregators)
+      args.push("-a",name+"="+(op.field?"sum,"+op.field:"count"));
+    return RecordStream.run(args,this.rows);
+  }
+  toArray(){return this.rows}
+  toJsonArray(){return JSON.parse(invoke(["tojsonarray"],this.rows).lines.join("\n"))}
+  toJsonLines(){return invoke(["grep","--lang","fast","1"],this.rows).lines.join("\n")+"\n"}
+  toCsv(){return invoke(["tocsv","-k",this.header!.join(",")],this.rows).lines.join("\n")+"\n"}
+  async *[Symbol.asyncIterator](){yield* this.rows}
+}

@@ -12,6 +12,14 @@ fn unpack(data: &[u8]) -> io::Result<Vec<u8>> {
 }
 
 pub fn typescript(args: &[String]) -> io::Result<Option<i32>> {
+    if let [help, cmd] = args {
+        if help == "help" && crate::ts_help::show(cmd)? {
+            return Ok(Some(0));
+        }
+    }
+    if args.len() > 2 || (args.len() == 2 && !args[1].starts_with("--help")) {
+        return Ok(None);
+    }
     let bytes = unpack(include_bytes!("../ts-help.json.z"))?;
     let pages: HashMap<String, String> = serde_json::from_slice(&bytes)?;
     let key = if args.is_empty() {

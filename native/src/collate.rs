@@ -19,15 +19,15 @@ enum Input {
     Empty,
 }
 impl Input {
-    fn snippet(s: &str) -> Option<Self> {
-        if let Some(expr) = Expr::parse(s, false) {
+    fn snippet(s: &str, js: bool) -> Option<Self> {
+        if let Some(expr) = (!js).then(|| Expr::parse(s, false)).flatten() {
             return Some(Self::Expression(Box::new(expr)));
         }
         Some(Self::Snippet(Box::new(RefCell::new(
-            Evaluator::aggregate("", s, "").ok()?,
+            Evaluator::aggregate("", s, "", js).ok()?,
         ))))
     }
-    fn parse(s: &str, dl: bool) -> Option<Self> {
+    fn parse(s: &str, dl: bool, js: bool) -> Option<Self> {
         let s = s.trim();
         if !dl {
             return Some(Self::Key(s.into()));
@@ -40,13 +40,13 @@ impl Input {
                 .and_then(|s| s.strip_suffix(')'))
             {
                 if wrapper == "snip" {
-                    return Self::snippet(snippet_text(arg));
+                    return Self::snippet(snippet_text(arg), js);
                 }
                 s = arg.trim();
             }
         }
         if let Some(code) = s.strip_prefix("<<").and_then(|s| s.strip_suffix(">>")) {
-            return Self::snippet(code);
+            return Self::snippet(code, js);
         }
         if let Some(code) = s
             .strip_prefix("sub")
@@ -55,10 +55,10 @@ impl Input {
         {
             let access = regex::Regex::new(r#"(?:shift|\$_\[0\])->\{['"]?([\w/]+)['"]?\}"#).ok()?;
             let text = access.replace_all(code, "{{$1}}");
-            return Self::snippet(&text);
+            return Self::snippet(&text, js);
         }
         if s.contains("{{") {
-            return Self::snippet(s);
+            return Self::snippet(s, js);
         }
         Some(Self::Key(unquote(s).into()))
     }
@@ -82,7 +82,12 @@ impl Input {
     }
 }
 fn unquote(s: &str) -> &str {
-    s.trim().trim_matches(['\'', '"'])
+    let s = s.trim();
+    if s.len() >= 2 && s.starts_with(['\'', '"']) && s.as_bytes().last() == s.as_bytes().first() {
+        &s[1..s.len() - 1]
+    } else {
+        s
+    }
 }
 
 fn snippet_text(s: &str) -> &str {
@@ -192,9 +197,12 @@ enum Composite {
     Transform(Input),
     Fields(regex::Regex, Option<regex::Regex>),
 }
-fn field_regex(text: &str) -> Option<regex::Regex> {
+fn field_regex(text: &str, js: bool) -> Option<regex::Regex> {
     let val = unquote(text);
-    let pattern = if let Some(body) = val.strip_prefix("qr") {
+    let pattern = if let Some(body) = val
+        .strip_prefix("qr")
+        .or_else(|| (js && val.starts_with('/')).then_some(val))
+    {
         let delim = body.chars().next()?;
         let (pat, flags) = body[delim.len_utf8()..].rsplit_once(match delim {
             '{' => '}',
@@ -232,11 +240,20 @@ fn fold_expr(code: &str) -> Option<Expr> {
     )
 }
 impl Function {
-    fn fold(name: &str, map: &str, combine: &str, end: &str, inject: bool) -> Option<Self> {
+    fn fold(
+        name: &str,
+        map: &str,
+        combine: &str,
+        end: &str,
+        inject: bool,
+        js: bool,
+    ) -> Option<Self> {
         let op = if inject { Op::Inject } else { Op::Reduce };
-        if let (Some(map), Some(combine), Some(end)) =
-            (fold_expr(map), fold_expr(combine), fold_expr(end))
-        {
+        if let (Some(map), Some(combine), Some(end)) = (
+            (!js).then(|| fold_expr(map)).flatten(),
+            fold_expr(combine),
+            fold_expr(end),
+        ) {
             return Some(Self {
                 name: name.into(),
                 op,
@@ -248,7 +265,7 @@ impl Function {
                 inner: None,
             });
         }
-        let vm = Evaluator::aggregate(map, combine, end).ok()?;
+        let vm = Evaluator::aggregate(map, combine, end, js).ok()?;
         Some(Self {
             name: name.into(),
             op,
@@ -260,7 +277,7 @@ impl Function {
             inner: None,
         })
     }
-    fn parse(spec: &str, dl: bool) -> Option<Self> {
+    fn parse(spec: &str, dl: bool, js: bool) -> Option<Self> {
         use Op::*;
         let (name, s) = if let Some((name, s)) = spec
             .split_once('=')
@@ -299,31 +316,46 @@ impl Function {
         {
             let (wrapper, child) = match (op, args.as_slice()) {
                 ("xform", [child, expr]) => {
-                    let code = snippet_text(expr)
-                        .replace("{{", "{{__result/")
-                        .replace("$r", "$r->{__result}");
+                    let code = if js {
+                        snippet_text(expr).replace("$a", "{{__result}}")
+                    } else {
+                        snippet_text(expr)
+                            .replace("{{", "{{__result/")
+                            .replace("$r", "$r->{__result}")
+                    };
                     (
-                        Composite::Transform(Input::snippet(&code)?),
-                        Self::parse(child, true)?,
+                        Composite::Transform(Input::snippet(&code, js)?),
+                        Self::parse(child, true, js)?,
                     )
                 }
                 ("subset_aggregator" | "subset_agg", [pred, child]) => (
-                    Composite::Subset(Input::snippet(snippet_text(pred))?),
-                    Self::parse(child, true)?,
+                    Composite::Subset(Input::snippet(snippet_text(pred), js)?),
+                    Self::parse(child, true, js)?,
                 ),
                 ("for_field", [patterns @ .., template]) if (1..=2).contains(&patterns.len()) => {
-                    let first = field_regex(patterns[0])?;
+                    let first = field_regex(patterns[0], js)?;
                     let second = if patterns.len() == 2 {
-                        Some(field_regex(patterns[1])?)
+                        Some(field_regex(patterns[1], js)?)
                     } else {
                         None
                     };
                     // Parse once. Matched names are input data and must never become code.
+                    let template = if js {
+                        template
+                            .split_once("=>")
+                            .map(|(_, body)| body)
+                            .unwrap_or(template)
+                    } else {
+                        template
+                    };
                     let code = snippet_text(template)
                         .replace("$f1", "__field1")
                         .replace("$f2", "__field2")
                         .replace("$f", "__field1");
-                    (Composite::Fields(first, second), Self::parse(&code, true)?)
+                    (
+                        Composite::Fields(first, second),
+                        Self::parse(&code, true, js)?,
+                    )
                 }
                 _ => return None,
             };
@@ -374,6 +406,7 @@ impl Function {
                 snippet(args[1])?,
                 snippet(args.get(2).copied().unwrap_or("<<$a>>"))?,
                 op.starts_with('i'),
+                js,
             )?;
             if !init.is_empty() {
                 f.script.as_mut()?.get_mut().initialize(init).ok()?;
@@ -422,13 +455,13 @@ impl Function {
             }
             Concat | UniqueConcat | Percentile | Percentiles if args.len() == 2 => {
                 param = unquote(args[0]).into();
-                Input::parse(args[1], dl)?
+                Input::parse(args[1], dl, js)?
             }
             Biv | Correlation | Covariance | Regression | ToKeys if args.len() == 2 => {
-                y = Input::parse(args[1], dl)?;
-                Input::parse(args[0], dl)?
+                y = Input::parse(args[1], dl, js)?;
+                Input::parse(args[0], dl, js)?
             }
-            _ if args.len() == 1 => Input::parse(args[0], dl)?,
+            _ if args.len() == 1 => Input::parse(args[0], dl, js)?,
             _ => return None,
         };
         Some(Self {
@@ -873,12 +906,12 @@ enum Level {
     Window(usize),
 }
 impl Level {
-    fn parse(s: &str, dl: bool) -> Option<Self> {
+    fn parse(s: &str, dl: bool, js: bool) -> Option<Self> {
         let (op, args) = call(s, dl)?;
         match (op, args.as_slice()) {
             ("window", [n]) => Some(Self::Window(n.parse().ok()?)),
             ("keyperfect" | "key" | "cubekeyperfect" | "cubekey", [k]) => {
-                let source = Input::parse(k, dl)?;
+                let source = Input::parse(k, dl, js)?;
                 let Input::Key(name) = &source else {
                     return None;
                 };
@@ -891,13 +924,13 @@ impl Level {
             }
             ("keylru" | "key", [k, n]) => Some(Self::Key {
                 name: unquote(k).into(),
-                source: Input::parse(k, dl)?,
+                source: Input::parse(k, dl, js)?,
                 capacity: Some(n.parse().ok()?),
                 cube: false,
             }),
             ("keylru" | "key", [name, s, n]) if dl => Some(Self::Key {
                 name: unquote(name).into(),
-                source: Input::parse(s, true)?,
+                source: Input::parse(s, true, js)?,
                 capacity: Some(n.parse().ok()?),
                 cube: false,
             }),
@@ -1121,7 +1154,8 @@ impl Aggregate {
 
     pub fn parse(args: &[String]) -> Option<Self> {
         let mut a = Self::default();
-        let mut it = args.iter().map(String::as_str);
+        let js = matches!(args,[flag,lang,..] if flag=="--lang" && matches!(lang.as_str(),"js"|"javascript"|"ts"|"typescript"));
+        let mut it = args[if js { 2 } else { 0 }..].iter().map(String::as_str);
         while let Some(opt) = it.next() {
             match opt {
                 "-k" | "--key" | "--k" => a.levels.push(Level::Keys(it.next()?.into())),
@@ -1129,13 +1163,14 @@ impl Aggregate {
                     let (name, code) = it.next()?.split_once('=')?;
                     a.levels.push(Level::Key {
                         name: name.into(),
-                        source: Input::parse(code, true)?,
+                        source: Input::parse(code, true, js)?,
                         capacity: None,
                         cube: false,
                     });
                 }
                 "-a" | "--a" | "--aggregator" | "-A" | "--dlaggregator" => {
-                    let f = Function::parse(it.next()?, matches!(opt, "-A" | "--dlaggregator"))?;
+                    let f =
+                        Function::parse(it.next()?, matches!(opt, "-A" | "--dlaggregator"), js)?;
                     a.plan.functions.retain(|v| v.name != f.name);
                     a.plan.functions.push(f);
                 }
@@ -1145,10 +1180,12 @@ impl Aggregate {
                     it.next()?,
                     it.next()?,
                     opt == "--ii-agg",
+                    js,
                 )?),
                 "-c" | "--clumper" | "-C" | "--dlclumper" => a.levels.push(Level::parse(
                     it.next()?,
                     matches!(opt, "-C" | "--dlclumper"),
+                    js,
                 )?),
                 "--perfect" => a.size = None,
                 "--cube" => a.cube = true,

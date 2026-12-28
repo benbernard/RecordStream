@@ -25,11 +25,11 @@ async function main() {
     const q=JSON.parse(text);
     if (!methods.size){
       for (const phase of ["pre","code","post"]) {
-        const code=phase!=="code"?q[phase]:
+        const code=q.mode==="aggregate"?(q[phase]?autoReturn(q[phase]):""):phase!=="code"?q[phase]:
           q.mode==="xform"||q.mode==="annotate"?q.code+"\n;return r;":
           q.mode==="join"?q.code+"\n;return d;":autoReturn(q.code);
         methods.set(phase,new Function("r","$line","$filename","state","__F","push_input","push_output",
-          "B","A","filename","d","i","Record",code));
+          "B","A","filename","d","i","Record","$a","$b",code));
       }
       await send({});continue;
     }
@@ -61,7 +61,7 @@ async function main() {
     process.stdout.write=((chunk:any)=>{printed+=String(chunk);return true;}) as any;
     const value=methods.get(q.phase)!(r,q.line,q.filename,states.get(scope),accessor,
       (...a:any[])=>{suppress=1;input.push(...a)},(...a:any[])=>{suppress=1;output.push(...a)},
-      asRecords(q.before),asRecords(q.after),q.filename,r.dataRef(),q.other,Record);
+      asRecords(q.before),asRecords(q.after),q.filename,r.dataRef(),q.other,Record,q.a,q.b);
     process.stdout.write=write as any;
     await send({r,value,truth:Number(!!value),output,input,suppress,printed});
   }

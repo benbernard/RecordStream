@@ -10,15 +10,18 @@ are required for the differential tests.
 * [Command examples and three-way differences](coverage.md) cover 44 Perl
   command names. The examples demonstrate specific invocations. Full option
   coverage and the mapping from the original test suites remain in progress.
-* [Parser research](parsing.md) and [historical benchmarks](performance.md)
-  describe the earlier prototype. Its 0.606 s filter result used wide
-  integer-only data. On that build a decimal could switch an entire job to
-  Perl. The new mixed-input measurements are still running.
-* Local checks passed 613 ordinary comparisons, 40 optional driver checks
-  and 190 cases extracted from Perl test helpers. The [isolated mixed-input
-  checks](../../native/tests/mixed.py) passed 38 cases with no executables
-  on PATH, including no snippet interpreter. These counts overlap and do
-  not represent the complete original suites.
+* [Parser research](parsing.md) and [earlier benchmarks](performance.md)
+  describe the prototype. Its 0.606 s filter used wide integer-only data.
+  The new 10 GB filter measured **10.059 s** on 39,571,456 mixed records
+  (3.93 million records/s, engine Rust). Perl took 317.267 s.
+  These are medians of three trials at `b04208a` with
+  `grep '{{value}} > 49'`. The full comparison is still running.
+* Local checks passed 718 comparisons with JSON::PP and 382 data cases
+  with each XS decoder. Those totals include 9 and 21 intentional
+  arithmetic differences respectively. 42 optional driver cases passed.
+  The [isolated mixed-input checks](../../native/tests/mixed.py) passed
+  38/38 with no executables on PATH, including no snippet interpreter.
+  The suites overlap. Work to map every original test is ongoing.
 
 ## Build and run
 
@@ -54,8 +57,12 @@ parser chooses a streaming, ordered or bulk plan before starting the input.
 A numeric string, missing key, boolean, null, reference, nested array or
 float never selects a different executable. Record parsing, grouping and
 serialization stay in Rust. The decimal formatter uses 15 significant
-digits. The reference Perl install determines how large integers and
-dual-valued scalars are encoded. Native defaults to Cpanel::JSON::XS
+digits. Integer arithmetic keeps exact results from −2⁶³ through
+2⁶⁴−1, then uses binary64. Whole-valued decimal and exponent tokens in the
+wide integer range retain their exact digits. Results cannot depend on
+whether an unrelated earlier record contained a fraction. This intentionally
+differs from some versions of Perl. The reference JSON decoder also
+influences how dual-valued scalars are encoded. Native defaults to Cpanel::JSON::XS
 semantics. For differential testing set `RECS_JSON_BACKEND=PP` or
 `RECS_JSON_BACKEND=JSONXS` for JSON::PP or JSON::XS respectively.
 
@@ -69,7 +76,10 @@ For user programs outside the compiled subset, the CLI launches an
 evaluator and exchanges records with it over pipes. One interpreter serves
 the stream. `--lang pl` and `perl` select the Perl SDK, `py` and `python`
 select Python 3, and `js`, `javascript`, `ts` and `typescript` select
-JavaScript on Node. Run only trusted snippets, generated commands and
+JavaScript on Node. `--ts collate` accepts JavaScript expressions inside
+the domain language, including map-reduce and nested filters. The host
+maintains the groups and binds the inputs. The JS SDK is also available
+to user snippets as `Record.sdk`. Run only trusted snippets, generated commands and
 shell stages. Set `RECS_TRACE_BACKEND=1` to see `recs-backend=rust` plus a
 `recs-snippet` line whenever an interpreter is launched.
 
@@ -152,6 +162,11 @@ cargo test --release --locked --manifest-path native/Cargo.toml
 bun install --frozen-lockfile --ignore-scripts
 bun run build
 python3 native/tests/standalone.py --report standalone.json
+python3 native/tests/legacy.py --report legacy.json
+python3 native/tests/perl_api.py --report perl-api.json
+python3 native/tests/ts.py --verify-units --report ts-replay.json
+python3 native/tests/cli.py --report ts-cli.json
+bun native/tests/js_api.ts js-api.json
 python3 native/diff.py --report differences.json
 ```
 
@@ -167,12 +182,11 @@ python3 native/coverage.py differences.json drivers.json > coverage.md
 The [ledger](coverage.md#case-ledger) records each comparison, including
 Unicode fixes, TS extensions, driver differences and changing Perl
 reference addresses. The generated scalar cases ran against all three
-JSON encoders locally. Each variant passed all 277 data cases.
+JSON encoders locally. Each variant passed all 382 data cases.
 
 ## Remaining work
 
-The full Perl and TS suite port, option audit, TS-specific operations,
-final benchmarks and an
+The full Perl and TS suite port, option audit, final benchmarks and
 independent review are still open. The command inventory is not a promise
 that every valid invocation works. Unimplemented options now fail locally.
 Custom site modules, interactive tools, uncommon graph settings and
