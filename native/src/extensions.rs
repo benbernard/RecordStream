@@ -97,7 +97,7 @@ fn step<'a>(v: &'a Value, k: &str) -> Option<&'a Value> {
 pub fn get<'a>(row: &'a Value, key: &str) -> Option<&'a Value> {
     parts(row, key).iter().try_fold(row, |v, k| step(v, k))
 }
-fn put(row: &mut Value, key: &str, value: Value) -> io::Result<()> {
+pub(crate) fn put(row: &mut Value, key: &str, value: Value) -> io::Result<()> {
     let path = parts(row, key);
     let mut v = row;
     for k in path {

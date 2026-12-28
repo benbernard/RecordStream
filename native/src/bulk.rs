@@ -219,24 +219,30 @@ impl Bulk {
         self.read(src, out)
     }
     pub fn read(mut self, src: impl Read, out: &mut impl Write) -> io::Result<i32> {
-        let mut r = BufReader::with_capacity(128 * 1024, src);
+        let mut r = BufReader::with_capacity(4 * 1024 * 1024, src);
         if r.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
             r.consume(3);
         }
-        let mut block = Vec::with_capacity(4 * 1024 * 1024);
-        let mut ok = true;
-        'batch: loop {
-            block.clear();
-            r.by_ref().take(4 * 1024 * 1024).read_to_end(&mut block)?;
-            if !block.ends_with(b"\n") {
-                r.read_until(10, &mut block)?;
-            }
-            if block.is_empty() {
+        let mut extra = Vec::new();
+        loop {
+            // A pipe can have complete rows available without reaching EOF
+            // or filling an entire batch. Only wait for a partial record.
+            let buf = r.fill_buf()?;
+            if buf.is_empty() {
                 break;
             }
+            let mut consumed = 0;
+            let block = if let Some(end) = memchr::memrchr(b'\n', buf) {
+                consumed = end + 1;
+                &buf[..consumed]
+            } else {
+                extra.clear();
+                r.read_until(10, &mut extra)?;
+                extra.as_slice()
+            };
             let mut start = 0;
             let mut lines = Vec::new();
-            for end in memchr::memchr_iter(10, &block) {
+            for end in memchr::memchr_iter(10, block) {
                 lines.push(&block[start..end]);
                 start = end + 1;
             }
@@ -246,10 +252,10 @@ impl Bulk {
             if let Kind::Sort(s) = &mut self.kind {
                 for line in lines {
                     if !s.push_line(line)? {
-                        ok = false;
-                        break 'batch;
+                        return Ok(crate::json::invalid(line, false));
                     }
                 }
+                r.consume(consumed);
                 continue;
             }
             let parse = |line: &&[u8]| decode(line, false);
@@ -258,33 +264,35 @@ impl Bulk {
             } else {
                 lines.par_iter().map(parse).collect()
             };
-            let Some(rows) = rows else {
-                if simdutf8::basic::from_utf8(&block).is_err() {
-                    eprintln!("recs: input is not valid UTF-8");
-                    return Ok(2);
-                }
-                ok = false;
-                break;
-            };
-            for row in rows {
-                ok = match &mut self.kind {
-                    Kind::Group(a) => {
-                        a.push(&row, out)?;
-                        true
+            if let Some(rows) = rows {
+                for (line, row) in lines.iter().zip(rows) {
+                    if !self.accept(row, out)? {
+                        return Ok(crate::json::invalid(line, false));
                     }
-                    Kind::Table(t) => t.push(&row)?,
-                    Kind::Sort(_) => unreachable!(),
-                };
-                if !ok {
-                    break 'batch;
+                }
+            } else {
+                // Preserve the output from incremental groups up to the first
+                // invalid line. No row in this batch has been applied yet.
+                for line in lines {
+                    let Some(row) = decode(line, false) else {
+                        return Ok(crate::json::invalid(line, false));
+                    };
+                    if !self.accept(row, out)? {
+                        return Ok(crate::json::invalid(line, false));
+                    }
                 }
             }
-        }
-        if !ok {
-            return Ok(crate::json::invalid(&block, false));
+            r.consume(consumed);
         }
         self.finish(out)?;
         Ok(0)
+    }
+    fn accept(&mut self, row: Row, out: &mut impl Write) -> io::Result<bool> {
+        match &mut self.kind {
+            Kind::Group(a) => a.push(&row, out).map(|_| true),
+            Kind::Table(t) => t.push(&row),
+            Kind::Sort(_) => unreachable!(),
+        }
     }
     pub fn push(&mut self, line: &[u8], out: &mut Vec<u8>) -> io::Result<()> {
         if let Kind::Sort(s) = &mut self.kind {

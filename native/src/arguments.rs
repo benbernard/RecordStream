@@ -105,6 +105,24 @@ pub fn normalize(args: &mut Vec<String>) {
             out.push(word.clone());
             continue;
         }
+        // Read a snippet file once. The same parser can now select a native
+        // expression or compile the whole source in a persistent interpreter.
+        if flag == "-E"
+            && matches!(
+                cmd.as_str(),
+                "grep" | "xform" | "eval" | "annotate" | "assert" | "generate"
+            )
+        {
+            let Some(path) = value.or_else(|| it.next().map(String::as_str)) else {
+                out.push(flag);
+                break;
+            };
+            match std::fs::read_to_string(path) {
+                Ok(source) => out.extend(["-e".into(), source]),
+                Err(_) => out.extend([flag, path.into()]),
+            }
+            continue;
+        }
         out.push(flag);
         if let Some(v) = value {
             out.push(v.to_owned())
@@ -120,7 +138,7 @@ pub fn sources(args: &[String]) -> Option<(Vec<String>, Vec<String>, Option<Stri
     let cmd = args[0].as_str();
     let mut remaining = match cmd {
         "join" => 3,
-        "fromre" => 1,
+        "fromre" | "annotate" | "assert" | "eval" => 1,
         "delta" | "flatten" | "normalizetime" | "decollate" | "frommultire" | "fromkv"
         | "fromxferlog" | "fromapache" | "topn" | "sort" | "collate" | "totable" | "tocsv"
         | "toprettyprint" | "tohtml" | "tojsonarray" | "toptable" | "stream2table"

@@ -108,7 +108,8 @@ fn arrays(mut input: impl BufRead, fields: &[String], mut out: impl Write) -> io
 
 pub struct Import {
     fields: Vec<String>,
-    file: Option<String>,
+    files: Vec<String>,
+    filename: Option<String>,
 }
 impl Import {
     pub fn parse(args: &[String]) -> Option<Self> {
@@ -117,34 +118,39 @@ impl Import {
         }
         let mut fields = vec![];
         let mut it = args[1..].iter();
-        let mut file = None;
+        let mut files = vec![];
+        let mut filename = None;
         while let Some(a) = it.next() {
             match a.as_str() {
                 "-k" | "--key" => fields.extend(it.next()?.split(',').map(str::to_owned)),
-                path if !path.starts_with('-')
-                    && file.is_none()
-                    && std::path::Path::new(path).is_file() =>
-                {
-                    file = Some(a.clone())
-                }
+                "--filename-key" | "--fk" => filename = Some(it.next()?.clone()),
+                path if !path.starts_with('-') => files.push(a.clone()),
                 _ => return None,
             }
         }
-        if fields
-            .iter()
-            .enumerate()
-            .any(|(i, k)| fields[..i].contains(k))
-        {
-            return None;
-        }
-        Some(Self { file, fields })
+        Some(Self {
+            files,
+            fields,
+            filename,
+        })
     }
     pub fn run(self, _args: &[String], out: &mut impl Write) -> io::Result<i32> {
-        let source: Box<dyn io::Read> = if let Some(path) = self.file {
-            Box::new(std::fs::File::open(path)?)
-        } else {
-            Box::new(io::stdin())
-        };
+        if self.files.is_empty() {
+            return self.one(io::stdin(), "NONE", out);
+        }
+        for path in &self.files {
+            let Ok(file) = std::fs::File::open(path) else {
+                eprintln!("Could not open file: {path}");
+                return Ok(255);
+            };
+            let status = self.one(file, path, out)?;
+            if status != 0 {
+                return Ok(status);
+            }
+        }
+        Ok(0)
+    }
+    fn one(&self, source: impl io::Read, name: &str, out: &mut impl Write) -> io::Result<i32> {
         let mut input = BufReader::with_capacity(128 * 1024, source);
         if input.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
             input.consume(3)
@@ -158,7 +164,10 @@ impl Import {
         sink.flush()?;
         drop(sink);
         data.rewind()?;
-        io::copy(&mut data, out)?;
+        io::copy(
+            &mut data,
+            &mut crate::files::Output::new(out, self.filename.clone(), name),
+        )?;
         Ok(0)
     }
 }

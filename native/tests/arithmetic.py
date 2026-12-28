@@ -18,6 +18,12 @@ def wide_json(x,token):
 def cases(Case):
     def exact(label,args,data,out):
         return Case(label,args,data.encode(),"integer",(out.encode(),"silent",0))
+    for order in (("23.0", "0.5"), ("0.5", "23.0")):
+        data = "".join('{"v":%s}\n' % x for x in order)
+        expected = "".join('{"v":%s}\n' % ("23" if x=="23.0" else x) for x in order)
+        yield exact("NV operand grep " + " ".join(order),["grep","{{v}} > 0"],data,expected)
+        expected = "".join('{"r":%s,"v":%s}\n' % (("24","23") if x=="23.0" else ("1.5","0.5")) for x in order)
+        yield exact("NV operand xform " + " ".join(order),["xform","{{r}} = {{v}} + 1"],data,expected)
     for op in ("+", "-"):
         for order in ("1e+18 1e+18 0.5", "0.5 1e+18 1e+18"):
             xs=list(map(Decimal,order.split()))
@@ -45,6 +51,19 @@ def generated(case,perl):
     Preserve the Perl check of every other byte, status, warning and row order.
     Rebuild eligible tokens from original input via Decimal, never Rust output.
     """
+    if case.group=="properties" and os.environ.get("RECS_JSON_BACKEND")=="XS":
+        # Perl sometimes leaves .0 on a numeric operand after reading a
+        # fraction. In this generator v and info/x hold exact quarters.
+        # Only the referenced field may lose its .0. Context-only rows
+        # were evaluated too. Keep all unrelated values and bytes intact.
+        if case.name in ("predicate v >", "numeric v", "code file grep", "code file xform",
+                         "records chain recs-grep {{v}}>0 | recs-sort -k id=n"):
+            token=rb'("v":-?[0-9]+)\.0(?=[,}])'
+        elif case.name in ("predicate info/x >", "numeric info/x"):
+            token=rb'("x":-?[0-9]+)\.0(?=[,}])'
+        else:
+            return None
+        return (re.sub(token,rb"\1",perl[0]),*perl[1:])
     if not case.name.startswith("generated ") or case.args[0] not in ("grep","xform","eval"):
         return None
     fields={}

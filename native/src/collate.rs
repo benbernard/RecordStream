@@ -943,6 +943,11 @@ enum Level {
 impl Level {
     fn parse(s: &str, dl: bool, js: bool) -> Option<Self> {
         let (op, args) = call(s, dl)?;
+        // Only window is callable as a typed clumper in Perl's registry.
+        // The key family works through -c (comma syntax) and -k.
+        if dl && op != "window" {
+            return None;
+        }
         match (op, args.as_slice()) {
             ("window", [n]) => Some(Self::Window(n.parse().ok()?)),
             ("keyperfect" | "key" | "cubekeyperfect" | "cubekey", [k]) => {
@@ -957,15 +962,9 @@ impl Level {
                     cube: op.starts_with("cube"),
                 })
             }
-            ("keylru" | "key", [k, n]) => Some(Self::Key {
+            ("keylru" | "key", [k, n]) if !dl => Some(Self::Key {
                 name: unquote(k).into(),
                 source: Input::parse(k, dl, js)?,
-                capacity: Some(n.parse().ok()?),
-                cube: false,
-            }),
-            ("keylru" | "key", [name, s, n]) if dl => Some(Self::Key {
-                name: unquote(name).into(),
-                source: Input::parse(s, true, js)?,
                 capacity: Some(n.parse().ok()?),
                 cube: false,
             }),
@@ -1143,6 +1142,7 @@ impl Aggregate {
         let mut i = 0;
         let mut clump = vec![];
         let mut line_key = None;
+        let mut filename = None;
         let mut destination = None;
         while i < opts.len() {
             let flag = opts[i].as_str();
@@ -1166,6 +1166,11 @@ impl Aggregate {
                 i += 2;
                 continue;
             }
+            if matches!(flag, "--fk" | "--filename-key") {
+                filename = Some(opts.get(i + 1)?.clone());
+                i += 2;
+                continue;
+            }
             if matches!(flag, "-L" | "--line-key") {
                 line_key = Some(opts.get(i + 1)?.clone());
                 i += 2;
@@ -1182,6 +1187,7 @@ impl Aggregate {
         a.plan.subcommand = Some(crate::pipeline::Factory::new(
             &opts[i..],
             line_key,
+            filename,
             destination,
         )?);
         Some(a)

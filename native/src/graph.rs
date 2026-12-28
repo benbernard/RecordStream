@@ -14,6 +14,7 @@ pub struct Graph {
     fields: Vec<String>,
     file: String,
     title: String,
+    supplied_title: bool,
     dump: bool,
     bar: bool,
     lines: bool,
@@ -47,6 +48,9 @@ impl Graph {
         while let Some(a) = it.next() {
             match a.as_str() {
                 "--key" | "-k" | "--fields" | "-f" => g.fields.extend(keys(it.next()?)?),
+                "--filename-key" | "--fk" => {
+                    it.next()?;
+                }
                 "--file" if !gd => g.file = it.next()?.clone(),
                 "--title" if !gd => g.title = it.next()?.clone(),
                 "--dump-to-screen" if !gd => g.dump = true,
@@ -64,7 +68,10 @@ impl Graph {
                 }
                 "--dump-use-spec" if gd => g.dump = true,
                 "--png-file" if gd => g.file = it.next()?.clone(),
-                "--graph-title" if gd => g.title = it.next()?.clone(),
+                "--graph-title" if gd => {
+                    g.title = it.next()?.clone();
+                    g.supplied_title = true;
+                }
                 "--type" if gd => g.kind = it.next()?.clone(),
                 "--width" if gd => g.width = it.next()?.parse().ok()?,
                 "--height" if gd => g.height = it.next()?.parse().ok()?,
@@ -150,6 +157,9 @@ impl Graph {
     }
     fn render(mut self, input: &mut dyn BufRead, out: &mut impl Write) -> io::Result<i32> {
         if self.gd && self.dump {
+            if !self.supplied_title && (self.x.is_some() || self.y.is_some()) {
+                eprintln!("Use of uninitialized value $title in concatenation (.) or string");
+            }
             if self.x.is_some() {
                 writeln!(out, "x label: {}", self.title)?;
             }

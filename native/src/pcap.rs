@@ -129,7 +129,14 @@ fn packet(bytes: &[u8], keep: bool, ts: bool) -> Option<Row> {
 pub fn run(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<Option<i32>> {
     let mut keep = false;
     let mut files = vec![];
-    for a in args {
+    let mut key = None;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if matches!(a.as_str(), "--filename-key" | "--fk") {
+            let Some(k) = it.next() else { return Ok(None) };
+            key = Some(k);
+            continue;
+        }
         if a == "--data" {
             keep = true;
             continue;
@@ -190,6 +197,9 @@ pub fn run(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<Option
                 );
             }
             let mut value = serde_json::Value::Object(row);
+            if let Some(k) = key {
+                crate::extensions::put(&mut value, k, name.clone().into())?;
+            }
             value.sort_all_objects();
             serde_json::to_writer(&mut *out, &value)?;
             out.write_all(b"\n")?;

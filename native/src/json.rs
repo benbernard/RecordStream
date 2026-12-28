@@ -100,7 +100,7 @@ impl<'a> Parser<'a> {
             }
             n => return Some(n.into()),
         };
-        if float && *PURE && !*crate::value::JSON_XS && value.fract() == 0. {
+        if float && !raw.contains('.') && *PURE && !*crate::value::JSON_XS && value.fract() == 0. {
             if let Some(n) = Number::integer(value as i128) {
                 return Some(n.into());
             }
@@ -180,9 +180,31 @@ pub fn decode(line: &[u8], fast: bool) -> Option<Row> {
         fast,
     };
     p.space();
-    let row = p.object(1)?;
+    if p.rest.starts_with('{') {
+        let row = p.object(1)?;
+        p.space();
+        return p.rest.is_empty().then_some(row);
+    }
+    if fast {
+        return None;
+    }
+    // A reference passed to Record->new is interpreted as a single
+    // hash-list argument. JSON::XS also accepts bare scalar values, and
+    // JSON::PP exposes its blessed booleans even in object/array mode.
+    let v = p.value(0)?;
     p.space();
-    p.rest.is_empty().then_some(row)
+    if !p.rest.is_empty()
+        || !(matches!(v, Value::Array(_))
+            || *crate::value::JSON_XS
+            || (*PURE && matches!(v, Value::Bool(_))))
+    {
+        return None;
+    }
+    if v.is_null() {
+        eprintln!("Use of uninitialized value in anonymous hash");
+    }
+    eprintln!("Odd number of elements in anonymous hash");
+    Some(Row::from([(v.text(), Value::Null)]))
 }
 pub fn driver(line: &[u8]) -> Option<Row> {
     decode(line, false)
@@ -196,11 +218,42 @@ pub fn invalid(line: &[u8], fast: bool) -> i32 {
         eprintln!("recs: invalid record or expression operand");
         return 2;
     }
-    if (*PURE && !*crate::value::JSON_XS) || line.windows(2).any(|w| w == b":]") || line.is_empty()
-    {
-        eprintln!("malformed JSON record");
-    } else {
-        eprintln!("invalid record: expected distinct key names and well-formed values");
+    // Distinguish grammar errors from invalid values and duplicate names.
+    // Only parse the failing record for diagnostics. serde_json supplies
+    // the location, including for a truncated string or nested array.
+    let pp = *PURE && !*crate::value::JSON_XS;
+    let text = std::str::from_utf8(line).unwrap().trim_end();
+    match serde_json::from_str::<serde_json::Value>(text) {
+        Ok(serde_json::Value::Object(_)) => eprintln!("duplicate keys are not allowed"),
+        Ok(_) => eprintln!("JSON text must be an object or array"),
+        Err(error) => {
+            let reason = error.to_string();
+            let format = if reason.starts_with("key must be a string") {
+                pp
+            } else if reason.starts_with("trailing comma") {
+                pp || text.as_bytes().get(error.column().saturating_sub(1)) == Some(&b']')
+            } else if reason.starts_with("EOF while parsing a value") {
+                text.is_empty() || (!pp && text.ends_with([':', ',', '[']))
+            } else {
+                [
+                    "expected value",
+                    "invalid number",
+                    "trailing characters",
+                    "EOF while parsing a string",
+                    "control character",
+                    "recursion limit",
+                ]
+                .iter()
+                .any(|prefix| reason.starts_with(prefix))
+            };
+            if format {
+                eprintln!("malformed JSON record: {error}");
+            } else if reason.starts_with("unexpected end of hex escape") {
+                eprintln!("invalid surrogate pair at column {}", error.column());
+            } else {
+                eprintln!("invalid record: {error}");
+            }
+        }
     }
     255
 }

@@ -176,7 +176,7 @@ pub fn parse(args: &[String]) -> Option<Operation> {
             "--noheaders" => headers = false,
             "--records" | "--recs" => records = true,
             "--sort-all-to-end" | "--sa" => all = true,
-            "--pin" | "--p" | "--sort" => {
+            "--pin" | "--p" | "-p" | "--sort" => {
                 for pair in it.next()?.split(',') {
                     let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
                     if a == "--sort" {

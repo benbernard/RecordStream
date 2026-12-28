@@ -253,6 +253,10 @@ impl Plan {
         ) {
             return;
         }
+        // Binding must not emit a warning for legacy top-level arrays.
+        if line.iter().find(|c| !c.is_ascii_whitespace()) != Some(&b'{') {
+            return;
+        }
         if let Some(row) = decode(line, self.fast) {
             for a in &self.actions {
                 if let Action::Grep(e, _) | Action::Eval(e) | Action::Xform(e) = a {
@@ -501,10 +505,6 @@ impl Plan {
                 parts.par_iter().map(|part| self.chunk(part)).collect()
             };
             let Some(result) = result else {
-                if simdutf8::basic::from_utf8(block).is_err() {
-                    eprintln!("recs: input is not valid UTF-8");
-                    return Ok(2);
-                }
                 if matches!(self.actions[0], Action::Input { .. }) {
                     // Continue the uncommitted block in the stateful Rust
                     // CSV scanner when quoted records span physical lines.

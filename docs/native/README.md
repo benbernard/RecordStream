@@ -8,8 +8,9 @@ are required for the differential tests.
 * [Database commands](databases.md) include SQLite creation with
   `recs todb sales.db`, PostgreSQL and MySQL.
 * [Command examples and three-way differences](coverage.md) cover 44 Perl
-  command names. The examples demonstrate specific invocations. The option
-  audit is in progress.
+  command names. The [option ledger](results/options.csv) lists the engine,
+  reference status, native status and test method for 638 flag spellings.
+  [Review notes](review.md) distinguish live comparisons from plan tests.
 * [Parser research](parsing.md) and [earlier benchmarks](performance.md)
   describe the prototype. Its 0.606 s filter used wide integer-only data.
   The [mixed JSONL filter](results/mixed-filter.csv) measured **10.059 s**
@@ -199,8 +200,7 @@ JSON encoders locally. Each variant passed all 392 data cases.
 
 ## Remaining work
 
-The option audit, final benchmarks and
-independent review are still open. The command inventory is not a promise
+Final benchmarks and independent review are still open. The command inventory is not a promise
 that every valid invocation works. Unimplemented options now fail locally.
 Custom site modules, interactive tools, uncommon graph settings and
 non-Linux process tables need further work. Perl's hash order can choose

@@ -14,11 +14,13 @@ pub struct Query {
     database: String,
     collection: String,
     filter: Document,
+    filename: bool,
 }
 impl Query {
     pub fn parse(args: &[String]) -> Option<Self> {
         let (mut host, mut user, mut password, mut db, mut collection, mut filter) =
             (None, None, None, None, None, None);
+        let mut filename = false;
         let mut it = args.iter();
         while let Some(a) = it.next() {
             let (k, v) = if let Some(pair) = a.split_once('=') {
@@ -27,6 +29,7 @@ impl Query {
                 (a.as_str(), it.next()?.as_str())
             };
             match k {
+                "--filename-key" | "--fk" => filename = true,
                 "--host" => host = Some(v),
                 "--user" => user = Some(v.into()),
                 "--pass" | "--password" => password = Some(v.into()),
@@ -49,6 +52,7 @@ impl Query {
             database: db?,
             collection: collection?,
             filter: filter?,
+            filename,
         })
     }
     pub fn run(self, out: &mut impl Write) -> io::Result<i32> {
@@ -73,7 +77,16 @@ impl Query {
             .find(self.filter)
             .run()
             .map_err(|_| io::Error::other("MongoDB query failed"))?;
-        write_rows(cursor, out)?;
+        // Perl passes an unblessed hash to the output layer and fails on
+        // the first record when filename injection is requested.
+        if self.filename {
+            if cursor.into_iter().next().is_some() {
+                eprintln!("Can't call method \"guess_key_from_spec\" on unblessed reference");
+                return Ok(255);
+            }
+        } else {
+            write_rows(cursor, out)?;
+        }
         Ok(0)
     }
 }
@@ -111,6 +124,14 @@ fn mock_cursor() {
     .map(str::to_owned);
     let q = Query::parse(&args).unwrap();
     assert_eq!(q.filter, doc! {"x":"abc"});
+    for flag in ["--password", "--pass"] {
+        let mut auth = args.to_vec();
+        let dummy = "x".repeat(12);
+        auth.extend(["--user", "test", flag, &dummy].map(str::to_owned));
+        let parsed = Query::parse(&auth).unwrap();
+        assert!(parsed.user.as_deref() == Some("test"));
+        assert!(parsed.password.as_deref() == Some(&dummy));
+    }
     let mut out = vec![];
     write_rows(
         [

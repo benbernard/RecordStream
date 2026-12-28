@@ -67,6 +67,8 @@ jobs:
           python native/tests/mapping.py . --output test-map.csv
           python native/tests/mixed.py --report mixed.json
           /usr/bin/python3 native/tests/isolated.py --report isolated.json
+          /usr/bin/python3 native/tests/options.py --report options.csv
+          python native/tests/feeds.py
           /usr/bin/python3 native/diff.py --group drivers --report drivers.json
           python native/coverage.py differences.json drivers.json > coverage.md
           python native/tests/literals.py --report literals-xs.json
@@ -79,6 +81,7 @@ jobs:
             differences.json
             drivers.json
             isolated.json
+            options.csv
             coverage.md
             xs.json
             literals.json

@@ -379,7 +379,7 @@ fn flag(v: bool) -> Value {
         "".into()
     }
 }
-fn numeric(v: &Value) -> Number {
+pub fn numeric(v: &Value) -> Number {
     let n = v.num();
     if matches!(v, Value::Number(_) | Value::Literal(_)) {
         if let Some(i) = n.integral() {
@@ -388,22 +388,33 @@ fn numeric(v: &Value) -> Number {
     }
     n
 }
+#[derive(Clone, Copy, PartialEq)]
+enum Context {
+    Scalar,
+    Numeric,
+    Text,
+}
 impl Atom {
     fn eval(
         &self,
-        read: &mut impl FnMut(&str, bool, bool) -> Option<Value>,
-        numeric_context: bool,
+        read: &mut impl FnMut(&str, bool, Context) -> Option<Value>,
+        context: Context,
     ) -> Option<Value> {
         match self {
             Self::Literal(v) => Some(v.clone()),
-            Self::Field(k, create) => read(k, *create, numeric_context),
-            Self::Not(a) => Some(flag(!truth(&a.eval(read, false)?))),
-            Self::Regex(a, re, invert) => {
-                Some(flag(re.is_match(&a.eval(read, false)?.text()) != *invert))
-            }
+            Self::Field(k, create) => read(k, *create, context),
+            Self::Not(a) => Some(flag(!truth(&a.eval(read, Context::Scalar)?))),
+            Self::Regex(a, re, invert) => Some(flag(
+                re.is_match(&a.eval(read, Context::Text)?.text()) != *invert,
+            )),
             Self::Function(name, args) => {
-                let v = args[0].eval(read, matches!(name.as_str(), "abs" | "int"))?;
-                let second = |arg: &Self, get: &mut _| arg.eval(get, false);
+                let context = match name.as_str() {
+                    "abs" | "int" => Context::Numeric,
+                    "defined" => Context::Scalar,
+                    _ => Context::Text,
+                };
+                let v = args[0].eval(read, context)?;
+                let second = |arg: &Self, get: &mut _| arg.eval(get, Context::Text);
                 let s = v.text();
                 Some(match name.as_str() {
                     "length" => {
@@ -455,12 +466,12 @@ impl Atom {
                         .into(),
                     "substr" => {
                         let len = s.chars().count() as i64;
-                        let mut start = second(&args[1], read)?.num().float() as i64;
+                        let mut start = args[1].eval(read, Context::Numeric)?.num().float() as i64;
                         if start < 0 {
                             start += len;
                         }
                         let end = if let Some(n) = args.get(2) {
-                            let n = n.eval(read, false)?.num().float() as i64;
+                            let n = n.eval(read, Context::Numeric)?.num().float() as i64;
                             if n < 0 {
                                 len + n
                             } else {
@@ -483,15 +494,22 @@ impl Atom {
                     op.as_str(),
                     "+" | "-" | "*" | "/" | "%" | ">" | "<" | ">=" | "<=" | "==" | "!="
                 );
-                let x = a.eval(read, num)?;
+                let context = if num {
+                    Context::Numeric
+                } else if matches!(op.as_str(), "&&" | "||") {
+                    Context::Scalar
+                } else {
+                    Context::Text
+                };
+                let x = a.eval(read, context)?;
                 if op == "&&" || op == "||" {
                     return if truth(&x) == (op == "||") {
                         Some(x)
                     } else {
-                        b.eval(read, false)
+                        b.eval(read, Context::Scalar)
                     };
                 }
-                let y = b.eval(read, num)?;
+                let y = b.eval(read, context)?;
                 if op == "." {
                     return Some((x.text() + &y.text()).into());
                 }
@@ -629,14 +647,19 @@ impl Expr {
             return None;
         }
         let v = self.root.eval(
-            &mut |k, fuzzy, numeric| {
+            &mut |k, fuzzy, context| {
                 let v = get(if fuzzy { self.resolution(k) } else { k })?;
-                if numeric && !self.fast && v.as_str().is_some() && !*PURE {
+                if !self.fast
+                    && ((context == Context::Numeric && v.as_str().is_some() && !*PURE)
+                        || (context == Context::Text
+                            && *PURE
+                            && matches!(v, Value::Number(Number::Int(_)))))
+                {
                     return None;
                 }
                 Some(v)
             },
-            false,
+            Context::Scalar,
         )?;
         if self.dest.is_some() {
             Some(self.stored(&v))
@@ -650,7 +673,7 @@ impl Expr {
     pub fn run_at(&self, row: &mut Row, line: u64) -> Option<Value> {
         self.bind(row);
         let v = self.root.eval(
-            &mut |k, create, num| {
+            &mut |k, create, context| {
                 let k = if create { self.resolution(k) } else { k };
                 if k == "$line" {
                     return Some(line.into());
@@ -658,14 +681,17 @@ impl Expr {
                 if self.fast {
                     return Some(path(row, k).cloned().unwrap_or_default());
                 }
-                if !create && !num {
+                if !create && context == Context::Scalar {
                     return Some(path(row, k).cloned().unwrap_or_default());
                 }
                 if !create && path(row, k).is_none() {
                     return Some(Value::Null);
                 }
                 let v = path_mut(row, k)?;
-                if num && !*PURE {
+                if context == Context::Text && *PURE && matches!(v, Value::Number(Number::Int(_))) {
+                    *v = v.text().into();
+                }
+                if context == Context::Numeric && !*PURE {
                     match v {
                         Value::String(s) => {
                             let n = Number::coerce(s);
@@ -689,7 +715,7 @@ impl Expr {
                 }
                 Some(v.clone())
             },
-            false,
+            Context::Scalar,
         )?;
         if let Some(name) = self.dest() {
             *path_mut(row, name)? = self.stored(&v);

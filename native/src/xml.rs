@@ -58,6 +58,8 @@ pub struct Xml {
     nested: bool,
     elements: Vec<String>,
     sources: VecDeque<String>,
+    filename: Option<String>,
+    current: String,
     remaining: usize,
 }
 
@@ -78,6 +80,8 @@ impl Xml {
             nested: false,
             elements: vec![],
             sources: VecDeque::new(),
+            filename: None,
+            current: "NONE".into(),
             remaining: usize::MAX,
         };
         if atom {
@@ -86,6 +90,7 @@ impl Xml {
         let mut it = args[1..].iter();
         while let Some(a) = it.next() {
             match a.as_str() {
+                "--filename-key" | "--fk" => plan.filename = Some(it.next()?.clone()),
                 "--element" if !atom => {
                     for k in it.next()?.split(',') {
                         if k.contains(['[', '*', '/']) {
@@ -103,7 +108,7 @@ impl Xml {
                     // The reference checks the limit after emitting a row.
                     plan.remaining = it.next()?.parse::<usize>().ok()?.max(1);
                 }
-                path if path.starts_with("file:") => plan.sources.push_back(path.into()),
+                path if !path.starts_with('-') => plan.sources.push_back(path.into()),
                 _ => return None,
             }
         }
@@ -129,16 +134,27 @@ impl Xml {
             let Some(path) = self.sources.pop_front() else {
                 break;
             };
-            let Some(name) = path.strip_prefix("file:") else {
-                return Err(invalid("only local file links supported"));
+            let source: Option<Box<dyn io::Read>> = if let Some(name) = path.strip_prefix("file:") {
+                File::open(name).ok().map(|f| Box::new(f) as _)
+            } else if path.starts_with("http://") || path.starts_with("https://") {
+                ureq::get(&path)
+                    .config()
+                    .timeout_global(Some(std::time::Duration::from_secs(180)))
+                    .build()
+                    .call()
+                    .ok()
+                    .map(|r| Box::new(r.into_body().into_reader()) as _)
+            } else {
+                None
             };
-            match File::open(name) {
-                Ok(f) => self.read(BufReader::new(f), out)?,
-                Err(e) => {
-                    eprintln!("GET uri: '{path}' failed, skipping! {e}");
-                    if self.atom {
-                        status = 1;
-                    }
+            self.current = path;
+            if let Some(source) = source {
+                self.read(BufReader::new(source), out)?;
+            } else {
+                // URI user info and query strings can contain credentials.
+                eprintln!("GET uri failed, skipping!");
+                if self.atom {
+                    status = 1;
                 }
             }
         }
@@ -153,6 +169,9 @@ impl Xml {
             row.insert("element".into(), name.into());
         }
         let mut value = serde_json::Value::Object(row);
+        if let Some(k) = &self.filename {
+            crate::extensions::put(&mut value, k, self.current.clone().into())?;
+        }
         value.sort_all_objects();
         serde_json::to_writer(&mut *out, &value)?;
         out.write_all(b"\n")?;
@@ -198,7 +217,13 @@ impl Xml {
                         && values.get("rel").and_then(Value::as_str) == Some("next")
                     {
                         if let Some(uri) = values.get("href").and_then(Value::as_str) {
-                            self.sources.push_back(uri.into());
+                            // A remote feed cannot grant access to local files.
+                            if self.current.starts_with("file:")
+                                || uri.starts_with("http://")
+                                || uri.starts_with("https://")
+                            {
+                                self.sources.push_back(uri.into());
+                            }
                         }
                     }
                     if !stack.is_empty()

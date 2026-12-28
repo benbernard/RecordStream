@@ -176,11 +176,21 @@ pub fn delimited(args: &[String], out: &mut impl Write) -> io::Result<Option<i32
 
 // Perl places the current input name on outgoing records. For a final
 // aggregate or sorted stream this is the last file, not each row's origin.
-struct Output<'a, W> {
+pub(crate) struct Output<'a, W> {
     dest: &'a mut W,
     name: String,
     key: Option<String>,
     partial: Vec<u8>,
+}
+impl<'a, W: Write> Output<'a, W> {
+    pub fn new(dest: &'a mut W, key: Option<String>, name: &str) -> Self {
+        Self {
+            dest,
+            key,
+            name: name.into(),
+            partial: vec![],
+        }
+    }
 }
 impl<W: Write> Write for Output<'_, W> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
@@ -214,7 +224,7 @@ pub fn operations(args: &[String], out: &mut impl Write) -> io::Result<Option<i3
     };
     let records = !matches!(
         args[0].as_str(),
-        "tocsv" | "toprettyprint" | "tohtml" | "totable" | "tojsonarray"
+        "eval" | "tocsv" | "toprettyprint" | "tohtml" | "totable" | "tojsonarray"
     ) && (args[0] != "toptable"
         || opts.iter().any(|s| s == "--records" || s == "--recs"));
     let mut sink = Output {

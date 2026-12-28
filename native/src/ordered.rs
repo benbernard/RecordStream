@@ -243,7 +243,9 @@ fn delta(args: &[String]) -> Option<Operation> {
                 let next = crate::expr::path_mut(&mut row, k)?;
                 let old = crate::expr::path_mut(&mut last, k)?;
                 *old = if truth(next) && truth(old) {
-                    next.num().math(old.num(), "-")?.into()
+                    crate::expr::numeric(next)
+                        .math(crate::expr::numeric(old), "-")?
+                        .into()
                 } else {
                     Value::Null
                 };
@@ -416,13 +418,17 @@ fn substream(args: &[String]) -> Option<Operation> {
 
 fn annotate(args: &[String]) -> Option<Operation> {
     let (code, opts) = args.split_last()?;
+    let opts = match opts {
+        [flags @ .., flag] if flag == "-e" => flags,
+        _ => opts,
+    };
     let mut fields = select(opts)?;
     if fields.is_empty() {
         return None;
     }
     fields.sort();
     let expr = Expr::ordered(code)?;
-    let dest = expr.dest()?.to_owned();
+    expr.dest()?;
 
     let mut cache: HashMap<String, Value> = HashMap::new();
     Some(records(move |mut row, out| {
@@ -432,7 +438,7 @@ fn annotate(args: &[String]) -> Option<Operation> {
             .collect::<Option<Vec<_>>>()?
             .join("\x1e");
         if let Some(v) = cache.get(&group) {
-            *crate::expr::path_mut(&mut row, &dest)? = v.clone();
+            *crate::expr::path_mut(&mut row, expr.dest()?)? = v.clone();
         } else {
             // Perl's annotation executor only runs for previously unseen keys.
             let v = expr.run_at(&mut row, cache.len() as u64 + 1)?;
@@ -481,7 +487,7 @@ fn decollate(args: &[String]) -> Option<Operation> {
     let mut only = false;
     let mut it = args.iter();
     while let Some(flag) = it.next() {
-        if flag == "--only" {
+        if flag == "--only" || flag == "-o" {
             only = true;
             continue;
         }
@@ -533,12 +539,20 @@ fn decollate(args: &[String]) -> Option<Operation> {
             return json(out, row);
         };
         let mut emit = |k: &String, v: Value, more: Option<(&String, &Value)>| -> Option<()> {
-            let mut child = if only { Row::new() } else { row.clone() };
+            let mut child = row.clone();
             child.insert(k.clone(), v);
             if let Some((key, value)) = more {
                 child.insert(key.clone(), value.clone());
             }
-            apply(rest, &child, out, false)?;
+            if only {
+                // TS compares cloned JSON by strict identity, so arrays and
+                // objects count as changed even if their contents are equal.
+                child.retain(|key, value| {
+                    matches!(value, Value::Array(_) | Value::Object(_))
+                        || row.get(key) != Some(value)
+                });
+            }
+            apply(rest, &child, out, only)?;
             Some(())
         };
         match op {
@@ -716,6 +730,11 @@ fn ordered_snippet(cmd: &str, opts: &[String]) -> Option<Operation> {
     while let Some(a) = it.next() {
         match a.as_str() {
             "-e" if code.is_none() => code = Some(it.next()?),
+            // These flags make neighbouring rows available to arbitrary
+            // xform code. Expressions accepted below cannot refer to them.
+            "-A" | "-B" | "-C" | "--after" | "--before" | "--context" if cmd == "xform" => {
+                it.next()?.parse::<usize>().ok()?;
+            }
             "-v" if cmd == "grep" => invert = true,
             "-v" | "--verbose" if cmd == "assert" => verbose = true,
             "-c" | "--chomp" if cmd == "eval" => chomp = true,

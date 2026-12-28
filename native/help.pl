@@ -19,11 +19,15 @@ sub Proc::ProcessTable::fields { () }
 sub App::RecordStream::Operation::fromxml::uniq;
 {
     no strict 'refs';
+    my $id = 0;
     for my $constant (qw(ETH_TYPE_IP ETH_TYPE_ARP IP_PROTO_TCP IP_PROTO_UDP
         IP_FLAG_MOREFRAGS IP_FLAG_DONTFRAG IP_FLAG_CONGESTION FIN SYN RST PSH
         ACK URG ECE CWR ARP_OPCODE_REQUEST ARP_OPCODE_REPLY RARP_OPCODE_REQUEST
         RARP_OPCODE_REPLY)) {
-        *{"App::RecordStream::Operation::fromtcpdump::$constant"} = sub () { 0 };
+        # The opcode names are keyed by constant value. Keep them distinct
+        # when the optional packet modules are absent.
+        my $value = ++$id;
+        *{"App::RecordStream::Operation::fromtcpdump::$constant"} = sub () { $value };
     }
 }
 

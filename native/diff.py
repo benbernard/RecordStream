@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import sqlite3
 import subprocess as sp
 import tempfile
@@ -17,6 +18,7 @@ import time
 PERL = ["perl", "perl/recs"]
 TS = ["bin/recs"]
 NATIVE = [os.getenv("RECS_NATIVE", "native/target/release/recs")]
+NATIVE_ENV = {}
 OPTIONAL = {"fromps", "fromdb", "fromapache", "fromatomfeed", "frommongo", "fromtcpdump",
             "fromxferlog", "fromxml", "todb", "togdgraph"}
 
@@ -38,7 +40,8 @@ def invoke(cmd, case):
     if case.artifact:
         case.artifact.unlink(missing_ok=True)
     prefix = ["--ts"] if cmd == NATIVE and case.namespace else []
-    result = sp.run(cmd + prefix + case.args, input=case.data, capture_output=True, timeout=25)
+    result = sp.run(cmd + prefix + case.args, input=case.data, capture_output=True, timeout=25,
+                    env=NATIVE_ENV if cmd == NATIVE else None)
     data = result.stdout
     if not case.args and cmd in [PERL,NATIVE]:
         assert result.stderr.removeprefix(b"recs-backend=rust\n") == Path("native/usage.txt").read_bytes()
@@ -66,7 +69,7 @@ def invoke(cmd, case):
     message = result.stderr.lower()
     if cmd == NATIVE:
         marks = re.findall(rb"^recs-backend=(rust|perl|ts|mongo)\n", message, re.M)
-        assert marks, f"missing engine trace for {case.name}"
+        assert marks and set(marks)=={b"rust"}, f"unexpected engine trace for {case.name}: {marks}"
         case.backend = marks[-1].decode()
         snippets = re.findall(rb"^recs-snippet=(perl|python3|node)\n", message, re.M)
         if snippets:
@@ -145,6 +148,12 @@ def data_cases(tmp):
     db = tmp / "lookup.jsonl"
     db.write_text('{"team":"a","label":"A"}\n{"team":"a","label":"B"}\n')
     data = b'{"id":2,"team":"a","value":5}\n{"id":1,"team":"b","value":0}\n{"id":3,"team":"a","value":2}\n'
+    for cmd in ("collate", "multiplex"):
+        for expr in ("window(2)", "key('team')", "keylru('team',val('team'),2)"):
+            args = [cmd, "-C", expr]
+            if cmd == "multiplex":
+                args.append("recs-collate")
+            yield Case(cmd + " typed " + expr, [*args, "-a", "count"], data)
     path = tmp / "input with spaces"
     path.write_bytes(data)
     # Adapted from perl/tests/RecordStream/Operation/grep.t and
@@ -549,6 +558,13 @@ def check(case):
                 return (re.sub(rb'^\{"n":[0-9]+,', b'{"n":ADDRESS,', result[0]), *result[1:])
             expected, native = mask(perl), mask(native)
             reason = "Perl reference address in n varies between processes"
+    if case.name == "grammar top-level array":
+        def hide_address(result):
+            data, count = re.subn(rb'ARRAY\(0x[0-9a-f]+\)',b"ARRAY(address)",result[0])
+            assert count == 1
+            return data, *result[1:]
+        expected, native = hide_address(perl), hide_address(native)
+        reason = "Top-level array becomes a hash key with a process-specific address"
     if expected != native:
         first = next((i for i, (a, b) in enumerate(zip(expected[0], native[0])) if a != b),
                      min(len(expected[0]), len(native[0])))
@@ -569,8 +585,9 @@ def check(case):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--group", choices=["help","data","unicode","drivers","all"], default="all")
+    parser.add_argument("--group", choices=["help","data","unicode","drivers","properties","all"], default="all")
     parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--seed", type=int, default=786129)
     parser.add_argument("--report")
     opts = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
@@ -593,6 +610,21 @@ def main():
         decoder = sp.check_output(["perl","-MJSON::MaybeXS","-e","print JSON::MaybeXS::JSON()"]).decode()
         os.environ["RECS_JSON_BACKEND"] = {"JSON::PP":"PP", "JSON::XS":"JSONXS",
                                            "Cpanel::JSON::XS":"XS"}[decoder]
+        # Only the references see the checkout's scripts on PATH. The native
+        # installation contains one executable. Explicit interpreter paths let
+        # snippet tests run while keeping all recs launchers out of reach.
+        isolated = tmp / "bin"
+        isolated.mkdir()
+        binary = isolated / "recs"
+        shutil.copy2(NATIVE[0], binary)
+        NATIVE[:] = [str(binary)]
+        NATIVE_ENV.update({k:os.environ[k] for k in (
+            "RECS_TRACE_BACKEND","RECS_JSON_BACKEND","COLUMNS","LINES","LC_ALL",
+            "TZ","PERL_HASH_SEED","PERL_PERTURB_KEYS","HARNESS_ACTIVE","XDG_CONFIG_HOME")})
+        NATIVE_ENV.update(PATH=str(isolated), HOME=directory)
+        for lang in ("perl", "node", "python3"):
+            if exe := shutil.which(lang):
+                NATIVE_ENV["RECS_SNIPPET_"+lang.upper()] = exe
         print("Perl reference decoder",decoder,flush=True)
         cases = []
         if opts.group in ("all","help"):
@@ -604,6 +636,11 @@ def main():
                 for case in generate():
                     case.group = group
                     cases.append(case)
+        if opts.group in ("all", "properties", "data"):
+            from tests.properties import cases as properties
+            for case in properties(tmp, Case, opts.seed):
+                case.group = "properties"
+                cases.append(case)
         with ThreadPoolExecutor(opts.jobs) as pool:
             results = list(pool.map(check, cases))
         if opts.group == "drivers":

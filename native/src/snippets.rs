@@ -183,7 +183,7 @@ impl Options {
                     o.after = o.before;
                 }
                 "-k" | "--keys" | "--key" if o.mode == "annotate" => o.group.push(val()?.into()),
-                "-v" if o.mode == "grep" => o.invert = true,
+                "-v" | "--invert-match" if o.mode == "grep" => o.invert = true,
                 "-v" | "--verbose" if o.mode == "assert" => o.verbose = true,
                 "-d" | "--diagnostic" if o.mode == "assert" => o.diagnostic = val()?.into(),
                 "-c" | "--chomp" if o.mode == "eval" => o.chomp = true,

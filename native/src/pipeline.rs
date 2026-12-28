@@ -101,6 +101,7 @@ pub enum Destination {
 pub struct Factory {
     args: Vec<String>,
     line_key: Option<String>,
+    filename: Option<String>,
     record_output: bool,
     destination: Option<Destination>,
     initialized: RefCell<std::collections::HashSet<String>>,
@@ -112,6 +113,7 @@ impl Factory {
     pub fn new(
         args: &[String],
         line_key: Option<String>,
+        filename: Option<String>,
         destination: Option<Destination>,
     ) -> Option<Self> {
         let args = normal(args)?;
@@ -124,6 +126,7 @@ impl Factory {
         Some(Self {
             args,
             line_key,
+            filename,
             record_output,
             destination,
             initialized: Default::default(),
@@ -190,12 +193,15 @@ impl Factory {
         Ok(())
     }
     fn write_records(&self, data: &[u8], keys: &Row, out: &mut impl Write) -> io::Result<()> {
-        if keys.is_empty() || !self.record_output {
+        if (keys.is_empty() && self.filename.is_none()) || !self.record_output {
             return out.write_all(data);
         }
         for line in data.split(|b| *b == 10).filter(|s| !s.is_empty()) {
             let mut row = decode(line, false).ok_or_else(invalid)?;
             row.extend(keys.clone());
+            if let Some(k) = &self.filename {
+                *crate::expr::path_mut(&mut row, k).ok_or_else(invalid)? = "-".into();
+            }
             write_row(out, &row)?;
             writeln!(out)?;
         }
@@ -267,14 +273,23 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
     if ts && args.is_empty() {
         return Ok(0);
     }
-    let dry = args.first().is_some_and(|s| s == "-n" || s == "--n");
+    let args = match args {
+        [key, _, tail @ ..] if matches!(key.as_str(), "--fk" | "--filename-key") => tail,
+        _ => args,
+    };
+    let dry = args
+        .first()
+        .is_some_and(|s| s == "-n" || s == "--n" || (ts && s == "--dry-run"));
     let show = dry || args.first().is_some_and(|s| s == "--show-chain");
     let args = &args[usize::from(show)..];
     let mut stages = vec![];
     let mut files = vec![];
     let mut indent = 1;
     let mut last_recs = true;
-    if show {
+    if args.is_empty() {
+        return Ok(0);
+    }
+    if show && !ts {
         writeln!(out, "Chain Starts with:")?
     }
     for (i, stage) in args.split(|s| s == "|").enumerate() {
@@ -297,7 +312,14 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
                 "First chained command must be standard recs command not shell command!",
             ));
         }
-        if show {
+        if show && ts {
+            let kind = if recs && !name.starts_with("recs-") {
+                "recs"
+            } else {
+                "shell"
+            };
+            eprintln!("Chain step {}: [{kind}] {}", i + 1, stage.join(" "));
+        } else if show {
             let prefix = if i == 0 {
                 ""
             } else if last_recs && recs {

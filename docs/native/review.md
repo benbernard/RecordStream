@@ -88,3 +88,86 @@ positional argument is left over after DBHandle consumes its options.
 Perl's fromdb operation does not read a record source. Native fromdb now
 accepts the trailing argument in this mode. The SQLite shorthand and TS
 argument rules are unchanged.
+
+## Command line and option audit
+
+The [ledger](results/options.csv) contains 533 Perl flag spellings from the
+Getopt inventory, 103 additional TS command/flag pairs and two native
+SQLite shortcuts. Repeat with the driver dependencies from CI.
+
+```sh
+python3 native/tests/options.py --report options.csv
+python3 native/tests/feeds.py
+python3 native/diff.py --group properties --seed 786129
+```
+
+Each comparison launches a reference CLI and a copy of the Rust executable
+with only itself on PATH. Absolute interpreter paths permit snippet
+evaluation. Each native trace must start with the Rust marker. The ledger
+distinguishes an interpreter used for an expression from a record engine.
+No option or input type selects a different record engine. A flag probe
+demonstrates one invocation. It cannot prove every combination of options.
+
+* 574 probes matched output bytes, exit code and diagnostic presence.
+  Two more matched a runtime failure. Both spellings of the filename key
+  on a Mongo cursor fail with status 255 in Perl because the returned hash
+  lacks record methods. Rust preserves the failure without exposing the URI.
+* 28 TS differences follow Perl. TS emits insertion order, string process
+  identifiers and slightly different whitespace in HTML tags. Rust sorts
+  JSON keys, emits numeric process identifiers and preserves Perl's spaces.
+  The test checks the specific differing values or markup and compares
+  parsed records where key order differs.
+* Three probes convert binary packet payloads to valid UTF-8. The Linux
+  process help probe checks the static Linux and OS X lists. Proc::ProcessTable
+  on the test host prints only its own fields, including a duplicate uid.
+* 26 entries refer to the SQLite, PostgreSQL and MariaDB suites. Four check
+  plans only. These are the Oracle database name and three Mongo credential
+  spellings. The loopback Mongo cursor test does not authenticate.
+
+**Medium severity, fixed.** The audit found missing filename annotations in
+multiple file readers, a missing packet opcode in generated help, TS option
+aliases, and URI handling in XML and Atom. Eight loopback comparisons cover
+pagination, limits, source names and failed HTTP requests. HTTP requests
+have a 180 second timeout. Remote Atom documents cannot use a next-page
+link to read a local file. HTTPS and remote servers were not tested.
+
+**Medium severity, fixed.** Perl accepts `-C 'window(2)'` but rejects
+`-C "key('team')"` and `-C "keylru('team',val('team'),2)"` with usage
+and status 1. Rust had accepted the latter two. Both collate and multiplex
+now follow Perl. The comma form `-c keylru,team,2` remains supported.
+
+## Generated records and error paths
+
+The seed controls 67 records with nested arrays and objects, optional keys,
+quarter fractions, numeric strings and booleans. The generator varies
+predicates, context switches and operands, projects nested values, composes
+pipelines, exercises key grouping and clumpers, and reads expressions from
+files. It also places a malformed line between valid rows and checks the
+valid prefix, diagnostic class and final status. The 92 cases passed
+against JSON::PP, JSON::XS and Cpanel::JSON::XS under the rules below.
+
+**High severity, fixed.** Buffered processing could discard valid output
+preceding a decoding error or diagnose a whole block instead of the offending
+line. The reader now commits the valid prefix. The error path distinguishes
+truncation, duplicate keys, malformed syntax and invalid escapes. A top-level
+array becomes a single hash key like `ARRAY(0x...)` with a null value. The
+test requires the shape and hides only the process-specific address.
+
+**Medium severity, fixed.** An abbreviated annotation destination resolved
+correctly on the first row, then wrote a different field on cache hits.
+For `annotate -k g '{{n}} = {{v}} + 1'` and a record with `info` but no
+`n`, the fuzzy destination can be `info`. Cache hits now use that same
+destination. Text comparisons under PP and JSON::XS now reflect Perl's
+stringification of integer operands. Delta uses integer subtraction for
+two whole numbers, including tokens such as `2.0`.
+
+**History-dependent Perl result, intentional.** Run `grep '{{v}} > 0'` on
+`{"v":0.5}` followed by `{"v":23.0}`. Perl XS emits `{"v":23.0}` for the
+second line. Put it first and Perl emits `{"v":23}`. TS and native emit
+`{"v":23}` in both orders. With `xform '{{r}} = {{v}} + 1'` the Perl XS
+result for that row changes from `{"r":24,"v":23.0}` to `{"r":24,"v":23}`.
+TS emits `{"v":23,"r":24}` and native emits `{"r":24,"v":23}`. Keep the
+order-independent choice. Seven generated Cpanel::JSON::XS cases differ
+only in the spelling of the exact whole operand. The comparison allows
+removing `.0` from the specific operand only. It still checks the bytes of
+every other field, including the untouched copy at a different depth.

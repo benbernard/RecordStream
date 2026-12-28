@@ -17,14 +17,17 @@ pub struct Generator {
     expr: Program,
     key: String,
     passthrough: bool,
+    filename: Option<String>,
 }
 impl Generator {
     pub fn parse(args: &[String]) -> Option<Self> {
         let (mut dest, mut passthrough, mut expression) = ("_chain", false, None);
         let mut shell = false;
+        let mut filename = None;
         let mut it = args.iter();
         while let Some(a) = it.next() {
             match a.as_str() {
+                "--filename-key" | "--fk" => filename = Some(it.next()?.clone()),
                 "--shell" => shell = true,
                 "--passthrough" => passthrough = true,
                 "--keychain" => dest = it.next()?,
@@ -48,9 +51,11 @@ impl Generator {
             expr,
             key: dest.into(),
             passthrough,
+            filename,
         })
     }
     pub fn run(self, _args: &[String], out: &mut impl Write) -> io::Result<i32> {
+        let out = &mut crate::files::Output::new(out, self.filename, "-");
         let mut input = io::stdin().lock();
         let mut line = Vec::new();
         let mut first = true;

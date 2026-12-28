@@ -48,8 +48,14 @@ with the generated column. The easy syntax above avoids this collision.
 PostgreSQL uses a generated identity column. Perl's generic
 `AUTO_INCREMENT` fails on PostgreSQL for fresh tables.
 
-The Rust build includes PostgreSQL and MySQL drivers by default. The
-fatpacked Perl CLI lacks the separate `--port` option present in the
+The Rust build includes PostgreSQL, MySQL and Oracle drivers by default.
+Oracle uses `--type oracle --db SERVICE` with the DBHandle username and
+credential options. It loads the external Oracle Client library on demand.
+The Rust unit test `oracle_plan` checks parsing, generated identity columns
+and positional binds. No live Oracle instance was used. Server login, client
+discovery, schema creation and value conversion on Oracle remain unverified.
+
+The fatpacked Perl CLI lacks the separate `--port` option present in the
 PostgreSQL source. The differential runner puts the loopback port into
 the DBI host option. Native accepts either form. Database values are bound
 parameters. The debug trace masks credential fields. Neither query errors
