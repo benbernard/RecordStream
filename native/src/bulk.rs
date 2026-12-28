@@ -64,6 +64,7 @@ struct Aggregate {
     functions: Vec<(String, String, String)>,
     groups: HashMap<String, usize>,
     rows: Vec<Row>,
+    counts: Vec<u64>,
 }
 impl Aggregate {
     fn parse(args: &[String]) -> Option<Self> {
@@ -78,7 +79,7 @@ impl Aggregate {
                     let (op, k) = spec.split_once(',').unwrap_or((spec.as_str(), ""));
                     let name = match op {
                         "count" if spec == "count" => op.to_string(),
-                        "sum" | "max" | "min" if key(k) => format!("{op}_{k}"),
+                        "sum" | "max" | "min" | "avg" | "average" if key(k) => format!("{op}_{k}"),
                         _ => return None,
                     };
                     if functions.iter().any(|(n, _, _)| n == &name) {
@@ -97,6 +98,7 @@ impl Aggregate {
             functions,
             groups: HashMap::new(),
             rows: vec![],
+            counts: vec![],
         })
     }
 
@@ -116,8 +118,10 @@ impl Aggregate {
                 group.insert(k.clone(), row[k].clone());
             }
             self.rows.push(group);
+            self.counts.push(0);
             self.rows.len() - 1
         });
+        self.counts[index] += 1;
         let state = &mut self.rows[index];
         for (name, op, k) in &self.functions {
             let old = state.get(name).and_then(Value::as_i64);
@@ -134,6 +138,39 @@ impl Aggregate {
             state.insert(name.clone(), v.into());
         }
         Some(())
+    }
+
+    // Perl XS writes integral division results with a decimal point. Use
+    // Rust only for means whose shortest spelling is also Perl's %.15g.
+    fn finalize_means(&mut self) -> bool {
+        for (name, op, _) in &self.functions {
+            if !matches!(op.as_str(), "average" | "avg") {
+                continue;
+            }
+            if self.rows.is_empty() {
+                return false;
+            }
+            for (row, count) in self.rows.iter_mut().zip(&self.counts) {
+                let n = row[name].as_i64().unwrap();
+                if n.unsigned_abs() > (1 << 53) {
+                    return false;
+                }
+                let mean = n as f64 / *count as f64;
+                if (mean != 0.0 && mean.abs() < 0.0001)
+                    || mean.abs() >= 1e15
+                    || mean
+                        .to_string()
+                        .chars()
+                        .filter(char::is_ascii_digit)
+                        .count()
+                        > 15
+                {
+                    return false;
+                }
+                row.insert(name.clone(), mean.into());
+            }
+        }
+        true
     }
 
     fn finish(mut self, out: &mut impl Write) -> io::Result<()> {
@@ -425,6 +462,9 @@ impl Bulk {
                     break 'batch;
                 }
             }
+        }
+        if let Kind::Group(a) = &mut self.kind {
+            ok = ok && a.finalize_means();
         }
         if !ok {
             src.rewind()?;

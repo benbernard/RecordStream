@@ -154,6 +154,7 @@ def data_cases(tmp):
     ]:
         yield Case(cmd, shlex.split(cmd), data)
     for cmd in [["join","team","team",str(db)], ["join","--outer","team","team",str(db)],
+                ["join","--right","team","team",str(db)], ["join","--left","--accumulate-right","team","team",str(db)],
                 ["grep","1",str(path)], ["grep","--filename-key","file","1",str(path)],
                 ["eval","{{id}}",str(path),str(path)]]:
         yield Case("file " + " ".join(cmd[:-1]).replace(str(path), "FILE"), cmd)
@@ -184,6 +185,8 @@ def data_cases(tmp):
         ("duplicate key", b'{"x":1,"x":2}\n'),
         ("duplicate nested", b'{"x":1,"nested":{"a":2,"a":3}}\n'),
         ("past JS integer", b'{"x":9007199254740993}\n'),
+        ("max i64", b'{"x":9223372036854775807}\n'),
+        ("min i64", b'{"x":-9223372036854775808}\n'),
         ("past u64", b'{"x":18446744073709551616}\n'),
         ("decimal integer", b'{"x":1.0}\n'),
         ("scientific", b'{"x":10e10}\n'),
@@ -302,6 +305,8 @@ def unicode_cases(tmp):
 # Text::CSV_XS. Pure-Perl installations have different scalar flags, an
 # incremental array parser and a different interpretation of loose quotes.
 def xs_result(case, perl):
+    if case.args == ["collate", "-k", "team", "-a", "average,value"]:
+        return (perl[0].replace(b'"average_value":0,', b'"average_value":0.0,'), *perl[1:])
     if case.args == ["toptable","-x","team","-y","id","-v","value","--records"]:
         # JSON::PP emits the stringified y key. XS preserves integer type.
         return (re.sub(rb'"id":"([123])"', rb'"id":\1', perl[0]), *perl[1:])

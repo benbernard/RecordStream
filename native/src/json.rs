@@ -61,20 +61,18 @@ impl<'de> Visitor<'de> for Check {
     }
 }
 
-pub fn decode(line: &[u8], fast: bool) -> Option<Row> {
+pub fn decode(line: &[u8], _fast: bool) -> Option<Row> {
     let Checked(Value::Object(row)) = sonic_rs::from_slice(line).ok()? else {
         return None;
     };
-    if !fast && !row.values().all(compatible) {
+    if !row.values().all(compatible) {
         return None;
     }
     Some(row)
 }
 pub(crate) fn compatible(v: &Value) -> bool {
     match v {
-        Value::Number(n) => n
-            .as_i64()
-            .is_some_and(|i| i.unsigned_abs() <= 9_007_199_254_740_991),
+        Value::Number(n) => n.is_i64(),
         Value::Array(a) => a.iter().all(compatible),
         Value::Object(m) => m.values().all(compatible),
         _ => true,

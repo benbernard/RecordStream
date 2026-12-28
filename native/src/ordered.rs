@@ -412,6 +412,95 @@ fn decollate(args: &[String]) -> Option<Operation> {
     }))
 }
 
+// The DB file is Perl's left-hand side. Within a key, matches retain DB
+// order. Multiple unmatched DB keys are emitted in Perl hash order, so that
+// case requires the original runtime to resolve the final ordering.
+fn join(args: &[String]) -> Option<Operation> {
+    let (mut left, mut right, mut accumulate) = (false, false, false);
+    let mut fields = vec![];
+    for arg in args {
+        match arg.as_str() {
+            "--outer" => {
+                left = true;
+                right = true;
+            }
+            "--left" => left = true,
+            "--right" => right = true,
+            "--inner" => {}
+            "--accumulate-right" => accumulate = true,
+            s if !s.starts_with('-') => fields.push(s),
+            _ => return None,
+        }
+    }
+    let [input, db, path] = fields.as_slice() else {
+        return None;
+    };
+    let input = keys(input)?;
+    let db = keys(db)?;
+    if !std::path::Path::new(path).is_file() {
+        return None;
+    }
+    fn group(row: &Row, fields: &[String]) -> Option<String> {
+        Some(
+            fields
+                .iter()
+                .map(|k| scalar(row.get(k)?))
+                .collect::<Option<Vec<_>>>()?
+                .join("\x1e"),
+        )
+    }
+    let mut lookup: HashMap<String, Vec<Row>> = HashMap::new();
+    for (i, line) in BufReader::new(std::fs::File::open(path).ok()?)
+        .split(10)
+        .enumerate()
+    {
+        let line = line.ok()?;
+        let bytes = if i == 0 {
+            line.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&line)
+        } else {
+            &line
+        };
+        let row = decode(bytes, false)?;
+        lookup.entry(group(&row, &db)?).or_default().push(row);
+    }
+    let mut seen = std::collections::HashSet::new();
+    Some(Box::new(move |line, out| {
+        if let Some(line) = line {
+            let row = decode(line, false)?;
+            let k = group(&row, &input)?;
+            if let Some(matches) = lookup.get_mut(&k) {
+                for item in matches {
+                    if accumulate {
+                        for (name, value) in &row {
+                            item.entry(name).or_insert_with(|| value.clone());
+                        }
+                    } else {
+                        let mut merged = row.clone();
+                        merged.extend(item.clone());
+                        json(out, &merged)?;
+                    }
+                }
+                if left && !accumulate {
+                    seen.insert(k);
+                }
+            } else if right {
+                json(out, &row)?;
+            }
+        } else if left {
+            let mut remaining = lookup.iter().filter(|(name, _)| !seen.contains(*name));
+            if let Some((_, rows)) = remaining.next() {
+                if remaining.next().is_some() {
+                    return None;
+                }
+                for row in rows {
+                    json(out, row)?;
+                }
+            }
+        }
+        Some(Flow::Next)
+    }))
+}
+
 // Context selection must be serial, including overlaps. Perl queues a
 // forced trailing row again when it is in the next match's leading context.
 fn ordered_snippet(cmd: &str, opts: &[String]) -> Option<Operation> {
@@ -504,6 +593,7 @@ pub fn parse(args: &[String]) -> Option<Operation> {
     let opts = &args[1..];
     match cmd {
         "toptable" => crate::pivot::parse(opts),
+        "join" => join(opts),
         "fromapache" | "fromxferlog" => crate::logs::parse(cmd, opts),
         "delta" => delta(&options(opts)),
         "flatten" => transform(&options(opts)),
