@@ -1,6 +1,7 @@
 mod bulk;
 mod compat;
 mod expr;
+mod flat;
 mod sort;
 mod stream;
 

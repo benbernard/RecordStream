@@ -1,4 +1,5 @@
-import { describe, test, expect } from "bun:test";
+import { beforeEach, describe, test, expect } from "bun:test";
+import { clearKeySpecCaches } from "../../../src/KeySpec.ts";
 import { Record } from "../../../src/Record.ts";
 import { CollectorReceiver } from "../../../src/Operation.ts";
 import { AnnotateOperation } from "../../../src/operations/transform/annotate.ts";
@@ -11,6 +12,10 @@ function makeOp(args: string[]): { op: AnnotateOperation; collector: CollectorRe
 }
 
 describe("AnnotateOperation", () => {
+  // Each test models a fresh CLI process. Executor tests may already have
+  // resolved the fuzzy key "foo" to "foo_bar" in this Bun process.
+  beforeEach(clearKeySpecCaches);
+
   test("caches annotations by key", () => {
     const { op, collector } = makeOp(["--keys", "name", "{{count}} = 42"]);
 

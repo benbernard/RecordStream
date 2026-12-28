@@ -46,10 +46,10 @@ impl Atom {
         None
     }
 
-    fn read(&self, row: &Row, fast: bool) -> Option<Value> {
+    fn read(&self, get: &impl Fn(&str) -> Option<Value>, fast: bool) -> Option<Value> {
         match self {
             Self::Literal(v) => Some(v.clone()),
-            Self::Field(k) => row.get(k).cloned().or_else(|| fast.then_some(Value::Null)),
+            Self::Field(k) => get(k).or_else(|| fast.then_some(Value::Null)),
         }
     }
 }
@@ -111,10 +111,14 @@ impl Expr {
         })
     }
 
-    pub fn run(&self, row: &mut Row) -> Option<Value> {
-        let mut v = self.left.read(row, self.fast)?;
+    pub fn dest(&self) -> Option<&str> {
+        self.dest.as_deref()
+    }
+
+    pub fn evaluate(&self, get: impl Fn(&str) -> Option<Value>) -> Option<Value> {
+        let mut v = self.left.read(&get, self.fast)?;
         if let Some((op, right)) = &self.binary {
-            let r = right.read(row, self.fast)?;
+            let r = right.read(&get, self.fast)?;
             let flag = |test: bool| {
                 if test {
                     Value::from(1)
@@ -141,6 +145,11 @@ impl Expr {
                 }
             };
         }
+        Some(v)
+    }
+
+    pub fn run(&self, row: &mut Row) -> Option<Value> {
+        let v = self.evaluate(|k| row.get(k).cloned())?;
         if let Some(name) = &self.dest {
             row.insert(name.clone(), v.clone());
         }

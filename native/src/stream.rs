@@ -224,6 +224,22 @@ impl Plan {
     }
 
     fn record(&self, line: &[u8], out: &mut Vec<u8>) -> Option<()> {
+        if let [Action::Grep(expr, _) | Action::Eval(expr) | Action::Xform(expr)] =
+            self.actions.as_slice()
+        {
+            if let Some(flat) = crate::flat::Flat::parse(line) {
+                let v = flat.eval(expr)?;
+                match &self.actions[0] {
+                    Action::Grep(_, invert) if truth(&v) == *invert => {}
+                    Action::Eval(_) => {
+                        out.extend_from_slice(scalar(&v)?.as_bytes());
+                        out.push(10);
+                    }
+                    _ => flat.write(out, expr.dest().map(|k| (k, &v))),
+                }
+                return Some(());
+            }
+        }
         let mut row = if let Action::Input {
             csv,
             fields,
@@ -278,8 +294,13 @@ impl Plan {
 
     fn chunk(&self, data: &[u8]) -> Option<Vec<u8>> {
         let mut out = Vec::with_capacity(data.len());
-        for line in data.split_inclusive(|&c| c == b'\n') {
-            self.record(line.strip_suffix(b"\n").unwrap_or(line), &mut out)?;
+        let mut start = 0;
+        for end in memchr::memchr_iter(10, data) {
+            self.record(&data[start..end], &mut out)?;
+            start = end + 1;
+        }
+        if start < data.len() {
+            self.record(&data[start..], &mut out)?;
         }
         Some(out)
     }
