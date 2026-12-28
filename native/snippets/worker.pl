@@ -47,6 +47,12 @@ my %scopes=(0=>\%fn);
 print "{}\n";
 while(defined(my $msg=<STDIN>)){
     my $q=$codec->decode($msg);
+    if(exists $q->{initialize} && $mode eq 'aggregate'){
+        eval $q->{initialize};
+        die $@ if $@;
+        print "{}\n";
+        next;
+    }
     if(my $id=$q->{release}){
         delete $scopes{$id};
         delete $main::{"RecsGroup${id}::"};

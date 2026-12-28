@@ -79,7 +79,7 @@ def main():
     parser.add_argument('--binary', type=Path, default=ROOT/'native/target/release/recs')
     parser.add_argument('--report', type=Path)
     opts = parser.parse_args()
-    cases = [json.loads(line) for line in Path(__file__).with_name('perl.jsonl').read_text().splitlines()]
+    cases = [json.loads(line) for fixture in ('perl.jsonl', 'aggregates.jsonl') for line in Path(__file__).with_name(fixture).read_text().splitlines()]
     results = []
     with TemporaryDirectory() as tmp:
         work = Path(tmp)

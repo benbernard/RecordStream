@@ -39,6 +39,9 @@ impl Input {
                 .and_then(|s| s.strip_prefix('('))
                 .and_then(|s| s.strip_suffix(')'))
             {
+                if wrapper == "snip" {
+                    return Self::snippet(snippet_text(arg));
+                }
                 s = arg.trim();
             }
         }
@@ -82,13 +85,30 @@ fn unquote(s: &str) -> &str {
     s.trim().trim_matches(['\'', '"'])
 }
 
+fn snippet_text(s: &str) -> &str {
+    let s = s.trim();
+    s.strip_prefix("<<")
+        .and_then(|s| s.strip_suffix(">>"))
+        .unwrap_or_else(|| unquote(s))
+}
 fn arguments(s: &str) -> Vec<&str> {
     let mut result = vec![];
     let mut start = 0;
     let mut depth = 0i32;
     let mut quote = None;
     let mut escaped = false;
+    let mut angle = false;
     for (i, ch) in s.char_indices() {
+        if angle {
+            if s[i..].starts_with(">>") {
+                angle = false;
+            }
+            continue;
+        }
+        if quote.is_none() && s[i..].starts_with("<<") {
+            angle = true;
+            continue;
+        }
         if escaped {
             escaped = false;
             continue;
@@ -165,7 +185,34 @@ enum Op {
     Regression,
     Reduce,
     Inject,
+    Nested,
 }
+enum Composite {
+    Subset(Input),
+    Transform(Input),
+    Fields(regex::Regex, Option<regex::Regex>),
+}
+fn field_regex(text: &str) -> Option<regex::Regex> {
+    let val = unquote(text);
+    let pattern = if let Some(body) = val.strip_prefix("qr") {
+        let delim = body.chars().next()?;
+        let (pat, flags) = body[delim.len_utf8()..].rsplit_once(match delim {
+            '{' => '}',
+            '(' => ')',
+            '[' => ']',
+            _ => delim,
+        })?;
+        if flags.is_empty() {
+            pat.into()
+        } else {
+            format!("(?{flags}){pat}")
+        }
+    } else {
+        val.to_owned()
+    };
+    regex::Regex::new(&pattern).ok()
+}
+
 struct Function {
     name: String,
     op: Op,
@@ -174,6 +221,7 @@ struct Function {
     param: String,
     reduce: Option<Box<[Expr; 2]>>,
     script: Option<Box<RefCell<Evaluator>>>,
+    inner: Option<Box<(Composite, Function)>>,
 }
 fn fold_expr(code: &str) -> Option<Expr> {
     Expr::parse(
@@ -197,6 +245,7 @@ impl Function {
                 param: String::new(),
                 reduce: Some(Box::new([combine, end])),
                 script: None,
+                inner: None,
             });
         }
         let vm = Evaluator::aggregate(map, combine, end).ok()?;
@@ -208,11 +257,15 @@ impl Function {
             param: String::new(),
             reduce: None,
             script: Some(Box::new(RefCell::new(vm))),
+            inner: None,
         })
     }
     fn parse(spec: &str, dl: bool) -> Option<Self> {
         use Op::*;
-        let (name, s) = if let Some((name, s)) = spec.split_once('=') {
+        let (name, s) = if let Some((name, s)) = spec
+            .split_once('=')
+            .filter(|(name, _)| !name.contains(['(', ',']))
+        {
             (name.to_owned(), s)
         } else {
             (
@@ -223,7 +276,68 @@ impl Function {
                 spec,
             )
         };
+        let (init, s) = if dl && s.trim_start().starts_with(['$', '@', '%']) {
+            let pos = regex::Regex::new(r";\s*(?:mr_|ii_|inject_into_|map_reduce_)")
+                .ok()?
+                .find(s)?
+                .start();
+            s.split_at(pos + 1)
+        } else {
+            ("", s)
+        };
         let (op, args) = call(s, dl)?;
+        let op = if dl {
+            op.strip_prefix('_').unwrap_or(op)
+        } else {
+            op
+        };
+        if dl
+            && matches!(
+                op,
+                "for_field" | "xform" | "subset_aggregator" | "subset_agg"
+            )
+        {
+            let (wrapper, child) = match (op, args.as_slice()) {
+                ("xform", [child, expr]) => {
+                    let code = snippet_text(expr)
+                        .replace("{{", "{{__result/")
+                        .replace("$r", "$r->{__result}");
+                    (
+                        Composite::Transform(Input::snippet(&code)?),
+                        Self::parse(child, true)?,
+                    )
+                }
+                ("subset_aggregator" | "subset_agg", [pred, child]) => (
+                    Composite::Subset(Input::snippet(snippet_text(pred))?),
+                    Self::parse(child, true)?,
+                ),
+                ("for_field", [patterns @ .., template]) if (1..=2).contains(&patterns.len()) => {
+                    let first = field_regex(patterns[0])?;
+                    let second = if patterns.len() == 2 {
+                        Some(field_regex(patterns[1])?)
+                    } else {
+                        None
+                    };
+                    // Parse once. Matched names are input data and must never become code.
+                    let code = snippet_text(template)
+                        .replace("$f1", "__field1")
+                        .replace("$f2", "__field2")
+                        .replace("$f", "__field1");
+                    (Composite::Fields(first, second), Self::parse(&code, true)?)
+                }
+                _ => return None,
+            };
+            return Some(Self {
+                name,
+                op: Nested,
+                x: Input::Empty,
+                y: Input::Empty,
+                param: String::new(),
+                reduce: None,
+                script: None,
+                inner: Some(Box::new((wrapper, child))),
+            });
+        }
         if dl
             && matches!(
                 op,
@@ -238,18 +352,33 @@ impl Function {
             )
         {
             fn snippet(s: &str) -> Option<&str> {
-                s.trim().strip_prefix("<<")?.strip_suffix(">>")
+                let code = snippet_text(s);
+                Some(match code.split_once('|') {
+                    Some((names, body))
+                        if !names.is_empty()
+                            && names
+                                .split(',')
+                                .all(|n| n.chars().all(|c| c.is_alphanumeric() || c == '_')) =>
+                    {
+                        body
+                    }
+                    _ => code,
+                })
             }
             if !(2..=3).contains(&args.len()) {
                 return None;
             }
-            return Self::fold(
+            let mut f = Self::fold(
                 &name,
                 snippet(args[0])?,
                 snippet(args[1])?,
                 snippet(args.get(2).copied().unwrap_or("<<$a>>"))?,
                 op.starts_with('i'),
-            );
+            )?;
+            if !init.is_empty() {
+                f.script.as_mut()?.get_mut().initialize(init).ok()?;
+            }
+            return Some(f);
         }
         let kind = match op {
             "count" | "ct" => Count,
@@ -310,6 +439,7 @@ impl Function {
             param,
             reduce: None,
             script: None,
+            inner: None,
         })
     }
 }
@@ -321,6 +451,8 @@ struct Cell {
     counts: Row,
     sums: [f64; 5],
     observations: u64,
+    nested: Option<Box<Cell>>,
+    fields: std::collections::BTreeMap<String, (u64, Cell)>,
 }
 fn arithmetic(v: &Value) -> Number {
     let n = v.num();
@@ -344,6 +476,41 @@ fn exact(x: f64) -> Value {
 impl Cell {
     fn update(&mut self, f: &Function, row: &Row, n: u64) -> io::Result<()> {
         use Op::*;
+        if let Some(inner) = &f.inner {
+            let (wrapper, child) = inner.as_ref();
+            match wrapper {
+                Composite::Subset(test) if !crate::expr::truth(test.get(row)?.as_ref()) => {
+                    return Ok(())
+                }
+                Composite::Fields(first, second) => {
+                    for (key, x) in row.iter().filter(|(k, _)| first.is_match(k)) {
+                        let mut r = row.clone();
+                        r.insert("__field1".into(), x.clone());
+                        let mut add = |key: String, r: &Row| -> io::Result<()> {
+                            let (n, cell) = self.fields.entry(key).or_default();
+                            *n += 1;
+                            cell.update(child, r, *n)
+                        };
+                        if let Some(re) = second {
+                            for (name, y) in row.iter().filter(|(k, _)| re.is_match(k)) {
+                                r.insert("__field2".into(), y.clone());
+                                add(format!("{key},{name}"), &r)?;
+                            }
+                        } else {
+                            add(key.clone(), &r)?
+                        }
+                    }
+                    return Ok(());
+                }
+                _ => {}
+            }
+            self.observations += 1;
+            return self.nested.get_or_insert_with(Default::default).update(
+                child,
+                row,
+                self.observations,
+            );
+        }
         if f.op == Count {
             return Ok(());
         }
@@ -464,6 +631,24 @@ impl Cell {
     }
     fn result(&mut self, f: &Function, n: u64) -> io::Result<Value> {
         use Op::*;
+        if let Some(inner) = &f.inner {
+            let (wrapper, child) = inner.as_ref();
+            if let Composite::Fields(..) = wrapper {
+                let mut values = Row::new();
+                for (key, (count, cell)) in &mut self.fields {
+                    values.insert(key.clone(), cell.result(child, *count)?);
+                }
+                return Ok(values.into());
+            }
+            let v = self
+                .nested
+                .get_or_insert_with(Default::default)
+                .result(child, self.observations)?;
+            if let Composite::Transform(expr) = wrapper {
+                return Ok(expr.get(&Row::from([("__result".into(), v)]))?.into_owned());
+            }
+            return Ok(v);
+        }
         if n == 0
             && matches!(
                 f.op,

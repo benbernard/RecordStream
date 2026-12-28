@@ -285,6 +285,10 @@ impl Evaluator {
             ..Default::default()
         })
     }
+    pub fn initialize(&mut self, code: &str) -> io::Result<()> {
+        self.exchange(&Row::from([("initialize".into(), code.into())]))?;
+        Ok(())
+    }
     pub fn apply(&mut self, phase: &str, row: &Row, a: &Value, b: &Value) -> io::Result<Value> {
         let mut msg = self.eval(
             phase,
