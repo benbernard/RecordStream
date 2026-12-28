@@ -14,7 +14,7 @@ from run import BINS, measure
 MODES = {
     "fast": ["--lang", "fast", ".value > 49"],
     "automatic": ["{{value}} > 49"],
-    "legacy Perl": ["do { {{value}} > 49 }"],
+    "Perl expression": ["do { {{value}} > 49 }"],
     "JS": ["--lang", "js", "{{value}} > 49"],
     "Python SDK": ["--lang", "py", "r['value'] > 49"],
     "Perl SDK": ["--lang", "pl", "$r->{value} > 49"],

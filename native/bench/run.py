@@ -127,7 +127,7 @@ def trace(stderr, commands):
     return engine, stderr
 
 
-def measure(commands, path, no_match):
+def measure(commands, path, no_match, guard=False):
     with path.open("rb") as data, tempfile.TemporaryFile() as err:
         env = dict(os.environ, RECS_TRACE_BACKEND="1", RECS_RUNTIME=str(Path.cwd()))
         start = time.perf_counter()
@@ -141,6 +141,31 @@ def measure(commands, path, no_match):
                 source.close()
             source = proc.stdout
         cpu, rss, codes = 0, 0, []
+        if guard:
+            # Check the TS whole-input operations without changing wait4 timing.
+            import threading
+            import signal
+            pids=[os.pidfd_open(p.pid) for p in procs]
+            done=threading.Event()
+            exceeded=threading.Event()
+            def check_memory():
+                while not done.wait(0.1):
+                    pages=0
+                    for proc in procs:
+                        try:
+                            pages+=int(Path(f"/proc/{proc.pid}/statm").read_text().split()[1])
+                        except (FileNotFoundError, ProcessLookupError, IndexError):
+                            continue
+                    if pages*os.sysconf("SC_PAGE_SIZE")>16*1024**3:
+                        exceeded.set()
+                        for fd in pids:
+                            try:
+                                signal.pidfd_send_signal(fd,signal.SIGKILL)
+                            except ProcessLookupError:
+                                pass
+                        return
+            monitor=threading.Thread(target=check_memory,daemon=True)
+            monitor.start()
         for proc in procs:
             _, status, ru = os.wait4(proc.pid, 0)
             proc.returncode = os.waitstatus_to_exitcode(status)
@@ -148,6 +173,12 @@ def measure(commands, path, no_match):
             cpu += ru.ru_utime + ru.ru_stime
             rss = max(rss, ru.ru_maxrss)
         wall = time.perf_counter() - start
+        if guard:
+            done.set()
+            monitor.join()
+            for fd in pids:os.close(fd)
+            if exceeded.is_set():
+                raise RuntimeError("stopped at the 16 GiB combined RSS guard")
         err.seek(0)
         actual, message = trace(err.read(65536), commands)
         if codes != [int(no_match)] + [0] * (len(codes)-1) or message:
@@ -160,6 +191,8 @@ def main():
     p.add_argument("--sizes", default="empty,one,ten,short,array,1GB,10GB")
     p.add_argument("--corpus", choices=["mixed","integer"], default="mixed")
     p.add_argument("--require-native", action="store_true")
+    p.add_argument("--record-ts-failures",action="store_true",
+                   help="Record a TS resource failure with no time or rate and continue the large matrix")
     p.add_argument("--data-cache", type=Path, help="Shared generated inputs for pinned lanes. Remove after use.")
     p.add_argument("--engines", default="perl,ts,rust")
     p.add_argument("--cases", default=",".join(CASES))
@@ -215,12 +248,19 @@ def main():
                                 measure(cmd, path, no_match)
                             samples = []
                             for trial in range(runs):
-                                samples.append(measure(cmd, path, no_match))
+                                samples.append(measure(cmd, path, no_match, guard=(
+                                    opts.record_ts_failures and engine=="ts" and count>100000)))
                                 if count>100000:
                                     print(size,name,engine,trial+1,*samples[-1],file=sys.stderr,flush=True)
                         except RuntimeError as e:
                             if size == "empty" and name == "fromjsonarray" and engine == "ts":
                                 print("TS rejects empty array input", e, file=sys.stderr)
+                                continue
+                            if opts.record_ts_failures and engine=="ts" and count>100000:
+                                print(f"Failed TS trial {size} {name}: {e}", file=sys.stderr,flush=True)
+                                w.writerow([opts.corpus,size,name,engine,engine,path.stat().st_size,count,
+                                            len(samples),"","","","",""])
+                                out.flush()
                                 continue
                             raise RuntimeError(f"{size} {engine} {name}: {e}") from e
                         wall, cpu, rss, routes = zip(*samples)

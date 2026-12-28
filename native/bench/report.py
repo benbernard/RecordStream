@@ -1,95 +1,92 @@
 #!/usr/bin/env python3
-"""Format run.py, storage.py and snippets.py CSV output as Markdown tables."""
+"""Write engine-labelled median timings from a completed matrix."""
 from pathlib import Path
 import csv
 import shlex
-from statistics import median
 import sys
-
 from run import CASES, command
 
-root = Path(sys.argv[1])
-
+root=Path(sys.argv[1])
 
 def load(name):
-    with (root / name).open() as f:
-        return list(csv.DictReader(f))
+    with (root/name).open() as file:return list(csv.DictReader(file))
 
+def table(*columns):
+    print("| " + " | ".join(columns) + " |")
+    print("|---|"+"---:|"*(len(columns)-1))
 
-engines = ("perl","ts","rust")
-rows = {(r["size"],r["case"],r["engine"]): r for r in load("measurements.csv")}
+def row(*values):
+    print("| " + " | ".join(str(x).replace("|",r"\|") for x in values) + " |")
 
+def title(label):
+    print(f"\n## {label}\n")
 
-def triple(size, name):
-    return [float(rows[size,name,k]["wall_ms"]) if (size,name,k) in rows else None for k in engines]
+rows=load("measurements.csv")
+engines=("perl","ts","rust")
+print("""# End-to-end benchmark tables
 
-
-def display(x):
-    return f"{x:,.3f}" if x is not None else "—"
-
-
-def table(headers):
-    print("| " + " | ".join(headers) + " |")
-    print("|---|" + "---:|"*(len(headers)-1))
-
-
-def output(*cells):
-    print("| " + " | ".join(map(str,cells)) + " |")
-
-
-print("# End-to-end benchmark tables\n")
-print("Medians in milliseconds. The [measurement CSV](measurements.csv) also gives wall-clock "
-      "standard deviation, CPU time, peak KiB, record counts, rates and trial counts. "
-      "See the [method and limitations](../performance.md).\n")
-print("## CLI dispatch\n")
-print("Median launch times including output to temporary files. Bare Perl and Rust return usage "
-      "on stderr and status 2. Bare TS prints its command list and returns 0. "
-      "[Raw trials summary](dispatch.csv).\n")
-table(["Invocation","Perl ms","TS ms","Rust ms"])
-dispatch = load("dispatch.csv")
-for flag in dict.fromkeys(r["flag"] for r in dispatch):
-    output("`recs`" if flag == "(bare)" else f"`recs {flag}`",
-           *(r["median_ms"] for r in dispatch if r["flag"] == flag))
-print("\n## Startup\n")
-print("Every cell lists Perl / TS / native. Includes process launch and exit.\n")
-table(["Operation","Empty","One record","Ten records"])
-for case in CASES:
-    output(case, *(" / ".join(map(display,triple(size,case))) for size in ("empty","one","ten")))
-for size, title in [("short","100,000 short records"),("array","64 MB JSON array"),
-                    ("1GB","1 GB streams"),("10GB","10 GB streams")]:
-    print("\n## "+title+"\n")
-    table(["Operation","Perl ms","TS ms","Native ms","Native records/s","vs Perl","vs TS"])
-    for case in CASES:
-        p,t,r = triple(size,case)
-        if r is None:
-            continue
-        rate = int(rows[size,case,"rust"]["records_s"])
-        output(case, display(p),display(t),display(r),f"{rate:,}",
-               *(f"{x/r:.2f}×" if x else "—" for x in (p,t)))
-print("\n## Snippet overhead\n")
-print("Same predicate and checked output. [Raw results](snippets.csv).\n")
-table(["Executor","One record ms","1,000 records ms","1,000 records/s"])
-snippets = load("snippets.csv")
-for one, many in zip(snippets[:len(snippets)//2],snippets[len(snippets)//2:]):
-    assert one["mode"] == many["mode"]
-    output(one["mode"],one["median_ms"],many["median_ms"],many["records_s"])
-print("\n## 10 GB grep under different storage conditions\n")
-print("Times in seconds. The cache column records the median fraction resident **before** timing. "
-      "A warmup read does not guarantee residency. File results include a separate time through "
-      "fsync. [All trials](storage.csv).\n")
-storage = load("storage.csv")
-table(["Engine","Request","Sink","Cache","Wall s","Through fsync s","CPU s","Peak KiB"])
-for key in dict.fromkeys((r["engine"],r["cache"],r["sink"]) for r in storage):
-    group = [r for r in storage if (r["engine"],r["cache"],r["sink"]) == key]
-    def med(col):
-        return median(float(r[col]) for r in group)
-    output(*key,f"{med('resident_fraction'):.1%}",med("wall_s"),
-           med("durable_s") if key[2]=="file" else "—",med("cpu_s"),max(int(r["peak_KiB"]) for r in group))
-print("\n## Command lines\n")
-print("The harness feeds stdin from the generated file and discards stdout. DB is a generated "
-      "16-row lookup file. The pipe connects two processes. TS uses bare subcommand names "
-      "for chain and multiplex, with an extra option terminator before the multiplex subcommand.\n")
+The [measurements](measurements.csv) include the requested implementation, observed
+engine, input bytes and records, trial count, median wall and CPU time, population
+standard deviation, peak resident memory and records per second. Each measured
+Rust process must report `recs-backend=rust` with no snippet worker.
+See [method, workload definitions and limitations](../performance.md).
+""")
+title("CLI dispatch")
+print("Medians in milliseconds, including output and exit. [Measurements](dispatch.csv).\n")
+table("Invocation","Engine","Exit","Runs","Wall ms","SD ms","CPU ms","Peak KiB")
+for r in load("dispatch.csv"):
+    row("`recs"+("" if r["flag"]=="(bare)" else " "+r["flag"])+"`",
+        *(r[k] for k in ("engine","exit","runs","median_ms","stdev_ms","cpu_ms","peak_KiB")))
+title("Mixed startup")
+print("Median wall time in milliseconds. Every measurement includes a fresh process.\n")
+table("Operation","Engine","Empty","One record","Ten records")
 for name in CASES:
-    cmds = command(name, "rust", "DB")
-    rendered = " | ".join(shlex.join(["recs", *c[1:]]) for c in cmds)
+    for engine in engines:
+        tests={r["size"]:r for r in rows if r["case"]==name and r["requested"]==engine and r["corpus"]=="mixed"}
+        assert all(tests[s]["engine"]==engine for s in ["empty","one","ten"])
+        row(name,engine,*(tests[s]["wall_ms"] for s in ["empty","one","ten"]))
+
+for corpus,size,label in [("mixed","1GB","1 GB mixed streams"),("mixed","10GB","10 GB mixed streams"),
+                          ("mixed","array","64 MB JSON array"),("integer","1GB","1 GB wide integer control"),
+                          ("integer","10GB","10 GB wide integer control")]:
+    title(label)
+    group=[r for r in rows if r["size"]==size and r["corpus"]==corpus]
+    table("Operation","Engine","Seconds","SD s","Records/s","CPU s","Peak MiB","Time / Rust")
+    for name in CASES:
+        data={r["requested"]:r for r in group if r["case"]==name}
+        if not data:continue
+        for engine in engines:
+            r=data.get(engine)
+            if not r or not r["wall_ms"]:
+                row(name,engine,"No result","—","—","—","—","—")
+                continue
+            ratio=float(r["wall_ms"])/float(data["rust"]["wall_ms"])
+            row(name,r["engine"],f'{float(r["wall_ms"])/1000:.3f}',f'{float(r["stdev_ms"])/1000:.3f}',
+                f'{int(r["records_s"]):,}',f'{float(r["cpu_ms"])/1000:.3f}',f'{float(r["peak_KiB"])/1024:.1f}',
+                f"{ratio:.2f}×" if engine!="rust" else "1×")
+    if size=="10GB" and corpus=="mixed":
+        print("\nThe TS whole-file CSV read ran separately under a resident memory guard. "
+              "See the [guarded trial](ts-csv.txt).")
+
+title("Snippet overhead")
+print("The predicates select the same records. [Measurements](snippets.csv).\n")
+table("Predicate","Engine","Input records","Runs","Wall ms","SD ms","Records/s")
+for r in load("snippets.csv"):
+    row(*(r[k] for k in ("mode","engine","records","runs","median_ms","sd_ms","records_s")))
+if (root/"arithmetic.csv").exists():
+    title("Effect of removing history-dependent arithmetic")
+    print("Interleaved builds on the same mixed input. [Measurements](arithmetic.csv).\n")
+    table("Build","Case","Engine","Runs","Wall s","SD s","Records/s")
+    for r in load("arithmetic.csv"):
+        row(*(r[k] for k in ("build","case","engine","runs","seconds","sd_seconds","records_s")))
+title("Command lines")
+print("""The harness redirects generated input to stdin and stdout to the null device.
+DB is a generated 16-row lookup file. The pipe connects two processes.
+TS uses bare subcommand names for chain and multiplex, with an extra option
+terminator before the multiplex subcommand. Perl fromcsv uses `perl -COE`
+for UTF-8 on standard output and error.
+""")
+for name in CASES:
+    cmds=command(name,"rust","DB")
+    rendered=" | ".join(shlex.join(["recs",*c[1:]]) for c in cmds)
     print(f"* **{name}** `{rendered}`")

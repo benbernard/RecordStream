@@ -9,9 +9,8 @@ bun install --frozen-lockfile --ignore-scripts
 bun run build
 cargo build --release --locked --manifest-path native/Cargo.toml --bins --examples
 taskset -c "${cpus%%,*}" native/target/release/examples/probe > "$dest/probe.txt"
-python3 native/bench/dispatch.py --cpus "$cpus" --output "$dest/dispatch.csv"
-python3 native/bench/run.py --cpus "$cpus" --output "$dest/measurements.csv"
-python3 native/bench/snippets.py --cpus "$cpus" --output "$dest/snippets.csv"
-python3 native/bench/storage.py --cpus "$cpus" --output "$dest/storage.csv"
-python3 native/bench/csv_limit.py --cpus "$cpus" --max-gib "${CSV_GIB:-26}" > "$dest/ts-csv.txt"
-python3 native/bench/report.py "$dest" > "$dest/tables.md"
+if [[ "$cpus" != 0,1,2,3,4,5,6,7 ]]; then
+  echo "lanes.sh assumes physical cores 0..7. Adjust its CPU assignments for other topologies." >&2
+fi
+bash native/bench/lanes.sh "$dest"
+bash native/bench/matrix.sh "$cpus" "$dest"
