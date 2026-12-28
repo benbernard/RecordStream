@@ -1,9 +1,11 @@
 mod array;
 mod bulk;
+mod chart;
 mod collate;
 mod database;
 mod delimited;
 mod expr;
+mod extensions;
 mod files;
 mod flat;
 mod generate;
@@ -112,6 +114,10 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
         }
         if !fast {
             let direct = match command {
+                "tochart" => Some(chart::run(flags, &mut out)?),
+                "fromxls" | "expandjson" | "parsedate" => {
+                    Some(extensions::run(command, flags, &mut out)?)
+                }
                 "chain" => Some(pipeline::chain(flags, &mut out)?),
                 "fromcsv" | "fromsplit" => files::delimited(&args, &mut out)?,
                 "eval" | "grep" | "xform" => files::run(&args, &mut out)?,

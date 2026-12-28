@@ -44,7 +44,7 @@ def invoke(cmd, case):
         assert result.stderr.removeprefix(b"recs-backend=rust\n") == Path("native/usage.txt").read_bytes()
     if case.artifact:
         if not case.artifact.exists():
-            assert cmd == TS, case.name
+            assert cmd == TS or (cmd == PERL and case.reference == "ts"), case.name
             data += b"missing output"
         elif case.args[0] == "todb":
             with sqlite3.connect(case.artifact) as db:
@@ -58,7 +58,7 @@ def invoke(cmd, case):
                     data += repr(cursor.fetchall()).encode()
         else:
             data += case.artifact.read_bytes()
-            assert cmd == TS or b"PNG" in data, case.name
+            assert cmd == TS or b"PNG" in data or b"<svg" in data, case.name
     if case.name == "Linux process projection":
         # Compare a stable parent process, not the changing set of live children.
         data = b"".join(line for line in data.splitlines(True) if json.loads(line).get("pid") == os.getpid())
@@ -133,9 +133,15 @@ def help_cases():
 
 
 def data_cases(tmp):
+    from tests.extensions import cases as extension_cases
+    yield from extension_cases(tmp, Case)
     from tests.generated_values import cases
     for args, data in cases():
         yield Case("generated " + " ".join(args), args, data)
+    for op in ("+", "-"):
+        for order in ("1e+18 1e+18 0.5", "0.5 1e+18 1e+18"):
+            stream = "".join('{"x":%s}\n' % v for v in order.split())
+            yield Case(f"NV addition {op} {order}", ["eval", "{{x}} "+op+" 1"], stream.encode())
     db = tmp / "lookup.jsonl"
     db.write_text('{"team":"a","label":"A"}\n{"team":"a","label":"B"}\n')
     data = b'{"id":2,"team":"a","value":5}\n{"id":1,"team":"b","value":0}\n{"id":3,"team":"a","value":2}\n'
@@ -528,8 +534,11 @@ def check(case):
             expected, native = mask(perl), mask(native)
             reason = "Perl reference address in n varies between processes"
     if expected != native:
-        print("FAIL", case.name, "expected", str(expected[0][:125]), expected[1:],
-              "got", str(native[0][:125]), native[1:], flush=True)
+        first = next((i for i, (a, b) in enumerate(zip(expected[0], native[0])) if a != b),
+                     min(len(expected[0]), len(native[0])))
+        sample = slice(max(first - 35, 0), first + 95)
+        print("FAIL", case.name, "byte", first, "expected", str(expected[0][sample]), expected[1:],
+              "got", str(native[0][sample]), native[1:], flush=True)
     differences = [k for k, a, b in zip(["stdout", "stderr", "exit"], perl, ts) if a != b]
     native_diffs = [k for k, a, b in zip(["stdout","stderr","exit"], perl, native) if a != b]
     if "address in n" in reason:
@@ -570,12 +579,12 @@ def main():
                                            "Cpanel::JSON::XS":"XS"}[decoder]
         # Perl 5.38 and 5.40 have different addition fast paths for NVs
         # larger than 2**53. Detect the behavior of this Perl executable.
-        legacy = sp.check_output(PERL+["eval","{{x}} + 1"],input=b'{"x":1e+18}\n')
-        if legacy.strip()==b"1000000000000000001":
+        legacy = sp.check_output(PERL+["eval","{{x}} + 1"],input=b'{"x":0.5}\n{"x":1e+18}\n')
+        if legacy.splitlines()[-1]==b"1000000000000000001":
             os.environ["RECS_PERL_NV_ADD"]="wide"
         else:
             os.environ.pop("RECS_PERL_NV_ADD",None)
-        print("Perl reference decoder", decoder, flush=True)
+        print("Perl reference decoder", decoder, "NV addition", os.getenv("RECS_PERL_NV_ADD", "default"), flush=True)
         cases = []
         if opts.group in ("all","help"):
             cases.extend([Case("bare invocation", [], group="help"),

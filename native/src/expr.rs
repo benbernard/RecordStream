@@ -4,6 +4,12 @@ pub use crate::value::Row;
 use crate::value::{Number, Value, PURE};
 use regex::{Regex, RegexBuilder};
 use std::cmp::Ordering;
+use std::sync::LazyLock;
+
+// In older Perl the first non-integral operation changes the constant's
+// scalar flags. Later additions can then use an integral NV above 2**53.
+static WIDE_ADD: LazyLock<bool> =
+    LazyLock::new(|| std::env::var("RECS_PERL_NV_ADD").as_deref() == Ok("wide"));
 
 pub fn key(s: &str) -> bool {
     !s.is_empty() && s.chars().all(key_char)
@@ -624,7 +630,7 @@ impl Expr {
     }
     pub fn floating_pending(&self) -> bool {
         !self.fast
-            && !*PURE
+            && (!*PURE || *WIDE_ADD)
             && matches!(&self.root,Atom::Binary(a,op,b)
            if matches!((&**a,&**b),(Atom::Field(..),Atom::Literal(Value::Number(Number::Int(_))))) &&
            matches!(op.as_str(), "+"|"-"|"*"|">"|"<"|">="|"<="|"=="|"!="))
@@ -651,7 +657,7 @@ impl Expr {
                     return Some(Value::Null);
                 }
                 let v = path_mut(row, k)?;
-                if num && !*PURE {
+                if num && (!*PURE || *WIDE_ADD) {
                     if pending
                         && matches!(v.num(), Number::Float(_))
                         && (v.num().integral().is_none() || !matches!(v, Value::Number(_)))
@@ -659,6 +665,16 @@ impl Expr {
                         self.float_context
                             .store(true, std::sync::atomic::Ordering::Relaxed);
                     }
+                    if !pending && *WIDE_ADD && !self.fast
+                        && matches!(&self.root,Atom::Binary(_,op,rhs) if matches!(op.as_str(),"+"|"-") && matches!(**rhs,Atom::Literal(Value::Number(Number::Int(_)))))
+                    {
+                        if let Value::Number(Number::Float(x))=v {
+                            if x.abs()>9_007_199_254_740_992. && (-4_611_686_018_427_387_904.0..4_611_686_018_427_387_904.0).contains(&*x) {
+                                return Some(Value::Number(Number::Int(*x as i128)));
+                            }
+                        }
+                    }
+                    if *PURE {return Some(v.clone());}
                     match v {
                         Value::String(s) => {
                             let n = Number::coerce(s);
