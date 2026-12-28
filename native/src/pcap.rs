@@ -166,7 +166,9 @@ pub fn run(args: &[String], out: &mut impl Write) -> io::Result<Option<i32>> {
                     format!("{}.{}", num(0), num(4) / if nanos { 1000 } else { 1 }).into(),
                 );
             }
-            serde_json::to_writer(&mut *out, &row)?;
+            let mut value = serde_json::Value::Object(row);
+            value.sort_all_objects();
+            serde_json::to_writer(&mut *out, &value)?;
             out.write_all(b"\n")?;
         }
     }

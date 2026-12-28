@@ -687,7 +687,10 @@ impl Expr {
             },
             false,
         )?;
-        if !self.fast && !*PURE && matches!(v, Value::Number(Number::Float(_))) {
+        if !self.fast
+            && (!*PURE || *crate::value::JSON_XS)
+            && matches!(v, Value::Number(Number::Float(_)))
+        {
             if let Atom::Binary(a, op, b) = &self.root {
                 if matches!(op.as_str(), "+" | "-" | "*")
                     && matches!(&**b, Atom::Literal(Value::Number(Number::Int(_))))

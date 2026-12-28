@@ -21,3 +21,7 @@ quick-xml = { version = "0.43.0", features = ["encoding"] }
 linked-hash-map = "0.5.6"
 chrono = { version = "0.4.46", default-features = false, features = ["std", "clock"] }
 pcre2 = "0.2.11"
+mongodb = { version = "3.11.0", features = ["sync"] }
+json5 = "1.3.9"
+flate2 = { version = "1.2.0", default-features = false, features = ["zlib"] }
+crc32fast = "1.5.6"

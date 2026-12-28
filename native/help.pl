@@ -80,6 +80,64 @@ if ($ARGV[0] eq 'inventory') {
     }
     exit 0;
 }
+# Export the formatting calls, keeping literal examples and option prefixes
+# outside the reflowable regions. A newline is part of format_text's result.
+if ($ARGV[0] eq 'line-breaks') {
+    require JSON::PP;
+    require Text::Autoformat;
+    my $codec = JSON::PP->new->ascii->canonical;
+    while (my $line = <STDIN>) {
+        my ($indent, $text) = @{$codec->decode($line)};
+        my @variants;
+        my $limit = $indent + length($text) + 1;
+        for my $width ($indent + 5 .. $limit) {
+            my $formatted = Text::Autoformat::autoformat($text, {
+                left => $indent + 1, right => $width, all => 1,
+            });
+            $formatted =~ s/^ {$indent}//;
+            chomp $formatted;
+            push @variants, [$width, $formatted] if !@variants || $formatted ne $variants[-1][1];
+        }
+        print $codec->encode(\@variants), "\n";
+    }
+    exit 0;
+}
+if ($ARGV[0] eq 'templates') {
+    require JSON::PP;
+    my $codec = JSON::PP->new->ascii->canonical;
+    my %pages;
+    my @regions;
+    local *App::RecordStream::Operation::format_text = sub {
+        my ($self,$text,$indent) = @_;
+        $indent ||= 0;
+        my $id = scalar @regions;
+        push @regions, [$indent, $text];
+        return (' ' x $indent)."\x1e$id\x1f\n";
+    };
+    my @names = map { s/^App::RecordStream::Operation:://r } App::RecordStream->operation_packages;
+    # Help itself runs without any operation-specific plug-ins loaded.
+    for my $name ('help', grep { $_ ne 'help' } @names) {
+        next if $name eq 'story' || $name eq 'examples';
+        local $ENV{GENERATING_STATIC_DOC} = 1 if $name eq 'fromps';
+        my $op = help_for($name);
+        if ($name eq 'collate') {
+            App::RecordStream::Aggregator->load_implementations();
+            $op->{CLUMPER_OPTIONS} = App::RecordStream::Clumper::Options->new();
+        }
+        App::RecordStream::Deaggregator->load_implementations() if $name eq 'decollate';
+        my %flags = flags($op);
+        for my $flag (sort keys %flags) {
+            my $text = '';
+            open my $fh, '>', \$text or die $!;
+            local *STDOUT = $fh;
+            $flags{$flag}->($op);
+            close $fh;
+            $pages{"$name\t$flag"} = $text;
+        }
+    }
+    print $codec->encode([\%pages, \@regions]);
+    exit 0;
+}
 my $op = help_for($ARGV[0]);
 my %flags = flags($op);
 my $code = $flags{$ARGV[1]} or die "Unknown help topic\n";

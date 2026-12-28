@@ -1,8 +1,8 @@
-//! Shape the data and plot commands in Rust. Use the same renderers as Perl
-//! so font metrics, PNG palettes and vendor-specific options stay available.
+//! Native palette plots for togdgraph. The tognuplot command emits a script
+//! or invokes the explicitly selected gnuplot renderer.
 use crate::value::Value;
 use crate::{expr::scalar, stream::keys};
-use serde_json::json;
+
 use std::{
     io::{self, BufRead, Write},
     process::{Command, Stdio},
@@ -185,7 +185,7 @@ impl Graph {
             for (i, k) in self.fields.iter().enumerate() {
                 let v = row.get(k).unwrap_or(&Value::Null);
                 if self.gd {
-                    series[i].push(serde_json::from_str::<serde_json::Value>(&v.to_string())?);
+                    series[i].push(v.clone());
                 }
                 let value = if !self.gd && v.is_null() {
                     "0".to_string()
@@ -202,16 +202,7 @@ impl Graph {
             }
         }
         if self.gd {
-            let config = json!({"kind":self.kind,"file":self.file,"width":self.width,"height":self.height,
-                             "x":self.x,"y":self.y,"options":self.options,"data":series});
-            let mut proc = Command::new("perl")
-                .args(["-e", include_str!("../gd.pl")])
-                .stdin(Stdio::piped())
-                .spawn()?;
-            let sent = serde_json::to_writer(proc.stdin.take().unwrap(), &config);
-            let status = proc.wait()?;
-            sent?;
-            return Ok(status.code().unwrap_or(1));
+            return self.plot(series, out);
         }
         if let Some(file) = file {
             let script = self.script(&file.path().to_string_lossy());
@@ -233,6 +224,251 @@ impl Graph {
             writeln!(out, "{}", self.script("screen"))?;
         }
         writeln!(out, "Wrote graph file: {}", self.file)?;
+        Ok(0)
+    }
+    fn plot(&self, mut series: Vec<Vec<Value>>, out: &mut impl Write) -> io::Result<i32> {
+        use crate::raster::{Image, LARGE, SMALL, TINY};
+        use crate::value::decimal;
+        let n = series[0].len();
+        if n == 0 {
+            writeln!(out, "could not plot data")?;
+            return Ok(0);
+        }
+        if series.len() == 1 {
+            series.insert(0, (1..=n).map(|i| Value::from(i as i64)).collect())
+        }
+        let mut image = Image::new(self.width, self.height)?;
+        let setting = |name: &str| {
+            self.options
+                .iter()
+                .rev()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| v.as_str())
+        };
+        let flag = |k: &str, default: bool| setting(k).map_or(default, |s| !matches!(s, "0" | ""));
+        let int = |k: &str, default: i32| {
+            setting(k)
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(default)
+                .clamp(-8192, 8192)
+        };
+        let text = |v: &str| v.chars().count() as i32;
+        let title = setting("title").unwrap_or(&self.title);
+        let xlabel = setting("x_label").or(self.x.as_deref()).unwrap_or("");
+        let ylabel = setting("y_label").or(self.y.as_deref()).unwrap_or("");
+        let ticks = int("y_tick_number", 5).max(1);
+        let mut low = f64::INFINITY;
+        let mut high = f64::NEG_INFINITY;
+        for v in series[1..].iter().flatten().filter(|v| !v.is_null()) {
+            let f = v.num().float();
+            low = low.min(f);
+            high = high.max(f);
+        }
+        if self.kind == "bar" {
+            low = low.min(0.);
+            high = high.max(0.)
+        }
+        if !low.is_finite() || !high.is_finite() {
+            low = -1.;
+            high = 1.
+        }
+        if low == high {
+            let margin = if low == 0. { 1. } else { low.abs() * 0.5 };
+            low -= margin;
+            high += margin;
+        }
+        let range = high - low;
+        let scale = 10f64.powf(range.log10().floor());
+        if !scale.is_finite() || scale == 0. {
+            return Err(io::Error::other("invalid plot range"));
+        }
+        for step in [0.2, 0.5, 1., 2., 5., 10.].map(|m| scale * m) {
+            let start = (low / step).floor() * step;
+            let end = start + f64::from(ticks) * step;
+            if end >= high {
+                low = start;
+                high = end;
+                break;
+            }
+        }
+        if let Some(v) = setting("y_min_value") {
+            low = v.parse().unwrap_or(low)
+        }
+        if let Some(v) = setting("y_max_value") {
+            high = v.parse().unwrap_or(high)
+        }
+        let labels: Vec<_> = (0..=ticks)
+            .map(|i| decimal(low + f64::from(i) * (high - low) / f64::from(ticks), false))
+            .collect();
+        let yl = labels.iter().map(|s| text(s)).max().unwrap_or(0);
+        let left = int("l_margin", 0) + yl * 5 + 4 + if ylabel.is_empty() { 0 } else { 17 };
+        let right = self.width as i32 - 1 - int("r_margin", 0);
+        let top = int("t_margin", 0) + 4 + if title.is_empty() { 0 } else { 16 };
+        let bottom =
+            self.height as i32 - 13 - int("b_margin", 0) - if xlabel.is_empty() { 0 } else { 17 };
+        if right <= left || bottom <= top {
+            writeln!(out, "could not plot data")?;
+            return Ok(0);
+        }
+        let parse_color = |name: &str| match name {
+            "black" => [0; 3],
+            "white" => [255; 3],
+            "red" => [255, 0, 0],
+            "green" => [0, 255, 0],
+            "blue" => [0, 0, 255],
+            "gray" | "grey" => [127; 3],
+            "yellow" => [255, 255, 0],
+            "purple" => [127, 0, 127],
+            hex if hex.starts_with('#') && hex.len() == 7 => u32::from_str_radix(&hex[1..], 16)
+                .unwrap_or(0)
+                .to_be_bytes()[1..]
+                .try_into()
+                .unwrap(),
+            _ => [0, 0, 127],
+        };
+        image.color(parse_color(setting("bgclr").unwrap_or("white")));
+        let fg = image.color(parse_color(setting("fgclr").unwrap_or("dblue")));
+        let border = image.color(parse_color(setting("borderclrs").unwrap_or("gray")));
+        let ink = image.color(parse_color(setting("textclr").unwrap_or("dblue")));
+        let xpos =
+            |s: &str, w: i32, p: f64| left + (f64::from(right - left - w * text(s)) * p) as i32;
+        image.text(LARGE, xpos(title, 8, 0.5), top - 20, title, ink, false);
+        image.text(
+            SMALL,
+            xpos(xlabel, 6, 0.75),
+            bottom + 17,
+            xlabel,
+            ink,
+            false,
+        );
+        image.text(
+            SMALL,
+            left - yl * 5 - 21,
+            (top + bottom + text(ylabel) * 6) / 2,
+            ylabel,
+            ink,
+            true,
+        );
+        if flag("box_axis", true) {
+            image.rect(left, top, right, bottom, fg, false)
+        } else {
+            image.line(left, top, left, bottom, fg);
+            image.line(left, bottom, right, bottom, fg)
+        }
+        let step = f64::from(right - left) / (n + 1) as f64;
+        let coord = |i: usize| left + ((i + 1) as f64 * step).round() as i32;
+        let y = |v: f64| {
+            (f64::from(bottom) - (v - low) * (f64::from(bottom - top) / (high - low)))
+                .round()
+                .clamp(-16384., f64::from(self.height) + 16384.) as i32
+        };
+        let tick = int("tick_length", 4);
+        for (i, s) in labels.iter().enumerate() {
+            let yi = (f64::from(bottom) - i as f64 * f64::from(bottom - top) / f64::from(ticks))
+                .round() as i32;
+            image.line(
+                left,
+                yi,
+                if flag("y_long_ticks", false) {
+                    right
+                } else {
+                    left + tick
+                },
+                yi,
+                fg,
+            );
+            if flag("y_plot_values", true) {
+                image.text(TINY, left - 4 - 5 * text(s), yi - 4, s, ink, false)
+            }
+        }
+        for (i, s) in series[0].iter().enumerate() {
+            let xi = coord(i);
+            if flag("x_ticks", true) {
+                image.line(
+                    xi,
+                    bottom,
+                    xi,
+                    if flag("x_long_ticks", false) {
+                        top
+                    } else {
+                        bottom - tick
+                    },
+                    fg,
+                )
+            }
+            if flag("x_plot_values", true) && i % int("x_label_skip", 1).max(1) as usize == 0 {
+                let label = s.text();
+                image.text(
+                    TINY,
+                    xi - (5 * text(&label) + 1) / 2,
+                    bottom + 4,
+                    &label,
+                    ink,
+                    false,
+                );
+            }
+        }
+        let palette = [
+            [255, 0, 0],
+            [0, 255, 0],
+            [0, 0, 255],
+            [255, 255, 0],
+            [127, 0, 0],
+            [0, 127, 0],
+            [0, 0, 127],
+        ];
+        let zero = y(0.).clamp(top, bottom);
+        for (j, vs) in series[1..].iter().enumerate() {
+            let color = image.color(
+                setting("dclrs")
+                    .map(parse_color)
+                    .unwrap_or(palette[j % palette.len()]),
+            );
+            let mut last = None;
+            for (i, v) in vs.iter().enumerate() {
+                if v.is_null() {
+                    if !flag("skip_undef", false) {
+                        last = None
+                    }
+                    continue;
+                }
+                let x = coord(i);
+                let y = y(v.num().float());
+                match self.kind.as_str() {
+                    "line" => {
+                        let (a, b) = last.unwrap_or((x, y));
+                        let width = int("line_width", 1).clamp(1, 256);
+                        for k in 1..=width {
+                            image.line(a, b + width / 2 - k, x, y + width / 2 - k, color)
+                        }
+                    }
+                    "bar" => {
+                        let pad = f64::from(int("bar_spacing", 0)) / 2.;
+                        let group = step / (series.len() - 1) as f64;
+                        let start = f64::from(x) - step / 2. + j as f64 * group;
+                        let a = (start + 1. + pad) as i32;
+                        let b = (start + group - pad) as i32;
+                        image.rect(a, y, b, zero, color, true);
+                        if flag("borderclrs", true) {
+                            image.rect(a, y, b, zero, border, false)
+                        }
+                    }
+                    _ => {
+                        let r = int("marker_size", 4).clamp(0, 256);
+                        image.rect(x - r, y - r, x + r, y + r, color, true);
+                    }
+                }
+                last = Some((x, y))
+            }
+        }
+        if self.kind == "bar" {
+            image.line(left, zero, right, zero, fg)
+        }
+        image.save(
+            &mut std::fs::File::create(&self.file)?,
+            flag("transparent", true),
+            flag("interlaced", true),
+        )?;
         Ok(0)
     }
 }

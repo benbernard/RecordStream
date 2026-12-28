@@ -1,7 +1,6 @@
 mod array;
 mod bulk;
 mod collate;
-mod compat;
 mod database;
 mod delimited;
 mod expr;
@@ -13,11 +12,13 @@ mod groups;
 mod help;
 mod json;
 mod logs;
+mod mongo;
 mod ordered;
 mod pcap;
 mod pipeline;
 mod pivot;
 mod processes;
+mod raster;
 mod snippets;
 mod sort;
 mod stream;
@@ -40,6 +41,23 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
     {
         args.insert(0, name.into());
     }
+    if args.first().is_some_and(|s| s == "--ts") {
+        args.remove(0);
+        if let Some(code) = help::typescript(&args)? {
+            return Ok(code);
+        }
+        if args.first().is_some_and(|s| {
+            matches!(
+                s.as_str(),
+                "eval" | "grep" | "xform" | "assert" | "annotate" | "generate"
+            )
+        }) && !args
+            .iter()
+            .any(|s| s == "--lang" || s.starts_with("--lang=") || s == "-l")
+        {
+            args.splice(1..1, ["--lang".to_owned(), "js".to_owned()]);
+        }
+    }
     let Some(command) = args.first().map(String::as_str) else {
         io::stderr().write_all(include_bytes!("../usage.txt"))?;
         return Ok(2);
@@ -49,9 +67,6 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
         return Ok(0);
     }
     let flags = &args[1..];
-    if command == "--ts" {
-        return compat::exec(compat::ts()?, flags);
-    }
     if command == "--help-fast"
         || (command == "help" && flags == ["--fast"])
         || (matches!(command, "grep" | "eval" | "xform") && flags == ["--help-fast"])
@@ -62,56 +77,6 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
     if let Some(code) = help::show(&args)? {
         return Ok(code);
     }
-    if command == "todb"
-        && matches!(
-            flags.first().map(String::as_str).unwrap_or(""),
-            "--help-keys" | "--help-keygroups"
-        )
-        && flags.len() == 1
-    {
-        return compat::exec(compat::ts()?, &args);
-    }
-    // These operations normally fail to load before parsing --help if an
-    // optional data driver is absent. Load only their documentation instead.
-    let (topic, flag) = if command == "help" && flags.len() == 1 {
-        (flags[0].as_str(), "--help")
-    } else {
-        (command, flags.first().map(String::as_str).unwrap_or(""))
-    };
-    if flags.len() == 1
-        && matches!(
-            topic,
-            "fromapache"
-                | "fromatomfeed"
-                | "fromdb"
-                | "frommongo"
-                | "fromps"
-                | "fromtcpdump"
-                | "fromxferlog"
-                | "fromxml"
-                | "todb"
-                | "togdgraph"
-        )
-        && (flag == "--help"
-            || (matches!(topic, "todb" | "togdgraph")
-                && matches!(
-                    flag,
-                    "--help-all" | "--help-keyspecs" | "--help-keygroups" | "--help-keys"
-                )))
-    {
-        let mut cmd = compat::perl()?;
-        cmd.arg(compat::root()?.join("native/help.pl"))
-            .arg(topic)
-            .arg(flag);
-        return compat::exec(cmd, &[]);
-    }
-    if matches!(
-        (command, flag),
-        ("generate", "--help-snippet") | ("assert", "--help-keyspecs")
-    ) && flags.len() == 1
-    {
-        return compat::exec(compat::ts()?, &args);
-    }
     let snippets = matches!(
         command,
         "grep" | "eval" | "xform" | "annotate" | "generate" | "assert"
@@ -120,31 +85,6 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
         && (flags.first().is_some_and(|a| a == "--lang=fast")
             || (matches!(flags.first().map(String::as_str), Some("--lang" | "-l"))
                 && flags.get(1).is_some_and(|a| a == "fast")));
-    if !fast
-        && (matches!(
-            command,
-            "expandjson"
-                | "fromxls"
-                | "parsedate"
-                | "tochart"
-                | "alias"
-                | "explorer"
-                | "--list"
-                | "list"
-                | "-V"
-                | "install-manpages"
-        ) || (command == "help"
-            && matches!(
-                flags.first().map(String::as_str),
-                Some("expandjson" | "fromxls" | "parsedate" | "tochart")
-            )))
-    {
-        return compat::exec(compat::ts()?, &args);
-    }
-    if fast
-        || (env::var_os("RECS_SITELIB").is_none()
-            && env::var_os("RECS_TRACE").is_none()
-            && !env::var_os("HOME").is_some_and(|d| Path::new(&d).join(".recs/site").is_dir()))
     {
         let mut out = io::BufWriter::with_capacity(128 * 1024, io::stdout().lock());
         if !fast
@@ -177,7 +117,10 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
                     Some(plan) => Some(plan.run(&args, &mut out)?),
                     None => None,
                 },
-                "frommongo" => compat::mongo(flags)?,
+                "frommongo" => match mongo::Query::parse(flags) {
+                    Some(query) => Some(query.run(&mut out)?),
+                    None => None,
+                },
                 "fromtcpdump" => pcap::run(flags, &mut out)?,
                 "fromps" => processes::run(flags, &mut out)?,
                 _ => None,
@@ -223,7 +166,12 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
             return Ok(2);
         }
     }
-    compat::exec(compat::text(&args)?, &args)
+    if let Some(code) = help::show(&[command.to_owned(), "--help".into()])? {
+        eprintln!("recs: invalid arguments for {command}");
+        return Ok(code.max(1));
+    }
+    eprintln!("recs: '{command}' is not a recs command.\n\nUse `recs --list-commands` to see known commands.");
+    Ok(1)
 }
 
 fn main() {

@@ -388,7 +388,7 @@ def mongo_case():
                                        "--name","test","--collection","zip","--query","{x:'abc',}"])
         case.group = "drivers"
         result = check(case)
-        assert queries == [("zip", {"x":"abc"})] * 2 and case.backend == "mongo", (queries, case.backend)
+        assert queries == [("zip", {"x":"abc"})] * 2 and case.backend == "rust", (queries, case.backend)
         return result
     finally:
         server.stop()
@@ -562,14 +562,13 @@ def main():
         global HAVE_XS
         HAVE_XS = sp.run(["perl","-MCpanel::JSON::XS","-MText::CSV_XS","-e","1"],
                          stderr=sp.DEVNULL).returncode == 0
-        # JSON::PP releases differ in their native integer width threshold
-        # and exception wording. Probe the reference once before running any
-        # cases. The executable itself never invokes Perl to detect a mode.
-        # Probe the executable, whose bundled decoder can override the
-        # system JSON::PP loaded by a standalone perl -MJSON::PP invocation.
-        old_pp = not HAVE_XS and b'"18446744073709551617"' in sp.check_output(
-            PERL + ["grep", "1"], input=b'{"n":18446744073709551617}\n')
-        os.environ["RECS_JSON_BACKEND"] = "XS" if HAVE_XS else ("PP19" if old_pp else "PP")
+        # GitHub's Ubuntu runner includes JSON::XS. Its integer bounds,
+        # numeric string flags and floating output differ from both PP
+        # and Cpanel::JSON::XS. Pin the same encoder for the native tests.
+        decoder = sp.check_output(["perl","-MJSON::MaybeXS","-e","print JSON::MaybeXS::JSON()"]).decode()
+        os.environ["RECS_JSON_BACKEND"] = {"JSON::PP":"PP", "JSON::XS":"JSONXS",
+                                           "Cpanel::JSON::XS":"XS"}[decoder]
+        print("Perl reference decoder", decoder, flush=True)
         cases = []
         if opts.group in ("all","help"):
             cases.extend([Case("bare invocation", [], group="help"),

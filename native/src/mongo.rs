@@ -125,16 +125,3 @@ fn mock_cursor() {
         b"{\"foo\":\"bar\",\"zip\":2}\n{\"car\":8,\"zap\":\"blah\"}\n"
     );
 }
-
-// Exit 64 is reserved for unsupported options, before connecting to a server.
-fn main() {
-    let args: Vec<_> = std::env::args().skip(1).collect();
-    let Some(query) = Query::parse(&args) else {
-        std::process::exit(64)
-    };
-    let mut output = io::BufWriter::new(io::stdout().lock());
-    if let Err(e) = query.run(&mut output).and_then(|_| output.flush()) {
-        eprintln!("recs: {e}");
-        std::process::exit(1);
-    }
-}

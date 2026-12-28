@@ -1,18 +1,10 @@
-"""Package an architecture-matched native binary and its compatibility runtime."""
-from pathlib import Path
+"""Package the target binary without a legacy CLI or runtime tree."""
 import os
 import sys
 import tarfile
 
-suffix = ".exe" if os.name == "nt" else ""
-binary = "recs" + suffix
+binary = "recs.exe" if os.name == "nt" else "recs"
 with tarfile.open(sys.argv[1], "w:gz", compresslevel=3) as archive:
     archive.add("native/target/release/" + binary, arcname=binary)
-    mongo = "recs-mongo" + suffix
-    archive.add("native/target/release/" + mongo, arcname="recs-runtime/bin/" + mongo)
-    runtime = ["bin/" + binary, "perl/recs", "native/help.pl", "native/unicode.pl", "LICENSE", "LEGAL",
-               "docs/guide/story.md", "docs/guide/examples.md"]
-    for directory, pattern in [("perl", "*.pl"), ("perl", "*.pm"), ("python", "*.py")]:
-        runtime.extend(Path("src/snippets", directory).glob(pattern))
-    for path in runtime:
-        archive.add(path, arcname="recs-runtime/" + Path(path).as_posix())
+    for path in ("LICENSE", "LEGAL", "native/fonts/LICENSE"):
+        archive.add(path)

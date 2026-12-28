@@ -1,5 +1,4 @@
-//! SQLite operations. Other DBI drivers and database-specific SQL options
-//! are left to the compatibility runtime before opening a connection.
+//! SQLite operations. Parse and validate the connection options before opening the database.
 use crate::value::{Row, Value};
 use crate::{
     expr::{key, scalar},

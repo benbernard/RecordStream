@@ -130,7 +130,9 @@ pub fn run(args: &[String], out: &mut impl std::io::Write) -> std::io::Result<Op
             };
             row.insert(k.to_string(), v);
         }
-        serde_json::to_writer(&mut *out, &row)?;
+        let mut value = serde_json::Value::Object(row);
+        value.sort_all_objects();
+        serde_json::to_writer(&mut *out, &value)?;
         out.write_all(b"\n")?;
     }
     Ok(Some(0))

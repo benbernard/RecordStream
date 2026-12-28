@@ -57,7 +57,7 @@ impl<'a> Parser<'a> {
         }
         let raw = &original[..original.len() - self.rest.len()];
         if !float {
-            if raw.len() > 19 && *crate::value::PP_SHORT {
+            if *crate::value::JSON_XS && raw == "-9223372036854775808" {
                 return Some(raw.into());
             }
             if let Some(i) = raw.parse::<i128>().ok().and_then(Number::integer) {
@@ -65,12 +65,12 @@ impl<'a> Parser<'a> {
             }
             // XS preserves an out-of-range integer as a string. JSON::PP
             // converts up to 20 characters to a native numeric scalar.
-            if !*PURE || raw.len() > 20 {
+            if !*PURE || *crate::value::JSON_XS || raw.len() > 20 {
                 return Some(raw.into());
             }
         }
         let value = raw.parse::<f64>().ok()?;
-        if float && *PURE && value.fract() == 0. {
+        if float && *PURE && !*crate::value::JSON_XS && value.fract() == 0. {
             if let Some(n) = Number::integer(value as i128) {
                 return Some(n.into());
             }
@@ -166,7 +166,7 @@ pub fn invalid(line: &[u8], fast: bool) -> i32 {
         eprintln!("recs: invalid record or expression operand");
         return 2;
     }
-    if (*PURE && !*crate::value::PP_SHORT) || line.windows(2).any(|w| w == b":]") || line.is_empty()
+    if (*PURE && !*crate::value::JSON_XS) || line.windows(2).any(|w| w == b":]") || line.is_empty()
     {
         eprintln!("malformed JSON record");
     } else {

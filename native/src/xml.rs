@@ -152,7 +152,9 @@ impl Xml {
         if self.elements.len() > 1 {
             row.insert("element".into(), name.into());
         }
-        serde_json::to_writer(&mut *out, &row)?;
+        let mut value = serde_json::Value::Object(row);
+        value.sort_all_objects();
+        serde_json::to_writer(&mut *out, &value)?;
         out.write_all(b"\n")?;
         self.remaining -= 1;
         Ok(())

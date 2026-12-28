@@ -27,12 +27,12 @@ def report(paths):
     # failing invocations cannot stand in for a successful data test.
     commands = set(subprocess.check_output(["perl","perl/recs","--list-commands"]).decode().splitlines())
     docs = {"examples", "story", "help"}
-    if not {"perl","ts","mongo"}.issubset({r[4] for r in rows}):
-        raise SystemExit("Expected trace markers for Perl, TS and the Rust MongoDB driver.")
+    if any(not r[4].startswith("rust") for r in rows):
+        raise SystemExit("A case used a legacy engine.")
     probes = {}
     for row in rows:
         label, _, _, _, route, command, group, status, *_ = row
-        if (route in {"rust","mongo"} and command in commands and status == (1 if label == "help" else 0)
+        if (route == "rust" and command in commands and status == (1 if label == "help" else 0)
                 and (group != "help" or label in docs)):
             probes.setdefault(command, label)
     if commands != probes.keys():
@@ -53,12 +53,12 @@ def report(paths):
     def stats(name, subset):
         counts = Counter(r[4] for r in subset)
         return (name, len(subset), sum(bool(r[2]) for r in subset),
-                sum(bool(r[8]) for r in subset), sum(n for k,n in counts.items() if k.startswith("rust") or k=="mongo"), counts["perl"], counts["ts"])
+                sum(bool(r[8]) for r in subset), sum(n for k,n in counts.items() if k.startswith("rust")), counts["perl"], counts["ts"])
     table(["Group","Passed","TS differs from Perl","New CLI differs from Perl","Rust","Perl backend","TS backend"],
           [stats(k,v) for k,v in groups.items()] + [stats("Total",rows)])
     print("The backend column comes from an opt-in diagnostic at the runtime dispatch boundary. "
-          "A single late fallback counts as a backend call. The MongoDB executable is Rust. "
-          "External programs invoked by an operation, such as a generator, gnuplot or the GD renderer, "
+          "The MongoDB driver runs in process. "
+          "External programs invoked by an operation, such as a generator or gnuplot, "
           "are separate from the recs engine. [Implementation limits](README.md) apply.\n")
     print("## Successful native examples\n")
     print(f"At least one invocation for each of {len(commands)} Perl commands ran without invoking "

@@ -12,12 +12,12 @@ pub type Row = BTreeMap<String, Value>;
 pub static PURE: LazyLock<bool> = LazyLock::new(|| {
     matches!(
         std::env::var("RECS_JSON_BACKEND").as_deref(),
-        Ok("PP" | "PP19")
+        Ok("PP" | "JSONXS")
     )
 });
-/// Older pure Perl decoders store 20-character integers as strings.
-pub static PP_SHORT: LazyLock<bool> =
-    LazyLock::new(|| std::env::var("RECS_JSON_BACKEND").as_deref() == Ok("PP19"));
+/// JSON::XS uses different flags and signed integer bounds from Cpanel::JSON::XS.
+pub static JSON_XS: LazyLock<bool> =
+    LazyLock::new(|| std::env::var("RECS_JSON_BACKEND").as_deref() == Ok("JSONXS"));
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Number {
     Int(i128),
@@ -185,7 +185,15 @@ impl fmt::Display for Number {
 // round-to-nearest-even before we place the point or pad the exponent.
 pub fn decimal(x: f64, json: bool) -> String {
     if !x.is_finite() {
-        return if json && !*PURE {
+        return if json && *JSON_XS {
+            if x.is_nan() {
+                "-nan"
+            } else if x < 0. {
+                "-inf"
+            } else {
+                "inf"
+            }
+        } else if json && !*PURE {
             "null"
         } else if x.is_nan() {
             "NaN"
@@ -197,7 +205,7 @@ pub fn decimal(x: f64, json: bool) -> String {
         .into();
     }
     let mut s = String::with_capacity(24);
-    if x.is_sign_negative() && (x != 0. || (json && !*PURE)) {
+    if x.is_sign_negative() && (x != 0. || (json && (!*PURE || *JSON_XS))) {
         s.push('-');
     }
     let sci = format!("{:.14e}", x.abs());

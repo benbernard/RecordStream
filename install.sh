@@ -123,10 +123,10 @@ install_native() {
   trap 'rm -rf "$STAGE"' EXIT
   gh run download "$NATIVE_RUN" --repo "$REPO" -n "recs-$PLATFORM" -D "$STAGE"
   tar -xzf "$STAGE/recs-$PLATFORM.tar.gz" -C "$STAGE"
-  chmod +x "$STAGE/recs" "$STAGE/recs-runtime/bin/recs"
+  chmod +x "$STAGE/recs"
   "$STAGE/recs" --version
   "$STAGE/recs" --ts --version
-  # Keep each runtime paired with its executable. An existing installation
+  # Keep each binary paired with its license. An existing installation
   # keeps working until the symlink is replaced.
   local dest="$TARGET_DIR/.recs-native-$NATIVE_RUN-$PLATFORM"
   if [[ ! -e "$dest" ]]; then

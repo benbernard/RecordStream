@@ -516,8 +516,8 @@ fn decollate(args: &[String]) -> Option<Operation> {
 }
 
 // The DB file is Perl's left-hand side. Within a key, matches retain DB
-// order. Multiple unmatched DB keys are emitted in Perl hash order, so that
-// case requires the original runtime to resolve the final ordering.
+// order. Perl emits unmatched DB keys in randomized hash order. This
+// implementation emits those groups in ascending key order.
 fn join(args: &[String]) -> Option<Operation> {
     let (mut left, mut right, mut accumulate) = (false, false, false);
     let mut fields = vec![];
