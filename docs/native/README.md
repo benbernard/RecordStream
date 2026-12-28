@@ -200,6 +200,9 @@ JSON encoders locally. Each variant passed all 392 data cases.
 
 ## Remaining work
 
+[Proposed commands](suggestions.md) cover five sinks with synchronization
+examples, five sources and five transforms. These are design ideas only.
+
 Final benchmarks and independent review are still open. The command inventory is not a promise
 that every valid invocation works. Unimplemented options now fail locally.
 Custom site modules, interactive tools, uncommon graph settings and

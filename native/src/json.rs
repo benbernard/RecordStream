@@ -100,9 +100,16 @@ impl<'a> Parser<'a> {
             }
             n => return Some(n.into()),
         };
-        if float && !raw.contains('.') && *PURE && !*crate::value::JSON_XS && value.fract() == 0. {
+        if float && *PURE && !*crate::value::JSON_XS && value.fract() == 0. {
             if let Some(n) = Number::integer(value as i128) {
-                return Some(n.into());
+                // PP prints a whole decimal using integer digits, but its
+                // original NV flag survives string context. A bare IV may
+                // instead become quoted after a string comparison.
+                return Some(if raw.contains('.') {
+                    Value::Literal(Box::new((n, n.to_string())))
+                } else {
+                    n.into()
+                });
             }
         }
         Some(value.into())
