@@ -16,3 +16,5 @@ unicode-width = "0.2.3"
 simdutf8 = "0.1.5"
 serde = "1.0.230"
 miniz_oxide = "0.9.1"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+quick-xml = "0.43.0"

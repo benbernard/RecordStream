@@ -415,6 +415,8 @@ pub fn parse(args: &[String]) -> Option<Operation> {
     let cmd = args[0].as_str();
     let opts = &args[1..];
     match cmd {
+        "toptable" => crate::pivot::parse(opts),
+        "fromapache" | "fromxferlog" => crate::logs::parse(cmd, opts),
         "delta" => delta(&options(opts)),
         "flatten" => transform(&options(opts)),
         "topn" => top(&options(opts)),

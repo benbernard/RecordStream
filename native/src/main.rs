@@ -1,15 +1,19 @@
 mod array;
 mod bulk;
 mod compat;
+mod database;
 mod delimited;
 mod expr;
 mod flat;
 mod help;
 mod json;
+mod logs;
 mod ordered;
+mod pivot;
 mod sort;
 mod stream;
 mod text;
+mod xml;
 
 use std::{
     env,
@@ -139,6 +143,16 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
             return Ok(code);
         }
         if !fast {
+            if let Some(plan) = xml::Xml::parse(&args) {
+                let code = plan.run(&mut out)?;
+                out.flush()?;
+                return Ok(code);
+            }
+            if let Some(plan) = database::Database::parse(&args) {
+                let code = plan.run(&mut out)?;
+                out.flush()?;
+                return Ok(code);
+            }
             if let Some(plan) = array::Import::parse(&args) {
                 let code = plan.run(&args, &mut out)?;
                 out.flush()?;

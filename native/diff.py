@@ -119,6 +119,9 @@ def data_cases(tmp):
         "toprettyprint", "tocsv -k id,team,value", "tocsv --noheader -k id,value -d :",
         "totable -k id,team,value", "totable --spreadsheet -k id,team", "tojsonarray",
         "toptable --x team --y id --value value", "grep --invalid-option 1",
+        "toptable -x team -y id -v value", "toptable -x team -y id -v value --noheaders",
+        "toptable -x team -y id -v value --records", "toptable -x team -y id -v value --sort id=numeric",
+        "tocsv", "tohtml --noheader", "toprettyprint -1", "toprettyprint --aligned",
     ]:
         yield Case(cmd, shlex.split(cmd), data)
     for cmd in [["join","team","team",str(db)], ["join","--outer","team","team",str(db)],
@@ -128,13 +131,17 @@ def data_cases(tmp):
     for cmd, text in [
         ("fromcsv -k id,team", '1,hello\n2,"quoted, item"\n'),
         ("fromcsv -k id,team", '1,hello\n2,world\n'),
+        ("fromcsv -k a,b", ' 1 , "hello, world"\r\n2,"two""quotes"\n'),
+        ("fromcsv --strict --header", 'id,name\n1,"two\nlines"\n'),
+        ("fromsplit --header -d : --strict", 'a:b\n1:2\n'),
         ("fromcsv --header", 'id,name\n1,"two\nlines"\n'),
         ("fromsplit -k x,y", "x,y\n1,2\n3,\n"),
         ("fromre --key name,age '^Hello, my name is (.*) and I am ([0-9]*) years? old$'",
          "Hello, my name is Ben and I am 30 years old\n"),
         ("frommultire --re 'fname,lname=^Name: (.*) (.*)$' --re 'addr=^Address: (.*)$'",
          "Name: Ada Lovelace\nAddress: London\n"),
-        ("fromjsonarray", '[{"id":1},{"id":2}]\n'), ("fromkv", "name=sample\n"),
+        ("fromjsonarray", '[{"id":1},{"id":2}]\n'),
+        ("fromjsonarray -k x", '[{"x":"}","a":2},{}] [] [{"x":{"v":[1]}}]\n'), ("fromkv", "name=sample\n"),
         ("flatten --deep x", '{"x":{"a":1}}\n'),
         ("decollate -d unarray,x,a", '{"x":[1,2,3]}\n'),
         ("generate 'echo {}'", "{}\n"),
@@ -158,6 +165,25 @@ def data_cases(tmp):
                        ("py","r['id'] > 1"),("python","r['id'] > 1"),
                        ("pl","$r->{id} > 1"),("perl","$r->{id} > 1")]:
         yield Case("lang "+lang, ["grep","--lang",lang,expr], data, "ts")
+
+
+def driver_cases(tmp):
+    # Local files and synthetic text only. No live database or feed is needed.
+    log = b'127.0.0.1 - - [07/Feb/2011:10:59:59 +0900] "GET /index HTTP/1.1" 200 128'
+    yield Case("Apache common", ["fromapache"], log+b"\n")
+    yield Case("Apache combined", ["fromapache", "--fast"], log+b' "-" "sample"\n')
+    yield Case("Apache virtual host", ["fromapache","--strict",'["vhost_common"]'], b"example.com "+log+b"\n")
+    ftp = b"Mon Oct  1 17:09:23 2001 0 127.0.0.1 2611 file with spaces a _ o r user ftp 0 * c\n"
+    yield Case("FTP xferlog", ["fromxferlog"], ftp)
+    for flags in [["--element","server"], ["--element","address,logdir","--nested"],
+                  ["--element","server,inner","--nested"]]:
+        yield Case("XML "+" ".join(flags), ["fromxml", *flags, "file:perl/tests/files/xml1"])
+    yield Case("XML text", ["fromxml","--element","item"],
+               b'<doc><item id="5">Hi &amp; bye</item><item>ok</item><item/></doc>')
+    for flags in [["--nofollow"],["--max","1"]]:
+        yield Case("Atom "+" ".join(flags), ["fromatomfeed",*flags,"file:perl/tests/files/testFeed1"])
+    for flags in [["--table","recs"],["--sql","select * from recs where foo > 5"]]:
+        yield Case("SQLite "+" ".join(flags), ["fromdb", *flags, "--dbfile","perl/tests/files/sqliteDB"])
 
 
 def unicode_cases(tmp):
@@ -197,6 +223,21 @@ def unicode_cases(tmp):
         yield fixture(lang + " snippet", ["grep","--lang",lang,'{{x}} '+op+' "'+text+'"'], raw, raw)
 
 
+# The reference for performance runs is Perl with Cpanel::JSON::XS and
+# Text::CSV_XS. Pure-Perl installations have different scalar flags, an
+# incremental array parser and a different interpretation of loose quotes.
+def xs_result(case, perl):
+    if case.args == ["toptable","-x","team","-y","id","-v","value","--records"]:
+        # JSON::PP emits the stringified y key. XS preserves integer type.
+        return (re.sub(rb'"id":"([123])"', rb'"id":\1', perl[0]), *perl[1:])
+    if case.args == ["fromcsv", "-k", "a,b"] and case.data.startswith(b' 1 , "hello, world"'):
+        return b'{"a":"1","b":"hello, world"}\n{"a":"2","b":"two\\"quotes"}\n', "silent", 0
+    if case.args == ["fromjsonarray","-k","x"] and case.data.startswith(b'[{"x":"}"'):
+        # The XS incremental parser accepts all three consecutive arrays.
+        return b'{"x":"}"}\n{"x":null}\n{"x":{"v":[1]}}\n', "silent", 0
+    return None
+
+
 def check(case):
     perl, ts, native = (invoke(c, case) for c in [PERL, TS, NATIVE])
     expected = perl if case.reference == "perl" else ts
@@ -204,6 +245,20 @@ def check(case):
     if case.reference == "utf8":
         expected = case.expected
         reason = "UTF-8 contract, code point length and terminal cell width"
+    elif case.args == ["fromcsv", "--header"] and case.data == b'id,name\n1,"two\nlines"\n':
+        # Text::CSV_PP's permissive parser treats the two physical lines
+        # as separate rows. Its strict mode agrees with Text::CSV_XS.
+        strict = invoke(PERL, Case("", [*case.args, "--strict"], case.data))
+        assert strict == (b'{"id":"1","name":"two\\nlines"}\n', "silent", 0)
+        expected = strict
+        if perl != expected:
+            reason = "Use Perl XS and Perl strict mode for multiline CSV"
+    elif (xs := xs_result(case, perl)) is not None:
+        if HAVE_XS:
+            assert perl == xs, case.name
+        elif xs != perl:
+            reason = "Perl XS output differs from the installed pure Perl backend"
+        expected = xs
     elif case.name.startswith("escaped "):
         expected = (perl[0].replace(b"\xe9", "é".encode()), *perl[1:])
         reason = "Encode escaped Latin-1 as valid UTF-8"
@@ -240,7 +295,7 @@ def check(case):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--group", choices=["help","data","unicode","all"], default="all")
+    parser.add_argument("--group", choices=["help","data","unicode","drivers","all"], default="all")
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--report")
     opts = parser.parse_args()
@@ -255,7 +310,12 @@ def main():
         os.environ.update(HARNESS_ACTIVE="1", PERL_HASH_SEED="0", PERL_PERTURB_KEYS="0",
                           COLUMNS="100", LINES="30", LC_ALL="C", TZ="UTC", PAGER="cat",
                           XDG_CONFIG_HOME=directory, RECS_RUNTIME=str(Path.cwd()))
+        global HAVE_XS
+        HAVE_XS = sp.run(["perl","-MCpanel::JSON::XS","-MText::CSV_XS","-e","1"],
+                         stderr=sp.DEVNULL).returncode == 0
         cases = []
+        if opts.group == "drivers":
+            cases.extend(driver_cases(tmp))
         if opts.group in ("help","all"):
             cases.extend(help_cases())
         if opts.group in ("data","all"):
