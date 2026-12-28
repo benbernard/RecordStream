@@ -9,7 +9,7 @@ export class Record {
 function invoke(args:string[], input:Record[], raw?:string) {
   const run=Bun.spawnSync([process.env.RECS_BINARY!,"--ts",...args],{
     stdin:Buffer.from(raw ?? input.map(r=>JSON.stringify(r)+"\n").join("")),
-    stdout:"pipe", stderr:"pipe", timeout:10000
+    stdout:"pipe", stderr:"pipe", timeout:10000, env:{...process.env}
   });
   const err=run.stderr.toString();
   if (!err.includes("recs-backend=rust\n") || /recs-backend=(ts|perl)/.test(err))
@@ -251,4 +251,20 @@ export class RecordStream {
   toJsonLines(){return invoke(["grep","--lang","fast","1"],this.rows).lines.join("\n")+"\n"}
   toCsv(){return invoke(["tocsv","-k",this.header!.join(",")],this.rows).lines.join("\n")+"\n"}
   async *[Symbol.asyncIterator](){yield* this.rows}
+}
+
+// Explicitly installed operation plugins are user code. Discovery uses
+// the evaluator linked into Cargo's test executable, execution uses the CLI.
+import {unit} from "./units.ts";
+let plugins=new Set<string>();
+export function loadPlugins() {
+  const loaded=unit("loadPlugins");
+  plugins=new Set(loaded.map((p:any)=>p.name));
+  return loaded;
+}
+export function isRecsOperation(name:string){return plugins.has(name)}
+export function createOperation(name:string,args:string[],next:any){
+  const op=new Operation(next,name);
+  op.init(args);
+  return op;
 }

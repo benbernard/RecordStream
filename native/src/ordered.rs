@@ -60,7 +60,10 @@ pub fn resume(
                 }
                 return Ok(255);
             }
-            return Ok(crate::json::invalid(&line, false));
+            return Ok(crate::json::invalid(
+                &line,
+                crate::arguments::fast_options(&args[1..]).is_some(),
+            ));
         };
         out.write_all(&bytes)?;
         if let Flow::Exit(code) = flow {
@@ -700,6 +703,9 @@ fn join(args: &[String]) -> Option<Operation> {
 // forced trailing row again when it is in the next match's leading context.
 fn ordered_snippet(cmd: &str, opts: &[String]) -> Option<Operation> {
     use std::collections::VecDeque;
+    let fast_opts = crate::arguments::fast_options(opts);
+    let fast = fast_opts.is_some();
+    let opts = fast_opts.as_deref().unwrap_or(opts);
     let (mut after, mut before, mut context) = (0usize, 0usize, 0usize);
     let mut invert = false;
     let mut code = None;
@@ -738,7 +744,11 @@ fn ordered_snippet(cmd: &str, opts: &[String]) -> Option<Operation> {
         before = context;
     }
     let code = code?.clone();
-    let expr = Expr::ordered(&code)?;
+    let expr = if fast {
+        Expr::parse(&code, true)?
+    } else {
+        Expr::ordered(&code)?
+    };
     let cmd = cmd.to_owned();
     let mut previous = VecDeque::new();
     let mut forced = 0;
@@ -749,7 +759,7 @@ fn ordered_snippet(cmd: &str, opts: &[String]) -> Option<Operation> {
             return Some(Flow::Exit(i32::from(cmd == "grep" && !seen)));
         };
         number += 1;
-        let mut row = decode(data, false)?;
+        let mut row = decode(data, fast)?;
         let result = expr.run_at(&mut row, number)?;
         match cmd.as_str() {
             "grep" if truth(&result) == invert => {

@@ -83,6 +83,12 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
                     "expandjson" | "fromxls" | "parsedate" | "tochart" | "help"
                 )
             {
+                if let Some(path) = snippets::plugin_path(name) {
+                    let mut out = io::BufWriter::new(io::stdout().lock());
+                    let code = snippets::Runner::plugin(path, &args[1..])?.run(&mut out)?;
+                    out.flush()?;
+                    return Ok(code);
+                }
                 eprintln!("Unknown command: {name}");
                 return Ok(1);
             }
@@ -157,10 +163,7 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
         command,
         "grep" | "eval" | "xform" | "annotate" | "generate" | "assert"
     );
-    let fast = snippets
-        && (flags.first().is_some_and(|a| a == "--lang=fast")
-            || (matches!(flags.first().map(String::as_str), Some("--lang" | "-l"))
-                && flags.get(1).is_some_and(|a| a == "fast")));
+    let fast = snippets && arguments::fast_options(flags).is_some();
     {
         let mut out = io::BufWriter::with_capacity(128 * 1024, io::stdout().lock());
         if ts && command == "frommultire" {
@@ -175,7 +178,7 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
                 .take_while(|a| a.as_str() != "--")
                 .any(|s| s == "--lang" || s == "-l" || s.starts_with("--lang="))
         {
-            if let Some(code) = snippets::run(&args, &mut out)? {
+            if let Some(code) = snippets::run(&args, &mut out, ts)? {
                 out.flush()?;
                 return Ok(code);
             }
@@ -240,7 +243,7 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
                 return Ok(code);
             }
             if snippets {
-                if let Some(code) = snippets::run(&args, &mut out)? {
+                if let Some(code) = snippets::run(&args, &mut out, ts)? {
                     out.flush()?;
                     return Ok(code);
                 }
@@ -252,6 +255,11 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
             }
         }
         if fast {
+            if let Some(op) = ordered::parse(&args) {
+                let status = ordered::run(op, &args, &mut out)?;
+                out.flush()?;
+                return Ok(status);
+            }
             eprintln!("recs: invalid fast expression or options. See recs help --fast");
             return Ok(2);
         }
@@ -303,6 +311,7 @@ fn upstream_api() {
     let method = q["method"].as_str().unwrap();
     let value = match method {
         "docToHelpText" | "loadAllDocs" | "loadDocForCommand" => ts_help::api(method, &q["params"]),
+        "loadPlugins" => snippets::discover().unwrap(),
         "sdkSession" => snippets::test_session(&q["params"]),
         name if name.starts_with("update.") => update::api(&name[7..], &q["params"]),
         _ => aliases::api(method, &q["params"]),

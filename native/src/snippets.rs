@@ -69,7 +69,19 @@ impl Language {
                     include_str!("../snippets/worker.py")
                 ),
             ),
-            Self::Javascript => ("node", include_str!("../snippets/worker.js")),
+            // The SDK exceeds the Windows command-line limit. Read precisely
+            // its byte count without consuming any of the JSON protocol.
+            Self::Javascript => (
+                "node",
+                r#"import fs from 'node:fs';
+                const b=Buffer.alloc(Number(process.argv[1]));
+                for(let i=0;i<b.length;){
+                    const n=fs.readSync(0,b,i,b.length-i,null);
+                    if(!n)process.exit(1);
+                    i+=n;
+                }
+                await import("data:text/javascript;base64,"+b.toString("base64"));"#,
+            ),
         };
         if env::var_os("RECS_TRACE_BACKEND").is_some() {
             eprintln!("recs-snippet={name}");
@@ -84,6 +96,9 @@ impl Language {
             _ => cmd.arg("-e"),
         };
         cmd.arg(program);
+        if self == Self::Javascript {
+            cmd.arg(include_bytes!("../snippets/worker.js").len().to_string());
+        }
         cmd
     }
 }
@@ -105,6 +120,7 @@ struct Options {
     pass: bool,
     invert: bool,
     chomp: bool,
+    typescript: bool,
     verbose: bool,
 }
 impl Options {
@@ -327,6 +343,9 @@ impl Drop for Evaluator {
 }
 impl Evaluator {
     fn new(o: &Options) -> io::Result<Self> {
+        Self::start_worker(o).map(|(vm, _)| vm)
+    }
+    fn start_worker(o: &Options) -> io::Result<(Self, Row)> {
         let mut child = o
             .language
             .interpreter()
@@ -342,6 +361,12 @@ impl Evaluator {
             bound: false,
             language: o.language,
         };
+        if o.language == Language::Javascript {
+            vm.input
+                .as_mut()
+                .unwrap()
+                .write_all(include_bytes!("../snippets/worker.js"))?;
+        }
         let spec = Regex::new(r"\{\{(.*?)\}\}").unwrap();
         let mut setup = Row::from([
             ("mode".into(), o.mode.clone().into()),
@@ -372,10 +397,17 @@ impl Evaluator {
                 ),
             );
         }
-        if let Some(error) = vm.exchange(&setup)?.get("error") {
+        if o.mode == "plugin" || o.mode == "inspect" {
+            setup.insert(
+                "args".into(),
+                Value::Array(o.group.iter().cloned().map(Value::from).collect()),
+            );
+        }
+        let response = vm.exchange(&setup)?;
+        if let Some(error) = response.get("error") {
             return Err(io::Error::other(error.text()));
         }
-        Ok(vm)
+        Ok((vm, response))
     }
     fn exchange(&mut self, msg: &Row) -> io::Result<Row> {
         let input = self.input.as_mut().unwrap();
@@ -557,9 +589,21 @@ pub struct Runner {
 }
 impl Runner {
     pub fn for_stage(args: &[String]) -> Option<Self> {
-        let options = Options::parse(args)?;
-        let vm = std::rc::Rc::new(std::cell::RefCell::new(Evaluator::new(&options).ok()?));
-        Some(Self {
+        Self::create(Options::parse(args)?).ok()
+    }
+    pub fn plugin(path: String, args: &[String]) -> io::Result<Self> {
+        Self::create(Options {
+            language: Language::Javascript,
+            mode: "plugin".into(),
+            imports: path,
+            group: args.to_vec(),
+            post: "finish".into(),
+            ..Default::default()
+        })
+    }
+    fn create(options: Options) -> io::Result<Self> {
+        let vm = std::rc::Rc::new(std::cell::RefCell::new(Evaluator::new(&options)?));
+        Ok(Self {
             options,
             vm,
             scope: 0,
@@ -808,7 +852,7 @@ impl Runner {
         }
         Ok(0)
     }
-    fn run(mut self, out: &mut impl Write) -> io::Result<i32> {
+    pub fn run(mut self, out: &mut impl Write) -> io::Result<i32> {
         if !self.options.pre.is_empty() {
             self.evaluate(&Row::new(), "-", "pre", out)?;
             self.drain(false, out)?;
@@ -838,6 +882,9 @@ impl Runner {
                 if input.read_until(10, &mut line)? == 0 {
                     break;
                 }
+                if self.options.typescript && line.iter().all(u8::is_ascii_whitespace) {
+                    continue;
+                }
                 let Some(row) = crate::json::decode(&line, false) else {
                     return Ok(crate::json::invalid(&line, false));
                 };
@@ -859,28 +906,63 @@ impl Runner {
         Ok(i32::from(self.options.mode == "grep" && !self.seen))
     }
 }
-pub fn run(args: &[String], out: &mut impl Write) -> io::Result<Option<i32>> {
+pub fn plugin_path(name: &str) -> Option<String> {
+    if name.is_empty() || name.contains(['/', '\\', ':']) || name.starts_with('.') {
+        return None;
+    }
+    let dir = std::path::PathBuf::from(env::var_os("RECS_PLUGIN_DIR").filter(|s| !s.is_empty())?);
+    ["ts", "js"]
+        .iter()
+        .map(|ext| dir.join(format!("{name}.{ext}")))
+        .find(|p| p.is_file())?
+        .to_str()
+        .map(str::to_owned)
+}
+
+#[cfg(test)]
+pub fn discover() -> io::Result<serde_json::Value> {
+    let mut plugins = vec![];
+    if let Some(entries) =
+        env::var_os("RECS_PLUGIN_DIR").and_then(|dir| std::fs::read_dir(dir).ok())
+    {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some(name) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let Some(imports) = plugin_path(name).filter(|s| path == std::path::Path::new(s))
+            else {
+                continue;
+            };
+            let (_, info) = Evaluator::start_worker(&Options {
+                mode: "inspect".into(),
+                imports,
+                language: Language::Javascript,
+                ..Default::default()
+            })?;
+            if info.get("plugin").is_some_and(truth) {
+                let documentation = info
+                    .get("documentation")
+                    .map(|v| serde_json::from_str::<serde_json::Value>(&v.to_string()))
+                    .transpose()?;
+                plugins.push(serde_json::json!({"name":name,"documentation":documentation}));
+            }
+        }
+    }
+    Ok(plugins.into())
+}
+pub fn run(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<Option<i32>> {
     Language::validate(args)?;
-    let Some(options) = Options::parse(args) else {
+    let Some(mut options) = Options::parse(args) else {
         return Ok(None);
     };
-    let vm = match Evaluator::new(&options) {
-        Ok(vm) => vm,
+    options.typescript = ts;
+    let runner = match Runner::create(options) {
+        Ok(r) => r,
         Err(e) => {
             eprintln!("recs: {e}");
             return Ok(Some(255));
         }
-    };
-    let runner = Runner {
-        options,
-        vm: std::rc::Rc::new(std::cell::RefCell::new(vm)),
-        scope: 0,
-        before: VecDeque::new(),
-        pending: VecDeque::new(),
-        line: 0,
-        cache: HashMap::new(),
-        seen: false,
-        forced: 0,
     };
     match runner.run(out) {
         Ok(code) => Ok(Some(code)),

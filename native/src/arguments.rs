@@ -175,3 +175,29 @@ pub fn sources(args: &[String]) -> Option<(Vec<String>, Vec<String>, Option<Stri
     }
     Some((options, files, key))
 }
+
+/// Strip just the language switch, wherever it precedes the expression.
+/// Skip values consumed by other options, including inline snippet text.
+pub fn fast_options(opts: &[String]) -> Option<Vec<String>> {
+    let mut i = 0;
+    while i < opts.len() {
+        let width = match opts[i].as_str() {
+            "--lang=fast" => 1,
+            "--lang" | "-l" if opts.get(i + 1)?.as_str() == "fast" => 2,
+            "-e" | "-E" | "-A" | "-B" | "-C" | "-d" | "--diagnostic" | "--filename-key"
+            | "--fk" => {
+                i += 2;
+                continue;
+            }
+            s if !s.starts_with('-') || s == "--" => return None,
+            _ => {
+                i += 1;
+                continue;
+            }
+        };
+        let mut rest = opts.to_vec();
+        rest.drain(i..i + width);
+        return Some(rest);
+    }
+    None
+}

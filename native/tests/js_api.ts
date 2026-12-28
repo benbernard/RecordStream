@@ -5,7 +5,7 @@ import {tmpdir} from "node:os";
 import {resolve} from "node:path";
 const transpiler=new Bun.Transpiler({loader:"ts",target:"node"});
 const harness=String.raw`
-const {Record,clearSortCache,Executor,transformCode,KeyGroups,KeySpec,findKey,setKey,NoSuchKeyError,clearKeySpecCaches}=sdk;
+const {Operation,CollectorReceiver,BaseRegistry,aggregatorRegistry,makeAggregators,mapInitial,mapCombine,mapSquish,Record,clearSortCache,Executor,transformCode,KeyGroups,KeySpec,findKey,setKey,NoSuchKeyError,clearKeySpecCaches}=sdk;
 const assert=process.getBuiltinModule("node:assert/strict");
 const names=[],results=[];
 let setup=[];
@@ -26,6 +26,7 @@ function expect(value){
   return {
     toBe:expected=>assert.strictEqual(value,expected),
     toEqual:expected=>assert.deepStrictEqual(value,expected),
+    toBeInstanceOf:ctor=>assert(value instanceof ctor),
     toBeUndefined:()=>assert.strictEqual(value,undefined),
     toBeNull:()=>assert.strictEqual(value,null),
     toBeLessThan:other=>assert(value<other),
@@ -43,9 +44,9 @@ try{
   const reports:any[]=[];
   copyFileSync(resolve(process.env.RECS_BINARY??"native/target/release/recs"),tmp+"/recs");
   const env={PATH:tmp,HOME:tmp,RECS_SNIPPET_NODE:Bun.which("node")!,RECS_TRACE_BACKEND:"1"};
-  for(const suite of ["Record","KeySpec","KeyGroups","Executor"]){
+  for(const suite of ["Record","KeySpec","KeyGroups","Executor","Operation","Aggregator"]){
     const source="tests/"+suite+".test.ts";
-    const text=readFileSync(source,"utf8").replace(/^import .*;$/gm,"");
+    const text=readFileSync(source,"utf8").replace(/^import [\s\S]*?;$/gm,"");
     const js=transpiler.transformSync(text);
     const program=Buffer.from(harness+js+"\nreturn results;").toString("base64");
     // Keep literal {{...}} inside the program opaque to CLI interpolation.

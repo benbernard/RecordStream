@@ -793,10 +793,538 @@ class KeyGroupRegex {
   }
 }
 
+// src/cli/help-topics.ts
+function snippetHelp() {
+  return `CODE SNIPPETS:
+  Recs code snippets are JavaScript code with a few predefined variables
+  and special syntax to assist in accessing record fields.
+
+Special Variables:
+  r         - The current Record object. Use r.fieldName or r.get("field")
+              to read fields, r.set("field", value) to set them.
+
+  line      - The number of records processed so far, starting at 1.
+              For most scripts this corresponds to the line number of input.
+
+  filename  - The filename of the originating record. Only useful if passing
+              filenames directly to the recs script; piping from other recs
+              scripts will show "NONE".
+
+Special Syntax:
+  Use {{search_string}} to access record fields. Use / to nest into
+  sub-objects. Use #N to index into arrays. Prefix with @ for fuzzy
+  matching.
+
+  This is the same as a key spec prefaced with @. See --help-keyspecs
+  for more details.
+
+  Examples with a record like:
+    { "foo": { "bar 1": 1 }, "zoo": 2 }
+
+    {{zoo}}             // value of zoo (2)
+    {{foo/bar 1}}       // value of foo["bar 1"] (1)
+    {{foo}} = 1         // set the "foo" key to value 1
+    {{new/arr/#0}} = 3  // auto-vivify nested structure
+    {{arr/#3}}          // index 3 of the array under "arr"
+`;
+}
+function keyspecsHelp() {
+  return `KEY SPECS:
+  A key spec is a short way of specifying a field with prefixes or regular
+  expressions. It may also be nested into objects and arrays. Use a '/' to
+  nest into an object and '#NUM' to index into an array (e.g. #2).
+
+  Example with records like:
+    {"biz":["a","b","c"],"foo":{"bar 1":1},"zap":"blah1"}
+    {"biz":["a","b","c"],"foo":{"bar 1":2},"zap":"blah2"}
+
+  A key spec of 'foo/bar 1' yields values 1, 2 from the respective records.
+  A key spec of 'biz/#0' yields 'a' for all records.
+
+  Prefix key specs with '@' to enable fuzzy matching:
+
+  Fuzzy matching order (first match wins):
+    1. Exact match
+    2. Prefix match
+    3. Substring match anywhere in the key
+
+  So '@b/#2' expands 'b' to 'biz', giving value 'c' for all records.
+  And '@f/b' expands to 'foo/bar 1', giving values 1, 2.
+
+  To include a literal '/' in a key name, escape it: foo\\/bar
+`;
+}
+function keygroupsHelp() {
+  return `KEY GROUPS:
+  Syntax: !regex!opt1!opt2...
+
+  Key groups specify multiple fields with a single argument using regexes.
+  By default, the regex matches against all first-level keys of a record.
+
+  Example with a record:
+    { "zip": 1, "zap": 2, "foo": { "bar": 3 } }
+
+  Key group !z! matches keys 'zip' and 'zap'.
+
+  You can include a literal '!' in the regex by escaping it with \\.
+
+  Normally, key groups only match keys whose values are scalars (not objects
+  or arrays). Use the 'returnrefs' flag to also match reference values.
+
+  With the above record, !f! matches no fields, but !f!rr matches 'foo'.
+
+  Options:
+    returnrefs, rr   - Return keys that have reference values (default: off)
+    full, f          - Match regex against full key paths (recurse fully)
+    depth=NUM, d=NUM - Only match keys at NUM depth (regex matches full path)
+    sort, s          - Sort keyspecs lexically
+`;
+}
+function keysHelp() {
+  return keyspecsHelp() + `
+` + keygroupsHelp();
+}
+function domainLanguageHelp() {
+  return `DOMAIN LANGUAGE:
+  The domain language allows creation of aggregators and valuations
+  programmatically using JavaScript expressions. All standard aggregators
+  are available as constructor functions.
+
+  Below are the built-in functions:
+
+Function Library:
+  ii_agg(<initial>, <combine>[, <squish>])
+  inject_into_aggregator(<initial>, <combine>[, <squish>])
+    Create an ad-hoc aggregator using inject-into. The initial expression
+    returns the starting accumulator value. The combine expression uses
+    $a (accumulator) and $r (record) and returns the new accumulator.
+    The optional squish expression uses $a for the final transformation.
+
+    Example:
+      ii_agg("[0, 0]", "[$a[0] + 1, $a[1] + {{ct}}]", "$a[1] / $a[0]")
+
+  mr_agg(<map>, <reduce>[, <squish>])
+  map_reduce_aggregator(<map>, <reduce>[, <squish>])
+    Create an ad-hoc aggregator using map-reduce. The map expression takes
+    $r (record) and returns a mapped value. The reduce expression takes $a
+    and $b and combines two mapped values. The optional squish expression
+    takes $a for the final transformation.
+
+    Example:
+      mr_agg("[1, {{ct}}]", "[$a[0]+$b[0], $a[1]+$b[1]]", "$a[1]/$a[0]")
+
+  rec() / record()
+    A valuation that returns the entire record.
+
+  snip(<snippet>)
+    Takes a snippet string and returns it as a valuation. Used to
+    distinguish snippets from scalars, e.g. min(snip('{{x}}'))
+
+  subset_agg(<predicate>, <aggregator>)
+    Filter records through a predicate before aggregating.
+
+    Example:
+      subset_agg("{{time_ms}} <= 6000", ct())
+
+  val(<function>) / valuation(<function>)
+    Takes a function, creates a valuation from it.
+
+  xform(<aggregator>, <snippet>)
+    Apply a transformation to an aggregator's result.
+
+    Example:
+      xform(recs(), "{{1/time}} - {{0/time}}")
+
+  Standard aggregators are also available as functions:
+    sum, count/ct, average/avg, min, max, first, last, percentile/perc,
+    mode, records/recs, array/arr, concat/concatenate,
+    uconcat/unique_concatenate, uniq_array/unique_array, count_by/countby,
+    distinct_count/dcount, values_to_keys/valstok, firstrec, lastrec,
+    recformax, recformin, variance/var, standard_deviation/stddev,
+    correlation/corr, linear_regression/linreg, covariance/covar,
+    percentile_map/percmap
+`;
+}
+function clumpingHelp() {
+  return `CLUMPING:
+  "Clumping" defines a way of taking a stream of input records and
+  rearranging them into groups for processing. The most common use is
+  grouping records for aggregation by collate, and the most common
+  clumpers are those specified by collate's normal options.
+
+  Key-based clumping options:
+    --key, -k <keyspec>    Group by one or more key fields
+    --adjacent             Only group adjacent records (LRU size 1)
+    --size, -n <N>         Keep N running clumps (LRU eviction)
+    --cube                 Generate all key combinations with "ALL"
+    --dlkey <name>=<expr>  Domain language key (JS expression as valuation)
+
+  The --adjacent flag is equivalent to --size 1 and is useful when records
+  are already sorted by the grouping key; it avoids spooling all records
+  into memory.
+
+  Cube mode outputs 2^(number of key fields) records per clump, with every
+  combination of fields replaced with "ALL". Not meant for use with
+  --adjacent or --size.
+
+Examples:
+  Group adjacent records for each host and count them:
+    recs collate -c keylru,host,1 -a ct
+  Output successive differences of the time field:
+    recs collate -c window,2 --dla 'time_delta=xform(recs(), "{{#1/time}} - {{#0/time}}")'
+`;
+}
+
+// src/Operation.ts
+class PrinterReceiver {
+  acceptRecord(record) {
+    return console.log(record.toString()), !0;
+  }
+  acceptLine(line) {
+    return console.log(line), !0;
+  }
+  finish() {}
+}
+
+class CollectorReceiver {
+  records = [];
+  lines = [];
+  acceptRecord(record) {
+    return this.records.push(record), !0;
+  }
+  acceptLine(line) {
+    return this.lines.push(line), !0;
+  }
+  finish() {}
+}
+
+class HelpExit extends Error {
+  constructor(message) {
+    super(message), this.name = "HelpExit";
+  }
+}
+
+class Operation {
+  next;
+  filenameKey = null;
+  currentFilename = "NONE";
+  wantsHelp = !1;
+  exitValue = 0;
+  helpTypes;
+  constructor(next) {
+    this.next = next ?? new PrinterReceiver, this.helpTypes = /* @__PURE__ */ new Map([
+      ["all", {
+        use: !1,
+        skipInAll: !0,
+        code: () => this.allHelp(),
+        description: "Output all help for this script"
+      }],
+      ["snippet", {
+        use: !1,
+        skipInAll: !1,
+        code: snippetHelp,
+        description: "Help on code snippets"
+      }],
+      ["keygroups", {
+        use: !1,
+        skipInAll: !1,
+        code: keygroupsHelp,
+        description: "Help on keygroups, a way of specifying multiple keys"
+      }],
+      ["keyspecs", {
+        use: !1,
+        skipInAll: !1,
+        code: keyspecsHelp,
+        description: "Help on keyspecs, a way to index deeply and with regexes"
+      }],
+      ["basic", {
+        use: !0,
+        skipInAll: !1,
+        optionName: "help",
+        code: () => this.usage(),
+        description: "This help screen"
+      }],
+      ["keys", {
+        use: !1,
+        skipInAll: !0,
+        code: keysHelp,
+        description: "Help on keygroups and keyspecs"
+      }],
+      ["domainlanguage", {
+        use: !1,
+        skipInAll: !1,
+        code: domainLanguageHelp,
+        description: "Help on the recs domain language"
+      }],
+      ["clumping", {
+        use: !1,
+        skipInAll: !1,
+        code: clumpingHelp,
+        description: "Help on clumping; mechanisms to group records across a stream"
+      }]
+    ]), this.addHelpTypes();
+  }
+  streamDone() {}
+  finish() {
+    this.streamDone(), this.next.finish();
+  }
+  acceptLine(line) {
+    let record = Record.fromJSON(line);
+    return this.acceptRecord(record);
+  }
+  pushRecord(record) {
+    if (this.filenameKey)
+      record.set(this.filenameKey, this.currentFilename);
+    return this.next.acceptRecord(record);
+  }
+  pushLine(line) {
+    if (this.next.acceptLine)
+      this.next.acceptLine(line);
+  }
+  wantsInput() {
+    return !0;
+  }
+  doesRecordOutput() {
+    return !0;
+  }
+  setFilenameKey(key) {
+    this.filenameKey = key;
+  }
+  updateCurrentFilename(filename) {
+    this.currentFilename = filename;
+  }
+  getCurrentFilename() {
+    return this.currentFilename;
+  }
+  usage() {
+    return "No usage information available.";
+  }
+  setWantsHelp(val) {
+    this.wantsHelp = val;
+  }
+  getWantsHelp() {
+    return this.wantsHelp;
+  }
+  setExitValue(val) {
+    this.exitValue = val;
+  }
+  getExitValue() {
+    return this.exitValue;
+  }
+  addHelpTypes() {}
+  useHelpType(type) {
+    let entry = this.helpTypes.get(type);
+    if (entry)
+      entry.use = !0;
+    let allEntry = this.helpTypes.get("all");
+    if (allEntry)
+      allEntry.use = !0;
+  }
+  addCustomHelpType(type, code, description, skipInAll = !1, optionName) {
+    this.helpTypes.set(type, {
+      use: !0,
+      skipInAll,
+      code,
+      description,
+      optionName
+    });
+    let allEntry = this.helpTypes.get("all");
+    if (allEntry)
+      allEntry.use = !0;
+  }
+  allHelp() {
+    let parts = [];
+    for (let [type, info] of this.helpTypes) {
+      if (!info.use || info.skipInAll)
+        continue;
+      parts.push(`Help from: --help-${type}:
+`), parts.push(info.code()), parts.push("");
+    }
+    return parts.join(`
+`);
+  }
+  parseOptions(args, optionDefs) {
+    let allDefs = [...optionDefs];
+    if (this.doesRecordOutput())
+      allDefs.push({
+        long: "filename-key",
+        short: "fk",
+        type: "string",
+        handler: (v) => {
+          this.setFilenameKey(v);
+        },
+        description: "Add a key with the source filename (if no filename is applicable, uses NONE)"
+      });
+    let helpHandlers = /* @__PURE__ */ new Map;
+    for (let [type, info] of this.helpTypes) {
+      if (!info.use)
+        continue;
+      let optName = info.optionName ?? `help-${type}`;
+      helpHandlers.set(`--${optName}`, () => {
+        throw new HelpExit(info.code());
+      });
+    }
+    let remaining = [], i = 0;
+    while (i < args.length) {
+      let arg = args[i], matched = !1;
+      if (arg === "--help" || arg === "-h") {
+        this.wantsHelp = !0, i++;
+        continue;
+      }
+      let helpHandler = helpHandlers.get(arg);
+      if (helpHandler) {
+        helpHandler(), i++;
+        continue;
+      }
+      for (let def of allDefs) {
+        let longFlag = `--${def.long}`, shortFlag = def.short ? `-${def.short}` : null;
+        if (arg === longFlag || shortFlag && arg === shortFlag) {
+          if (def.type === "boolean")
+            def.handler(!0);
+          else {
+            let count = def.nargs ?? 1;
+            for (let n = 0;n < count; n++) {
+              i++;
+              let value = args[i];
+              if (value === void 0)
+                throw Error(`Option ${arg} requires ${count > 1 ? count + " values" : "a value"}`);
+              def.handler(value);
+            }
+          }
+          matched = !0;
+          break;
+        }
+        if (def.type === "boolean" && arg === `--no-${def.long}`) {
+          def.handler(!1), matched = !0;
+          break;
+        }
+        if (def.type !== "boolean" && arg.startsWith(longFlag + "=")) {
+          let value = arg.slice(longFlag.length + 1);
+          def.handler(value), matched = !0;
+          break;
+        }
+      }
+      if (!matched) {
+        if (arg.startsWith("-") && arg !== "-" && arg !== "--")
+          throw Error(`Unknown option: ${arg}`);
+        if (arg === "--") {
+          i++;
+          while (i < args.length)
+            remaining.push(args[i]), i++;
+          break;
+        }
+        remaining.push(arg);
+      }
+      i++;
+    }
+    return remaining;
+  }
+}
+
+// src/BaseRegistry.ts
+class BaseRegistry {
+  implementations = /* @__PURE__ */ new Map;
+  typeName;
+  constructor(typeName) {
+    this.typeName = typeName;
+  }
+  register(name, entry) {
+    if (this.implementations.set(name, entry), entry.aliases)
+      for (let alias of entry.aliases)
+        this.implementations.set(alias, entry);
+  }
+  parse(spec) {
+    let parts = spec.split(",");
+    if (parts.length === 0 || parts[0] === "")
+      throw Error(`Bad ${this.typeName} spec: ${spec}`);
+    let name = parts[0], args = parts.slice(1), entry = this.implementations.get(name);
+    if (!entry)
+      throw Error(`Bad ${this.typeName}: ${name}`);
+    if (!entry.argCounts.includes(args.length))
+      throw Error(`Wrong number of arguments for ${this.typeName} ${name}: expected ${entry.argCounts.join(" or ")}, got ${args.length}
+` + entry.longUsage);
+    return entry.create(...args);
+  }
+  has(name) {
+    return this.implementations.has(name);
+  }
+  get(name) {
+    return this.implementations.get(name);
+  }
+  listImplementations(prefix = "") {
+    let entryToNames = /* @__PURE__ */ new Map, entries = [], sortedNames = [...this.implementations.keys()].sort();
+    for (let name of sortedNames) {
+      let entry = this.implementations.get(name), names = entryToNames.get(entry);
+      if (!names)
+        names = [], entryToNames.set(entry, names), entries.push(entry);
+      names.push(name);
+    }
+    let result = "";
+    for (let entry of entries) {
+      let names = entryToNames.get(entry);
+      result += `${prefix}${names.join(", ")}: ${entry.shortUsage}
+`;
+    }
+    return result;
+  }
+  showImplementation(name) {
+    let entry = this.implementations.get(name);
+    if (!entry)
+      return `Bad ${this.typeName}: ${name}
+`;
+    return entry.longUsage;
+  }
+  names() {
+    return [...this.implementations.keys()];
+  }
+}
+
+// src/Aggregator.ts
+var aggregatorRegistry = new BaseRegistry("aggregator");
+function makeAggregators(...specs) {
+  let result = /* @__PURE__ */ new Map;
+  for (let input of specs) {
+    let spec = input, name, eqIndex = spec.indexOf("=");
+    if (eqIndex >= 0)
+      name = spec.slice(0, eqIndex), spec = spec.slice(eqIndex + 1);
+    if (!name)
+      name = spec.split(",").join("_").replace(/\//g, "_");
+    result.set(name, aggregatorRegistry.parse(spec));
+  }
+  return result;
+}
+function mapInitial(aggrs) {
+  let result = /* @__PURE__ */ new Map;
+  for (let [name, aggr] of aggrs)
+    result.set(name, aggr.initial());
+  return result;
+}
+function mapCombine(aggrs, cookies, record) {
+  let result = /* @__PURE__ */ new Map;
+  for (let [name, aggr] of aggrs)
+    result.set(name, aggr.combine(cookies.get(name), record));
+  return result;
+}
+function mapSquish(aggrs, cookies) {
+  let result = /* @__PURE__ */ new Map;
+  for (let [name, aggr] of aggrs)
+    result.set(name, aggr.squish(cookies.get(name)));
+  return result;
+}
+
 // native/snippets/worker.ts
+import { pathToFileURL } from "node:url";
 import { createInterface } from "node:readline";
 import { once } from "node:events";
 Object.defineProperty(Record, "sdk", { value: Object.freeze({
+  Operation,
+  CollectorReceiver,
+  BaseRegistry,
+  aggregatorRegistry,
+  makeAggregators,
+  mapInitial,
+  mapCombine,
+  mapSquish,
   Record,
   clearSortCache,
   Executor,
@@ -814,10 +1342,46 @@ async function send(data) {
 `))
     await once(process.stdout, "drain");
 }
+async function plugin(path, args, inspect) {
+  let { registerHooks } = await import("node:module");
+  if (!registerHooks)
+    throw Error("TypeScript plugins require Node 22.15 or later");
+  let sdk = Record.sdk;
+  globalThis.__recsSDK = sdk;
+  let source = "export const {" + Object.keys(sdk).join(",") + "}=globalThis.__recsSDK";
+  registerHooks({ resolve(specifier, context, next) {
+    if (/(^|\/)src\/(Operation|Record|Aggregator|BaseRegistry|KeySpec|KeyGroups)\.[jt]s$/.test(specifier.replaceAll("\\", "/")))
+      return { url: "data:text/javascript," + encodeURIComponent(source), shortCircuit: !0 };
+    return next(specifier, context);
+  } });
+  let mod = await import(pathToFileURL(path).href), factory = mod.factory ?? (mod.default ? (next) => new mod.default(next) : null);
+  if (inspect) {
+    await send({ plugin: !!factory, documentation: mod.documentation });
+    return;
+  }
+  if (!factory)
+    throw Error("Module does not export a recs operation");
+  let next = new CollectorReceiver, op = factory(next);
+  return await op.init(args), await send({}), async (q) => {
+    if (q.phase === "post")
+      await op.finish();
+    else
+      await op.acceptRecord(new Record(q.r));
+    await send({ output: next.records.splice(0) });
+  };
+}
 async function main() {
-  let lines = createInterface({ input: process.stdin, crlfDelay: 1 / 0 }), methods = /* @__PURE__ */ new Map, paths = [], states = /* @__PURE__ */ new Map;
+  let lines = createInterface({ input: process.stdin, crlfDelay: 1 / 0 }), methods = /* @__PURE__ */ new Map, paths = [], states = /* @__PURE__ */ new Map, operation;
   for await (let text of lines) {
     let q = JSON.parse(text);
+    if (operation) {
+      await operation(q);
+      continue;
+    }
+    if (q.mode === "plugin" || q.mode === "inspect") {
+      operation = await plugin(q.imports, q.args, q.mode === "inspect");
+      continue;
+    }
     if (!methods.size) {
       for (let phase of ["pre", "code", "post"]) {
         let code = q.mode === "aggregate" ? q[phase] ? autoReturn(q[phase]) : "" : phase !== "code" ? q[phase] : q.mode === "xform" || q.mode === "annotate" ? q.code + `

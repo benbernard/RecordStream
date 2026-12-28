@@ -3,8 +3,13 @@ import {Record,clearSortCache} from "../../src/Record.ts";
 import {autoReturn,Executor,transformCode} from "../../src/Executor.ts";
 import {KeyGroups} from "../../src/KeyGroups.ts";
 import {KeySpec,findKey,setKey,NoSuchKeyError,clearKeySpecCaches} from "../../src/KeySpec.ts";
+import {Operation,CollectorReceiver} from "../../src/Operation.ts";
+import {BaseRegistry} from "../../src/BaseRegistry.ts";
+import {aggregatorRegistry,makeAggregators,mapInitial,mapCombine,mapSquish} from "../../src/Aggregator.ts";
+import {pathToFileURL} from "node:url";
 // Available to user JS only. CLI keys and {{...}} are resolved by Rust.
 Object.defineProperty(Record,"sdk",{value:Object.freeze({
+  Operation,CollectorReceiver,BaseRegistry,aggregatorRegistry,makeAggregators,mapInitial,mapCombine,mapSquish,
   Record,clearSortCache,Executor,transformCode,KeyGroups,KeySpec,findKey,setKey,NoSuchKeyError,clearKeySpecCaches
 })});
 import {createInterface} from "node:readline";
@@ -16,13 +21,49 @@ const write=process.stdout.write.bind(process.stdout);
 async function send(data: unknown) {
   if (!write(JSON.stringify(data)+"\n")) await once(process.stdout,"drain");
 }
+// A plugin is explicitly supplied user code. Supply its imports from the
+// bundled SDK so an installed recs does not need a TypeScript source tree.
+async function plugin(path:string, args:string[], inspect:boolean) {
+  const {registerHooks}=await import("node:module");
+  if (!registerHooks) throw Error("TypeScript plugins require Node 22.15 or later");
+  const sdk=(Record as any).sdk;
+  (globalThis as any).__recsSDK=sdk;
+  const source="export const {"+Object.keys(sdk).join(",")+"}=globalThis.__recsSDK";
+  registerHooks({resolve(specifier,context,next){
+    if (/(^|\/)src\/(Operation|Record|Aggregator|BaseRegistry|KeySpec|KeyGroups)\.[jt]s$/.test(specifier.replaceAll("\\","/")))
+      return {url:"data:text/javascript,"+encodeURIComponent(source),shortCircuit:true};
+    return next(specifier,context);
+  }});
+  const mod=await import(pathToFileURL(path).href);
+  const factory=mod.factory??(mod.default?((next:any)=>new mod.default(next)):null);
+  if (inspect) {
+    await send({plugin:!!factory,documentation:mod.documentation});
+    return;
+  }
+  if (!factory) throw Error("Module does not export a recs operation");
+  const next=new CollectorReceiver();
+  const op=factory(next);
+  await op.init(args);
+  await send({});
+  return async (q:any)=>{
+    if (q.phase==="post") await op.finish();
+    else await op.acceptRecord(new Record(q.r));
+    await send({output:next.records.splice(0)});
+  };
+}
 async function main() {
   const lines=createInterface({input:process.stdin,crlfDelay:Infinity});
   const methods=new Map<string,Function>();
   let paths:(string|[number])[][]=[];
   const states=new Map<number,object>();
+  let operation;
   for await(const text of lines){
     const q=JSON.parse(text);
+    if (operation) {await operation(q);continue;}
+    if (q.mode==="plugin" || q.mode==="inspect"){
+      operation=await plugin(q.imports,q.args,q.mode==="inspect");
+      continue;
+    }
     if (!methods.size){
       for (const phase of ["pre","code","post"]) {
         const code=q.mode==="aggregate"?(q[phase]?autoReturn(q[phase]):""):phase!=="code"?q[phase]:

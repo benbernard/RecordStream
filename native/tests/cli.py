@@ -85,7 +85,11 @@ def main():
         dl="tests/DomainLanguage.test.ts"
         text=(ROOT/dl).read_text().replace('import "../src/aggregators/registry.ts";','')
         (d/dl).write_text(re.sub(r'from "\.\./src/[^"]+"','from "../adapter.ts"',text))
-        extra=[clump,dl]
+        site="tests/Site.test.ts"
+        text=(ROOT/site).read_text()
+        text=re.sub(r'from "\.\./src/[^"]+"','from "../adapter.ts"',text)
+        (d/site).write_text(text.replace('import("../src/Record.ts")','import("../adapter.ts")'))
+        extra=[clump,dl,site]
         (d/"tests/cli").mkdir()
         (d/"scripts").mkdir()
         for path in ["tests/cli/help.test.ts","tests/cli/manpages.test.ts","scripts/generate-manpages.ts"]:

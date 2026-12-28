@@ -281,7 +281,13 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
         let Some(name) = stage.first() else {
             return Err(invalid());
         };
-        let recs = name.starts_with("recs-")
+        let plugin = if ts {
+            crate::snippets::plugin_path(name)
+        } else {
+            None
+        };
+        let recs = plugin.is_some()
+            || name.starts_with("recs-")
             || ts
                 && include_str!("../options.tsv")
                     .lines()
@@ -310,6 +316,10 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
         }
         last_recs = recs;
         if dry {
+            continue;
+        }
+        if let Some(path) = plugin {
+            stages.push(Stage::Script(Box::new(Runner::plugin(path, &stage[1..])?)));
             continue;
         }
         if !recs {

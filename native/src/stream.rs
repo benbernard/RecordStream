@@ -212,10 +212,10 @@ fn input(line: &[u8], fields: &[String], sep: u8, csv: bool) -> Option<Row> {
 impl Plan {
     pub fn parse(args: &[String], fast: bool) -> Option<Self> {
         let cmd = args[0].as_str();
-        let mut flags = &args[1..];
-        if fast {
-            flags = &flags[if flags[0] == "--lang=fast" { 1 } else { 2 }..];
-        }
+        let fast_opts = fast
+            .then(|| crate::arguments::fast_options(&args[1..]))
+            .flatten();
+        let flags = fast_opts.as_deref().unwrap_or(&args[1..]);
         let mut file = None;
         let actions = if cmd == "chain" {
             let mut actions = vec![];
