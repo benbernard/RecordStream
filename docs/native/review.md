@@ -219,3 +219,20 @@ source label, without logging any process arguments or environment data.
 The portable reader omits Linux-specific counters, inaccessible fields
 and fields the platform API does not provide. It cannot promise identical
 units or state names for every version of Proc::ProcessTable.
+
+## Explorer exports
+
+**Medium severity, fixed.** The interactive command displayed export text
+but did not implement the original keyboard actions. The new PTY test runs
+a sort over a Unicode fixture with an isolated PATH. It captures copy
+sequences for a script, one-liner and chain, reads the saved script and
+checks the editor input bytes, restored terminal and removal of the
+temporary file. Run `python3 native/tests/exports.py` on Linux.
+
+The copy keys use terminal OSC 52. They do not require a clipboard helper.
+Terminals or multiplexers can ignore or limit these requests. Explorer
+cannot detect that and reports only that the request was sent. The save
+option in the export picker works without clipboard support. Pressing
+`v` explicitly starts the executable named by `EDITOR` or defaults to
+`vim`, as in TS. It receives a private, disposable copy of the records.
+This exits Explorer. It does not replace the original input.

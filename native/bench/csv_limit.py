@@ -19,8 +19,8 @@ with tempfile.TemporaryDirectory(dir=".") as tmp:
     root = Path(tmp).resolve()
     file = root/"data"
     count = generate(file, "10GB", "csv")
-    print("records", count, "bytes", file.stat().st_size, flush=True)
-    os.environ.update(RECS_RUNTIME=str(Path.cwd()), XDG_CONFIG_HOME=str(root), LC_ALL="C")
+    print("engine ts records", count, "bytes", file.stat().st_size, flush=True)
+    os.environ.update(RECS_TRACE_BACKEND="1", RECS_RUNTIME=str(Path.cwd()), XDG_CONFIG_HOME=str(root), LC_ALL="C")
     with file.open("rb") as source, tempfile.TemporaryFile() as err:
         start = time.monotonic()
         proc = subprocess.Popen(BINS["ts"] + CASES["fromcsv"], stdin=source,

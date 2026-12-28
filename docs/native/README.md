@@ -95,6 +95,16 @@ to user snippets as `Record.sdk`. Run only trusted snippets, generated commands 
 shell stages. Set `RECS_TRACE_BACKEND=1` to see `recs-backend=rust` plus a
 `recs-snippet` line whenever an interpreter is launched.
 
+## Explorer
+
+`recs explorer events.jsonl` opens a terminal inspector. Press `?` to
+see shortcuts and `X` to save or copy the pipeline. The copy keys use
+OSC 52 if the terminal supports it. Press `v` to quit and open a temporary
+copy of the visible stage in your editor. This is the only action that
+launches an editor. [Export tests and limits](review.md#explorer-exports)
+describe the terminal requirements. Inspector records and intermediate
+stage results must fit in memory.
+
 ## Help
 
 Both [Perl](../../native/generate_help.py) and
@@ -205,7 +215,6 @@ examples, five sources and five transforms. These are design ideas only.
 
 Final benchmarks and independent review are still open. The command inventory is not a promise
 that every valid invocation works. Unimplemented options now fail locally.
-Custom site modules, interactive tools and uncommon graph settings need
-further work. Portable process tables omit fields unavailable on the host. Perl's hash order can choose
+Custom site module APIs and uncommon graph settings have partial test coverage. Portable process tables omit fields unavailable on the host. Perl's hash order can choose
 any of several tied modes or order unmatched join keys differently.
 The native implementation makes a deterministic choice in those cases.

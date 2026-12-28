@@ -1,6 +1,7 @@
 //! A terminal owns its input only for the lifetime of this guard. Restore
 //! raw mode, cursor and the original screen on every exit path.
 use super::{executor, inspect, model::*, search, session};
+use base64::Engine;
 use crossterm::{
     cursor::{Hide, MoveTo, Show},
     event::{self, KeyCode as K, KeyEvent, KeyEventKind, KeyModifiers},
@@ -38,7 +39,9 @@ const HELP: &[(&str, &str)] = &[
         "Filter, sort, group or inspect the highlighted field",
     ),
     ("u Ctrl+R", "Undo or redo a change"),
-    ("x X", "Export a command or switch export format"),
+    ("x c X", "Copy a script, copy a command or choose an export"),
+    ("y", "Copy the selected value in record detail"),
+    ("v", "Open inspector records in $EDITOR and quit"),
     ("S", "Save or rename the session"),
     ("f b", "Create or switch fork"),
     ("i", "Open a file or switch input"),
@@ -133,6 +136,14 @@ impl View<'_> {
                     .map(|(_, n)| (n.into(), n.into()))
                     .collect()
             }
+            "Export" => [
+                ("script", "Copy pipe script"),
+                ("chain", "Copy chain command"),
+                ("file", "Save pipe script to a temporary file"),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.into(), v.into()))
+            .collect(),
             "Large file" => ["all", "selective", "none"]
                 .into_iter()
                 .map(|n| (n.into(), format!("Cache {n}")))
@@ -220,10 +231,14 @@ impl View<'_> {
                 let cmd = export(
                     &self.s,
                     &V::Null,
-                    ["one", "chain", "script"][self.selected % 3],
+                    if self.selected == 1 {
+                        "chain"
+                    } else {
+                        "script"
+                    },
                 );
                 rows.extend(cmd.lines().map(str::to_owned));
-                rows.push(" X  Next format    Esc  Back".into());
+                rows.push(" Enter  Export    Esc  Back".into());
             }
             if self.modal == "Detail" {
                 let record = &self.data["records"][self.scroll];
@@ -444,6 +459,16 @@ impl View<'_> {
         self.dirty = None;
         Ok(())
     }
+    // Send only base64 data to the terminal, and only on a copy key.
+    // OSC 52 does not report whether the terminal allows clipboard writes.
+    fn copy(&mut self, value: &str) -> io::Result<()> {
+        let encoded = base64::engine::general_purpose::STANDARD.encode(value);
+        let mut out = io::stdout().lock();
+        write!(out, "\x1b]52;c;{encoded}\x07")?;
+        out.flush()?;
+        self.message = "Sent copy request to terminal (OSC 52)".into();
+        Ok(())
+    }
     fn confirm(&mut self) -> io::Result<()> {
         let choice = self
             .choices()
@@ -452,6 +477,27 @@ impl View<'_> {
         let current = self.s["cursorStageId"].clone();
         let mut rerun = true;
         match self.modal {
+            "Export" => {
+                let mode = choice.as_deref().unwrap_or("script");
+                let script = export(
+                    &self.s,
+                    &V::Null,
+                    if mode == "file" { "script" } else { mode },
+                );
+                if mode == "file" {
+                    let mut file = tempfile::Builder::new()
+                        .prefix("recs-pipeline-")
+                        .suffix(".sh")
+                        .tempfile()?;
+                    file.write_all(script.as_bytes())?;
+                    let (_, path) = file.keep().map_err(|e| e.error)?;
+                    self.message = format!("Saved to {}", path.display());
+                } else {
+                    self.copy(&script)?;
+                }
+                self.open("");
+                return Ok(());
+            }
             "Large file" => {
                 if let Some(policy) = choice {
                     self.action(json!({"type":"SET_CACHE_POLICY","policy":policy}));
@@ -579,6 +625,17 @@ impl View<'_> {
                 K::Char('X' | 'x') if self.modal == "Export" => {
                     self.selected = (self.selected + 1) % 3
                 }
+                K::Char('y') if self.modal == "Detail" => {
+                    let rows = inspect::tree(&self.data["records"][self.scroll], &self.collapsed);
+                    if let Some(row) = rows.get(self.selected) {
+                        let value = &row["value"];
+                        let formatted = match value {
+                            V::String(s) => s.clone(),
+                            _ => serde_json::to_string_pretty(value)?,
+                        };
+                        self.copy(&formatted)?;
+                    }
+                }
                 K::Char('y') if self.modal == "Delete stage?" => self.confirm()?,
                 K::Enter => self.confirm()?,
                 K::Esc if self.modal == "Large file" => {
@@ -612,7 +669,12 @@ impl View<'_> {
             K::Char('f') => self.open("Fork"),
             K::Char('b') => self.open("Forks"),
             K::Char('i') => self.open("Inputs"),
-            K::Char('x' | 'X') => self.open("Export"),
+            K::Char('X') => self.open("Export"),
+            K::Char('x') => self.copy(&export(&self.s, &V::Null, "script"))?,
+            K::Char('c') if !inspector || self.field().is_empty() => {
+                self.copy(&export(&self.s, &V::Null, "one"))?
+            }
+            K::Char('v') => self.message = "No records to export".into(),
             K::Char('d') if !cursor.is_null() => self.open("Delete stage?"),
             K::Char('e') if !cursor.is_null() => {
                 self.open("Edit");
@@ -741,6 +803,28 @@ pub fn run(s: V, base: &Path, welcome: bool, execute: bool) -> io::Result<i32> {
         if let event::Event::Key(k) = event::read()? {
             if k.kind == KeyEventKind::Release {
                 continue;
+            }
+            if view.modal.is_empty()
+                && k.code == K::Char('v')
+                && !list(&view.data["records"]).is_empty()
+            {
+                let mut file = tempfile::Builder::new()
+                    .prefix("recs-explorer-")
+                    .suffix(".jsonl")
+                    .tempfile()?;
+                for record in list(&view.data["records"]) {
+                    writeln!(file, "{record}")?;
+                }
+                let path = file.into_temp_path();
+                if view.dirty.is_some() {
+                    view.save()?;
+                }
+                // The editor is an explicit user action. Hand it a private copy
+                // after restoring the terminal. Never interpolate a shell command.
+                drop(_screen);
+                let editor = std::env::var_os("EDITOR").unwrap_or_else(|| "vim".into());
+                let status = std::process::Command::new(editor).arg(&path).status()?;
+                return Ok(status.code().unwrap_or(1));
             }
             match view.key(k) {
                 Ok(false) => break,

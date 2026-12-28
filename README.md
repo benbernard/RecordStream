@@ -16,6 +16,9 @@ Records are JSON objects, one per line. RecordStream provides 40+ composable CLI
 commands that pipe together to build data processing pipelines — Unix philosophy
 meets structured data.
 
+The [native Rust implementation](docs/native/README.md) is available on the draft
+branch. Its report covers installation, compatibility checks and measured performance.
+
 ## Install
 
 ```bash

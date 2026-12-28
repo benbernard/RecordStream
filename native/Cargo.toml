@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+base64 = "0.22"
 memchr = "2"
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 rayon = "1"

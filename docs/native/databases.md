@@ -97,8 +97,8 @@ cargo build --locked --release --manifest-path native/Cargo.toml
 python3 native/bench/database.py native/target/without-servers native/target/release/recs
 ```
 
-[The server result ledger](results/servers.json) records the seven comparisons
-per server. The native binary encoded invalid high bytes as Unicode code
+[The server result ledger](results/servers.json) records 11 PostgreSQL and
+10 MariaDB comparisons. The native binary encoded invalid high bytes as Unicode code
 points. Both DBI writes double-encoded the non-ASCII sample when fed raw
 UTF-8. The PostgreSQL reader also printed a wide-character warning.
 The native writes retained the original characters. The TS MySQL writer
