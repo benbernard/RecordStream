@@ -2,10 +2,10 @@
 //! child has been launched, since the generator can have side effects.
 use crate::{
     expr::{key, scalar, Expr},
-    stream::decode,
+    json::driver,
 };
 use std::{
-    io::{self, BufRead, BufReader, Write},
+    io::{self, BufRead, BufReader, Read, Write},
     process::{Command, Stdio},
 };
 
@@ -37,10 +37,23 @@ impl Generator {
             passthrough,
         })
     }
-    pub fn run(self, out: &mut impl Write) -> io::Result<i32> {
-        for line in io::stdin().lock().split(10) {
-            let mut row = decode(&line?, false)
-                .ok_or_else(|| io::Error::other("invalid generator input JSON"))?;
+    pub fn run(self, args: &[String], out: &mut impl Write) -> io::Result<i32> {
+        let mut input = io::stdin().lock();
+        let mut line = Vec::new();
+        let mut first = true;
+        loop {
+            line.clear();
+            if input.read_until(10, &mut line)? == 0 {
+                break;
+            }
+            if first && line.starts_with(b"\xef\xbb\xbf") {
+                line.drain(..3);
+            }
+            first = false;
+            let Some(mut row) = driver(&line) else {
+                out.flush()?;
+                return crate::compat::replay(args, line.as_slice().chain(input));
+            };
             if self.passthrough {
                 serde_json::to_writer(&mut *out, &row)?;
                 out.write_all(b"\n")?;
@@ -68,21 +81,44 @@ impl Generator {
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .spawn()?;
-            let result = (|| -> io::Result<()> {
-                for line in BufReader::new(child.stdout.take().unwrap()).split(10) {
-                    let mut generated = decode(&line?, false)
-                        .ok_or_else(|| io::Error::other("invalid generator output JSON"))?;
+            let result = (|| -> io::Result<i32> {
+                let mut pipe = BufReader::new(child.stdout.take().unwrap());
+                let mut data = vec![];
+                let mut first = true;
+                loop {
+                    data.clear();
+                    if pipe.read_until(10, &mut data)? == 0 {
+                        break;
+                    }
+                    if first && data.starts_with(b"\xef\xbb\xbf") {
+                        data.drain(..3);
+                    }
+                    first = false;
+                    let Some(mut generated) = driver(&data) else {
+                        out.flush()?;
+                        let mut prefix = serde_json::to_vec(&row)?;
+                        prefix.push(10);
+                        prefix.extend_from_slice(&data);
+                        let script = crate::compat::root()?.join("native/generated.pl");
+                        return crate::compat::replay(
+                            &[script.to_string_lossy().into_owned(), self.key.clone()],
+                            prefix.as_slice().chain(pipe),
+                        );
+                    };
                     generated.insert(self.key.clone(), row.clone().into());
                     serde_json::to_writer(&mut *out, &generated)?;
                     out.write_all(b"\n")?;
                 }
-                Ok(())
+                Ok(0)
             })();
-            if result.is_err() {
+            if !matches!(result, Ok(0)) {
                 let _ = child.kill();
             }
             child.wait()?;
-            result?;
+            let code = result?;
+            if code != 0 {
+                return Ok(code);
+            }
         }
         Ok(0)
     }

@@ -96,28 +96,28 @@ An error on such a path may have a different message or status.
 |---|---|---|
 | annotate | Memoize scalar assignments per key tuple, including the executor's group counter | Arbitrary annotation code and key groups use Perl |
 | assert | Predicate, diagnostic, failed line and exit status | Verbose Perl dumps use Perl |
-| chain | Fuse simple grep and xform stages in order | General pipelines use Perl |
+| chain | Fuse simple grep and xform stages in order, including final grep no-match status | General pipelines use Perl |
 | collate | One grouping key, count, integer sum, min, max and directly representable averages | Other aggregators, clumpers and backend-sensitive means use Perl |
 | decollate | Single unarray or literal split | Multiple deaggregators and expression syntax use Perl |
 | delta | Integer changes between adjacent records | Nonintegral values or complex key groups use Perl |
 | eval | Scalar expression, including line number | Arbitrary snippets use the selected interpreter |
 | examples | Embedded Perl examples | TS examples through `--ts` |
 | flatten | Object and array expansion by field, depth and separator | Complex selectors use Perl |
-| fromapache | Common, combined and virtual-host log fields | Custom log dialects are outside the tested set |
+| fromapache | Common and combined log fields, explicitly selected virtual hosts | Verbose and unrecognized lines use Perl. Custom log dialects are unverified |
 | fromatomfeed | Local file feeds and local follow links with limits | Network feeds use Perl and external dependencies |
 | fromcsv | Fixed columns, headers, quotes, escapes, strict and multiline records | Unsupported dialects use Text::CSV through Perl |
-| fromdb | SQLite tables and read-only SELECT | Other DBI drivers and dialects use Perl |
+| fromdb | SQLite tables and read-only SELECT | SQLite REAL output, failed queries and other DBI drivers use Perl |
 | fromjsonarray | Incrementally read arrays of objects and select keys | Scalar elements and unusual JSON use Perl |
 | fromkv | Literal delimiters and key/value records | Unsupported delimiters use Perl |
 | frommongo | Rust MongoDB cursor, relaxed query JSON and connection options | Loopback query tested, live authentication and special BSON values unverified |
-| frommultire | Capture rules, flush variants, keep and clobber | Perl-only regular expression constructs use Perl |
-| fromps | Project selected Linux procfs fields | Full process records and other platforms use Proc::ProcessTable |
-| fromre | Rust regex captures with field names | Lookaround, backreferences and noncapture matches use Perl |
-| fromsplit | Header and keyed input, delimiters, strict mode | Unsupported Perl regex syntax uses Perl |
+| frommultire | Capture rules, flush variants, keep and clobber | Repeating captures, ambiguous classes and Perl-specific patterns use Perl |
+| fromps | Project selected Linux procfs fields, including idle state and 15-byte names | Full process records and other platforms use Proc::ProcessTable |
+| fromre | Rust regex captures with field names | Ambiguous escapes, possessive quantifiers, class operators, repeated captures and patterns without captures use Perl |
+| fromsplit | Header and keyed input, delimiters, strict mode | Ambiguous or unsupported regular expressions use Perl |
 | fromtcpdump | Classic Ethernet pcap, IPv4, TCP, UDP and ARP | Other capture formats require Perl modules, packet variants are only partially exercised |
 | fromxferlog | FTP transfer log records | Other options use Perl |
-| fromxml | Local file or standard input, element and nested selection | Network sources and complex selectors use Perl |
-| generate | Evaluate a simple program selector, run the command, attach parent records | Requires the shell and requested program, general snippets use Perl |
+| fromxml | Local file or standard input, element and nested selection | Declared legacy encodings, internal entities and complex selectors can use Perl. External DTD references are rejected on this path |
+| generate | Evaluate a simple program selector, run the command, attach parent records | Requires the shell and requested program. General snippets and unusual JSON use Perl |
 | grep | Checked predicates, inverse selection, before and after context, line number, multiple files and filename annotation | Complex snippets use the selected interpreter |
 | help | Embedded Perl help, catalogs and fast language help | Variable widths and extensions may invoke Perl |
 | join | Single and composite keys, inner and outer variants, accumulation | Custom operations and ambiguous unmatched hash order use Perl |
@@ -127,15 +127,15 @@ An error on such a path may have a different message or status.
 | story | Embedded original guide | TS guide through `--ts` |
 | stream2table | Align records by one field | Retains the pivot in RAM |
 | substream | Begin and end predicates | General snippets use Perl |
-| tocsv | Selected or inferred columns, separator and header options | Complex values or selectors may use Perl |
-| todb | SQLite table creation, explicit column types and prepared inserts | Other SQL drivers use Perl, no cross-driver transaction guarantee |
+| tocsv | Selected or inferred columns, separator and header options | Complex values and inferred key specs may use Perl |
+| todb | SQLite table creation, explicit column types and prepared inserts | Multiple inferred columns, inferred key specs, reference values and other SQL drivers use Perl |
 | togdgraph | Rust prepares field series, options and dump output | PNG rendering uses a small Perl adapter to GD::Graph |
 | tognuplot | Render data and plot script, including screen dumps | Rendering needs gnuplot or a supplied command |
-| tohtml | Table, field and attribute formatting | Complex key groups use Perl |
+| tohtml | Table, field and attribute formatting | Complex key groups and inferred key specs use Perl |
 | tojsonarray | Frame input lines without decoding and reserializing | Preserves Perl's raw-line convention |
 | topn | Per-key limits and grouping delimiter | Group counts stay in RAM |
-| toprettyprint | Key selection, alignment, nesting and record limits | Complex selectors use Perl |
-| toptable | Two-dimensional field pivot, sort, pins, headers and records | Additional dimensions and custom layouts use Perl |
+| toprettyprint | Key selection, alignment, nesting and record limits | Complex selectors and inferred key specs use Perl |
+| toptable | Two-dimensional pivot, numeric string and lexical sort, pins, headers and records | Additional dimensions and custom layouts use Perl |
 | totable | Explicit columns, display widths, clear and spreadsheet modes | Automatic field discovery and key groups use Perl |
 | xform | Simple checked assignments, multiple files and filename annotation | Arbitrary mutation and helper calls use the selected interpreter |
 
@@ -180,7 +180,11 @@ collation. Length counts code points. Terminal tables measure cell width
 using unicode-width, so a combining mark, an ideograph and an emoji do not
 each consume the same amount of space. Neither strings nor key names undergo
 implicit normalization. Re-encode legacy text to UTF-8 before use. Binary
-pcap payloads are handled separately.
+pcap payloads map each octet to a code point from U+0000 through U+00FF.
+SQLite BLOBs use UTF-8 when valid and the same octet mapping otherwise.
+These may differ from Perl's raw, invalid UTF-8. Native regular expressions
+recognize Unicode classes such as Arabic decimal digits with `\d`. A byte
+oriented Perl installation can miss those matches.
 
 The main JSONL, delimited and array readers accept a leading UTF-8 BOM.
 The normal native JSONL and CSV paths tested here reject invalid UTF-8 with
@@ -190,7 +194,7 @@ their own decoding and error rules. For Perl text operations the
 legacy key accessor's byte escapes for non-ASCII paths. Rendering a glyph
 still depends on the font or terminal. The [Unicode table](coverage.md#unicode-observations)
 shows actual output, diagnostic class and exit code for each implementation
-across 32 cases, including filenames, nested key specs, input escapes, SDK
+across 35 text cases and two additional driver cases, including filenames, nested key specs, input escapes, SDK
 languages, RTL, combining characters, zero-width joiners and malformed bytes.
 
 ## Ordering, memory and disk
@@ -250,27 +254,55 @@ python3 native/diff.py --group data --report xs.json
 python3 native/coverage.py differences.json drivers.json > coverage.md
 ```
 
-The local run passed 526 ordinary cases and 17 driver cases. The 193 data
-cases also passed against XS. Across the 543 distinct cases, 451 went through
-Rust, 57 used the Perl recs engine and 35 used the TS engine. The check
+The local run passed 559 ordinary cases and 40 driver cases. The 223 data
+cases also passed against XS. Across the 599 distinct cases, 471 went through
+Rust, 93 used the Perl recs engine and 35 used the TS engine. The check
 requires a Rust data invocation exiting zero for each data command and a
 matching documentation invocation for each guide command. Setting
 `RECS_TRACE_BACKEND=1` exposes runtime handoffs on stderr. The runner removes
 only these trace markers before comparing the diagnostic class.
 
-The [ledger](coverage.md#case-ledger) records 445 Perl/TS differences and
-86 new CLI differences from the local Perl baseline, including two
+The [ledger](coverage.md#case-ledger) records 485 Perl/TS differences and
+92 new CLI differences from the local Perl baseline, including two
 process-dependent addresses. The latter count consists of 31 TS extensions,
-24 optional-driver help cases, two process help cases, 19 Unicode fixtures,
+24 optional-driver help cases, two process help cases, 24 Unicode fixtures,
+one binary payload case,
 two additional Latin-1 escape cases, six XS/strict CSV, array or numeric
 formatting cases and two addresses. The minimum signed 64-bit integer uses
 the installed Perl decoder by default. One Perl environment quoted it as a
-string while another emitted a number. Fast mode treats it as an integer. The runner checks the reference address
+string while another emitted a number. Fast mode treats it as an integer.
+The runner checks the reference address
 twice before masking the unstable number. The XS checks verify backend
 differences involving multiline and CRLF CSV, whitespace, consecutive
 arrays, a pivot coordinate and an integral mean. These distinctions explain
 why a green run is possible even when the default Perl installation would
 produce different bytes.
+
+## Compatibility review
+
+An independent read-only review of [09d5b20](https://github.com/benbernard/RecordStream/commit/09d5b20bc68facf6e59b77c40698b8cd65aa03bb)
+reproduced the earlier ledger and found gaps outside its examples. The
+following changes and regressions came after that review.
+
+* Plotting, SQLite writes and generation accept ordinary fractional
+  numbers. Plots and writes check the complete input before opening a
+  renderer or changing a table. SQLite inserts run in a transaction.
+  Unsupported input can therefore go to Perl before any side effect.
+  Nonseekable inputs spool to disk past 8 MiB. SQLite SELECT and XML
+  output use the same threshold for staging results before a handoff.
+* When a generator returns an unusual number or malformed record, a
+  [Perl reader](../../native/generated.pl) takes the remaining child output.
+  It never reruns that generator. A later unsupported parent starts Perl
+  only on the unread rows. The suite checks the child error status.
+* Tests now exercise ambiguous regexes, fractional pivot labels, malformed
+  and shifted log fields, a final grep with no matches, inferred key specs,
+  XML mixed content, empty children, attribute collisions and encodings,
+  SQLite REAL output, invalid queries and the original empty-array spelling.
+  Atom checks its limit after emitting a record, even with `--max 0`.
+* The Linux process test samples all stable PIDs twice per implementation
+  and compares names, parent IDs and idle classification. It excludes
+  changing values and does not assert equality of running or sleeping
+  states between snapshots.
 
 ## Remaining work
 

@@ -43,7 +43,9 @@ def report(paths):
           "The default suite uses Perl without optional drivers. The driver suite adds XS modules, local "
           "fixtures and a loopback MongoDB server. A separate XS run repeats the data cases. "
           "Each row compares exact stdout, stderr category and exit status. The SQLite and graph checks "
-          "also compare table contents and PNG bytes. The process test isolates the stable parent PID.\n")
+          "also compare table contents and PNG bytes. One process test isolates the parent PID. "
+          "Another compares parent IDs, process names and idle flags for stable PIDs across two "
+          "snapshots of each of Perl and Rust, with values hashed before reporting.\n")
     print("## Results\n")
     groups = {}
     for row in rows:
@@ -67,7 +69,7 @@ def report(paths):
     print("Each cell shows stdout, stderr category and exit status as JSON. Invalid bytes are "
           "backslash-escaped. See [the Unicode contract](README.md#unicode) for the rationale.\n")
     table(["Case","Perl","TS","New CLI"], [(r[0],*(f"`{json.dumps(r[9][k], ensure_ascii=False)}`"
-          for k in ("perl","ts","native"))) for r in groups["unicode"]])
+          for k in ("perl","ts","native"))) for r in rows if len(r) > 9])
     print("## Case ledger\n")
     print("The TS and new CLI columns name the comparisons that differed from Perl. "
           "A dash means the results agreed. Perl is the reference except where noted. "

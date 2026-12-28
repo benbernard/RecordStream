@@ -15,7 +15,7 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
             while let Some(opt) = it.next() {
                 let (flag, value) = opt.split_once('=').unwrap_or((opt, ""));
                 if flag == "--verbose" {
-                    continue;
+                    return None;
                 }
                 let value = if value.is_empty() && it.peek().is_some_and(|s| !s.starts_with('-')) {
                     it.next()?.as_str()
@@ -48,9 +48,9 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
         let Some(line) = data else {
             return Some(Flow::Next);
         };
-        let Some(caps) = re.captures(std::str::from_utf8(line).ok()?) else {
-            return Some(Flow::Next);
-        };
+        // Unrecognized lines can still be meaningful to the original parser
+        // (for example a combined log with a trailing field or a short xferlog).
+        let caps = re.captures(std::str::from_utf8(line).ok()?)?;
         let mut row = Row::new();
         for k in re.capture_names().flatten() {
             if let Some(m) = caps.name(k) {
@@ -81,11 +81,21 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
                 return Some(Flow::Next);
             }
             let request = req.as_str()?.to_owned();
-            let mut words = request.split_whitespace();
-            for k in ["method", "path", "proto"] {
-                if let Some(val) = words.next() {
-                    row.insert(k.into(), val.into());
-                }
+            if row.contains_key("vhost") && formats.is_empty() && !strict {
+                return Some(Flow::Next);
+            }
+            let Some((method, rest)) = request.split_once(' ') else {
+                return Some(Flow::Next);
+            };
+            let (path, proto) = rest.rsplit_once(' ')?;
+            if !strict && path.contains(' ') {
+                return Some(Flow::Next);
+            }
+            if !proto.starts_with("HTTP/") || path.is_empty() {
+                return None;
+            }
+            for (k, v) in [("method", method), ("path", path), ("proto", proto)] {
+                row.insert(k.into(), v.into());
             }
         }
         json(out, &row)

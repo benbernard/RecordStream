@@ -54,29 +54,51 @@ impl<'de> Visitor<'de> for Check {
     fn visit_u64<E>(self, x: u64) -> Result<Checked, E> {
         Ok(Checked(x.into()))
     }
-    fn visit_f64<E: Error>(self, _: f64) -> Result<Checked, E> {
-        // Includes integer literals out of range for i64/u64. Never silently
-        // replace a long exact integer with a rounded floating point value.
+    fn visit_f64<E: Error>(self, x: f64) -> Result<Checked, E> {
+        // Accept ordinary fractional values for the database, plot and
+        // generator drivers. Never round a long integer to a float.
+        if x.is_finite()
+            && x.fract() != 0.0
+            && x.abs() >= 1e-4
+            && x.to_string().chars().filter(char::is_ascii_digit).count() <= 15
+        {
+            return Ok(Checked(x.into()));
+        }
         Err(E::custom("number requires backend-specific formatting"))
     }
 }
 
-pub fn decode(line: &[u8], fast: bool) -> Option<Row> {
+fn row(line: &[u8]) -> Option<Row> {
     let Checked(Value::Object(row)) = sonic_rs::from_slice(line).ok()? else {
         return None;
     };
-    if !row.values().all(|v| compatible(v, fast)) {
+    Some(row)
+}
+
+pub fn driver(line: &[u8]) -> Option<Row> {
+    let row = row(line)?;
+    if !row.values().all(|v| compatible(v, false, true)) {
         return None;
     }
     Some(row)
 }
-fn compatible(v: &Value, fast: bool) -> bool {
+
+pub fn decode(line: &[u8], fast: bool) -> Option<Row> {
+    let row = row(line)?;
+    if !row.values().all(|v| compatible(v, fast, false)) {
+        return None;
+    }
+    Some(row)
+}
+fn compatible(v: &Value, fast: bool, decimal: bool) -> bool {
     match v {
         // Some Perl installations stringify the negative i64
         // boundary. Ask the installed backend for its actual scalar type.
-        Value::Number(n) => n.as_i64().is_some_and(|x| fast || x != i64::MIN),
-        Value::Array(a) => a.iter().all(|v| compatible(v, fast)),
-        Value::Object(m) => m.values().all(|v| compatible(v, fast)),
+        Value::Number(n) => {
+            (decimal && n.is_f64()) || n.as_i64().is_some_and(|x| fast || x != i64::MIN)
+        }
+        Value::Array(a) => a.iter().all(|v| compatible(v, fast, decimal)),
+        Value::Object(m) => m.values().all(|v| compatible(v, fast, decimal)),
         _ => true,
     }
 }
@@ -112,4 +134,42 @@ fn check_json() {
         false
     )
     .is_none());
+}
+
+// Side-effecting consumers may only hand off before opening a renderer or
+// changing a database. Rewind regular files and spool pipes with bounded RAM.
+pub fn preflight(
+    args: &[String],
+    accept: impl Fn(&Row, bool) -> bool,
+    run: impl FnOnce(&mut dyn std::io::BufRead) -> std::io::Result<Option<i32>>,
+) -> std::io::Result<i32> {
+    use std::io::{BufRead, BufReader, Read};
+    let mut source = crate::bulk::Source::open(None)?;
+    let mut input = BufReader::new(&mut source.reader);
+    let bom = input.fill_buf()?.starts_with(b"\xef\xbb\xbf");
+    if bom {
+        input.consume(3);
+    }
+    let mut valid = true;
+    for (i, line) in input.split(10).enumerate() {
+        if !driver(&line?).is_some_and(|row| accept(&row, i == 0)) {
+            valid = false;
+            break;
+        }
+    }
+    if valid {
+        source.rewind()?;
+        let mut input = BufReader::new(&mut source.reader);
+        if bom {
+            input.read_exact(&mut [0; 3])?;
+        }
+        if let Some(status) = run(&mut input)? {
+            return Ok(status);
+        }
+    }
+    source.rewind()?;
+    if bom {
+        source.reader.read_exact(&mut [0; 3])?;
+    }
+    crate::compat::replay(args, source.reader)
 }

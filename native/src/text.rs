@@ -9,6 +9,22 @@ use serde_json::Value;
 use std::io::Write;
 use unicode_width::UnicodeWidthStr;
 
+// Rust accepts some Perl constructs with different meanings. Restrict this
+// optimization to a common grammar. Group repetition is particularly subtle
+// because the engines retain different captures from previous iterations.
+pub(crate) fn pattern(s: &str) -> Option<Regex> {
+    if [
+        r"\<", r"\>", "(?", "*+", "++", "?+", "}+", "&&", "--", "~~", ")*", ")+", ")?", "){", "[[",
+        "[:", r"\p", r"\P", r"\x{", r"\u",
+    ]
+    .iter()
+    .any(|part| s.contains(part))
+    {
+        return None;
+    }
+    Regex::new(s).ok()
+}
+
 fn fromre(args: &[String]) -> Option<Operation> {
     let mut fields = vec![];
     let mut pattern = None;
@@ -16,7 +32,7 @@ fn fromre(args: &[String]) -> Option<Operation> {
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--key" | "-k" | "--field" | "-f" => fields.extend(keys(it.next()?)?),
-            s if pattern.is_none() && !s.starts_with('-') => pattern = Some(Regex::new(s).ok()?),
+            s if pattern.is_none() && !s.starts_with('-') => pattern = Some(self::pattern(s)?),
             _ => return None,
         }
     }
@@ -68,7 +84,7 @@ fn multi(args: &[String]) -> Option<Operation> {
         };
         let spec = it.next()?;
         let (names, pattern) = spec.split_once('=').unwrap_or(("", spec));
-        let re = Regex::new(pattern).ok()?;
+        let re = self::pattern(pattern)?;
         if re.captures_len() == 1 {
             return None;
         }
@@ -164,7 +180,7 @@ fn kv(args: &[String]) -> Option<Operation> {
     if pair.is_empty() || entry.is_empty() || record.is_empty() {
         return None;
     }
-    let re = Regex::new(&pair).ok()?;
+    let re = pattern(&pair)?;
     if re.captures_len() != 1 {
         return None;
     }
@@ -228,6 +244,9 @@ fn html(args: &[String]) -> Option<Operation> {
             first = false;
             out.extend_from_slice(b"<table>\n");
             if fields.is_empty() {
+                if row.keys().any(|k| !key(k)) {
+                    return None;
+                }
                 fields.extend(row.keys().cloned())
             }
             if header {
@@ -271,11 +290,7 @@ impl Pretty {
                 writeln!(
                     out,
                     "{}",
-                    if a.is_empty() {
-                        "EMPTY ARRAY"
-                    } else {
-                        "ARRAY:"
-                    }
+                    if a.is_empty() { "EMPTY ARAY" } else { "ARRAY:" }
                 )
                 .ok()?;
                 let mut items = a
@@ -325,6 +340,9 @@ fn pretty(args: &[String]) -> Option<Operation> {
         limit -= 1;
         let row = decode(data, false)?;
         let names: Vec<_> = if fields.is_empty() {
+            if row.keys().any(|k| !key(k)) {
+                return None;
+            }
             row.keys().collect()
         } else {
             fields.iter().collect()

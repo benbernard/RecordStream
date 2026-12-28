@@ -28,7 +28,27 @@ impl Axis {
         if let Some(order) = orders.get(&self.name) {
             match order.as_str() {
                 "n" | "num" | "numeric" => {
-                    indices.sort_by_key(|&i| self.values[i].0.parse::<i64>().unwrap_or(0))
+                    // Parse every label before sorting. Preserve integer precision
+                    // and let Perl handle values requiring nonnumeric coercion.
+                    let integers: Option<Vec<i64>> = self
+                        .values
+                        .iter()
+                        .map(|(s, _)| s.trim().parse().ok())
+                        .collect();
+                    if let Some(values) = integers {
+                        indices.sort_by_key(|&i| values[i]);
+                    } else {
+                        let values: Vec<f64> =
+                            self.values
+                                .iter()
+                                .map(|(s, _)| {
+                                    s.trim().parse().ok().filter(|x: &f64| {
+                                        x.is_finite() && x.abs() < 9007199254740992.0
+                                    })
+                                })
+                                .collect::<Option<_>>()?;
+                        indices.sort_by(|&i, &j| values[i].partial_cmp(&values[j]).unwrap());
+                    }
                 }
                 "l" | "lex" | "lexical" => indices.sort_by_key(|&i| &self.values[i].0),
                 _ => return None,

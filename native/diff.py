@@ -3,6 +3,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -190,6 +191,34 @@ def data_cases(tmp):
         ("tocsv -k x,y", '{"x":"hello world","y":"a,b"}\n{}\n'),
     ]:
         yield Case(cmd + " " + str(len(text)), shlex.split(cmd), text.encode())
+    for label, pattern, value in [
+        ("escaped delimiters", r"^\<(\d+)\>(.*)", "<34>su: failed"),
+        ("possessive", "^(a++)a", "aaa"),
+        ("range", "([+--]+)", "a+,-b"),
+        ("class intersection", "([a-c&&b])", "acb"),
+        ("alternation under repeat", "(?:(a)|b)*", "ab"),
+        ("empty capture under repeat", "(x*)*y", "xxy"),
+    ]:
+        text = (value + "\n").encode()
+        yield Case("regex " + label, ["fromre", pattern], text)
+        yield Case("multi regex " + label, ["frommultire","--re","key=" + pattern], text)
+    yield Case("split escaped angle", ["fromsplit","-d",r"\<"], b"a<b\n")
+    yield Case("numeric pivot strings", ["toptable","-x","x","-y","y","-v","v","--sort","y=numeric"],
+               b"".join((json.dumps(dict(x="a",y=y,v=i))+"\n").encode()
+                        for i,y in enumerate(["2.5","1.5","1e2"," 7"], 1)))
+    for cmd in ["tocsv","tohtml","toprettyprint"]:
+        for label, row in [("spec",b'{"@id":1,"id":2}\n'), ("nested",b'{"a/b":1}\n')]:
+            yield Case(cmd + " inferred " + label, [cmd], row)
+    yield Case("pretty empty array", ["toprettyprint"], b'{"items":[]}\n')
+    for label, row in [("decimal",b'{"x":1.5,"y":2}\n'), ("duplicate",b'{"x":1,"x":2,"y":3}\n'),
+                       ("large", b'{"x":18446744073709551616,"y":3}\n')]:
+        yield Case("plot " + label, ["tognuplot","--dump-to-screen","-k","x,y","--lines"], row)
+        yield Case("generator parent " + label, ["generate",'"echo {}"'], row)
+    for label, cmd in [("decimal", """echo '{"x":1.5}'"""),
+                       ("small exponent", """echo '{}'; echo '{"x":1e-7}'"""),
+                       ("invalid", "echo bad")]:
+        yield Case("generator child " + label, ["generate","{{cmd}}"],
+                   (json.dumps({"cmd":cmd})+"\n").encode())
     yield Case("generate passthrough", ["generate","--passthrough","--keychain","parent",'"echo {}"'], b'{"a":1}\n')
     for label, blob in [
         ("empty", b""), ("missing", b"{}\n"), ("eof", b'{"x":4}'),
@@ -249,6 +278,41 @@ def data_cases(tmp):
 
 def driver_cases(tmp):
     # Local files, a loopback test fixture and synthetic text only.
+    yield Case("Linux stable process fields", ["fromps","-k","pid,ppid,fname,state"])
+    yield Case("offline packet payload", ["fromtcpdump","--data","perl/tests/files/test-capture1.pcap"])
+    graph = tmp / "decimal.png"
+    yield Case("GD decimal graph", ["togdgraph","-k","x,y","--png-file",str(graph)],
+               b'{"x":1.5,"y":2}\n{"x":2.5,"y":3}\n', artifact=graph)
+    for label, rows in [("decimal",b'{"a":1}\n{"a":2.5}\n'), ("inferred spec",b'{"a/b":1}\n'),
+                        ("inferred columns", b'{"a":1,"b":2}\n')]:
+        path = tmp / (label + ".sqlite")
+        yield Case("SQLite insert " + label, ["todb","--table","sample","--dbfile",str(path)],
+                   rows, artifact=path)
+    yield Case("SQLite real", ["fromdb","--sql","select 0.1+0.2 as val, 1e-7 as tiny, cast(3 as real) as three",
+                                "--dbfile",":memory:"])
+    yield Case("SQLite binary", ["fromdb","--sql","select x'FF01' as data","--dbfile",":memory:"],
+               b"", "utf8", ('{"data":"ÿ\\u0001"}\n'.encode(), "silent", 0))
+    yield Case("SQLite missing table", ["fromdb","--table","missing","--dbfile",":memory:"])
+    yield Case("SQLite duplicate id", ["todb","--table","sample","-k","id","--dbfile",":memory:"], b'{"id":1}\n')
+    apache = b'1.2.3.4 - bob [07/Feb/2011:10:59:59 +0900] "GET /i HTTP/1.1" 200 128'
+    for flags in [[],["--fast"],["--strict"]]:
+        mode = flags[0] if flags else "default"
+        samples = [apache.replace(b"GET /i HTTP/1.1", v)
+                   for v in [b"-",b"",rb"\x16\x03\x01",b"GET /a b HTTP/1.1"]]
+        yield Case("Apache odd requests " + mode, ["fromapache",*flags], b"\n".join(samples)+b"\n")
+        if not flags or flags == ["--fast"]:
+            yield Case("Apache shifted fields " + mode, ["fromapache",*flags],
+                       b"vhost "+apache+b"\n"+apache.replace(b"bob",b"bob smith")+b"\n")
+    yield Case("Apache combined trailer", ["fromapache"], apache+b' "-" "sample" trailing\n')
+    yield Case("Apache verbose malformed", ["fromapache","--verbose"], b"invalid\n")
+    yield Case("invalid xferlog", ["fromxferlog"], b"invalid\n")
+    xml = ["fromxml","--element","i"]
+    yield Case("XML mixed and empty children", xml, b'<r><i>a<b>c</b>d</i><i><b/></i><i x="1"><x>2</x></i></r>')
+    yield Case("XML internal entity", xml, b'<!DOCTYPE r [<!ENTITY test "word">]><r><i>&test;</i></r>')
+    yield Case("XML Latin-1 input", xml, b'<?xml version="1.0" encoding="ISO-8859-1"?><r><i>caf\xe9</i></r>',
+               "utf8", ('{"value":"café"}\n'.encode(),"silent",0))
+    yield Case("XML malformed", xml, b'<r><i>bad</r>')
+    yield Case("Atom zero limit", ["fromatomfeed","--max","0","file:perl/tests/files/testFeed1"])
     yield Case("Linux process projection", ["fromps", "-k", "pid,ppid"])
     yield Case("offline packet capture", ["fromtcpdump", "perl/tests/files/test-capture1.pcap"])
     data = b'{"a":1,"value":5}\n{"a":2,"value":4}\n'
@@ -317,6 +381,12 @@ def unicode_cases(tmp):
     text = 'é🌙é東京'
     raw = '{"x":"' + text + '"}\n'
     escaped = '{"x":"\\u00e9\\ud83c\\udf19e\\u0301東京"}\n'
+    yield fixture("regex decimal digits", ["fromre",r"(\d+)"], "٣٤\n", '{"0":"٣٤"}\n')
+    yield fixture("generator BOM", ["generate",'"echo {}"'], '\ufeff{"x":1.5}\n', '{"_chain":{"x":1.5}}\n')
+    yield fixture("plot BOM", ["tognuplot","--dump-to-screen","-k","x,y","--lines"],
+                  '\ufeff{"x":1.5,"y":2}\n', "1.5 2\nset terminal png\nset output 'tognuplot.png'\n"
+                  "set title 'x, y'\nset style data linespoints\nplot 'screen' using 1 title \"x\", '' using 2 title \"y\" \n"
+                  "Wrote graph file: tognuplot.png\n")
     yield fixture("literal", ["grep","1"], raw, raw)
     yield fixture("surrogate pair", ["grep","1"], escaped, raw)
     yield fixture("combining length", ["eval","length({{x}})"], raw, "6\n")
@@ -374,11 +444,30 @@ def xs_result(case, perl):
 
 def check(case):
     perl, ts, native = (invoke(c, case) for c in [PERL, TS, NATIVE])
+    if case.name == "Linux stable process fields":
+        # Compare stable identities across snapshots, without exposing names
+        # in a failure log. Running/sleeping can change between any two reads.
+        def snapshot(result):
+            return {v["pid"]: (v.get("ppid"),v.get("fname"),v.get("state") == "idle")
+                    for v in map(json.loads, result[0].splitlines()) if "pid" in v}
+        before, after = snapshot(perl), snapshot(invoke(PERL, case))
+        first, last = snapshot(native), snapshot(invoke(NATIVE, case))
+        stable = sorted(k for k,v in before.items()
+                        if after.get(k) == v and first.get(k) == last.get(k))
+        assert os.getpid() in stable
+        def projection(result):
+            current = snapshot(result)
+            fields = [current.get(k) for k in stable]
+            return hashlib.sha256(json.dumps(fields).encode()).hexdigest().encode(), *result[1:]
+        perl, ts, native = map(projection, (perl, ts, native))
     expected = perl if case.reference == "perl" else ts
     reason = ""
     if case.reference == "utf8":
         expected = case.expected
         reason = "UTF-8 contract, code point length and terminal cell width"
+    elif case.name == "offline packet payload":
+        expected = (perl[0].decode("latin1").encode(), *perl[1:])
+        reason = "Encode packet payload octets as Unicode U+0000 to U+00FF"
     elif case.args == ["fromcsv", "--header"] and case.data == b'id,name\n1,"two\nlines"\n':
         # Text::CSV_PP's permissive parser treats the two physical lines
         # as separate rows. Its strict mode agrees with Text::CSV_XS.

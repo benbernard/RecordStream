@@ -124,7 +124,11 @@ fn input(args: &[String], csv: bool) -> Option<Operation> {
         } else {
             delim
         };
-        let re = Regex::new(&re).ok()?;
+        let re = if parser.strict {
+            Regex::new(&re).ok()?
+        } else {
+            crate::text::pattern(&re)?
+        };
         if re.captures_len() != 1 || re.is_match("") {
             return None;
         }
@@ -213,6 +217,9 @@ fn output(args: &[String]) -> Option<Operation> {
         let row = decode(line, false)?;
         if first {
             if fields.is_empty() {
+                if row.keys().any(|k| !key(k)) {
+                    return None;
+                }
                 fields.extend(row.keys().cloned());
             }
             first = false;

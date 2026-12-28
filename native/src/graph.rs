@@ -1,9 +1,6 @@
 //! Shape the data and plot commands in Rust. Use the same renderers as Perl
 //! so font metrics, PNG palettes and vendor-specific options stay available.
-use crate::{
-    expr::scalar,
-    stream::{decode, keys},
-};
+use crate::{expr::scalar, stream::keys};
 use serde_json::{json, Value};
 use std::{
     io::{self, BufRead, Write},
@@ -143,7 +140,19 @@ impl Graph {
         script.push_str(&plots.join(", "));
         script
     }
-    pub fn run(mut self, out: &mut impl Write) -> io::Result<i32> {
+    pub fn run(self, args: &[String], out: &mut impl Write) -> io::Result<i32> {
+        let fields = self.fields.clone();
+        crate::json::preflight(
+            args,
+            |row, _| {
+                fields
+                    .iter()
+                    .all(|k| row.get(k).is_none_or(|v| !v.is_array() && !v.is_object()))
+            },
+            |input| self.render(input, out).map(Some),
+        )
+    }
+    fn render(mut self, input: &mut dyn BufRead, out: &mut impl Write) -> io::Result<i32> {
         if self.gd && self.dump {
             if self.x.is_some() {
                 writeln!(out, "x label: {}", self.title)?;
@@ -164,8 +173,9 @@ impl Graph {
             Some(NamedTempFile::new()?)
         };
         let mut first = true;
-        for line in io::stdin().lock().split(10) {
-            let row = decode(&line?, false).ok_or_else(|| io::Error::other("invalid plot JSON"))?;
+        for line in input.split(10) {
+            let row =
+                crate::json::driver(&line?).ok_or_else(|| io::Error::other("invalid plot JSON"))?;
             if first && self.gd && self.dump {
                 for field in &self.fields {
                     writeln!(out, "field: {field}")?;

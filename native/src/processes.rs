@@ -73,7 +73,14 @@ pub fn run(args: &[String], out: &mut impl std::io::Write) -> std::io::Result<Op
         for &k in &keys {
             let v = match k {
                 "pid" => pid.into(),
-                "fname" => fname.into(),
+                // Proc::ProcessTable copies TASK_COMM_LEN - 1 bytes.
+                "fname" => {
+                    let end = (0..=fname.len().min(15))
+                        .rev()
+                        .find(|i| fname.is_char_boundary(*i))
+                        .unwrap();
+                    fname[..end].into()
+                }
                 "uid" | "gid" => {
                     let prefix = if k == "uid" { "Uid:" } else { "Gid:" };
                     let Some(id) = status
@@ -101,6 +108,7 @@ pub fn run(args: &[String], out: &mut impl std::io::Write) -> std::io::Result<Op
                     Err(_) => continue,
                 },
                 "state" => match values[0] {
+                    "I" => "idle",
                     "S" => "sleep",
                     "R" => "run",
                     "Z" => "defunct",

@@ -156,11 +156,11 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
             let direct = match command {
                 "eval" | "grep" | "xform" => files::run(&args, &mut out)?,
                 "generate" => match generate::Generator::parse(flags) {
-                    Some(plan) => Some(plan.run(&mut out)?),
+                    Some(plan) => Some(plan.run(&args, &mut out)?),
                     None => None,
                 },
                 "tognuplot" | "togdgraph" => match graph::Graph::parse(command, flags) {
-                    Some(plan) => Some(plan.run(&mut out)?),
+                    Some(plan) => Some(plan.run(&args, &mut out)?),
                     None => None,
                 },
                 "frommongo" => compat::mongo(flags)?,
@@ -173,12 +173,12 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
                 return Ok(code);
             }
             if let Some(plan) = xml::Xml::parse(&args) {
-                let code = plan.run(&mut out)?;
+                let code = plan.run(&args, &mut out)?;
                 out.flush()?;
                 return Ok(code);
             }
             if let Some(plan) = database::Database::parse(&args) {
-                let code = plan.run(&mut out)?;
+                let code = plan.run(&args, &mut out)?;
                 out.flush()?;
                 return Ok(code);
             }
