@@ -32,6 +32,9 @@ def main():
         with ThreadPoolExecutor(6) as pool:
             catalog[width] = {"\t".join(c.args): data for c, data in zip(cases, pool.map(render, cases))}
         print(width, len(catalog[width]), flush=True)
+    assert catalog["80"]["--help"] == catalog["100"]["--help"]
+    Path("native/version.txt").write_text(catalog["80"]["--version"][1], encoding="utf-8")
+    Path("native/usage.txt").write_text(catalog["80"]["--help"][1], encoding="utf-8")
     text = json.dumps(catalog, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     Path("native/help.json.z").write_bytes(zlib.compress(text.encode(), level=9))
 

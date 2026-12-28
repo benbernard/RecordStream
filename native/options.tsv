@@ -1,0 +1,49 @@
+annotate	--filename-key|fk=s	E=s	M=s	e=s	help	help-all	help-keygroups	help-keys	help-keyspecs	help-snippet	keys|k=s	m=s
+assert	--filename-key|fk=s	E=s	M=s	diagnostic|d=s	e=s	help	help-all	help-snippet	m=s	verbose|v
+chain	--filename-key|fk=s	help	help-all	help-keyspecs	n	show-chain
+collate	--filename-key|fk=s	adjacent|1	aggregator|a=s	bucket!	clumper|c=s	cube	dlaggregator|A=s	dlclumper|C=s	dlkey|K=s	help	help-aggregators	help-all	help-clumping	help-domainlanguage	help-keygroups	help-keys	help-keyspecs	help-more	ii-agg=s{4}	incremental|i	key|k=s	list	list-aggregators	list-clumpers	mr-agg=s{4}	show-aggregator=s	show-clumper=s	size|sz|n=i
+decollate	--filename-key|fk=s	deaggregator|d=s	dldeaggregator=s	help	help-all	help-deaggregators	help-domainlanguage	list-deaggregators	show-deaggregator=s
+delta	--filename-key|fk=s	help	help-all	help-keygroups	help-keys	help-keyspecs	key|k=s
+eval	--filename-key|fk=s	E=s	M=s	chomp	e=s	help	help-all	help-keyspecs	help-snippet	m=s
+examples
+flatten	--filename-key|fk=s	1=s	2=s	3=s	4=s	5=s	6=s	7=s	8=s	9=s	deep=s	depth=i	help	help-all	help-keygroups	help-keys	help-keyspecs	key|k|field|f=s	separator=s
+fromapache	--filename-key|fk=s	fast:s	help	strict:s	verbose	woothee
+fromatomfeed	--filename-key|fk=s	follow!	help	max=s
+fromcsv	--filename-key|fk=s	delim|d=s	escape=s	header	help	help-all	help-keyspecs	keys|k|field|f=s	quote=s	strict
+fromdb	--filename-key|fk=s	help	sql=s	table=s
+fromjsonarray	--filename-key|fk=s	help	key|k=s
+fromkv	--filename-key|fk=s	entry-delim|e=s	help	kv-delim|f=s	record-delim|r=s
+frommongo	--filename-key|fk=s	collection=s	help	host=s	name|dbname=s	password|pass=s	query=s	user=s
+frommultire	--filename-key|fk=s	clobber	double-flush-regex|double=s	help	help-all	help-keyspecs	keep-all	keep=s	no-flush-regex|regex|re=s	post-flush-regex|post=s	pre-flush-regex|pre=s
+fromps	--filename-key|fk=s	help	key|k|field|f=s
+fromre	--filename-key|fk=s	help	help-all	help-keyspecs	key|k|field|f=s
+fromsplit	--filename-key|fk=s	delim|d=s	header	help	help-all	help-keyspecs	key|k|field|f=s	strict
+fromtcpdump	--filename-key|fk=s	data	help
+fromxferlog	--filename-key|fk=s	help
+fromxml	--filename-key|fk=s	element=s	help	nested
+generate	--filename-key|fk=s	E=s	M=s	e=s	help	help-all	help-keyspecs	keychain=s	m=s	passthrough
+grep	--filename-key|fk=s	-v	A=s	B=s	C=s	E=s	M=s	e=s	help	help-all	help-keyspecs	help-snippet	m=s
+help	all	clumping	domainlanguage	help	keygroups	keys	keyspecs	snippet
+join	--filename-key|fk=s	accumulate-right	help	help-all	help-full	help-keyspecs	help-snippet	inner	left	operation=s	outer	right
+multiplex	--filename-key|fk=s	adjacent|1	clumper|c=s	cube	dlclumper|C=s	dlkey|K=s	help	help-all	help-clumping	help-domainlanguage	help-keygroups	help-keys	help-keyspecs	help-more	key|k=s	line-key|L=s	list-clumpers	show-clumper=s	size|sz|n=i
+normalizetime	--filename-key|fk=s	epoch|e	help	help-all	help-full	help-keyspecs	key|k=s	strict|s	threshold|n=s
+sort	--filename-key|fk=s	help	help-all	help-keyspecs	key|k=s	reverse|r
+story
+stream2table	--filename-key|fk=s	field|f=s	help	help-all	help-keyspecs
+substream	--filename-key|fk=s	begin|b=s	end|e=s	help	help-all	help-snippet
+tocsv	--filename-key|fk=s	delim|d=s	help	help-all	help-keygroups	help-keys	help-keyspecs	key|k=s	noheader|nh
+todb	--filename-key|fk=s	debug	drop	help	help-all	help-keyspecs	key|k|fields|f=s	table=s
+togdgraph	--filename-key|fk=s	dump-use-spec	graph-title=s	height=i	help	help-all	help-keygroups	help-keys	help-keyspecs	key|k|fields|f=s	label-x=s	label-y=s	option|o=s	png-file=s	type=s	width=i
+tognuplot	--filename-key|fk=s	bargraph	dump-to-screen	file=s	gnuplot-command=s	help	help-all	help-keygroups	help-keys	help-keyspecs	key|k|fields|f=s	label=s	lines	plot=s	precommand=s	title=s	using=s
+tohtml	--filename-key|fk=s	cellattributes=s	help	help-all	help-keygroups	help-keys	help-keyspecs	keys|k|fields|f=s	noheader	rowattributes=s
+tojsonarray	--filename-key|fk=s	help
+topn	--filename-key|fk=s	delimiter=s	help	help-all	help-keygroups	help-keys	help-keyspecs	key|k=s	topn|n=i
+toprettyprint	--filename-key|fk=s	1	aligned:s	help	help-all	help-keygroups	help-keys	help-keyspecs	keys|k=s	n=i	nonested	one
+toptable	--filename-key|fk=s	help	help-all	help-full	help-keygroups	help-keys	help-keyspecs	noheaders	pin=s	records|recs	sort-all-to-end|sa	sort=s	v-field|v=s	x-field|x=s	y-field|y=s
+totable	--filename-key|fk=s	clear	delim|d=s	help	help-all	help-keygroups	help-keys	help-keyspecs	key|k|field|f=s	no-header|n	spreadsheet|s
+xform	--filename-key|fk=s	A|after=n	B|before=n	C|context=n	E=s	M=s	e=s	help	help-all	help-keyspecs	help-snippet	m=s	post-snippet=s	pre-snippet=s
+DBHandle/main	password=s	type=s	user=s
+DBHandle/mysql	dbname=s	host=s
+DBHandle/oracle	db=s
+DBHandle/pg	db=s	host=s
+DBHandle/sqlite	dbfile=s

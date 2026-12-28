@@ -4,6 +4,7 @@ mod compat;
 mod database;
 mod delimited;
 mod expr;
+mod files;
 mod flat;
 mod generate;
 mod graph;
@@ -35,8 +36,13 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
         args.insert(0, name.into());
     }
     let Some(command) = args.first().map(String::as_str) else {
-        return compat::exec(compat::perl()?, &args);
+        io::stderr().write_all(include_bytes!("../usage.txt"))?;
+        return Ok(2);
     };
+    if matches!(command, "--help" | "-h") {
+        io::stdout().write_all(include_bytes!("../usage.txt"))?;
+        return Ok(0);
+    }
     let flags = &args[1..];
     if command == "--ts" {
         return compat::exec(compat::ts()?, flags);
@@ -148,6 +154,7 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
         }
         if !fast {
             let direct = match command {
+                "eval" | "grep" | "xform" => files::run(&args, &mut out)?,
                 "generate" => match generate::Generator::parse(flags) {
                     Some(plan) => Some(plan.run(&mut out)?),
                     None => None,

@@ -10,6 +10,14 @@ of selected output to storage after a cold read brought it to 7.63 s.
 Short, nested, highly escaped or high-cardinality records stress different
 parts of the implementation.
 
+The [dispatch probe](results/dispatch.csv) separately measures a bare launch,
+`--help`, `--version` and `-l` after the shortcut for static metadata.
+One warmup precedes 21 measured launches including output to temporary files.
+The bare invocation took 0.962 ms in Rust, 44.27 ms in Perl and 100.76 ms in
+TS. Both Perl and Rust return 2 and print usage on stderr. TypeScript returns
+0 and prints a command list on stdout. Version and list requests took 1.04
+and 1.05 ms in Rust.
+
 ## Reproduce
 
 Run at the repository root on a quiet Linux host. The full suite needs Rust,

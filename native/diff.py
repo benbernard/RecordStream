@@ -39,6 +39,8 @@ def invoke(cmd, case):
     prefix = ["--ts"] if cmd == NATIVE and case.namespace else []
     result = sp.run(cmd + prefix + case.args, input=case.data, capture_output=True, timeout=25)
     data = result.stdout
+    if not case.args and cmd in [PERL,NATIVE]:
+        assert result.stderr == Path("native/usage.txt").read_bytes()
     if case.artifact:
         if not case.artifact.exists():
             assert cmd == TS, case.name
@@ -148,6 +150,7 @@ def data_cases(tmp):
         "collate -k team -a count -a sum,value -a max,value", "collate -a count",
         "collate -k team -a average,value", "collate -k team -a min,value -a max,value",
         "multiplex -k team recs-collate -a count", "multiplex -n 1000 recs-collate -a count",
+        "chain recs-grep 0", "chain recs-grep 1 '|' recs-grep 0", "chain recs-grep 0 '|' recs-xform 1",
         "chain recs-grep '{{value}} > 0' '|' recs-xform '{{n}} = {{value}} + 1'",
         "delta --key=value", "normalizetime --epoch -k value -n 3", "topn -k team -n 1",
         "substream -b '{{id}} == 1'", "stream2table --field team", "tohtml -k id,team",
@@ -164,6 +167,9 @@ def data_cases(tmp):
                 ["grep","1",str(path)], ["grep","--filename-key","file","1",str(path)],
                 ["eval","{{id}}",str(path),str(path)]]:
         yield Case("file " + " ".join(cmd[:-1]).replace(str(path), "FILE"), cmd)
+    yield Case("stdin filename annotation", ["grep","--filename-key","file","1"], data)
+    yield Case("overwrite filename after snippet", ["xform","--filename-key","team","{{copy}} = {{team}}"], data)
+    yield Case("multiple files filter", ["grep","{{id}} > 1",str(path),str(path)])
     for cmd, text in [
         ("fromcsv -k id,team", '1,hello\n2,"quoted, item"\n'),
         ("fromcsv -k id,team", '1,hello\n2,world\n'),
@@ -210,9 +216,15 @@ def data_cases(tmp):
         ("trailing comma", ["grep","1"], b'{"x":1,}\n'),
         ("nested duplicate escape", ["grep","1"], b'{"v":{"x":1,"\\u0078":2}}\n'),
         ("escaped controls", ["grep","1"], b'{"x":"\\r\\n\\t\\u0000"}\n'),
+        ("nested numeric key", ["grep","{{a/b}} > 1"], b'{"a":{"b":2}}\n{"a":{"b":1}}\n'),
+        ("nested array key", ["eval","{{a/#0/b}}"], b'{"a":[{"b":"ok"}]}\n'),
+        ("nested array assignment", ["xform","{{a/#0/b}} = 2"], b'{}\n'),
         ("signed numeric text", ["eval","{{x}}"], b'{"x":"-0001"}\n'),
         ("prefix sort", ["sort","-k","x=-l,n=n"], b'{"x":"a","n":2}\n{"x":"a\\u0000","n":1}\n{"x":"ab","n":3}\n'),
         ("ALL placement", ["sort","-k","x=n*"], b'{"x":1}\n{"x":"ALL"}\n{"x":-1}\n'),
+        ("CSV NUL", ["tocsv","-k","x,b"], b'{"x":"hi\\u0000foo"}\n'),
+        ("CSV NUL inferred", ["tocsv"], b'{"x":"hi\\u0000foo"}\n'),
+        ("CSV NUL input", ["fromcsv","-k","x,b"], b'"hi"0foo",test\n'),
         ("quoted CSV control", ["fromcsv","--header"], b'key,value\r\nx,"a,b"\r\n'),
         ("annotation first group", ["annotate","-k","x","{{n}} = $line"], b'{"x":1}\n{"x":1}\n{"x":2}\n'),
         ("replay after output", ["eval","$line"], b'{"x":1}\n{"x":2.5}\n'),
@@ -386,7 +398,7 @@ def check(case):
         reason = "Encode escaped Latin-1 as valid UTF-8"
     elif case.reference == "ts":
         reason = "TS extension"
-    elif case.args[0] in OPTIONAL or (case.args[0] == "help" and case.args[-1] in OPTIONAL):
+    elif case.args and (case.args[0] in OPTIONAL or (case.args[0] == "help" and case.args[-1] in OPTIONAL)):
         if (perl[1] in ("dependency", "command") or "fromps" in case.args) and native[0] and ("--help" in case.args or case.args[0] == "help" or case.args[-1].startswith("--help-")):
             # Check the exact formatted Perl usage with data drivers disabled.
             cmd = case.args[0] if case.args[0] != "help" else case.args[1]
@@ -411,7 +423,7 @@ def check(case):
     native_diffs = [k for k, a, b in zip(["stdout","stderr","exit"], perl, native) if a != b]
     if "address in n" in reason:
         native_diffs = ["address"]
-    result = (case.name, expected == native, differences, reason, case.backend, case.args[0],
+    result = (case.name, expected == native, differences, reason, case.backend, case.args[0] if case.args else "(bare)",
               case.group, native[2], native_diffs)
     if case.reference == "utf8":
         result += ({k: [v[0].decode("utf-8", "backslashreplace"), *v[1:]]
@@ -440,6 +452,9 @@ def main():
         HAVE_XS = sp.run(["perl","-MCpanel::JSON::XS","-MText::CSV_XS","-e","1"],
                          stderr=sp.DEVNULL).returncode == 0
         cases = []
+        if opts.group in ("all","help"):
+            cases.extend([Case("bare invocation", [], group="help"),
+                          Case("global help with argument", ["--help","grep"], group="help")])
         for group, generate in [("drivers", lambda: driver_cases(tmp)), ("help", help_cases),
                                 ("data", lambda: data_cases(tmp)), ("unicode", lambda: unicode_cases(tmp))]:
             if opts.group == group or (opts.group == "all" and group != "drivers"):

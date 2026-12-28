@@ -41,7 +41,16 @@ print("# End-to-end benchmark tables\n")
 print("Medians in milliseconds. The [measurement CSV](measurements.csv) also gives wall-clock "
       "standard deviation, CPU time, peak KiB, record counts, rates and trial counts. "
       "See the [method and limitations](../performance.md).\n")
-print("## Startup\n")
+print("## CLI dispatch\n")
+print("Median launch times including output to temporary files. Bare Perl and Rust return usage "
+      "on stderr and status 2. Bare TS prints its command list and returns 0. "
+      "[Raw trials summary](dispatch.csv).\n")
+table(["Invocation","Perl ms","TS ms","Rust ms"])
+dispatch = load("dispatch.csv")
+for flag in dict.fromkeys(r["flag"] for r in dispatch):
+    output("`recs`" if flag == "(bare)" else f"`recs {flag}`",
+           *(r["median_ms"] for r in dispatch if r["flag"] == flag))
+print("\n## Startup\n")
 print("Every cell lists Perl / TS / native. Includes process launch and exit.\n")
 table(["Operation","Empty","One record","Ten records"])
 for case in CASES:

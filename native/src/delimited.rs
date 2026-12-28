@@ -45,7 +45,10 @@ impl Csv {
         let mut chars = text.strip_suffix('\r').unwrap_or(text).chars().peekable();
         while let Some(c) = chars.next() {
             if self.state == State::Quoted {
-                if c == self.escape
+                if c == self.escape && chars.peek() == Some(&'0') {
+                    self.value.push('\0');
+                    chars.next();
+                } else if c == self.escape
                     && chars
                         .peek()
                         .is_some_and(|&n| Some(n) == self.quote || n == self.escape)
@@ -164,6 +167,23 @@ fn input(args: &[String], csv: bool) -> Option<Operation> {
     }))
 }
 
+// Text::CSV's binary mode uses escape + '0' for an embedded NUL.
+pub fn csv_field(out: &mut Vec<u8>, s: &str, sep: char) {
+    if s.contains(sep) || s.bytes().any(|b| b <= b' ' || b == b'"') {
+        out.push(b'"');
+        for b in s.bytes() {
+            match b {
+                b'"' => out.extend_from_slice(b"\"\""),
+                0 => out.extend_from_slice(b"\"0"),
+                _ => out.push(b),
+            }
+        }
+        out.push(b'"');
+    } else {
+        out.extend_from_slice(s.as_bytes());
+    }
+}
+
 fn output(args: &[String]) -> Option<Operation> {
     let mut fields = vec![];
     let mut sep = ',';
@@ -186,20 +206,6 @@ fn output(args: &[String]) -> Option<Operation> {
         return None;
     }
     let mut first = true;
-    let write = move |out: &mut Vec<u8>, s: &str| {
-        if s.chars().any(|c| c == sep || c <= ' ' || c == '"') {
-            out.push(b'"');
-            for b in s.bytes() {
-                if b == b'"' {
-                    out.push(b)
-                }
-                out.push(b);
-            }
-            out.push(b'"');
-        } else {
-            out.extend_from_slice(s.as_bytes());
-        }
-    };
     Some(Box::new(move |data, out| {
         let Some(line) = data else {
             return Some(Flow::Next);
@@ -217,7 +223,7 @@ fn output(args: &[String]) -> Option<Operation> {
                 if i > 0 {
                     out.extend_from_slice(&delim)
                 }
-                write(out, k);
+                csv_field(out, k, sep);
             }
             out.push(10);
             header = false;
@@ -226,7 +232,7 @@ fn output(args: &[String]) -> Option<Operation> {
             if i > 0 {
                 out.extend_from_slice(&delim)
             }
-            write(out, &scalar(row.get(k).unwrap_or(&Value::Null))?);
+            csv_field(out, &scalar(row.get(k).unwrap_or(&Value::Null))?, sep);
         }
         out.push(10);
         Some(Flow::Next)

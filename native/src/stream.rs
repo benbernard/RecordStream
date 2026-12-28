@@ -135,21 +135,6 @@ fn json(out: &mut Vec<u8>, row: &Row) -> Option<()> {
     Some(())
 }
 
-fn csv_field(out: &mut Vec<u8>, s: &str, sep: u8) {
-    if s.bytes().any(|b| b == sep || b <= 32 || b == b'"') {
-        out.push(b'"');
-        for b in s.bytes() {
-            if b == b'"' {
-                out.push(b);
-            }
-            out.push(b);
-        }
-        out.push(b'"');
-    } else {
-        out.extend_from_slice(s.as_bytes());
-    }
-}
-
 // Fast path for named, unquoted fields. Require the exact field count and
 // check all strings before writing anything. Otherwise the general importer
 // handles quoting, omitted names, whitespace, escapes and irregular rows.
@@ -312,7 +297,11 @@ impl Plan {
                         if i > 0 {
                             out.push(*sep);
                         }
-                        csv_field(out, &scalar(row.get(k).unwrap_or(&Value::Null))?, *sep);
+                        crate::delimited::csv_field(
+                            out,
+                            &scalar(row.get(k).unwrap_or(&Value::Null))?,
+                            char::from(*sep),
+                        );
                     }
                     out.push(b'\n');
                     return Some(());
@@ -406,6 +395,9 @@ impl Plan {
 
     pub fn run(&self, args: &[String], out: &mut impl Write) -> io::Result<i32> {
         let mut emitted = false;
+        // A chain returns its final operation's status. An earlier grep
+        // that drops every row leaves a final xform successful.
+        let filter_status = matches!(self.actions.last(), Some(Action::Grep(..)));
         #[cfg(unix)]
         let (source, checked_bom) = {
             use std::os::fd::AsFd;
@@ -512,7 +504,7 @@ impl Plan {
                 }
                 let prefix = if consumed == 0 { extra.as_slice() } else { &[] };
                 let code = compat::replay(&tail_args, prefix.chain(reader))?;
-                return Ok(if emitted && args[0] == "grep" && code == 1 {
+                return Ok(if emitted && filter_status && code == 1 {
                     0
                 } else {
                     code
@@ -529,7 +521,7 @@ impl Plan {
             }
             reader.consume(consumed);
         }
-        Ok(i32::from(!emitted && args[0] == "grep"))
+        Ok(i32::from(!emitted && filter_status))
     }
 }
 

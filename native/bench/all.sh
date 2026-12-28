@@ -9,6 +9,7 @@ bun install --frozen-lockfile --ignore-scripts
 bun run build
 cargo build --release --locked --manifest-path native/Cargo.toml --bins --examples
 taskset -c "${cpus%%,*}" native/target/release/examples/probe > "$dest/probe.txt"
+python3 native/bench/dispatch.py --cpus "$cpus" --output "$dest/dispatch.csv"
 python3 native/bench/run.py --cpus "$cpus" --output "$dest/measurements.csv"
 python3 native/bench/snippets.py --cpus "$cpus" --output "$dest/snippets.csv"
 python3 native/bench/storage.py --cpus "$cpus" --output "$dest/storage.csv"

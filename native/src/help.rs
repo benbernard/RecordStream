@@ -19,6 +19,24 @@ pub fn show(args: &[String]) -> io::Result<Option<i32>> {
     {
         return Ok(None);
     }
+    // Keep the common metadata requests independent of the full catalog.
+    if args.len() == 1 {
+        if command == "--version" {
+            io::stdout().write_all(include_bytes!("../version.txt"))?;
+            return Ok(Some(0));
+        }
+        if matches!(command, "-l" | "--list-commands") {
+            let mut out = io::BufWriter::new(io::stdout().lock());
+            for row in include_str!("../options.tsv").lines() {
+                let name = row.split('\t').next().unwrap();
+                if !name.starts_with("DBHandle/") {
+                    writeln!(out, "{name}")?;
+                }
+            }
+            out.flush()?;
+            return Ok(Some(0));
+        }
+    }
     let width = env::var("COLUMNS").unwrap_or_else(|_| "80".into());
     if !matches!(width.as_str(), "80" | "100") {
         return Ok(None);

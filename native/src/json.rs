@@ -61,20 +61,22 @@ impl<'de> Visitor<'de> for Check {
     }
 }
 
-pub fn decode(line: &[u8], _fast: bool) -> Option<Row> {
+pub fn decode(line: &[u8], fast: bool) -> Option<Row> {
     let Checked(Value::Object(row)) = sonic_rs::from_slice(line).ok()? else {
         return None;
     };
-    if !row.values().all(compatible) {
+    if !row.values().all(|v| compatible(v, fast)) {
         return None;
     }
     Some(row)
 }
-pub(crate) fn compatible(v: &Value) -> bool {
+fn compatible(v: &Value, fast: bool) -> bool {
     match v {
-        Value::Number(n) => n.is_i64(),
-        Value::Array(a) => a.iter().all(compatible),
-        Value::Object(m) => m.values().all(compatible),
+        // Some Perl installations stringify the negative i64
+        // boundary. Ask the installed backend for its actual scalar type.
+        Value::Number(n) => n.as_i64().is_some_and(|x| fast || x != i64::MIN),
+        Value::Array(a) => a.iter().all(|v| compatible(v, fast)),
+        Value::Object(m) => m.values().all(|v| compatible(v, fast)),
         _ => true,
     }
 }
@@ -98,6 +100,9 @@ fn check_json() {
         decode(br#"{"a":"\uD83C\uDF19\u00e9"}"#, false).unwrap()["a"],
         "🌙é"
     );
+    let min = br#"{"a":-9223372036854775808}"#;
+    assert!(decode(min, false).is_none());
+    assert_eq!(decode(min, true).unwrap()["a"], i64::MIN);
     assert_eq!(
         decode(br#"{"a":9007199254740995}"#, true).unwrap()["a"],
         9007199254740995_i64

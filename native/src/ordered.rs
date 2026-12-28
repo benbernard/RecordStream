@@ -328,6 +328,9 @@ fn annotate(args: &[String]) -> Option<Operation> {
     fields.sort();
     let expr = Expr::ordered(code)?;
     let dest = expr.dest()?.to_owned();
+    if dest.contains('/') {
+        return None;
+    }
     let mut cache: HashMap<String, Value> = HashMap::new();
     Some(records(move |mut row, out| {
         let group = fields

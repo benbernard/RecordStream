@@ -55,7 +55,8 @@ Use the original command name, including a `recs-COMMAND` symlink, or
 `recs COMMAND`. The default snippet language is Perl. Simple expressions
 such as `{{age}} >= 18`, `$r->{age} + 1` and `{{fee}} = {{price}} * 2`
 compile to checked Rust operations. The parser accepts one operation, a
-literal or a field, and an optional assignment. It does not translate
+literal or a field, and an optional assignment. Ordered operations can also read and write simple nested
+paths such as `{{address/city}}` and `{{items/#0/name}}`. It does not translate
 arbitrary Perl. Numeric strings, missing keys, reference coercion, dynamic
 helpers, modules and complex expressions can require the Perl executor.
 For example `push_output($r, $r)` uses Perl. A recognized syntax can still
@@ -117,7 +118,7 @@ An error on such a path may have a different message or status.
 | fromxferlog | FTP transfer log records | Other options use Perl |
 | fromxml | Local file or standard input, element and nested selection | Network sources and complex selectors use Perl |
 | generate | Evaluate a simple program selector, run the command, attach parent records | Requires the shell and requested program, general snippets use Perl |
-| grep | Checked predicates, inverse selection, before and after context, line number | Complex snippets use the selected interpreter |
+| grep | Checked predicates, inverse selection, before and after context, line number, multiple files and filename annotation | Complex snippets use the selected interpreter |
 | help | Embedded Perl help, catalogs and fast language help | Variable widths and extensions may invoke Perl |
 | join | Single and composite keys, inner and outer variants, accumulation | Custom operations and ambiguous unmatched hash order use Perl |
 | multiplex | Keyed or single-bucket collate operations | Arbitrary child commands and clumpers use Perl |
@@ -136,7 +137,7 @@ An error on such a path may have a different message or status.
 | toprettyprint | Key selection, alignment, nesting and record limits | Complex selectors use Perl |
 | toptable | Two-dimensional field pivot, sort, pins, headers and records | Additional dimensions and custom layouts use Perl |
 | totable | Explicit columns, display widths, clear and spreadsheet modes | Automatic field discovery and key groups use Perl |
-| xform | Simple checked assignments | Arbitrary mutation and helper calls use the selected interpreter |
+| xform | Simple checked assignments, multiple files and filename annotation | Arbitrary mutation and helper calls use the selected interpreter |
 
 ## Help
 
@@ -146,11 +147,22 @@ operations, examples, story, key specs and key groups, snippets, domain
 language, aggregators, deaggregators and clumpers. It enumerates individual
 `--show-*` names and aliases from the corresponding Perl lists. It captures
 276 invocations at each of 80 and 100 columns, including command listings
-and version. The compressed catalog is only inflated for a documentation
-request. Regenerate it with `python3 native/generate_help.py` after changing
+and version. Bare usage, version and command lists bypass decompression. The compressed
+catalog is only inflated for a detailed documentation request. Regenerate it with `python3 native/generate_help.py` after changing
 the Perl text. The default test compares at width 100. Perl's host-specific
 process field list is replaced by the combined static Linux and macOS list.
 Documentation for drivers works even when the data driver is absent.
+
+The [option inventory](../../native/options.tsv) records 397 Getopt::Long
+declarations across commands and the shared database parser. The inventory
+combines aliases with `|`, uses `=` for required arguments, `:` for optional
+arguments and `!` for negation. CI intercepts option processing in the
+fatpacked application before parsing any input. Updating this inventory is
+separate from implementing or exercising an option. With Tie::IxHash
+available, regenerate it using
+`perl perl/recs "$PWD/native/help.pl" option-inventory > native/options.tsv`.
+The bare usage and global help-with-argument probes run in addition to
+the generated catalog.
 
 The suite also checks 23 TS help requests, including extra topics on shared
 commands, command lists, TS-only operations and the explicit `--ts` guide,
@@ -238,20 +250,22 @@ python3 native/diff.py --group data --report xs.json
 python3 native/coverage.py differences.json drivers.json > coverage.md
 ```
 
-The local run passed 512 ordinary cases and 17 driver cases. The 181 data
-cases also passed against XS. Across the 529 distinct cases, 436 went through
-Rust, 58 used the Perl recs engine and 35 used the TS engine. The check
+The local run passed 526 ordinary cases and 17 driver cases. The 193 data
+cases also passed against XS. Across the 543 distinct cases, 451 went through
+Rust, 57 used the Perl recs engine and 35 used the TS engine. The check
 requires a Rust data invocation exiting zero for each data command and a
 matching documentation invocation for each guide command. Setting
 `RECS_TRACE_BACKEND=1` exposes runtime handoffs on stderr. The runner removes
 only these trace markers before comparing the diagnostic class.
 
-The [ledger](coverage.md#case-ledger) records 436 Perl/TS differences and
+The [ledger](coverage.md#case-ledger) records 445 Perl/TS differences and
 86 new CLI differences from the local Perl baseline, including two
 process-dependent addresses. The latter count consists of 31 TS extensions,
 24 optional-driver help cases, two process help cases, 19 Unicode fixtures,
 two additional Latin-1 escape cases, six XS/strict CSV, array or numeric
-formatting cases and two addresses. The runner checks the reference address
+formatting cases and two addresses. The minimum signed 64-bit integer uses
+the installed Perl decoder by default. One Perl environment quoted it as a
+string while another emitted a number. Fast mode treats it as an integer. The runner checks the reference address
 twice before masking the unstable number. The XS checks verify backend
 differences involving multiline and CRLF CSV, whitespace, consecutive
 arrays, a pivot coordinate and an integral mean. These distinctions explain

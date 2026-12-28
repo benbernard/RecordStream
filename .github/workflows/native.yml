@@ -49,6 +49,7 @@ jobs:
           sudo apt-get install --no-install-recommends -y libdbd-sqlite3-perl libtie-ixhash-perl libxml-twig-perl liblist-moreutils-perl libwww-perl libtext-csv-xs-perl libcpanel-json-xs-perl libnet-pcap-perl libnetpacket-perl libnet-dns-perl libproc-processtable-perl libgd-graph-perl libmongodb-perl python3-mockupdb
           python native/log_drivers.py "$RUNNER_TEMP/perl"
           export PERL5LIB="$RUNNER_TEMP/perl"
+          bash native/check-options.sh
           /usr/bin/python3 native/diff.py --group drivers --report drivers.json
           python native/coverage.py differences.json drivers.json > coverage.md
           python native/diff.py --group data --report xs.json

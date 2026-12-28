@@ -24,7 +24,26 @@ fn field(s: &str, fast: bool) -> Option<&str> {
     let name = if fast && s.starts_with('.') {
         &s[1..]
     } else if let Some(k) = s.strip_prefix("{{") {
-        k.strip_suffix("}}")?
+        let name = k.strip_suffix("}}")?;
+        if !fast && name.contains('/') {
+            if name.split('/').count() > 64 {
+                return None;
+            }
+            let mut fields = name.split('/');
+            if key(fields.next()?)
+                && fields.all(|part| {
+                    key(part)
+                        || part.strip_prefix('#').is_some_and(|index| {
+                            index.parse::<usize>().is_ok()
+                                && index.bytes().all(|b| b.is_ascii_digit())
+                        })
+                })
+            {
+                return Some(name);
+            }
+            return None;
+        }
+        name
     } else {
         s.strip_prefix("$r->{")?.strip_suffix('}')?
     };
@@ -107,7 +126,7 @@ impl Expr {
     }
 
     fn parse_mode(s: &str, fast: bool, line: bool) -> Option<Self> {
-        if !line && s.contains("$line") {
+        if !line && (s.contains("$line") || (s.contains("{{") && s.contains('/'))) {
             return None;
         }
         let s = s.trim();
@@ -195,11 +214,40 @@ impl Expr {
             if k == "$line" && line > 0 {
                 Some(line.into())
             } else {
-                row.get(k).cloned()
+                let mut path = k.split('/');
+                let mut value = row.get(path.next()?)?;
+                for part in path {
+                    value = if let Some(index) = part.strip_prefix('#') {
+                        value.as_array()?.get(index.parse::<usize>().ok()?)?
+                    } else {
+                        value.as_object()?.get(part)?
+                    };
+                }
+                Some(value.clone())
             }
         })?;
         if let Some(name) = &self.dest {
-            row.insert(name.clone(), v.clone());
+            let mut path = name.split('/');
+            let mut target = row.entry(path.next()?).or_insert(Value::Null);
+            for part in path {
+                if let Some(index) = part.strip_prefix('#') {
+                    if target.is_null() {
+                        *target = Value::Array(vec![]);
+                    }
+                    let array = target.as_array_mut()?;
+                    let position = index.parse::<usize>().ok()?;
+                    if position == array.len() {
+                        array.push(Value::Null);
+                    }
+                    target = array.get_mut(position)?;
+                } else {
+                    if target.is_null() {
+                        *target = Value::Object(Row::new());
+                    }
+                    target = target.as_object_mut()?.entry(part).or_insert(Value::Null);
+                }
+            }
+            *target = v.clone();
         }
         Some(v)
     }

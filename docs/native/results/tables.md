@@ -2,6 +2,17 @@
 
 Medians in milliseconds. The [measurement CSV](measurements.csv) also gives wall-clock standard deviation, CPU time, peak KiB, record counts, rates and trial counts. See the [method and limitations](../performance.md).
 
+## CLI dispatch
+
+Median launch times including output to temporary files. Bare Perl and Rust return usage on stderr and status 2. Bare TS prints its command list and returns 0. [Raw trials summary](dispatch.csv).
+
+| Invocation | Perl ms | TS ms | Rust ms |
+|---|---:|---:|---:|
+| `recs` | 44.273 | 100.764 | 0.962 |
+| `recs --help` | 44.639 | 100.433 | 0.957 |
+| `recs --version` | 45.067 | 104.253 | 1.043 |
+| `recs -l` | 61.033 | 120.578 | 1.047 |
+
 ## Startup
 
 Every cell lists Perl / TS / native. Includes process launch and exit.

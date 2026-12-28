@@ -45,6 +45,32 @@ sub flags {
     return %options;
 }
 
+# The option inventory stops the original initializer at GetOptions.
+# No parsed options are applied and no input is read.
+if ($ARGV[0] eq 'option-inventory') {
+    require Tie::IxHash;
+    for my $name (map { s/^App::RecordStream::Operation:://r } App::RecordStream->operation_packages) {
+        my $op = help_for($name);
+        my @specs;
+        unless ($name eq 'examples' || $name eq 'story') {
+            my $config = Getopt::Long::Configure();
+            local *App::RecordStream::Operation::GetOptions = sub {
+                my %args = @_;
+                @specs = sort keys %args;
+                die "captured\n";
+            };
+            eval { $op->init(['--help']); };
+            die "$name: $@" unless $@ eq "captured\n";
+            Getopt::Long::Configure($config);
+        }
+        print join("\t", $name, @specs), "\n";
+    }
+    for my $mode (qw(main mysql oracle pg sqlite)) {
+        my $spec = App::RecordStream::DBHandle::get_option_spec($mode, {});
+        print join("\t", "DBHandle/$mode", sort keys %$spec), "\n";
+    }
+    exit 0;
+}
 if ($ARGV[0] eq 'inventory') {
     for my $name (map { s/^App::RecordStream::Operation:://r } App::RecordStream->operation_packages) {
         my $op = eval { help_for($name) };
