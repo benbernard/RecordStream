@@ -2,8 +2,8 @@
 
 [Startup and throughput tables](results/tables.md) · [All measurements](results/measurements.csv) · [Parser research](parsing.md)
 
-On a six-core CPU set, the median empty `grep 1` was 0.98 ms. Filtering
-4,780,000 wide JSONL records took 0.72 s native, 8.58 s in the compiled
+On a six-core CPU set, the median empty `grep 1` was 1.025 ms. Filtering
+4,780,000 wide JSONL records took 0.606 s native, 8.58 s in the compiled
 TypeScript CLI and 35.19 s in Perl. These are mostly cached reads with
 output discarded. The native cold-cache time was 2.94 s. Forcing the 5 GB
 of selected output to storage after a cold read brought it to 7.63 s.
@@ -41,7 +41,7 @@ The parser-only study has a separate build and run command in
   JSON as in Perl's tests. The TS baseline is the compiled Bun executable
   with update checks suppressed. Rust release builds use the checked-in
   Cargo lockfile. Baselines were collected before optimizing the hot paths.
-  Native end-to-end measurements cover commit `4140fb0`, and the separate
+  Native end-to-end measurements cover commit `e4acd7b`, and the separate
   storage experiment used the earlier parallel-read build. These measurements
   are tied to those implementations, including their dispatch choices.
 * A Python driver times the whole child process with a monotonic clock.
@@ -51,8 +51,8 @@ The parser-only study has a separate build and run command in
   wait4 peak RSS in KiB and input records per median second. Pipe CPU is
   summed and peak RSS is the larger child high-water mark. A fork can inherit
   the parent's high-water floor, visible around 18 MiB for native startup.
-  Independent GNU time runs from a shell measured 3,352 KiB for empty grep,
-  3,300 KiB for xform and 3,400 KiB for sort on that build.
+  Independent GNU time runs from a shell measured 4,620 KiB for empty grep,
+  4,712 KiB for xform and 5,124 KiB for sort on that build.
 * The generator repeats a deterministic 1,000-row block with 16 groups,
   100 numeric values and an ASCII payload of 24 or 2,048 bytes. Sizes are
   decimal and rounded up to a block. The 10 GB JSON file is 10,000,534,360
@@ -71,8 +71,8 @@ The parser-only study has a separate build and run command in
   checks residency via mincore, and measures wall time, CPU and time through
   fsync. A warmup read sometimes left only 43% resident for the read-only
   control. Check [the individual trials](results/storage.csv) before comparing
-  runs. In particular the first 10 GB identity pass crossed a cache transition,
-  with 1.40 s standard deviation across its three trials. No claim of sustained
+  runs. In particular the first 10 GB identity and CSV passes crossed cache transitions,
+  with standard deviations of 1.19 and 1.18 s across three trials. No claim of sustained
   disk bandwidth follows from the fastest cached rate.
 
 ## Rust and assembly
@@ -100,8 +100,8 @@ storage narrowed the gap to 3.32 versus 2.94 s.
 
 [Measured invocations](results/snippets.csv) include engine startup and verify
 every selected value before timing. For one record, explicit fast mode took
-0.97 ms and the equivalent automatically recognized Perl expression 0.91 ms.
-Wrapping the predicate in a Perl block took 53.06 ms. JS took 101.28 ms,
-the Python SDK 131.50 ms and the Perl SDK 121.56 ms. At 1,000 records the
-same five paths took 1.22, 1.13, 54.88, 107.63, 148.17 and 173.48 ms
+0.986 ms and the equivalent automatically recognized Perl expression 0.970 ms.
+Wrapping the predicate in a Perl block took 51.04 ms. JS took 104.44 ms,
+the Python SDK 132.77 ms and the Perl SDK 119.93 ms. At 1,000 records the
+same six paths took 1.18, 1.18, 51.92, 105.52, 149.90 and 171.82 ms
 respectively. These timings include the TS host for explicit SDK languages.
