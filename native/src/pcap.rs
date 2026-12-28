@@ -1,5 +1,6 @@
 //! Offline classic pcap records, Ethernet link type. Length checks happen
 //! before interpreting each header. Do not allocate from an unbounded caplen.
+mod ts;
 type Row = serde_json::Map<String, serde_json::Value>;
 use serde_json::{json, Value};
 use std::{
@@ -30,7 +31,7 @@ fn flags(bits: u8, names: &[&str]) -> Row {
 fn octets(bytes: &[u8]) -> String {
     bytes.iter().map(|&b| char::from(b)).collect()
 }
-fn packet(bytes: &[u8], keep: bool) -> Option<Row> {
+fn packet(bytes: &[u8], keep: bool, ts: bool) -> Option<Row> {
     let mut row = Row::new();
     let mut payload = bytes.get(14..)?;
     let mut kind = "ethernet";
@@ -80,10 +81,24 @@ fn packet(bytes: &[u8], keep: bool) -> Option<Row> {
                        "cksum":be(transport,16),"urg":be(transport,18),"options":octets(options),
                        "flags":flags(transport[13],&["FIN","SYN","RST","PSH","ACK","URG","ECE","CWR"])}));
                     payload = &transport[end..];
+                    if ts {
+                        ts::tcp(row.get_mut(kind).unwrap(), options, payload.len())
+                    }
                 }
                 // Perl JSON::MaybeXS emits null for a blessed DNS::Packet.
                 if src == 53 || dst == 53 {
-                    row.insert("dns".into(), Value::Null);
+                    if ts {
+                        let wire = if kind == "tcp" {
+                            payload.get(2..).unwrap_or_default()
+                        } else {
+                            payload
+                        };
+                        if let Some(dns) = ts::dns(wire) {
+                            row.insert("dns".into(), dns);
+                        }
+                    } else {
+                        row.insert("dns".into(), Value::Null);
+                    }
                 }
             }
         }
@@ -106,9 +121,12 @@ fn packet(bytes: &[u8], keep: bool) -> Option<Row> {
     if keep {
         row.insert("data".into(), octets(payload).into());
     }
+    if ts {
+        ts::ethernet(&mut row, bytes)
+    }
     Some(row)
 }
-pub fn run(args: &[String], out: &mut impl Write) -> io::Result<Option<i32>> {
+pub fn run(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<Option<i32>> {
     let mut keep = false;
     let mut files = vec![];
     for a in args {
@@ -156,11 +174,16 @@ pub fn run(args: &[String], out: &mut impl Write) -> io::Result<Option<i32>> {
                 break;
             }
             let mut row =
-                packet(&data, keep).ok_or_else(|| io::Error::other("invalid pcap record"))?;
+                packet(&data, keep, ts).ok_or_else(|| io::Error::other("invalid pcap record"))?;
             row.insert("file".into(), name.clone().into());
             row.insert("caplen".into(), cap.into());
             row.insert("length".into(), num(12).into());
-            if num(0) != 0 {
+            if ts {
+                row.insert(
+                    "timestamp".into(),
+                    format!("{}.{:06}", num(0), num(4) / if nanos { 1000 } else { 1 }).into(),
+                );
+            } else if num(0) != 0 {
                 row.insert(
                     "timestamp".into(),
                     format!("{}.{}", num(0), num(4) / if nanos { 1000 } else { 1 }).into(),
@@ -178,10 +201,10 @@ pub fn run(args: &[String], out: &mut impl Write) -> io::Result<Option<i32>> {
 fn short_captures() {
     let bytes = include_bytes!("../../perl/tests/files/test-capture1.pcap");
     for n in 0..42 {
-        assert!(packet(&bytes[40..40 + n], false).is_none());
+        assert!(packet(&bytes[40..40 + n], false, false).is_none());
     }
     assert_eq!(
-        packet(&bytes[40..124], false).unwrap()["udp"]["dest_port"],
+        packet(&bytes[40..124], false, false).unwrap()["udp"]["dest_port"],
         53
     );
 }

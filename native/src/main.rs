@@ -177,8 +177,8 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
                     Some(query) => Some(query.run(&mut out)?),
                     None => None,
                 },
-                "fromtcpdump" => pcap::run(flags, &mut out)?,
-                "fromps" => processes::run(flags, &mut out)?,
+                "fromtcpdump" => pcap::run(flags, &mut out, ts)?,
+                "fromps" => processes::run(flags, &mut out, ts)?,
                 _ => None,
             };
             if let Some(code) = direct {

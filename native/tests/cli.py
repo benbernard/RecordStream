@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Execute the original Bun end-to-end assertions against an isolated recs."""
 import argparse
+import packets
 import os
 import re
 from pathlib import Path
@@ -33,7 +34,8 @@ def main():
                 env["RECS_SNIPPET_"+lang.upper()]=exe
         cli=subprocess.run([shutil.which("bun"),"test",name],env=env,cwd=d)
         env.update(RECS_TRACE_BACKEND="1")
-        sdk=subprocess.run([shutil.which("bun"),"test","./tests/snippets"],env=env,cwd=d)
+        capture=packets.stage(ROOT,d)
+        sdk=subprocess.run([shutil.which("bun"),"test","./tests/snippets",capture],env=env,cwd=d)
         return cli.returncode or sdk.returncode
 
 if __name__=="__main__":
