@@ -74,16 +74,28 @@ impl<'a> Flat<'a> {
         Some(flat)
     }
 
-    pub fn eval(&self, expr: &Expr) -> Option<Value> {
-        expr.evaluate(|k| {
-            let f = self.fields[..self.len].iter().find(|f| f.name == k)?;
-            serde_json::from_slice(f.raw).ok()
-        })
+    pub fn get(&self, k: &str) -> Option<Value> {
+        let f = self.fields[..self.len].iter().find(|f| f.name == k)?;
+        serde_json::from_slice(f.raw).ok()
     }
 
-    pub fn write(mut self, out: &mut Vec<u8>, change: Option<(&str, &Value)>) {
+    pub fn eval(&self, expr: &Expr) -> Option<Value> {
+        expr.evaluate(|k| self.get(k))
+    }
+
+    pub fn write(self, out: &mut Vec<u8>, change: Option<(&str, &Value)>) {
+        self.encode::<true>(out, change)
+    }
+
+    pub fn encode<const CANONICAL: bool>(
+        mut self,
+        out: &mut Vec<u8>,
+        change: Option<(&str, &Value)>,
+    ) {
         let fields = &mut self.fields[..self.len];
-        fields.sort_unstable_by_key(|f| f.name);
+        if CANONICAL {
+            fields.sort_unstable_by_key(|f| f.name);
+        }
         let mut change = change;
         out.push(b'{');
         let mut first = true;

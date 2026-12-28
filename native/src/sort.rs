@@ -86,10 +86,29 @@ impl Sort {
         })
     }
 
-    pub fn push(&mut self, row: &Row) -> io::Result<bool> {
+    pub fn push_line(&mut self, line: &[u8]) -> io::Result<bool> {
+        if let Some(flat) = crate::flat::Flat::parse(line) {
+            let Some(v) = flat.get(&self.field) else {
+                return Ok(false);
+            };
+            let mut encoded = Vec::with_capacity(line.len() + 1);
+            flat.write(&mut encoded, None);
+            return self.insert(&v, encoded);
+        }
+        let Some(row) = crate::json::decode(line, false) else {
+            return Ok(false);
+        };
+        self.push(&row)
+    }
+    fn push(&mut self, row: &Row) -> io::Result<bool> {
         let Some(v) = row.get(&self.field) else {
             return Ok(false);
         };
+        let mut line = sonic_rs::to_vec(row).map_err(io::Error::other)?;
+        line.push(10);
+        self.insert(v, line)
+    }
+    fn insert(&mut self, v: &serde_json::Value, line: Vec<u8>) -> io::Result<bool> {
         let k = if self.numeric {
             let Some(n) = v.as_i64() else {
                 return Ok(false);
@@ -102,8 +121,6 @@ impl Sort {
             self.bytes += s.len();
             Key::Text(s)
         };
-        let mut line = sonic_rs::to_vec(row).map_err(io::Error::other)?;
-        line.push(10);
         self.bytes += std::mem::size_of::<Entry>() + line.capacity();
         self.records.push((k, self.seq, line));
         self.seq += 1;
@@ -131,14 +148,14 @@ impl Sort {
 
     fn spill(&mut self) -> io::Result<()> {
         self.order();
-        let mut f = BufWriter::new(tempfile()?);
+        let mut f = BufWriter::with_capacity(128 * 1024, tempfile()?);
         for entry in self.records.drain(..) {
             write_entry(&mut f, &entry)?;
         }
         self.bytes = 0;
         self.runs.push(f.into_inner()?);
         if self.runs.len() == FAN_IN {
-            let mut merged = BufWriter::new(tempfile()?);
+            let mut merged = BufWriter::with_capacity(128 * 1024, tempfile()?);
             self.merge(|entry| write_entry(&mut merged, entry))?;
             self.runs.push(merged.into_inner()?);
         }
@@ -159,7 +176,7 @@ impl Sort {
         };
         for (i, mut file) in self.runs.drain(..).enumerate() {
             file.rewind()?;
-            let mut input = BufReader::new(file);
+            let mut input = BufReader::with_capacity(128 * 1024, file);
             if let Some(entry) = read_entry(&mut input, self.numeric)? {
                 push(&mut heap, entry, i);
             }

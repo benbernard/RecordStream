@@ -11,7 +11,7 @@ use serde_json::Value;
 use std::{
     collections::HashMap,
     fs::File,
-    io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write},
+    io::{self, BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write},
 };
 use tempfile::{spooled_tempfile, SpooledTempFile};
 use unicode_width::UnicodeWidthStr;
@@ -156,7 +156,7 @@ impl Aggregate {
 struct Table {
     names: Vec<String>,
     widths: Vec<usize>,
-    lines: SpooledTempFile,
+    lines: BufWriter<SpooledTempFile>,
     header: bool,
 }
 impl Table {
@@ -198,7 +198,7 @@ impl Table {
             }
         }
         self.lines.rewind()?;
-        let mut buf = BufReader::new(self.lines);
+        let mut buf = BufReader::with_capacity(128 * 1024, self.lines.into_inner()?);
         let mut storage = Vec::new();
         let mut i = 0;
         while !buf.fill_buf()?.is_empty() {
@@ -298,7 +298,7 @@ impl Bulk {
                 Kind::Table(Table {
                     widths: vec![0; names.len()],
                     names,
-                    lines: spooled_tempfile(MEMORY),
+                    lines: BufWriter::with_capacity(128 * 1024, spooled_tempfile(MEMORY)),
                     header,
                 })
             }
@@ -314,15 +314,62 @@ impl Bulk {
             r.consume(3);
         }
         let mut block = Vec::with_capacity(4 * 1024 * 1024);
+        let mut selected: Vec<String> = match &self.kind {
+            Kind::Table(t) => t.names.clone(),
+            Kind::Group(a) => a
+                .key
+                .iter()
+                .cloned()
+                .chain(
+                    a.functions
+                        .iter()
+                        .filter(|(_, op, _)| op != "count")
+                        .map(|(_, _, k)| k.clone()),
+                )
+                .collect(),
+            Kind::Sort(_) => vec![],
+        };
+        selected.sort();
+        selected.dedup();
         let mut ok = true;
         'batch: loop {
             block.clear();
-            while block.len() < 4 * 1024 * 1024 && r.read_until(10, &mut block)? != 0 {}
+            r.by_ref().take(4 * 1024 * 1024).read_to_end(&mut block)?;
+            if !block.ends_with(b"\n") {
+                r.read_until(10, &mut block)?;
+            }
             if block.is_empty() {
                 break;
             }
-            let lines: Vec<_> = block.split_inclusive(|&b| b == 10).collect();
-            let parse = |line: &&[u8]| decode(line, false);
+            let mut start = 0;
+            let mut lines = Vec::new();
+            for end in memchr::memchr_iter(10, &block) {
+                lines.push(&block[start..end]);
+                start = end + 1;
+            }
+            if start < block.len() {
+                lines.push(&block[start..])
+            }
+            if let Kind::Sort(s) = &mut self.kind {
+                for line in lines {
+                    if !s.push_line(line)? {
+                        ok = false;
+                        break 'batch;
+                    }
+                }
+                continue;
+            }
+            let parse = |line: &&[u8]| {
+                if let Some(flat) = crate::flat::Flat::parse(line) {
+                    return Some(
+                        selected
+                            .iter()
+                            .filter_map(|k| Some((k.clone(), flat.get(k)?)))
+                            .collect::<Row>(),
+                    );
+                }
+                decode(line, false)
+            };
             let rows: Option<Vec<_>> = if block.len() < 128 * 1024 {
                 lines.iter().map(parse).collect()
             } else {
@@ -340,7 +387,7 @@ impl Bulk {
                 ok = match &mut self.kind {
                     Kind::Group(a) => a.push(&row).is_some(),
                     Kind::Table(t) => t.push(&row)?,
-                    Kind::Sort(s) => s.push(&row)?,
+                    Kind::Sort(_) => unreachable!(),
                 };
                 if !ok {
                     break 'batch;

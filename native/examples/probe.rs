@@ -1,5 +1,11 @@
 //! Compare equivalent newline scans, then estimate their share of JSONL work.
 //! cargo run --release --example probe
+#[allow(dead_code)]
+#[path = "../src/expr.rs"]
+mod expr;
+#[allow(dead_code)]
+#[path = "../src/flat.rs"]
+mod flat;
 use serde_json::Value;
 use std::{hint::black_box, time::Instant};
 
@@ -136,6 +142,30 @@ fn main() {
             );
             assert_eq!(buf, reference);
         }
+    }
+    for sorted in [false, true] {
+        bench(
+            if sorted {
+                "flat sorted keys"
+            } else {
+                "flat input order"
+            },
+            bytes,
+            || {
+                data.lines()
+                    .map(|s| {
+                        buf.clear();
+                        let flat = flat::Flat::parse(s.as_bytes()).unwrap();
+                        if sorted {
+                            flat.encode::<true>(&mut buf, None)
+                        } else {
+                            flat.encode::<false>(&mut buf, None)
+                        }
+                        black_box(&buf).len()
+                    })
+                    .sum()
+            },
+        );
     }
     bench("parse + stable sort", bytes, || {
         let mut records: Vec<_> = data.lines().map(parse).collect();
