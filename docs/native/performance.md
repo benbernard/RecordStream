@@ -1,32 +1,40 @@
 # Native recs performance
 
 The [full comparison](results/tables.md) covers 15 operations and
-[224 measured rows](results/measurements.csv). Rust completed the
-10 GB mixed filter in **10.054 seconds** at **3,936,036 records/s**.
-That is 31.6× the throughput of Perl XS and 8.5× that of the
-compiled TS command on this corpus.
+[224 measured rows](results/measurements.csv). Rust used eight physical
+cores for `grep '{{value}} > 49'` on 10 GB of mixed JSONL. It took
+**10.274 s** at **3,851,605 records/s**.
+The wall-time ratios were 30.9× versus Perl XS and
+8.3× versus compiled TS. CPU-time ratios were
+4.6× and 1.3× respectively.
 
-| Engine | Bare launch | 1 GB mixed grep | 10 GB mixed grep |
-|---|---:|---:|---:|
-| perl | 44.957 ms | 32.435 s (122,116/s) | 317.267 s (124,726/s) |
-| ts | 100.885 ms | 8.317 s (476,237/s) | 85.177 s (464,580/s) |
-| rust | 1.976 ms | 0.949 s (4,172,969/s) | 10.054 s (3,936,036/s) |
+| Engine | Bare launch | 1 GB mixed grep | 10 GB mixed grep | 10 GB CPU |
+|---|---:|---:|---:|---:|
+| perl | 44.573 ms | 32.435 s (122,116/s) | 317.267 s (124,726/s) | 316.717 s |
+| ts | 101.231 ms | 8.317 s (476,237/s) | 85.177 s (464,580/s) | 88.241 s |
+| rust | 2.017 ms | 0.980 s (4,040,209/s) | 10.274 s (3,851,605/s) | 69.047 s |
 
-The filter is `grep '{{value}} > 49'`. The 10 GB file contains
-39,571,456 rows, with floating-point numbers, nested objects, arrays,
-non-ASCII strings, missing fields and numeric strings. Peak Rust RSS was
-29,004 KiB. A separate 10 GB integer control has only
-4,780,000 rows with long repeated strings. That took
-0.554 seconds in Rust. The previous 0.606 s result used that wide
-layout and an older executable that could hand off a complete stream on
-the first decimal. Do not extrapolate it to short mixed records.
+The timed Rust source is `55a07a4`. The large Perl baselines ran in
+concurrent pinned lanes. Rust and TS ran separately on CPUs 0–7.
+The table reuses earlier Perl and TS throughput samples on the same
+machine. It excludes interpreter-backed snippets. On a separate 100,000-row
+test, the same filter inside a Perl `do` block took **705.122 ms**
+through the Rust host and **441.805 ms** in the original Perl CLI.
 
-The gap depends on the operation. The 1 GB mixed sort took 9.034 s in
-Rust, 15.781 s in TS and 409.693 s in Perl. Peak RSS was 81.5 MiB,
+The 10 GB file contains 39,571,456 rows with floating-point numbers,
+nested objects, arrays, non-ASCII strings, missing fields and numeric strings.
+Peak Rust RSS was 28,792 KiB. The 10 GB integer control has only
+4,780,000 rows with long repeated strings. That took 0.610 seconds in
+Rust. The previous 0.606 s result used that wide layout and an older
+executable that could hand off a complete stream on the first decimal.
+Do not extrapolate it to short mixed records.
+
+The gap depends on the operation. The 1 GB mixed sort took 9.491 s in
+Rust, 15.781 s in TS and 409.693 s in Perl. Peak RSS was 82.5 MiB,
 5,352.0 MiB and 8,761.9 MiB respectively. For 10 GB grouped by team
-with count, sum and max, the times were 37.499 s in Rust, 54.599 s in TS
-and 584.318 s in Perl. On the 1 GB input, 1.232 s for the in-process
-chain compares with 5.659 s for the OS pipe. Those trials read the same
+with count, sum and max, the times were 35.466 s in Rust, 54.599 s in TS
+and 584.318 s in Perl. On the 1 GB input, 1.058 s for the in-process
+chain compares with 5.911 s for the OS pipe. Those trials read the same
 rows, but the pipe also writes and re-parses each matching row.
 
 The [dispatch probe](results/dispatch.csv) times bare invocations, help,
@@ -67,14 +75,18 @@ python3 native/bench/run.py --cpus 0,1,2,3,4,5,6,7 --sizes empty,one,ten,short -
 * The Perl baseline uses Perl 5.40.1 with the fatpacked CLI, Cpanel::JSON::XS
   4.40 and Text::CSV_XS 1.61. HARNESS_ACTIVE requests the same deterministic
   JSON as in the Perl tests. TS runs the compiled Bun CLI with its updater
-  suppressed. Rust uses the locked release build at `5d6e809`. Later commits
-  add pipe, key group and process-table fixes. This is a measured snapshot.
+  suppressed. Rust uses the locked release build at `55a07a4`. The harness
+  also checks the worker trace for each of the six snippet modes.
+  A later compatibility fix adds an opt-in encoding for assigned booleans
+  with Cpanel::JSON::XS 4.37. The matrix used 4.40 and contains no
+  assignment of a comparison result. These timings describe the named
+  build, including its binary size.
 * The large Perl trials ran in seven pinned lanes sharing the same input.
   Six use one physical core each. One uses two for the OS pipe and also
   runs sort and the JSON array case. CPU and memory contention may affect
   the Perl numbers. TS and native run one case at a time on CPUs 0–7.
   The integer control runs one engine at a time. The original Perl and TS
-  throughput trials were reused for the second native measurement, on the
+  throughput trials were reused for the final native measurement, on the
   same machine with the same commands, generator and record counts.
 * Python times complete processes using the monotonic clock and wait4.
   Input comes from a generated local file redirected to stdin. Output
@@ -106,22 +118,46 @@ python3 native/bench/run.py --cpus 0,1,2,3,4,5,6,7 --sizes empty,one,ten,short -
   the 16 GiB memory guard after 8.783 s. It produced no usable throughput
   measurement. The other 224 engine/size/command combinations completed.
 * The release binary with all database clients is
-  31,032,016 bytes. See [database costs](results/database.csv)
+  31,079,016 bytes. See [database costs](results/database.csv)
   for 51 interleaved startup trials with and without server drivers,
   and [driver reproduction instructions](databases.md#reproduce-the-checks).
 
 ## Snippet overhead
 
-[The six-mode test](results/snippets.csv) verifies the selected records
-before timing. With 100,000 short integer inputs and 50,000 matches the
-explicit fast predicate took 5.866 ms, the equivalent
-automatically recognized Perl expression 6.121 ms,
-a Perl block 7753.305 ms, JS
-1512.788 ms, Python 1670.168 ms and the Perl
-SDK 7728.524 ms. Those medians include process launch, the
-persistent interpreter where needed, per-record communication and output.
-One-record timings in the table separate much of the launch cost. Simple
-comparisons do not need a new syntax to stay in Rust.
+The [paired test](results/snippets.csv) first checks the selected records,
+then times nine invocations per cell. Each predicate selects 50,000 of
+100,000 short records here. The [full table](results/tables.md#snippet-overhead)
+also gives times at one row and 1,000 rows, CPU, RSS and variation. The
+[script](../../native/bench/snippets.py) lists the exact arguments.
+
+| Predicate | Rust host ms | Original Perl ms | Original TS ms | Worker started by Rust |
+|---|---:|---:|---:|---|
+| automatic | 5.808 | 440.319 | 188.258 | none |
+| fast | 5.806 | — | — | none |
+| Perl expression | 705.122 | 441.805 | — | perl |
+| JS | 440.276 | — | 186.422 | node |
+| Python SDK | 808.277 | — | ENOBUFS | python3 |
+| Perl SDK | 662.741 | — | ENOBUFS | perl |
+
+The automatic predicate is `{{value}} > 49`. Its native path needs no
+interpreter. Wrapping the comparison in `do { ... }` selects a persistent
+Perl process. The older reviewed build exchanged a complete request and
+response for every record with the pure Perl codec. The revised host can
+send up to 32 buffered requests together and select an installed XS codec.
+The interpreter still executes the user program in order. Startup,
+translation of records and pipe traffic remain measurable. On this input
+the block took 1.6× the original Perl time. The fast predicate took
+5.806 ms. That is a 121.4× wall-time ratio
+against the interpreted block on this particular workload. TS-specific
+SDK examples use the TS CLI as their reference.
+
+With 100,000 rows, the TS CLI exited 1 while collecting the Python and
+Perl SDK responses. Both reported `spawnSync ENOBUFS`. The status
+column records the failure. The Rust host produced all 50,000 expected
+matches in both cases. For the smaller, passing 1,000-row comparison,
+the Python SDK took 32.431 ms through the Rust host
+and 147.633 ms through TS. The Perl SDK took
+26.492 ms and 176.775 ms respectively.
 
 ## Arithmetic and parser experiments
 

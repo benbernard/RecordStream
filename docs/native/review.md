@@ -126,6 +126,28 @@ these exact integers. This is part of the deliberate arithmetic exception.
 The underlying statistics still use binary64, and the printed intercept
 has 15 significant digits.
 
+## Comparison results
+
+**High severity, fixed for the tested profiles.** The Ubuntu CI reference
+used Cpanel::JSON::XS 4.37. It failed six comparison assignments that
+agreed locally with 4.40. Feed `{"v":0}` and `{"v":2}` to
+`xform '{{ok}} = {{v}} > 1 && {{v}} < 3'`. The table shows just the
+two new `ok` tokens. Input JSON booleans retain their type in all profiles.
+
+| Encoder or CLI | First | Second | Native setting |
+|---|---|---|---|
+| Cpanel::JSON::XS 4.40 | `false` | `true` | default |
+| Cpanel::JSON::XS 4.37 | `""` | `1` | `RECS_JSON_BACKEND=XS37` |
+| JSON::PP bundled with Perl recs | `""` | `"1"` | `RECS_JSON_BACKEND=PP` |
+| JSON::XS | `""` | `"1"` | `RECS_JSON_BACKEND=JSONXS` |
+| TypeScript | `false` | `true` | `--ts` |
+
+The differential harness makes one independent encoder probe before
+launching the tests. It selects the native profile and compares the
+reference's original bytes. It never adjusts the reference output for
+these assignments. In normal use the binary does no probing and requires
+no Perl executable for compiled comparisons.
+
 ## Number literals
 
 **High severity, fixed.** The first native parser handed an entire stream to

@@ -88,9 +88,9 @@ outside these checks. In particular, this does not verify remote TLS,
 client certificate authentication or server-specific extensions.
 
 In [51 paired trials](results/database.csv) the server-enabled release
-grew from 28,225,824 to 31,032,016 bytes. Median empty-input startup
-rose from 1.515 to 1.579 ms. With one input record the medians were
-1.549 and 1.606 ms. Both binaries included SQLite and MongoDB.
+grew from 28,274,008 to 31,079,016 bytes. Median empty-input startup
+was 1.59 ms without and 1.64 ms with the drivers. With one input record
+the medians were 1.611 and 1.683 ms. Both builds included SQLite and MongoDB.
 
 To measure what linking the server clients costs on the same source tree,
 run the following from a clean checkout.

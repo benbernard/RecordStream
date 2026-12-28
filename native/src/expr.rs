@@ -618,8 +618,16 @@ impl Atom {
         }
         let result = self.eval(read, Context::Scalar)?;
         if self.comparison() {
+            // New Cpanel::JSON::XS emits JSON booleans. The older XS
+            // encoder uses Perl's 1 and "" dual values. Explicit input
+            // booleans never pass through this comparison conversion.
+            static LEGACY: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+                std::env::var("RECS_JSON_BACKEND").as_deref() == Ok("XS37")
+            });
             return Some(if *PURE {
                 result.text().into()
+            } else if *LEGACY {
+                flag(truth(&result))
             } else {
                 truth(&result).into()
             });

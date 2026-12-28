@@ -14,10 +14,10 @@ are required for the differential tests.
 * [Parser research](parsing.md) compares Rust and handwritten SIMD.
   [Performance and reproduction](performance.md) tracks small invocations,
   the 1 GB and 10 GB corpora, memory use and the separate integer control.
-* Local checks passed 954 comparisons with JSON::PP and 615 data cases
-  with each XS decoder. Those totals include 9 intentional arithmetic
-  differences with PP, 27 with Cpanel::JSON::XS and 17 with JSON::XS.
-  All 42 optional driver cases passed.
+* The local suite passed 1,069 comparisons with JSON::PP and 730 data cases
+  with each XS decoder. Those totals include 12 intentional arithmetic
+  differences with PP, 30 with Cpanel::JSON::XS and 20 with JSON::XS.
+  All 44 optional driver cases passed.
   The [isolated mixed-input checks](../../native/tests/mixed.py) passed
   38/38 with no executables on PATH, including no snippet interpreter.
   The [isolated install](results/isolated.json) passed 54/54 checks
@@ -25,44 +25,53 @@ are required for the differential tests.
   TS aliases, help, version and Explorer sessions. The suites overlap.
   The [original test mapping](tests.md) reports
   2,564 checks across 75 Perl files and 1,898 TS cases in 100 files.
+  Only 909 of the mapped rows are labeled plain CLI checks. The rest
+  include adapter, registry, source inspection, error and Rust unit checks.
 
 ## What passed
 
-Of the 996 main and driver comparisons, **856 matched Perl** on stdout,
-diagnostic category and exit status. The other **140** passed a specific
-exception check. They include 66 TS extensions, 26 help differences,
-30 Unicode and packet encoding cases, nine arithmetic cases, five
+Of the 1,113 main and driver comparisons, **966 matched Perl** on stdout,
+diagnostic category and exit status. The other **147** passed a specific
+exception check. They include 70 TS extensions, 26 help differences,
+30 Unicode and packet encoding cases, 12 arithmetic cases, five
 decoder differences and four checks involving changing addresses.
 [The case ledger](coverage.md#case-ledger) marks each one. TS differed
-from Perl in 817 of the 996 cases, including all 301 help cases.
+from Perl in 919 of the 1,113 cases, including all 301 help cases.
 
-The Rust engine ran all 996 comparisons. Of those, 981 needed no snippet
-interpreter and 15 evaluated user code in an interpreter. All 638 audited
-flag spellings use Rust for command processing. Four have plan checks
-only, covering Oracle and MongoDB credentials. See [option test
-methods](review.md#command-line-and-option-audit) for how much each
-probe establishes. [The original suites](tests.md) include grouped
-Perl assertions, TypeScript adapters and 56 static UI checks.
-They are separate from the three-way CLI comparisons.
+All 1,113 comparisons used Rust for command processing. Of those,
+1,087 needed no snippet interpreter. The others evaluated user programs
+in Perl (14), Node (7) or Python (5).
+The [option audit](review.md#command-line-and-option-audit) checks a
+representative use of each of 638 flag spellings. Four have plan checks
+only, covering Oracle and MongoDB credentials. The [original suites](tests.md)
+are counted separately from the three-way CLI comparisons.
 
 ## Measured performance
 
 The [full comparison](results/tables.md) covers 15 operations and
-[224 measured rows](results/measurements.csv). Rust completed the
-10 GB mixed filter in **10.054 seconds** at **3,936,036 records/s**.
-That is 31.6× the throughput of Perl XS and 8.5× that of the
-compiled TS command on this corpus.
+[224 measured rows](results/measurements.csv). Rust used eight physical
+cores for `grep '{{value}} > 49'` on 10 GB of mixed JSONL. It took
+**10.274 s** at **3,851,605 records/s**.
+The wall-time ratios were 30.9× versus Perl XS and
+8.3× versus compiled TS. CPU-time ratios were
+4.6× and 1.3× respectively.
 
-| Engine | Bare launch | 1 GB mixed grep | 10 GB mixed grep |
-|---|---:|---:|---:|
-| perl | 44.957 ms | 32.435 s (122,116/s) | 317.267 s (124,726/s) |
-| ts | 100.885 ms | 8.317 s (476,237/s) | 85.177 s (464,580/s) |
-| rust | 1.976 ms | 0.949 s (4,172,969/s) | 10.054 s (3,936,036/s) |
+| Engine | Bare launch | 1 GB mixed grep | 10 GB mixed grep | 10 GB CPU |
+|---|---:|---:|---:|---:|
+| perl | 44.573 ms | 32.435 s (122,116/s) | 317.267 s (124,726/s) | 316.717 s |
+| ts | 101.231 ms | 8.317 s (476,237/s) | 85.177 s (464,580/s) | 88.241 s |
+| rust | 2.017 ms | 0.980 s (4,040,209/s) | 10.274 s (3,851,605/s) | 69.047 s |
 
-This measures `grep '{{value}} > 49'` at `5d6e809`. All native matrix
-invocations ran in Rust. One TS CSV attempt exceeded a 16 GiB memory guard.
-See [interpreter startup and throughput](performance.md#snippet-overhead)
-for expressions that launch a persistent evaluator.
+The timed Rust source is `55a07a4`. The large Perl baselines ran in
+concurrent pinned lanes. Rust and TS ran separately on CPUs 0–7.
+The table reuses earlier Perl and TS throughput samples on the same
+machine. It excludes interpreter-backed snippets. On a separate 100,000-row
+test, the same filter inside a Perl `do` block took **705.122 ms**
+through the Rust host and **441.805 ms** in the original Perl CLI.
+
+Every native matrix invocation traced the Rust engine. One TS CSV trial
+exceeded a 16 GiB memory guard. See [method and limits](performance.md)
+and [paired interpreter timings](performance.md#snippet-overhead).
 
 ## Build and run
 
@@ -106,6 +115,8 @@ differs from some versions of Perl. The reference JSON decoder also
 influences how dual-valued scalars are encoded. Native defaults to Cpanel::JSON::XS
 semantics. For differential testing set `RECS_JSON_BACKEND=PP` or
 `RECS_JSON_BACKEND=JSONXS` for JSON::PP or JSON::XS respectively.
+Use `RECS_JSON_BACKEND=XS37` to match the older Cpanel::JSON::XS
+comparison encoding. See [decoder differences](review.md#comparison-results).
 
 The default snippet syntax is Perl. Common comparisons, assignments and
 arithmetic such as `{{fee}} = {{price}} * 2` compile to native operations.
@@ -119,7 +130,12 @@ for examples, arithmetic results and the exceptions.
 
 For user programs outside the compiled subset, the CLI launches an
 evaluator and exchanges records with it over pipes. One interpreter serves
-the stream. `--lang pl` and `perl` select the Perl SDK, `py` and `python`
+the stream. Where safe, the host batches up to 32 complete records
+already buffered in memory. Ordered context and programs that can feed
+records back to the host use individual exchanges. The Perl worker can
+use Cpanel::JSON::XS when installed. Core JSON::PP suffices otherwise.
+See [interpreter costs](performance.md#snippet-overhead) before choosing
+a language for a large stream. `--lang pl` and `perl` select the Perl SDK, `py` and `python`
 select Python 3, and `js`, `javascript`, `ts` and `typescript` select
 JavaScript on Node. `--ts collate` accepts JavaScript expressions inside
 the domain language, including map-reduce and nested filters. The host
@@ -239,14 +255,19 @@ python3 native/coverage.py differences.json drivers.json > coverage.md
 The [ledger](coverage.md#case-ledger) records each comparison, including
 Unicode fixes, TS extensions, driver differences and changing Perl
 reference addresses. The generated scalar cases ran against all three
-JSON encoders locally. Each variant passed all 615 data cases.
+JSON encoders locally. Each variant passed all 730 data cases.
 
 ## Remaining work
 
 [Proposed commands](suggestions.md) cover five sinks with synchronization
 examples, five sources and five transforms. These are design ideas only.
 
-Independent review is pending. The tests sample flag combinations.
+The [independent review](review.md#independent-review) found six
+high-priority issues on the earlier build. The follow-up includes 112
+review cases per decoder, driver and arithmetic probes, and separate
+interpreter benchmarks. The reviewer sampled discrepancies from a larger
+exploratory run. Some of those remain unclassified. These tests establish
+agreement on selected cases. Exhaustive compatibility remains unproven.
 Unknown invocations fail locally. Custom site module APIs and uncommon
 graph settings have partial test coverage. Live Oracle, MongoDB authentication
 and remote database TLS are unverified. Portable process tables omit fields

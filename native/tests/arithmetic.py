@@ -39,7 +39,7 @@ def cases(Case):
     yield exact("large variance",["collate","-a","var,x"],src,'{"var_x":1}\n')
     # x offsets are [0,2,4,6], y offsets are [6,4,2,0]. The population
     # variance is (9+1+1+9)/4, and y is a perfect decreasing linear fit.
-    z, neg = ("0.0", "-1.0") if os.environ.get("RECS_JSON_BACKEND") == "XS" else ("0", "-1")
+    z, neg = ("0.0", "-1.0") if os.environ.get("RECS_JSON_BACKEND") in ("XS","XS37") else ("0", "-1")
     for order in [(0,2,4,6), (6,4,2,0), (2,4,6,0)]:
         points = "".join(json.dumps({"x":10**16+k, "y":10**16+6-k})+"\n" for k in order)
         yield exact("centered statistics " + str(order),
@@ -60,7 +60,7 @@ def generated(case,perl):
     Preserve the Perl check of every other byte, status, warning and row order.
     Rebuild eligible tokens from original input via Decimal, never Rust output.
     """
-    if case.group=="properties" and os.environ.get("RECS_JSON_BACKEND")=="XS":
+    if case.group=="properties" and os.environ.get("RECS_JSON_BACKEND") in ("XS","XS37"):
         # Perl sometimes leaves .0 on a numeric operand after reading a
         # fraction. In this generator v and info/x hold exact quarters.
         # Only the referenced field may lose its .0. Context-only rows
@@ -98,7 +98,7 @@ def generated(case,perl):
             if cmd=="eval":
                 if abs(x)>=2**53 and -2**63<=value<2**64:blob=f"{value}\n".encode()
             else:
-                if abs(x)>=2**53 or (os.environ.get("RECS_JSON_BACKEND")=="XS" and abs(x)<10**15 and
+                if abs(x)>=2**53 or (os.environ.get("RECS_JSON_BACKEND") in ("XS","XS37") and abs(x)<10**15 and
                                      (cmd=="xform" or " > " in code or " < " in code)):
                     spelling="-0" if x==0 and str(x).startswith("-") else str(n)
                     if abs(x)>=2**53:spelling=wide_json(x,token)

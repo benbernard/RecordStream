@@ -631,6 +631,17 @@ def main():
         decoder = sp.check_output(["perl","-MJSON::MaybeXS","-e","print JSON::MaybeXS::JSON()"]).decode()
         os.environ["RECS_JSON_BACKEND"] = {"JSON::PP":"PP", "JSON::XS":"JSONXS",
                                            "Cpanel::JSON::XS":"XS"}[decoder]
+        # Cpanel::JSON::XS 4.37 encodes unblessed Perl comparisons as
+        # 1 and "". 4.40 writes booleans. Probe the codec once, separately
+        # from the tested commands. Never modify their expected bytes.
+        if decoder == "Cpanel::JSON::XS":
+            flags = sp.check_output(["perl","-MCpanel::JSON::XS","-e",
+                'my $x=1; print Cpanel::JSON::XS->new->encode([$x>0, $x<0])'])
+            if flags == b'[1,""]':
+                os.environ["RECS_JSON_BACKEND"] = "XS37"
+            elif flags != b'[true,false]':
+                raise RuntimeError(f"Unexpected XS comparison encoding {flags!r}")
+            print("XS comparison encoding", flags.decode(), flush=True)
         # Only the references see the checkout's scripts on PATH. The native
         # installation contains one executable. Explicit interpreter paths let
         # snippet tests run while keeping all recs launchers out of reach.

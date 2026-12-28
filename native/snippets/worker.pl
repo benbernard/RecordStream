@@ -17,11 +17,14 @@ $|=1;
     our @ISA = ('JSON::PP');
     sub value_to_json {
         my ($self, $v)=@_;
-        return $v ? '"1"' : '""' if defined(&builtin::is_bool) && builtin::is_bool($v);
+        if (defined(&builtin::is_bool) && builtin::is_bool($v)) {
+            return '""' unless $v;
+            return $ENV{RECS_JSON_BACKEND} eq 'XS37' ? '1' : '"1"';
+        }
         return $self->SUPER::value_to_json($v);
     }
 }
-my $codec = ($ENV{RECS_JSON_BACKEND}||'') =~ /^(PP|JSONXS)$/
+my $codec = ($ENV{RECS_JSON_BACKEND}||'') =~ /^(PP|JSONXS|XS37)$/
     ? RecsWirePP->new
     : eval { require Cpanel::JSON::XS; Cpanel::JSON::XS->new } || JSON::PP->new;
 $codec->utf8->allow_blessed->convert_blessed;
