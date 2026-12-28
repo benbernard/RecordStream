@@ -133,6 +133,8 @@ def help_cases():
 
 
 def data_cases(tmp):
+    from tests.paths import cases as path_cases
+    yield from path_cases(tmp,Case)
     from tests.extensions import cases as extension_cases
     yield from extension_cases(tmp, Case)
     from tests.generated_values import cases

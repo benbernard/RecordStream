@@ -194,7 +194,7 @@ fn top(args: &[String]) -> Option<Operation> {
     let mut seen = HashMap::new();
     let spec = fields.join(",");
     let mut bound = false;
-    Some(records(move |row, out| {
+    Some(records(move |mut row, out| {
         if !bound {
             fields = if spec.is_empty() {
                 vec![]
@@ -205,11 +205,15 @@ fn top(args: &[String]) -> Option<Operation> {
         }
         let mut group = String::new();
         for k in &fields {
-            group.push_str(
-                &crate::expr::lookup(&row, k)
-                    .map(Value::text)
-                    .unwrap_or_default(),
-            );
+            let value = crate::expr::path_mut(&mut row, k)?;
+            if value.is_null() {
+                eprintln!("Use of uninitialized value in concatenation (.) or string");
+            }
+            let str_value = value.text();
+            group.push_str(&str_value);
+            if *crate::value::PURE && matches!(value, Value::Number(crate::value::Number::Int(_))) {
+                *value = str_value.into();
+            }
             group.push_str(&sep);
         }
         let count = seen.entry(group).or_insert(0i64);
@@ -798,6 +802,23 @@ pub fn parse(args: &[String]) -> Option<Operation> {
     let cmd = args[0].as_str();
     let opts = &args[1..];
     match cmd {
+        "tojsonarray" if opts.is_empty() => {
+            let mut first = true;
+            Some(Box::new(move |line, out| {
+                if let Some(data) = line {
+                    out.push(if first { b'[' } else { b',' });
+                    first = false;
+                    out.extend_from_slice(data);
+                    out.push(10);
+                } else {
+                    if first {
+                        out.push(b'[')
+                    }
+                    out.extend_from_slice(b"]\n")
+                }
+                Some(Flow::Next)
+            }))
+        }
         "toptable" => crate::pivot::parse(opts),
         "join" => join(opts),
         "fromapache" | "fromxferlog" => crate::logs::parse(cmd, opts),

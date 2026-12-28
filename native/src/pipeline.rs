@@ -37,7 +37,7 @@ pub enum Stage {
     Program(Vec<String>, File, bool),
 }
 impl Stage {
-    fn parse(args: &[String]) -> Option<Self> {
+    pub(crate) fn parse(args: &[String]) -> Option<Self> {
         if let Some(op) = ordered::parse(args) {
             return Some(Self::Ordered(op));
         }
@@ -52,7 +52,7 @@ impl Stage {
         }
         None
     }
-    fn feed(&mut self, line: &[u8], out: &mut Vec<u8>) -> io::Result<()> {
+    pub(crate) fn feed(&mut self, line: &[u8], out: &mut Vec<u8>) -> io::Result<()> {
         match self {
             Self::Ordered(op) => {
                 if let Flow::Exit(n) = op(Some(line), out).ok_or_else(invalid)? {
@@ -70,7 +70,7 @@ impl Stage {
             }
         }
     }
-    fn close(self, out: &mut SpooledTempFile) -> io::Result<()> {
+    pub(crate) fn close(self, out: &mut SpooledTempFile) -> io::Result<()> {
         let mut buf = vec![];
         match self {
             Self::Ordered(mut op) => {

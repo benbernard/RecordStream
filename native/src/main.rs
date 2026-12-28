@@ -1,3 +1,4 @@
+mod arguments;
 mod array;
 mod bulk;
 mod chart;
@@ -42,6 +43,12 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
         .and_then(|s| s.strip_prefix("recs-"))
     {
         args.insert(0, name.into());
+    }
+    if args
+        .first()
+        .is_some_and(|a| a == "--" || a.starts_with('/') || a.starts_with("./"))
+    {
+        return snippets::script(&args[usize::from(args[0] == "--")..]);
     }
     let ts = args.first().is_some_and(|s| s == "--ts");
     if ts {
@@ -88,6 +95,9 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
         {
             args.splice(1..1, ["--lang".to_owned(), "js".to_owned()]);
         }
+    }
+    if !ts {
+        arguments::normalize(&mut args);
     }
     let Some(command) = args.first().map(String::as_str) else {
         io::stderr().write_all(include_bytes!("../usage.txt"))?;
@@ -187,6 +197,10 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
             }
             if let Some(plan) = array::Import::parse(&args) {
                 let code = plan.run(&args, &mut out)?;
+                out.flush()?;
+                return Ok(code);
+            }
+            if let Some(code) = files::operations(&args, &mut out)? {
                 out.flush()?;
                 return Ok(code);
             }

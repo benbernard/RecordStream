@@ -55,6 +55,8 @@ impl Language {
                     include_str!("../../src/snippets/perl/RecsSDK.pm"),
                     "\n",
                     include_str!("../snippets/record.pl"),
+                    include_str!("../snippets/site.pl"),
+                    include_str!("../snippets/operation.pl"),
                     "\n",
                     include_str!("../snippets/worker.pl")
                 ),
@@ -196,7 +198,11 @@ impl Options {
 
 // Dynamic SDK calls reuse the same key resolution and comparator logic as
 // the command line. Literal {{...}} references take the single-message path.
-fn record_method(op: &str, msg: &Row) -> io::Result<Value> {
+fn record_method(
+    stages: &mut Vec<Option<crate::pipeline::Stage>>,
+    op: &str,
+    msg: &Row,
+) -> io::Result<Value> {
     let invalid = || io::Error::other("invalid record method arguments");
     let r = msg
         .get("row")
@@ -207,6 +213,55 @@ fn record_method(op: &str, msg: &Row) -> io::Result<Value> {
         .and_then(Value::as_str)
         .ok_or_else(invalid)?;
     match op {
+        "read_line" => {
+            let mut line = String::new();
+            if io::stdin().read_line(&mut line)? == 0 {
+                Ok(Value::Null)
+            } else {
+                Ok(line.into())
+            }
+        }
+        "open_stage" => {
+            let mut args = vec![spec.into()];
+            args.extend(
+                msg.get("other")
+                    .and_then(Value::as_array)
+                    .ok_or_else(invalid)?
+                    .iter()
+                    .map(Value::text),
+            );
+            crate::arguments::normalize(&mut args);
+            let stage = crate::pipeline::Stage::parse(&args).ok_or_else(invalid)?;
+            let id = stages.len();
+            stages.push(Some(stage));
+            Ok(id.into())
+        }
+        "send_stage" | "end_stage" => {
+            use std::io::Seek;
+            let slot = stages
+                .get_mut(spec.parse::<usize>().map_err(io::Error::other)?)
+                .ok_or_else(invalid)?;
+            let mut bytes = Vec::new();
+            if op == "end_stage" {
+                let mut out = tempfile::spooled_tempfile(1 << 20);
+                slot.take().ok_or_else(invalid)?.close(&mut out)?;
+                out.rewind()?;
+                out.read_to_end(&mut bytes)?;
+            } else {
+                let input = match msg.get("other").and_then(Value::as_str) {
+                    Some(line) => line.trim_end_matches('\n').as_bytes().to_vec(),
+                    None => {
+                        let mut data = vec![];
+                        write_row(&mut data, r)?;
+                        data
+                    }
+                };
+                slot.as_mut()
+                    .ok_or_else(invalid)?
+                    .feed(&input, &mut bytes)?;
+            }
+            Ok(String::from_utf8(bytes).map_err(io::Error::other)?.into())
+        }
         "parse_group" => Ok(crate::groups::parse(spec)?.into()),
         "sort" => {
             let sort = crate::sort::Sort::parse(&["-k".into(), spec.into()]).ok_or_else(invalid)?;
@@ -259,6 +314,7 @@ pub struct Evaluator {
     child: Child,
     input: Option<ChildStdin>,
     output: BufReader<ChildStdout>,
+    stages: Vec<Option<crate::pipeline::Stage>>,
     keys: Vec<String>,
     bound: bool,
     language: Language,
@@ -281,6 +337,7 @@ impl Evaluator {
             input: child.stdin.take(),
             output: BufReader::new(child.stdout.take().unwrap()),
             child,
+            stages: vec![],
             keys: vec![],
             bound: false,
             language: o.language,
@@ -302,6 +359,19 @@ impl Evaluator {
             });
             setup.insert(name.into(), rewritten.into_owned().into());
         }
+        if o.language == Language::Perl {
+            setup.insert(
+                "operations".into(),
+                Value::Array(
+                    include_str!("../options.tsv")
+                        .lines()
+                        .filter_map(|line| line.split('\t').next())
+                        .filter(|name| !name.contains('/'))
+                        .map(Value::from)
+                        .collect(),
+                ),
+            );
+        }
         vm.exchange(&setup)?;
         Ok(vm)
     }
@@ -321,7 +391,7 @@ impl Evaluator {
             let Some(op) = response.get("record_method").and_then(Value::as_str) else {
                 return Ok(response);
             };
-            let result = record_method(op, &response);
+            let result = record_method(&mut self.stages, op, &response);
             let reply = match result {
                 Ok(value) => Row::from([("result".to_owned(), value)]),
                 Err(e) => Row::from([("error".to_owned(), e.to_string().into())]),
@@ -809,4 +879,38 @@ pub fn run(args: &[String], out: &mut impl Write) -> io::Result<Option<i32>> {
         }
         Err(e) => Err(e),
     }
+}
+
+/// The explicit `recs -- script.pl` entry point runs user code with SDK
+/// proxies. No legacy recs CLI or module tree is loaded.
+pub fn script(args: &[String]) -> io::Result<i32> {
+    let Some(path) = args.first() else {
+        return Ok(2);
+    };
+    let path = std::path::absolute(path)?;
+    if !path.is_file() {
+        eprintln!("Couldn't read file {}", args[0]);
+        return Ok(2);
+    }
+    let mut vm = Evaluator::new(&Options {
+        mode: "script".into(),
+        ..Default::default()
+    })?;
+    let result = vm.exchange(&Row::from([
+        ("script".into(), path.to_string_lossy().into_owned().into()),
+        (
+            "argv".into(),
+            Value::Array(args[1..].iter().cloned().map(Value::String).collect()),
+        ),
+    ]))?;
+    if let Some(text) = result.get("printed").and_then(Value::as_str) {
+        io::stdout().write_all(text.as_bytes())?;
+    }
+    if let Some(err) = result.get("error").and_then(Value::as_str) {
+        if !err.is_empty() {
+            eprint!("{err}");
+            return Ok(255);
+        }
+    }
+    Ok(0)
 }

@@ -1,0 +1,177 @@
+//! Resolve Getopt::Long spelling once, before compiling command plans.
+//! Only recognized switches are normalized. Arguments consumed by a switch,
+//! code, and nested commands are opaque, even if they resemble switches.
+fn entries(cmd: &str) -> impl Iterator<Item = &'static str> + '_ {
+    include_str!("../options.tsv")
+        .lines()
+        .filter(move |line| {
+            let name = line.split('\t').next().unwrap();
+            name == cmd || (matches!(cmd, "fromdb" | "todb") && name.starts_with("DBHandle/"))
+        })
+        .flat_map(|s| s.split('\t').skip(1))
+}
+fn names(spec: &str) -> impl Iterator<Item = &str> {
+    spec.split(['=', ':', '!'])
+        .next()
+        .unwrap()
+        .split('|')
+        .map(|n| n.trim_start_matches('-'))
+}
+fn resolve(cmd: &str, name: &str) -> Option<(&'static str, &'static str)> {
+    let mut matching = None;
+    let mut ambiguous = false;
+    for spec in entries(cmd) {
+        for alias in names(spec) {
+            if alias == name {
+                return Some((alias, spec));
+            }
+            if alias.starts_with(name) {
+                if matching.is_some_and(|(_, other)| other != spec) {
+                    ambiguous = true
+                }
+                matching = Some((alias, spec));
+            }
+        }
+    }
+    if ambiguous {
+        None
+    } else {
+        matching
+    }
+}
+
+fn count(spec: &str) -> usize {
+    if spec.ends_with("{4}") {
+        4
+    } else {
+        usize::from(spec.contains('='))
+    }
+}
+
+pub fn normalize(args: &mut Vec<String>) {
+    let Some(cmd) = args.first() else { return };
+    if matches!(cmd.as_str(), "chain" | "help" | "story" | "examples") || cmd.starts_with('-') {
+        return;
+    }
+    let mut out = vec![cmd.clone()];
+    let mut it = args[1..].iter();
+    while let Some(word) = it.next() {
+        if !word.starts_with('-') || word == "--" || word == "-" || word.starts_with("--help") {
+            out.push(word.clone());
+            out.extend(it.cloned());
+            break;
+        }
+        let raw = word.trim_start_matches('-');
+        let (key, value) = raw
+            .split_once('=')
+            .map_or((raw, None), |(k, v)| (k, Some(v)));
+        if matches!(
+            key,
+            "lang"
+                | "l"
+                | "expr"
+                | "snippet-file"
+                | "pre"
+                | "post"
+                | "port"
+                | "sqlite"
+                | "password-file"
+                | "after-context"
+                | "before-context"
+        ) && resolve(cmd, key).is_none()
+        {
+            out.push(word.clone());
+            if value.is_none() {
+                out.extend(it.next().cloned());
+            }
+            continue;
+        }
+        let Some((alias, spec)) = resolve(cmd, key) else {
+            out.push(word.clone());
+            continue;
+        };
+        // A few Getopt definitions have a leading hyphen in the name itself.
+        let flag = if alias.len() == 1 {
+            format!("-{alias}")
+        } else {
+            format!("--{alias}")
+        };
+        if spec.contains(':') {
+            out.push(value.map_or_else(|| flag.clone(), |v| format!("{flag}={v}")));
+            continue;
+        }
+        let n = count(spec);
+        if value.is_some() && n == 0 {
+            out.push(word.clone());
+            continue;
+        }
+        out.push(flag);
+        if let Some(v) = value {
+            out.push(v.to_owned())
+        }
+        out.extend(it.by_ref().take(n - usize::from(value.is_some())).cloned());
+    }
+    *args = out;
+}
+
+// Split source files only for commands whose positional syntax is known.
+// The DB argument to join and the pattern for fromre are not source files.
+pub fn sources(args: &[String]) -> Option<(Vec<String>, Vec<String>, Option<String>)> {
+    let cmd = args[0].as_str();
+    let mut remaining = match cmd {
+        "join" => 3,
+        "fromre" => 1,
+        "delta" | "flatten" | "normalizetime" | "decollate" | "frommultire" | "fromkv"
+        | "fromxferlog" | "fromapache" | "topn" | "sort" | "collate" | "totable" | "tocsv"
+        | "toprettyprint" | "tohtml" | "tojsonarray" | "toptable" | "stream2table"
+        | "substream" => 0,
+        _ => return None,
+    };
+    let mut options = vec![args[0].clone()];
+    let mut key = None;
+    let mut files = vec![];
+    let mut it = args[1..].iter().peekable();
+    while let Some(arg) = it.next() {
+        if arg == "--" {
+            files.extend(it.cloned());
+            break;
+        }
+        if !arg.starts_with('-') || arg == "-" {
+            if remaining == 0 {
+                files.push(arg.clone());
+                files.extend(it.cloned());
+                break;
+            }
+            remaining -= 1;
+            options.push(arg.clone());
+            continue;
+        }
+        if arg == "--fk" || arg == "--filename-key" {
+            key = Some(it.next()?.clone());
+            continue;
+        }
+        let flag = arg.trim_start_matches('-').split('=').next()?;
+        let n = match flag {
+            "lang" | "l" | "D" => 1,
+            "nobucket" | "no-bucket" | "perfect" => 0,
+            _ => {
+                let (_, spec) = resolve(cmd, flag)?;
+                if spec.contains(':') {
+                    usize::from(
+                        !arg.contains('=') && it.peek().is_some_and(|v| !v.starts_with('-')),
+                    )
+                } else {
+                    count(spec)
+                }
+            }
+        };
+        options.push(arg.clone());
+        for _ in 0..n {
+            options.push(it.next()?.clone());
+        }
+    }
+    if remaining != 0 || (key.is_none() && files.is_empty()) {
+        return None;
+    }
+    Some((options, files, key))
+}

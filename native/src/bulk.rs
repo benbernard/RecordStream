@@ -216,6 +216,9 @@ impl Bulk {
         } else {
             Box::new(io::stdin())
         };
+        self.read(src, out)
+    }
+    pub fn read(mut self, src: impl Read, out: &mut impl Write) -> io::Result<i32> {
         let mut r = BufReader::with_capacity(128 * 1024, src);
         if r.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
             r.consume(3);

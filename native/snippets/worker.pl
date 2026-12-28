@@ -11,15 +11,17 @@ $|=1;
 my $codec=JSON::PP->new->utf8->canonical->allow_blessed->convert_blessed;
 open my $rpc,'>&',\*STDOUT or die $!;
 $rpc->autoflush(1);
+open my $rpc_input,'<&',\*STDIN or die $!;
 sub record_method {
     my ($method,$row,$spec,$other)=@_;
     print $rpc $codec->encode({record_method=>$method,row=>$row,spec=>$spec,other=>$other}),"\n";
-    my $reply=$codec->decode(scalar <STDIN>);
+    my $reply=$codec->decode(scalar <$rpc_input>);
     die $reply->{error} if defined $reply->{error};
     return $reply->{result};
 }
 my $init=$codec->decode(scalar <STDIN>);
 my $mode=$init->{mode};
+init_operations($init->{operations}) if $init->{operations};
 my $sdk=$init->{sdk};
 my (@inputs,@outputs,$suppress,$paths);
 sub push_input {push @inputs,@_;return}
@@ -56,6 +58,22 @@ my %scopes=(0=>\%fn);
 print "{}\n";
 while(defined(my $msg=<STDIN>)){
     my $q=$codec->decode($msg);
+    if($mode eq 'script' && exists $q->{script}){
+        my ($printed,$error)=('','');
+        {
+            local *STDOUT;
+            open STDOUT,'>',\$printed or die $!;
+            binmode STDOUT,':utf8';
+            local *STDIN;
+            tie *STDIN,'RecsInput';
+            local @ARGV=@{$q->{argv}};
+            my $result=do $q->{script};
+            if(!defined $result){$error=$@||($!?"Couldn't read file $q->{script}: $!\n":"")}
+        }
+        utf8::decode($printed);
+        print $codec->encode({printed=>$printed,error=>$error}),"\n";
+        next;
+    }
     if(exists $q->{initialize} && $mode eq 'aggregate'){
         eval $q->{initialize};
         die $@ if $@;

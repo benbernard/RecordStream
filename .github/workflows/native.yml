@@ -41,6 +41,7 @@ jobs:
           python native/tests/sqlite.py
           python native/tests/standalone.py --report standalone.json
           python native/tests/perl_api.py --report perl-api.json
+          python native/tests/legacy.py --report legacy.json
           python native/tests/cli.py
           python native/tests/ts.py --report ts-replay.json
           python native/diff.py --report differences.json
@@ -70,6 +71,7 @@ jobs:
             measurements.csv
             standalone.json
             perl-api.json
+            legacy.json
             ts-replay.json
             mixed.json
             servers.json

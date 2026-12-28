@@ -1,7 +1,7 @@
 //! Fold simple, independent file invocations without starting an interpreter
 //! per record. Preserve input file boundaries for header and filename options.
 use crate::{
-    expr::{key, truth, Expr},
+    expr::{truth, Expr},
     ordered::{json, resume, Flow, Operation},
     stream::{decode, Plan},
 };
@@ -25,7 +25,7 @@ fn annotate(name: &str, field: &str, cmd: &str, invert: bool, code: &str) -> Opt
         let result = expr.run(&mut row)?;
         if !grep || truth(&result) != invert {
             // Perl annotates records at the output boundary, after snippets.
-            row.insert(field.clone(), name.clone().into());
+            *crate::expr::path_mut(&mut row, &field)? = name.clone().into();
             json(out, &row)?;
             emitted = true;
         }
@@ -45,7 +45,7 @@ pub fn run(args: &[String], out: &mut impl Write) -> io::Result<Option<i32>> {
         Some("--filename-key" | "--fk")
     ) && flags.len() >= 3
     {
-        if !key(&flags[1]) || cmd == "eval" {
+        if cmd == "eval" {
             return Ok(None);
         }
         field = Some(flags[1].as_str());
@@ -58,12 +58,10 @@ pub fn run(args: &[String], out: &mut impl Write) -> io::Result<Option<i32>> {
     let Some((code, names)) = flags.split_first() else {
         return Ok(None);
     };
-    if (field.is_none() && names.len() < 2)
+    if (field.is_none() && names.is_empty())
         || code.starts_with('-')
         || Expr::parse(code, false).is_none()
-        || names
-            .iter()
-            .any(|n| n.starts_with('-') || !Path::new(n).is_file())
+        || names.iter().any(|n| n.starts_with('-') && n != "-")
     {
         return Ok(None);
     }
@@ -74,10 +72,20 @@ pub fn run(args: &[String], out: &mut impl Write) -> io::Result<Option<i32>> {
     let mut status = i32::from(cmd == "grep");
     for name in names {
         let mut single = args[..args.len() - names.len()].to_vec();
-        single.push(name.clone());
+        if name != "-" {
+            if !Path::new(name).is_file() {
+                eprintln!("Can't open {name}: No such file or directory");
+                continue;
+            }
+            single.push(name.clone());
+        }
         let result = if let Some(k) = field {
             let op = annotate(name, k, cmd, invert, code).unwrap();
-            resume(op, &single, out, File::open(name)?)?
+            if name == "-" {
+                resume(op, &single, out, io::stdin())?
+            } else {
+                resume(op, &single, out, File::open(name)?)?
+            }
         } else {
             let Some(plan) = Plan::parse(&single, false) else {
                 return Err(io::Error::other("input file changed during processing"));
@@ -115,7 +123,8 @@ pub fn delimited(args: &[String], out: &mut impl Write) -> io::Result<Option<i32
             _ => return Ok(None),
         }
     }
-    if files.is_empty() {
+    let stdin = files.is_empty();
+    if stdin {
         if key.is_none() {
             return Ok(None);
         }
@@ -126,25 +135,33 @@ pub fn delimited(args: &[String], out: &mut impl Write) -> io::Result<Option<i32
             return Ok(None);
         };
         let field = key.clone();
-        let filename = path.clone();
+        let filename = if stdin && args[0] == "fromcsv" {
+            "NONE".into()
+        } else {
+            path.clone()
+        };
         let op: Operation = Box::new(move |line, buf| {
             let result = parse(line, buf)?;
             if let Some(k) = &field {
                 if !buf.is_empty() {
                     let mut r = decode(buf, false)?;
-                    r.insert(k.clone(), filename.clone().into());
+                    *crate::expr::path_mut(&mut r, k)? = filename.clone().into();
                     buf.clear();
                     json(buf, &r)?;
                 }
             }
             Some(result)
         });
-        let status = if path == "-" {
+        let status = if path == "-" && (stdin || args[0] != "fromcsv") {
             resume(op, args, out, io::stdin())?
         } else {
             match File::open(&path) {
                 Ok(f) => resume(op, args, out, f)?,
                 Err(e) => {
+                    if args[0] == "fromcsv" {
+                        eprintln!("Could not open file: {e}");
+                        return Ok(Some(2));
+                    }
                     eprintln!("Can't open {path}: {e}");
                     continue;
                 }
@@ -153,6 +170,131 @@ pub fn delimited(args: &[String], out: &mut impl Write) -> io::Result<Option<i32
         if status != 0 {
             return Ok(Some(status));
         }
+    }
+    Ok(Some(0))
+}
+
+// Perl places the current input name on outgoing records. For a final
+// aggregate or sorted stream this is the last file, not each row's origin.
+struct Output<'a, W> {
+    dest: &'a mut W,
+    name: String,
+    key: Option<String>,
+    partial: Vec<u8>,
+}
+impl<W: Write> Write for Output<'_, W> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let Some(key) = &self.key else {
+            return self.dest.write(bytes);
+        };
+        for piece in bytes.split_inclusive(|&b| b == 10) {
+            self.partial.extend_from_slice(piece);
+            if piece.last() == Some(&10) {
+                let mut row = decode(&self.partial, false)
+                    .ok_or_else(|| io::Error::other("invalid record output"))?;
+                *crate::expr::path_mut(&mut row, key)
+                    .ok_or_else(|| io::Error::other("invalid filename key"))? =
+                    self.name.clone().into();
+                crate::value::write_row(self.dest, &row)?;
+                writeln!(self.dest)?;
+                self.partial.clear();
+            }
+        }
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.dest.flush()
+    }
+}
+
+pub fn operations(args: &[String], out: &mut impl Write) -> io::Result<Option<i32>> {
+    use std::io::{BufRead, BufReader};
+    let Some((opts, mut paths, key)) = crate::arguments::sources(args) else {
+        return Ok(None);
+    };
+    let records = !matches!(
+        args[0].as_str(),
+        "tocsv" | "toprettyprint" | "tohtml" | "totable" | "tojsonarray"
+    ) && (args[0] != "toptable"
+        || opts.iter().any(|s| s == "--records" || s == "--recs"));
+    let mut sink = Output {
+        dest: out,
+        name: "-".into(),
+        key: key.filter(|_| records),
+        partial: vec![],
+    };
+    // Keep the parallel block reader for the common single-file case.
+    if paths.len() == 1 && paths[0] != "-" && Path::new(&paths[0]).is_file() {
+        if let Some(plan) = crate::bulk::Bulk::parse(&opts) {
+            sink.name = paths[0].clone();
+            return plan.read(File::open(&paths[0])?, &mut sink).map(Some);
+        }
+    }
+    let mut op = crate::ordered::parse(&opts);
+    let mut bulk = if op.is_none() {
+        crate::bulk::Bulk::parse(&opts)
+    } else {
+        None
+    };
+    if bulk.is_none() && op.is_none() {
+        return Ok(None);
+    }
+    if paths.is_empty() {
+        paths.push("-".into())
+    }
+    let mut bytes = Vec::new();
+    let mut line = Vec::new();
+    for path in paths {
+        let stream: Box<dyn io::Read> = if path == "-" {
+            Box::new(io::stdin())
+        } else {
+            match File::open(&path) {
+                Ok(f) => Box::new(f),
+                Err(e) => {
+                    eprintln!("Can't open {path}: {e}");
+                    continue;
+                }
+            }
+        };
+        sink.name = path;
+        let mut input = BufReader::with_capacity(128 * 1024, stream);
+        if input.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
+            input.consume(3)
+        }
+        loop {
+            line.clear();
+            if input.read_until(10, &mut line)? == 0 {
+                break;
+            }
+            if simdutf8::basic::from_utf8(&line).is_err() {
+                eprintln!("recs: input is not valid UTF-8");
+                return Ok(Some(2));
+            }
+            let data = line.strip_suffix(b"\n").unwrap_or(&line);
+            bytes.clear();
+            if let Some(operation) = &mut op {
+                let Some(flow) = operation(Some(data), &mut bytes) else {
+                    return Ok(Some(crate::json::invalid(&line, false)));
+                };
+                sink.write_all(&bytes)?;
+                if let Flow::Exit(status) = flow {
+                    return Ok(Some(status));
+                }
+            } else if let Some(plan) = &mut bulk {
+                plan.push(data, &mut bytes)?;
+                sink.write_all(&bytes)?;
+            }
+        }
+    }
+    if let Some(mut op) = op {
+        bytes.clear();
+        let flow = op(None, &mut bytes).ok_or_else(|| io::Error::other("invalid final input"))?;
+        sink.write_all(&bytes)?;
+        if let Flow::Exit(status) = flow {
+            return Ok(Some(status));
+        }
+    } else if let Some(plan) = bulk {
+        plan.finish(&mut sink)?;
     }
     Ok(Some(0))
 }
