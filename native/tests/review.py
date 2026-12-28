@@ -159,6 +159,13 @@ def cases(tmp, Case):
         "tocsv -k missing",
     ]:
         yield Case("singleton " + command, shlex.split(command), records({"v": 5}))
+    yield Case(
+        "TS count extra argument",
+        ["collate", "-a", "result=count,x"],
+        data,
+        "ts",
+        namespace=True,
+    )
     db = tmp / "join missing"
     db.write_bytes(records({"name": "x", "d": 1}))
     for left, right in [

@@ -167,20 +167,28 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
             return Ok(1);
         }
     }
-    if !ts
-        && matches!(command, "collate" | "multiplex")
-        && flags.windows(2).any(|w| {
-            matches!(w[0].as_str(), "-a" | "--aggregator" | "--a")
-                && w[1]
-                    .split_once(',')
-                    .is_some_and(|(op, _)| matches!(op.rsplit('=').next(), Some("ct" | "count")))
-        })
-    {
-        writeln!(
-            io::stdout(),
-            "Usage: count\n   Counts number of (non-unique) records."
-        )?;
-        return Ok(1);
+    if command == "collate" {
+        for option in flags.windows(2) {
+            if !matches!(option[0].as_str(), "-a" | "--aggregator" | "--a") {
+                continue;
+            }
+            let mut args = option[1].split(',');
+            let Some(name @ ("ct" | "count")) = args.next().and_then(|a| a.rsplit('=').next())
+            else {
+                continue;
+            };
+            let count = args.count();
+            if count == 0 {
+                continue;
+            }
+            let usage = "Usage: count\n   Counts number of (non-unique) records.";
+            if ts {
+                eprintln!("Wrong number of arguments for aggregator {name}: expected 0, got {count}\n{usage}");
+            } else {
+                writeln!(io::stdout(), "{usage}")?;
+            }
+            return Ok(1);
+        }
     }
     let snippets = matches!(
         command,

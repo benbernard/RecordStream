@@ -53,7 +53,7 @@ separate automated coverage.
 ### Reproductions and fixes
 
 Run `python3 native/diff.py --group review` from the repository root after
-[building the CLIs](README.md#build-and-run). The 111 [review cases](../../native/tests/review.py)
+[building the CLIs](README.md#build-and-run). The 112 [review cases](../../native/tests/review.py)
 run in the normal CI suite too. They compare stdout bytes, stderr category
 and status. The driver suite adds two PNG and graph specification checks.
 The [arithmetic checks](../../native/tests/arithmetic.py) add three
@@ -85,11 +85,13 @@ unmatched keys. An empty database field and an absent input field compare
 as empty strings in Perl. Looking them up can add explicit nulls to both
 records. The additional inner-join probes caught a second code path during
 follow-up. The TypeScript replay checks the recorded grep exit
-status. It uses `--ts` for the TS-only count registration syntax and
-for decollate. With `{"items":"text"}`, `decollate -d unarray,items,item`
+status. It uses `--ts` for decollate. With `{"items":"text"}`, `decollate -d unarray,items,item`
 fails with status 255 in Perl and the default native CLI. TS and the native
 `--ts` route skip that row and exit 0. Perl prints usage and exits 1 for
-`collate -a result=count,x`, while TS and `--ts` count the records.
+`collate -a result=count,x`. TS and `--ts` also exit 1, with an extra
+diagnostic and usage on stderr. Seven generated registry probes had
+mistakenly supplied an operand to this zero-argument aggregator. The
+collector now emits `result=count`, matching the TS registry definition.
 
 Some evaluator limits remain. Matching a codec's numeric projection cannot
 distinguish an intentional rewrite to exactly the same projected number.

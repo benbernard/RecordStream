@@ -81,7 +81,7 @@ export function recordDeaggregate(spec:string,record:any,result:any[]) {
 export function has(registry:any, name:string){
   const args: {[name:string]:string}={
     split:",x,;,y",unarray:",x,v",unhash:",x,k,v",
-    firstrecord:"",lastrecord:"",recs:"",concatenate:",/,x",uconcatenate:",/,x",
+    count:"",ct:"",firstrecord:"",lastrecord:"",recs:"",concatenate:",/,x",uconcatenate:",/,x",
     percentile:",50,x",correlation:",x,y",correl:",x,y",covar:",x,y",covariance:",x,y",
     ord2bivariate:",x,y",linearregression:",x,y",valuestokeys:",x,y",
   };

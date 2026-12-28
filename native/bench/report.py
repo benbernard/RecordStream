@@ -69,10 +69,12 @@ for corpus,size,label in [("mixed","1GB","1 GB mixed streams"),("mixed","10GB","
               "See the [guarded trial](ts-csv.txt).")
 
 title("Snippet overhead")
-print("The predicates select the same records. [Measurements](snippets.csv).\n")
-table("Predicate","Engine","Input records","Runs","Wall ms","SD ms","Records/s")
+print("Successful validations select the same records. ENOBUFS means the TS interpreter "
+      "response exceeded the spawnSync buffer during validation. No timing was recorded "
+      "for those cells. [Measurements](snippets.csv).\n")
+table("Predicate","Engine","Input records","Runs","Wall ms","SD ms","CPU ms","Peak KiB","Records/s","Status")
 for r in load("snippets.csv"):
-    row(*(r[k] for k in ("mode","engine","records","runs","median_ms","sd_ms","records_s")))
+    row(*(r[k] for k in ("mode","engine","records","runs","median_ms","sd_ms","cpu_ms","peak_KiB","records_s","status")))
 if (root/"arithmetic.csv").exists():
     title("Effect of removing history-dependent arithmetic")
     print("Interleaved builds on the same mixed input. [Measurements](arithmetic.csv).\n")

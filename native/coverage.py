@@ -45,7 +45,8 @@ def report(paths):
           "Each row compares exact stdout, stderr category and exit status. The SQLite and graph checks "
           "also compare table contents and PNG bytes. One process test isolates the parent PID. "
           "Another compares parent IDs, process names and idle flags for stable PIDs across two "
-          "snapshots of each of Perl and Rust, with values hashed before reporting.\n")
+          "snapshots of each of Perl and Rust. A disagreement triggers a third snapshot of each "
+          "to detect changing fields. Persistent discrepancies fail. Values are hashed before reporting.\n")
     print("## Results\n")
     groups = {}
     for row in rows:
