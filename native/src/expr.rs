@@ -2,7 +2,7 @@
 //! A record's shape or scalar type never changes the selected interpreter.
 pub use crate::value::Row;
 use crate::value::{Number, Value, PURE};
-use regex::{Regex, RegexBuilder};
+use pcre2::bytes::{Regex, RegexBuilder};
 use std::cmp::Ordering;
 pub fn key(s: &str) -> bool {
     !s.is_empty() && s.chars().all(key_char)
@@ -12,7 +12,7 @@ fn key_char(c: char) -> bool {
         || c == '_'
         || (!c.is_ascii() && !c.is_control() && !c.is_whitespace())
 }
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 enum Atom {
     Field(String, bool),
     Literal(Value),
@@ -34,12 +34,22 @@ struct Parser<'a> {
     fast: bool,
     line: bool,
 }
+fn literal_key(s: &str) -> bool {
+    !s.is_empty()
+        && s.chars()
+            .all(|c| key_char(c) || matches!(c, '-' | '.' | ' '))
+}
+fn pattern() -> RegexBuilder {
+    let mut b = RegexBuilder::new();
+    b.utf(true).ucp(true);
+    b
+}
 fn valid_path(path: &str) -> bool {
     let mut parts = path.split('/');
-    key(parts.next().unwrap_or(""))
+    literal_key(parts.next().unwrap_or(""))
         && parts.clone().count() < 64
         && parts.all(|p| {
-            key(p)
+            literal_key(p)
                 || p.strip_prefix('#').is_some_and(|n| {
                     if n.bytes().all(|c| c.is_ascii_digit()) {
                         n.parse::<u32>().is_ok_and(|i| i <= 1_000_000)
@@ -90,16 +100,27 @@ impl<'a> Parser<'a> {
         if self.take("!") {
             return Some(Atom::Not(Box::new(self.atom(depth + 1)?)));
         }
+        if !self.fast && self.s.starts_with("not") && !self.s[3..].starts_with(key_char) {
+            self.s = &self.s[3..];
+            return Some(Atom::Not(Box::new(self.expression(1, depth + 1)?)));
+        }
         if self.line && self.take("$line") {
             return Some(Atom::Field("$line".into(), false));
         }
         if self.take("{{") {
-            let name = self.until("}}")?;
+            let name = self.until("}}")?.trim_end_matches('/');
             return valid_path(name).then(|| Atom::Field(name.into(), true));
         }
         if self.take("$r->{") {
             let name = self.until("}")?;
-            return key(name).then(|| Atom::Field(name.into(), false));
+            let name = if let Some(q @ ('\'' | '"')) = name.chars().next() {
+                name.strip_prefix(q)?
+                    .strip_suffix(q)
+                    .filter(|s| literal_key(s))?
+            } else {
+                key(name).then_some(name)?
+            };
+            return Some(Atom::Field(name.into(), false));
         }
         if self.fast
             && self.s.starts_with('.')
@@ -193,6 +214,12 @@ impl<'a> Parser<'a> {
             _ => return None,
         }
         if !self.take("(") {
+            if !self.fast && matches!(name, "length" | "lc" | "uc" | "defined" | "int" | "abs") {
+                return Some(Atom::Function(
+                    name.into(),
+                    vec![self.expression(6, depth + 1)?],
+                ));
+            }
             return None;
         }
         let mut args = vec![self.expression(0, depth + 1)?];
@@ -218,7 +245,7 @@ impl<'a> Parser<'a> {
             };
             return Some(Atom::Regex(
                 Box::new(args.pop()?),
-                Regex::new(&p).ok()?,
+                pattern().build(&p).ok()?,
                 false,
             ));
         }
@@ -226,41 +253,54 @@ impl<'a> Parser<'a> {
     }
     fn expression(&mut self, min: u8, depth: usize) -> Option<Atom> {
         let mut left = self.atom(depth)?;
+        let mut previous = None;
         for _ in 0..48 {
             self.trim();
             let Some((op, prec)) = [
-                ("||", 1),
-                ("&&", 2),
-                ("==", 3),
-                ("!=", 3),
-                ("eq", 3),
-                ("ne", 3),
-                (">=", 4),
-                ("<=", 4),
-                (">", 4),
-                ("<", 4),
-                ("ge", 4),
-                ("le", 4),
-                ("gt", 4),
-                ("lt", 4),
-                ("+", 5),
-                ("-", 5),
-                (".", 5),
-                ("*", 6),
-                ("/", 6),
-                ("%", 6),
-                ("=~", 7),
-                ("!~", 7),
+                ("or", 0),
+                ("and", 1),
+                ("||", 2),
+                ("&&", 3),
+                ("==", 4),
+                ("!=", 4),
+                ("eq", 4),
+                ("ne", 4),
+                (">=", 5),
+                ("<=", 5),
+                (">", 5),
+                ("<", 5),
+                ("ge", 5),
+                ("le", 5),
+                ("gt", 5),
+                ("lt", 5),
+                ("+", 6),
+                ("-", 6),
+                (".", 6),
+                ("*", 7),
+                ("/", 7),
+                ("%", 7),
+                ("=~", 8),
+                ("!~", 8),
             ]
             .into_iter()
             .find(|(op, _)| self.s.starts_with(op)) else {
                 break;
             };
+            if matches!(op, "and" | "or") && (self.fast || self.s[op.len()..].starts_with(key_char))
+            {
+                return None;
+            }
             if prec < min {
                 break;
             }
             self.s = &self.s[op.len()..];
+            let op = match op {
+                "and" => "&&",
+                "or" => "||",
+                other => other,
+            };
             if matches!(op, "=~" | "!~") {
+                self.take("m");
                 if !self.take("/") {
                     return None;
                 }
@@ -278,32 +318,34 @@ impl<'a> Parser<'a> {
                 })?;
                 let p = &self.s[..end];
                 self.s = &self.s[end + 1..];
-                if !self.fast
-                    && (p.contains("(?")
-                        || p.contains("++")
-                        || p.contains("*+")
-                        || p.contains(r"\<")
-                        || p.contains(r"\>")
-                        || p.contains("&&")
-                        || p.contains("--")
-                        || p.contains('@')
-                        || p.trim_end_matches('$').contains('$'))
-                {
+                if !self.fast && (p.contains('@') || p.trim_end_matches('$').contains('$')) {
                     return None;
                 }
-                let mut b = RegexBuilder::new(p);
-                while let Some(flag @ ('i' | 's' | 'm')) = self.s.chars().next() {
+                let mut b = pattern();
+                while let Some(flag @ ('i' | 's' | 'm' | 'x')) = self.s.chars().next() {
                     self.s = &self.s[1..];
                     match flag {
-                        'i' => b.case_insensitive(true),
-                        's' => b.dot_matches_new_line(true),
+                        'i' => b.caseless(true),
+                        's' => b.dotall(true),
+                        'x' => b.extended(true),
                         _ => b.multi_line(true),
                     };
                 }
-                left = Atom::Regex(Box::new(left), b.build().ok()?, op == "!~");
+                left = Atom::Regex(Box::new(left), b.build(p).ok()?, op == "!~");
             } else {
                 let right = self.expression(prec + 1, depth + 1)?;
-                left = Atom::Binary(Box::new(left), op.into(), Box::new(right));
+                // Perl chains like a < b <= c compare adjacent pairs. Each
+                // expression here is pure, so re-reading the middle is safe.
+                let chained = previous.take().filter(|(p, _)| *p == prec);
+                if matches!(prec, 4 | 5) && !self.fast {
+                    previous = Some((prec, right.clone()));
+                }
+                left = if let Some((_, middle)) = chained {
+                    let pair = Atom::Binary(Box::new(middle), op.into(), Box::new(right));
+                    Atom::Binary(Box::new(left), "&&".into(), Box::new(pair))
+                } else {
+                    Atom::Binary(Box::new(left), op.into(), Box::new(right))
+                };
             }
         }
         Some(left)
@@ -412,7 +454,9 @@ impl Atom {
             Self::Field(k, create) => read(k, *create, context),
             Self::Not(a) => Some(flag(!truth(&a.eval(read, Context::Scalar)?))),
             Self::Regex(a, re, invert) => Some(flag(
-                re.is_match(&a.eval(read, Context::Text)?.text()) != *invert,
+                re.is_match(a.eval(read, Context::Text)?.text().as_bytes())
+                    .ok()?
+                    != *invert,
             )),
             Self::Function(name, args) => {
                 let context = match name.as_str() {
@@ -442,9 +486,10 @@ impl Atom {
                             v.num().into()
                         }
                     }
-                    "int" => Number::integer(v.num().float() as i128)
-                        .unwrap_or(v.num())
-                        .into(),
+                    "int" => match numeric(&v) {
+                        n @ Number::Int(_) => n.into(),
+                        n => Number::integer(n.float() as i128).unwrap_or(n).into(),
+                    },
                     "contains" | "starts_with" | "ends_with" | "index" => {
                         let t = second(&args[1], read)?.text();
                         match name.as_str() {
@@ -487,6 +532,9 @@ impl Atom {
                         } else {
                             len
                         };
+                        if start > len || end < 0 {
+                            return Some(Value::Null);
+                        }
                         s.chars()
                             .skip(start.max(0) as usize)
                             .take((end - start.max(0)).max(0) as usize)
@@ -521,7 +569,17 @@ impl Atom {
                     return Some((x.text() + &y.text()).into());
                 }
                 if matches!(op.as_str(), "+" | "-" | "*" | "/" | "%") {
-                    return Some(numeric(&x).math(numeric(&y), op)?.into());
+                    let rhs = numeric(&y);
+                    if (op == "/" && rhs.float() == 0.) || (op == "%" && rhs.float().trunc() == 0.)
+                    {
+                        crate::json::operand_error(if op == "/" {
+                            "Illegal division by zero"
+                        } else {
+                            "Illegal modulus zero"
+                        });
+                        return None;
+                    }
+                    return Some(numeric(&x).math(rhs, op)?.into());
                 }
                 let same_reference = matches!((&**a,&**b),(Self::Field(k,_),Self::Field(j,_)) if k==j)
                     && matches!(x, Value::Array(_) | Value::Object(_));
@@ -544,8 +602,33 @@ impl Atom {
             }
         }
     }
+    fn assigned(
+        &self,
+        read: &mut impl FnMut(&str, bool, Context) -> Option<Value>,
+    ) -> Option<Value> {
+        if let Self::Binary(a, op, b) = self {
+            if op == "&&" || op == "||" {
+                let left = a.assigned(read)?;
+                return if truth(&left) == (op == "||") {
+                    Some(left)
+                } else {
+                    b.assigned(read)
+                };
+            }
+        }
+        let result = self.eval(read, Context::Scalar)?;
+        if self.comparison() {
+            return Some(if *PURE {
+                result.text().into()
+            } else {
+                truth(&result).into()
+            });
+        }
+        Some(result)
+    }
     fn comparison(&self) -> bool {
         matches!(self, Self::Regex(..) | Self::Not(_))
+            || matches!(self, Self::Function(n,_) if n=="defined")
             || matches!(self,Self::Binary(_,op,_) if matches!(op.as_str(),"eq"|"ne"|"lt"|"gt"|"le"|"ge"|"=="|"!="|"<"|">"|"<="|">="))
     }
 }
@@ -572,7 +655,9 @@ impl Expr {
             }
             fuzzy_dest = fuzzy;
             dest = Some(name);
-            root = p.expression(0, 0)?;
+            // Word-form and/or bind more loosely than assignment. Leave
+            // compound statements to Perl rather than assigning their result.
+            root = p.expression(if fast { 0 } else { 2 }, 0)?;
         }
         if !p.s.trim().is_empty() {
             return None;
@@ -594,19 +679,18 @@ impl Expr {
             }
         })
     }
-    fn stored(&self, v: &Value) -> Value {
-        if self.root.comparison() && !self.fast {
-            if *PURE {
-                v.text().into()
-            } else {
-                truth(v).into()
-            }
+    fn result(&self, read: &mut impl FnMut(&str, bool, Context) -> Option<Value>) -> Option<Value> {
+        if self.dest.is_some() && !self.fast {
+            self.root.assigned(read)
         } else {
-            v.clone()
+            self.root.eval(read, Context::Scalar)
         }
     }
     // Like the Perl KeySpec registry, bind abbreviations to the first
     // record. Resolve before entering parallel processing.
+    pub fn bound(&self) -> bool {
+        self.resolved.get().is_some()
+    }
     pub fn bind(&self, row: &Row) {
         self.resolved.get_or_init(|| {
             let mut mappings = Vec::new();
@@ -653,96 +737,83 @@ impl Expr {
         if self.dest().is_some_and(|s| s.contains('/')) {
             return None;
         }
-        let v = self.root.eval(
-            &mut |k, fuzzy, context| {
-                let v = get(if fuzzy { self.resolution(k) } else { k })?;
-                if !self.fast
-                    && ((context == Context::Numeric && v.as_str().is_some() && !*PURE)
-                        || (context == Context::Text
-                            && *PURE
-                            && matches!(v, Value::Number(Number::Int(_)))))
-                {
-                    return None;
-                }
-                Some(v)
-            },
-            Context::Scalar,
-        )?;
-        if self.dest.is_some() {
-            Some(self.stored(&v))
-        } else {
+        let v = self.result(&mut |k, fuzzy, context| {
+            let v = get(if fuzzy { self.resolution(k) } else { k })?;
+            if !self.fast
+                && ((context == Context::Numeric && v.as_str().is_some() && !*PURE)
+                    || (context == Context::Text
+                        && *PURE
+                        && matches!(v, Value::Number(Number::Int(_)))))
+            {
+                return None;
+            }
             Some(v)
-        }
+        })?;
+        Some(v)
     }
     // Perl annotate reads through a tied hash. FETCH returns a copy, so a
     // numeric read must not change the source field's JSON type or spelling.
     // Only an explicit STORE changes the row and is replayed on cache hits.
     pub fn annotation(&self, row: &Row, line: u64) -> Option<Value> {
         self.bind(row);
-        let value = self.root.eval(
-            &mut |k, create, _| {
-                let k = if create { self.resolution(k) } else { k };
-                if k == "$line" {
-                    return Some(line.into());
-                }
-                Some(path(row, k).cloned().unwrap_or_default())
-            },
-            Context::Scalar,
-        )?;
-        Some(self.stored(&value))
+        let value = self.result(&mut |k, create, _| {
+            let k = if create { self.resolution(k) } else { k };
+            if k == "$line" {
+                return Some(line.into());
+            }
+            Some(path(row, k).cloned().unwrap_or_default())
+        })?;
+        Some(value)
     }
     pub fn run(&self, row: &mut Row) -> Option<Value> {
         self.run_at(row, 0)
     }
     pub fn run_at(&self, row: &mut Row, line: u64) -> Option<Value> {
         self.bind(row);
-        let v = self.root.eval(
-            &mut |k, create, context| {
-                let k = if create { self.resolution(k) } else { k };
-                if k == "$line" {
-                    return Some(line.into());
-                }
-                if self.fast {
-                    return Some(path(row, k).cloned().unwrap_or_default());
-                }
-                if !create && context == Context::Scalar {
-                    return Some(path(row, k).cloned().unwrap_or_default());
-                }
-                if !create && path(row, k).is_none() {
-                    return Some(Value::Null);
-                }
-                let v = path_mut(row, k)?;
-                if context == Context::Text && *PURE && matches!(v, Value::Number(Number::Int(_))) {
-                    *v = v.text().into();
-                }
-                if context == Context::Numeric && !*PURE {
-                    match v {
-                        Value::String(s) => {
-                            let n = Number::coerce(s);
-                            if n.float().is_finite() && n.to_string() == *s {
-                                *v = n.into()
-                            }
+        let v = self.result(&mut |k, create, context| {
+            let k = if create { self.resolution(k) } else { k };
+            if k == "$line" {
+                return Some(line.into());
+            }
+            if self.fast {
+                return Some(path(row, k).cloned().unwrap_or_default());
+            }
+            if !create && context == Context::Scalar {
+                return Some(path(row, k).cloned().unwrap_or_default());
+            }
+            if !create && path(row, k).is_none() {
+                return Some(Value::Null);
+            }
+            let v = path_mut(row, k)?;
+            if context == Context::Text && *PURE && matches!(v, Value::Number(Number::Int(_))) {
+                *v = v.text().into();
+            }
+            if context == Context::Numeric && !*PURE {
+                match v {
+                    Value::String(s) => {
+                        let n = Number::coerce(s);
+                        if n.float().is_finite() && n.to_string() == *s {
+                            *v = n.into()
                         }
-                        // Coercion depends on this operand only. Never let
-                        // a previous record change an expression's type.
-                        Value::Number(n @ Number::Float(_)) if n.float().abs() < 1e15 => {
-                            if let Some(i) = n.integral() {
-                                *n = if n.float().is_sign_negative() && i == 0 {
-                                    Number::NegativeZero
-                                } else {
-                                    Number::Int(i)
-                                };
-                            }
-                        }
-                        _ => {}
                     }
+                    // Coercion depends on this operand only. Never let
+                    // a previous record change an expression's type.
+                    Value::Number(n @ Number::Float(_)) if n.float().abs() < 1e15 => {
+                        if let Some(i) = n.integral() {
+                            *n = if n.float().is_sign_negative() && i == 0 {
+                                Number::NegativeZero
+                            } else {
+                                Number::Int(i)
+                            };
+                        }
+                    }
+                    _ => {}
                 }
-                Some(v.clone())
-            },
-            Context::Scalar,
-        )?;
+            }
+            Some(v.clone())
+        })?;
         if let Some(name) = self.dest() {
-            *path_mut(row, name)? = self.stored(&v);
+            *path_mut(row, name)? = v.clone();
         }
         Some(v)
     }

@@ -216,7 +216,18 @@ pub fn decode(line: &[u8], fast: bool) -> Option<Row> {
 pub fn driver(line: &[u8]) -> Option<Row> {
     decode(line, false)
 }
+thread_local! {
+    // Only the failing record is evaluated on the reporting thread.
+    static OPERAND_ERROR:std::cell::Cell<Option<&'static str>>=const{std::cell::Cell::new(None)};
+}
+pub fn operand_error(message: &'static str) {
+    OPERAND_ERROR.set(Some(message))
+}
 pub fn invalid(line: &[u8], fast: bool) -> i32 {
+    if let Some(message) = OPERAND_ERROR.take() {
+        eprintln!("{message}");
+        return if fast { 2 } else { 255 };
+    }
     if simdutf8::basic::from_utf8(line).is_err() {
         eprintln!("recs: input is not valid UTF-8");
         return 2;

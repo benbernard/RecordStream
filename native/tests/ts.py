@@ -100,7 +100,7 @@ def verify(c,work,exe,env):
         return "pass",""
     if c.get("error"):
         return ("pass","") if p.returncode else ("fail","expected exception "+c["error"])
-    if p.returncode not in ([0,1] if c["args"][0]=="grep" else [c.get("status",0)]):
+    if p.returncode != c.get("status",0):
         return "fail",f"exit {p.returncode} {err[:100]}"
     if c.get("registered"):
         return ("pass","") if p.stdout and all(isinstance(json.loads(x),dict) for x in p.stdout.splitlines()) else ("fail","registry alias returned no record")

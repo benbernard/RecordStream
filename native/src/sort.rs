@@ -50,6 +50,7 @@ struct Field {
 
 pub struct Sort {
     fields: Vec<Field>,
+    first: Option<Row>,
     numeric: bool,
     reverse: bool,
     records: Vec<Entry>,
@@ -96,6 +97,7 @@ impl Sort {
         let numeric = fields.len() == 1 && first.numeric && !first.descending && !first.all;
         Some(Self {
             fields,
+            first: None,
             numeric,
             reverse,
             records: vec![],
@@ -112,6 +114,11 @@ impl Sort {
         key(a).cmp(&key(b))
     }
     pub fn push_line(&mut self, line: &[u8]) -> io::Result<bool> {
+        // Perl does not evaluate the comparator for a singleton. Delay
+        // resolving absent paths until we actually have a second record.
+        if let Some(first) = self.first.take() {
+            self.comparable(first)?;
+        }
         if let Some(flat) = crate::flat::Flat::parse(line).filter(|r| {
             self.fields
                 .iter()
@@ -124,18 +131,27 @@ impl Sort {
             flat.write(&mut encoded, None);
             return self.insert(k, encoded);
         }
-        let Some(mut row) = crate::json::decode(line, false) else {
+        let Some(row) = crate::json::decode(line, false) else {
             return Ok(false);
         };
+        if self.seq == 0 {
+            self.first = Some(row);
+            return Ok(true);
+        }
+        self.comparable(row)
+    }
+    fn comparable(&mut self, mut row: Row) -> io::Result<bool> {
         for field in &self.fields {
             let name = field
                 .name
                 .strip_prefix('@')
                 .map(|s| crate::expr::fuzzy(&row, s));
-            let Some(v) = path_mut(&mut row, name.as_deref().unwrap_or(&field.name)) else {
+            let name = name.as_deref().unwrap_or(&field.name);
+            crate::groups::container_exists(&row, name)?;
+            let Some(v) = path_mut(&mut row, name) else {
                 continue;
             };
-            if v.is_null() && self.seq > 0 {
+            if v.is_null() {
                 eprintln!("Use of uninitialized value in comparison");
             }
         }
@@ -263,6 +279,10 @@ impl Sort {
     }
 
     pub fn finish(mut self, out: &mut impl Write) -> io::Result<()> {
+        if let Some(single) = self.first.take() {
+            crate::value::write_row(out, &single)?;
+            return writeln!(out);
+        }
         if self.runs.is_empty() {
             self.order();
             for (_, _, line) in self.records {

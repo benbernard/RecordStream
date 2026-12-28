@@ -8,7 +8,29 @@ no warnings;
 binmode STDIN, ':raw';
 binmode STDOUT, ':raw';
 $|=1;
-my $codec=JSON::PP->new->utf8->canonical->allow_blessed->convert_blessed;
+# A user-installed XS codec reduces the cost of the private wire format.
+# PP remains sufficient on a bare Perl installation.
+# RecordStream's bundled PP and JSON::XS stringify Perl comparison
+# results. Keep explicit JSON::PP::Boolean objects as JSON booleans.
+{
+    package RecsWirePP;
+    our @ISA = ('JSON::PP');
+    sub value_to_json {
+        my ($self, $v)=@_;
+        return $v ? '"1"' : '""' if defined(&builtin::is_bool) && builtin::is_bool($v);
+        return $self->SUPER::value_to_json($v);
+    }
+}
+my $codec = ($ENV{RECS_JSON_BACKEND}||'') =~ /^(PP|JSONXS)$/
+    ? RecsWirePP->new
+    : eval { require Cpanel::JSON::XS; Cpanel::JSON::XS->new } || JSON::PP->new;
+$codec->utf8->allow_blessed->convert_blessed;
+sub send_result {
+    my $json=$codec->encode($_[0]);
+    # JSON::PP emits Inf for overflow. Use a valid exponent in transit.
+    $json =~ s/"(?:[^"\\]|\\.)*"(*SKIP)(*F)|(?<![a-zA-Z])Inf/1e999/g if index($json,'Inf')>=0;
+    print $json,"\n";
+}
 open my $rpc,'>&',\*STDOUT or die $!;
 $rpc->autoflush(1);
 open my $rpc_input,'<&',\*STDIN or die $!;
@@ -38,7 +60,8 @@ sub slot {
 }
 sub compile_snippet {
     my ($code,$suffix,$scope)=@_;
-    my $src='sub { my ($r,$filename,$B,$A,$line,$i)=@_; my $d=$r; '.
+    my $src='sub { my ($r,$filename,$B,$A,$line)=@_; my $d=$r; '.
+            ($mode eq "join" ? 'my $i=$_[5];' : "").
             ($mode eq "aggregate" ? 'local ($a,$b)=@_[6,7];' : "").
             $init->{imports}."\n".$code."\n;".$suffix."\n}";
     if($scope){
@@ -50,8 +73,8 @@ sub compile_snippet {
     }
     my $fn=eval $src;
     if ($@) {
-        die $@ unless $sdk;
-        print $codec->encode({error=>"Compilation error: $@"}),"\n";
+        my $error=$@;
+        print $codec->encode({error=>"Compilation error: $error"}),"\n";
         exit 0;
     }
     return $fn;
@@ -60,8 +83,15 @@ my $suffix=$mode eq 'join'?'$d':($mode eq 'xform'||$mode eq 'annotate'||($sdk &&
 my %fn=map {$_=>compile_snippet($init->{$_},$_ eq 'code'?$suffix:'')} qw(pre code post);
 my %scopes=(0=>\%fn);
 print "{}\n";
-while(defined(my $msg=<STDIN>)){
-    my $q=$codec->decode($msg);
+my @queue;
+while(1){
+    unless(@queue) {
+        my $msg=<STDIN>;
+        last unless defined $msg;
+        my $input=$codec->decode($msg);
+        @queue=ref($input) eq 'ARRAY' ? @$input : ($input);
+    }
+    my $q=shift @queue;
     if($mode eq 'script' && exists $q->{script}){
         my ($printed,$error)=('','');
         {
@@ -105,7 +135,7 @@ while(defined(my $msg=<STDIN>)){
             my $error=$@;
             if ($sdk) { $failure="Runtime error in $mode snippet: $error" }
             elsif ($mode eq 'aggregate') { $result={__exception=>$error} }
-            else { die $error }
+            else { print STDERR $error; exit 255 }
         }
     }
     if(defined $failure){print $codec->encode({error=>$failure}),"\n";next}
@@ -113,6 +143,13 @@ while(defined(my $msg=<STDIN>)){
     my $truth=$result ? 1 : 0;
     if($mode eq 'eval' && !$sdk){$result=defined($result)?"$result":""}
     if($mode eq 'grep'||$mode eq 'assert'){$result=undef}
-    print $codec->encode({r=>$r,value=>$result,truth=>$truth,output=>\@outputs,input=>\@inputs,
-                         suppress=>$suppress,printed=>$printed}),"\n";
+    # For xform the return value is the same record. Send it just once.
+    my $reply={truth=>$truth};
+    $reply->{r}=$r if $mode ne 'xform';
+    $reply->{value}=$result if defined($result);
+    $reply->{output}=\@outputs if @outputs;
+    $reply->{input}=\@inputs if @inputs;
+    $reply->{suppress}=1 if $suppress;
+    $reply->{printed}=$printed if length $printed;
+    send_result($reply);
 }

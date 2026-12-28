@@ -1136,6 +1136,7 @@ pub struct Aggregate {
     size: Option<usize>,
     cube: bool,
     bound: bool,
+    record_keys: Vec<String>,
 }
 impl Aggregate {
     pub fn multiplex(opts: &[String]) -> Option<Self> {
@@ -1248,7 +1249,7 @@ impl Aggregate {
             for level in std::mem::take(&mut self.levels) {
                 match level {
                     Level::Keys(spec) => {
-                        for name in crate::groups::expand(&spec, row)?.into_iter().rev() {
+                        for name in crate::groups::available(&spec, row)?.into_iter().rev() {
                             crate::groups::check_index(&name, row)?;
                             self.levels.push(Level::Key {
                                 source: Input::Key(name.clone()),
@@ -1261,9 +1262,44 @@ impl Aggregate {
                     level => self.levels.push(level),
                 }
             }
+            // Scalar lookups in the Perl aggregate take references. Only
+            // collect them if a retained record can expose that side effect.
+            if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default()
+                && (self.plan.originals
+                    || self.plan.functions.iter().any(|f| {
+                        matches!(f.x, Input::Record) || matches!(f.op, Op::MinRow | Op::MaxRow)
+                    }))
+            {
+                for level in &self.levels {
+                    if let Level::Key {
+                        source: Input::Key(k),
+                        ..
+                    } = level
+                    {
+                        self.record_keys.push(k.clone());
+                    }
+                }
+                for f in &self.plan.functions {
+                    for value in [&f.x, &f.y] {
+                        if let Input::Key(k) = value {
+                            self.record_keys.push(k.clone());
+                        }
+                    }
+                }
+            }
             self.bound = true;
         }
-        self.root.push(&self.plan, &self.levels, row, out)
+        let mut record = std::borrow::Cow::Borrowed(row);
+        for key in &self.record_keys {
+            if lookup(&record, key).is_none() {
+                let name = key
+                    .strip_prefix('@')
+                    .map(|k| crate::expr::fuzzy(&record, k));
+                path_mut(record.to_mut(), name.as_deref().unwrap_or(key))
+                    .ok_or_else(|| io::Error::other(format!("Cannot look for {key} in scalar")))?;
+            }
+        }
+        self.root.push(&self.plan, &self.levels, &record, out)
     }
     pub fn finish(self, out: &mut impl Write) -> io::Result<()> {
         self.root

@@ -167,6 +167,21 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
             return Ok(1);
         }
     }
+    if !ts
+        && matches!(command, "collate" | "multiplex")
+        && flags.windows(2).any(|w| {
+            matches!(w[0].as_str(), "-a" | "--aggregator" | "--a")
+                && w[1]
+                    .split_once(',')
+                    .is_some_and(|(op, _)| matches!(op.rsplit('=').next(), Some("ct" | "count")))
+        })
+    {
+        writeln!(
+            io::stdout(),
+            "Usage: count\n   Counts number of (non-unique) records."
+        )?;
+        return Ok(1);
+    }
     let snippets = matches!(
         command,
         "grep" | "eval" | "xform" | "annotate" | "generate" | "assert"
@@ -280,6 +295,23 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
     Ok(1)
 }
 
+// A stage may already have emitted its diagnostic. Carry its exit status
+// through nested I/O adapters without printing a second generic message.
+#[derive(Debug)]
+struct Exit(i32);
+impl std::fmt::Display for Exit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "command exited with status {}", self.0)
+    }
+}
+impl std::error::Error for Exit {}
+fn status_error(code: i32) -> io::Error {
+    io::Error::other(Exit(code))
+}
+fn exit_code(err: &io::Error) -> Option<i32> {
+    err.get_ref()?.downcast_ref::<Exit>().map(|s| s.0)
+}
+
 fn main() {
     if env::var_os("RECS_TRACE_BACKEND").is_some() {
         eprintln!("recs-backend=rust");
@@ -292,11 +324,13 @@ fn main() {
         .collect::<io::Result<_>>();
     let status = match args.and_then(run) {
         Ok(n) => n,
+        Err(e) if exit_code(&e).is_some() => exit_code(&e).unwrap(),
         Err(e) if e.kind() == io::ErrorKind::BrokenPipe => 141,
         Err(e)
             if e.to_string()
                 .starts_with("Can't use an undefined value as an ARRAY reference")
                 || e.to_string().starts_with("Cannot select non-numeric index")
+                || e.to_string().starts_with("Cannot look for ")
                 || e.to_string().starts_with("Illegal division by zero") =>
         {
             eprintln!("{e}");

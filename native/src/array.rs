@@ -3,7 +3,7 @@
 //! validate without retaining a file-sized DOM.
 use crate::value::Value;
 use crate::{expr::Row, flat::Flat, stream::decode};
-use std::io::{self, BufRead, BufReader, BufWriter, Seek, Write};
+use std::io::{self, BufRead, BufReader, BufWriter, Read, Seek, Write};
 use tempfile::spooled_tempfile;
 
 #[derive(PartialEq)]
@@ -18,16 +18,24 @@ enum State {
 // Framing is independent of interpretation. Scan only structural characters
 // while looking for the end of an object. Decode and validate every byte of
 // that object before making its fields available.
-fn arrays(mut input: impl BufRead, fields: &[String], mut out: impl Write) -> io::Result<bool> {
+fn arrays(
+    mut input: impl BufRead,
+    fields: &[String],
+    mut out: impl Write,
+    complete: &mut u64,
+) -> io::Result<bool> {
     use State::*;
     let mut state = Array;
+    let mut written = 0;
     let mut raw = Vec::new();
     let mut encoded = Vec::new();
     let (mut depth, mut quoted, mut escaped) = (0usize, false, false);
     loop {
         let buf = input.fill_buf()?;
         if buf.is_empty() {
-            return Ok(state == Array);
+            // Perl's incremental parser silently discards an unfinished last
+            // array. Never publish its staged prefix.
+            return Ok(true);
         }
         let mut pos = 0;
         while pos < buf.len() {
@@ -37,7 +45,10 @@ fn arrays(mut input: impl BufRead, fields: &[String], mut out: impl Write) -> io
                 state = match (&state, c) {
                     (_, b' ' | b'\t' | b'\n' | b'\r') => continue,
                     (Array, b'[') => First,
-                    (First | Separator, b']') => Array,
+                    (First | Separator, b']') => {
+                        *complete = written;
+                        Array
+                    }
                     (Separator, b',') => Next,
                     (First | Next, b'{') => {
                         raw.push(b'{');
@@ -99,6 +110,7 @@ fn arrays(mut input: impl BufRead, fields: &[String], mut out: impl Write) -> io
                 encoded.push(10);
             }
             out.write_all(&encoded)?;
+            written += encoded.len() as u64;
             raw.clear();
             state = Separator;
         }
@@ -157,7 +169,8 @@ impl Import {
         }
         let mut data = spooled_tempfile(8 * 1024 * 1024);
         let mut sink = BufWriter::with_capacity(128 * 1024, &mut data);
-        if !arrays(input, &self.fields, &mut sink)? {
+        let mut complete = 0;
+        if !arrays(input, &self.fields, &mut sink, &mut complete)? {
             eprintln!("malformed JSON array input");
             return Ok(255);
         }
@@ -165,7 +178,7 @@ impl Import {
         drop(sink);
         data.rewind()?;
         io::copy(
-            &mut data,
+            &mut data.take(complete),
             &mut crate::files::Output::new(out, self.filename.clone(), name),
         )?;
         Ok(0)
@@ -180,7 +193,8 @@ fn split_in_any_byte() {
         assert!(arrays(
             BufReader::with_capacity(cap, input.as_bytes()),
             &[],
-            &mut out
+            &mut out,
+            &mut 0
         )
         .unwrap());
         let actual = std::str::from_utf8(&out)
@@ -196,7 +210,10 @@ fn split_in_any_byte() {
                 .clone()
         );
     }
-    for bad in ["[{},]", "[{]", "[{}{}]", "[{\"x\":1}", "[1]", "[{}]??"] {
-        assert!(!arrays(bad.as_bytes(), &[], io::sink()).unwrap(), "{bad}");
+    for bad in ["[{},]", "[{}{}]", "[1]", "[{}]??"] {
+        assert!(
+            !arrays(bad.as_bytes(), &[], io::sink(), &mut 0).unwrap(),
+            "{bad}"
+        );
     }
 }

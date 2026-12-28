@@ -403,7 +403,10 @@ impl Number {
             "*" => a * b,
             "/" if b != 0. => a / b,
             "%" if b.trunc() != 0. => {
-                let (x, y) = (a as i128, b as i128);
+                let (x, y) = (
+                    self.integral().unwrap_or(a as i128),
+                    other.integral().unwrap_or(b as i128),
+                );
                 let r = x.checked_rem(y)?;
                 return Self::integer(if r != 0 && (r < 0) != (y < 0) {
                     r + y

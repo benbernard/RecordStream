@@ -24,13 +24,13 @@ enum Action {
 
 pub struct Plan {
     actions: Vec<Action>,
-    file: Option<String>,
+    pub(crate) file: Option<String>,
     fast: bool,
     pub typescript: bool,
 }
 
 pub fn keys(s: &str) -> Option<Vec<String>> {
-    s.split(',').map(|k| key(k).then(|| k.to_owned())).collect()
+    Some(s.split(',').map(str::to_owned).collect())
 }
 
 fn snippet(cmd: &str, args: &[String], fast: bool) -> Option<Action> {
@@ -40,8 +40,28 @@ fn snippet(cmd: &str, args: &[String], fast: bool) -> Option<Action> {
         [flag, code] if flag == "-e" => (false, code),
         _ => return None,
     };
-    if code.starts_with('-') && !fast {
+    if code.starts_with('-') && !fast && !code[1..].starts_with(|c: char| c.is_ascii_digit()) {
         return None;
+    }
+    let mut code = code.trim();
+    if !fast {
+        // Constant, side-effect-free statements before a predicate or
+        // after a transform assignment do not affect the emitted record.
+        if let Some((_, next)) = code
+            .split_once(';')
+            .filter(|(first, _)| first.trim() == "1")
+        {
+            if !next.trim().is_empty() {
+                code = next.trim();
+            }
+        }
+        if cmd == "xform" {
+            if let Some((body, last)) = code.trim_end_matches(';').rsplit_once(';') {
+                if last.trim() == "1" {
+                    code = body.trim();
+                }
+            }
+        }
     }
     let expr = Expr::parse(code, fast)?;
     match cmd {
@@ -73,13 +93,13 @@ fn action(cmd: &str, args: &[String], fast: bool) -> Option<Action> {
                     _ => return None,
                 }
             }
+            // This tight loop uses direct field names. Let the general
+            // delimited reader bind key groups and paths before any input.
+            if !fields.iter().all(|k| key(k)) {
+                return None;
+            }
             if cmd == "tocsv" {
-                if fields.is_empty()
-                    || fields
-                        .iter()
-                        .enumerate()
-                        .any(|(i, k)| fields[..i].contains(k))
-                {
+                if fields.is_empty() {
                     return None;
                 }
                 Some(Action::Csv(fields, delim, header))
@@ -248,22 +268,35 @@ impl Plan {
         })
     }
 
+    fn bound(&self) -> bool {
+        match self.actions.last() {
+            Some(Action::Grep(e, _) | Action::Eval(e) | Action::Xform(e)) => e.bound(),
+            _ => true,
+        }
+    }
+    // Before parallel execution, walk the ordered prefix only until the
+    // last stage binds its keys. Filters may skip rows and earlier xforms
+    // may create names. Pure expressions have no user side effects.
     fn bind(&self, line: &[u8]) {
-        if !matches!(
-            self.actions.first(),
-            Some(Action::Grep(..) | Action::Eval(..) | Action::Xform(..))
-        ) {
+        if self.bound() || line.iter().find(|c| !c.is_ascii_whitespace()) != Some(&b'{') {
             return;
         }
-        // Binding must not emit a warning for legacy top-level arrays.
-        if line.iter().find(|c| !c.is_ascii_whitespace()) != Some(&b'{') {
+        let Some(mut row) = decode(line, self.fast) else {
             return;
-        }
-        if let Some(row) = decode(line, self.fast) {
-            for a in &self.actions {
-                if let Action::Grep(e, _) | Action::Eval(e) | Action::Xform(e) = a {
-                    e.bind(&row);
-                }
+        };
+        for (index, step) in self.actions.iter().enumerate() {
+            let (Action::Grep(expr, _) | Action::Eval(expr) | Action::Xform(expr)) = step else {
+                return;
+            };
+            expr.bind(&row);
+            if index + 1 == self.actions.len() {
+                return;
+            }
+            let Some(value) = expr.run(&mut row) else {
+                return;
+            };
+            if matches!(step,Action::Grep(_,invert) if truth(&value)==*invert) {
+                return;
             }
         }
     }
@@ -392,8 +425,18 @@ impl Plan {
         }
         f.seek(SeekFrom::Start(base))?;
         let mut first = vec![];
-        BufReader::new(&mut *f).read_until(10, &mut first)?;
-        self.bind(&first);
+        let mut prefix_reader = BufReader::new(&mut *f);
+        while !self.bound() && prefix_reader.stream_position()? - base < STRIDE as u64 {
+            first.clear();
+            if prefix_reader.read_until(10, &mut first)? == 0 {
+                break;
+            }
+            self.bind(&first);
+        }
+        if !self.bound() {
+            f.seek(SeekFrom::Start(base))?;
+            return Ok(true);
+        }
         let workers = rayon::current_num_threads().min(32);
         let mut buffers: Vec<_> = (0..workers).map(|_| vec![0; STRIDE + OVERLAP]).collect();
         while metadata.len().saturating_sub(base) >= (2 * STRIDE) as u64 {
@@ -468,7 +511,7 @@ impl Plan {
             return array(reader, out);
         }
         let mut extra = vec![];
-        let mut bound = checked_bom;
+
         loop {
             let buf = reader.fill_buf()?;
             if buf.is_empty() {
@@ -483,9 +526,13 @@ impl Plan {
                 reader.read_until(b'\n', &mut extra)?;
                 &extra[..]
             };
-            if !bound {
-                self.bind(block.split(|&c| c == 10).next().unwrap_or_default());
-                bound = true;
+            if !self.bound() {
+                for line in block.split_inclusive(|&c| c == 10) {
+                    self.bind(line);
+                    if self.bound() {
+                        break;
+                    }
+                }
             }
             let mut parts = vec![];
             let mut rest = block;

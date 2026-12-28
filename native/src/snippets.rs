@@ -2,7 +2,7 @@
 //! never receives filenames to open, command options to parse, or stdin.
 //! Rust owns the record stream, ordering, grouping and output serialization.
 use crate::expr::{fuzzy, truth};
-use crate::value::{write_row, Row, Value};
+use crate::value::{write_row, Number, Row, Value};
 use regex::Regex;
 use std::{
     collections::{HashMap, VecDeque},
@@ -326,8 +326,83 @@ fn record_method(
         _ => Err(invalid()),
     }
 }
+// A codec can round a wide operand or lose a decimal flag before the
+// snippet even runs. Preserve original numbers when the returned value
+// equals that projection. Never retype a string or reinsert a deleted key.
+fn retain_numbers(source: &Row, target: &mut Row) {
+    fn restore(input: &Value, output: &mut Value) {
+        match (input, &mut *output) {
+            (Value::Object(old), Value::Object(new)) => retain_numbers(old, new),
+            (Value::Array(old), Value::Array(new)) => {
+                for (a, b) in old.iter().zip(new.iter_mut()) {
+                    restore(a, b);
+                }
+            }
+            (
+                Value::Literal(_) | Value::Number(Number::Float(_)),
+                Value::Number(_) | Value::Literal(_),
+            ) => {
+                if input == output {
+                    return;
+                }
+                let n = input.num();
+                let m = output.num();
+                if n.cmp_numeric(m) == Some(std::cmp::Ordering::Equal)
+                    || (matches!(input, Value::Literal(_))
+                        && matches!(m, Number::Float(_))
+                        && crate::value::decimal(n.float(), false)
+                            == crate::value::decimal(m.float(), false))
+                {
+                    *output = input.clone();
+                }
+            }
+            _ => {}
+        }
+    }
+    for (name, new) in target.iter_mut() {
+        if let Some(old) = source.get(name) {
+            restore(old, new)
+        }
+    }
+}
+
+// A non-finite literal cannot appear as a bare word in the RPC protocol.
+// The exponent communicates infinity without confusing it with user text.
+fn write_message(buf: &mut Vec<u8>, msg: &Row) -> io::Result<()> {
+    let start = buf.len();
+    write_row(buf, msg)?;
+    let inf = if *crate::value::JSON_XS {
+        b"inf"
+    } else {
+        b"Inf"
+    };
+    if *crate::value::PURE && memchr::memmem::find(&buf[start..], inf).is_some() {
+        let original = buf.split_off(start);
+        let (mut quoted, mut escape) = (false, false);
+        let mut index = 0;
+        while index < original.len() {
+            let b = original[index];
+            if !quoted && original[index..].starts_with(inf) {
+                buf.extend_from_slice(b"1e999");
+                index += 3;
+                continue;
+            }
+            if escape {
+                escape = false
+            } else if quoted && b == b'\\' {
+                escape = true
+            } else if b == b'"' {
+                quoted = !quoted;
+            }
+            buf.push(b);
+            index += 1;
+        }
+    }
+    Ok(())
+}
 pub struct Evaluator {
     child: Child,
+    outstanding: usize,
     input: Option<ChildStdin>,
     output: BufReader<ChildStdout>,
     stages: Vec<Option<crate::pipeline::Stage>>,
@@ -338,6 +413,9 @@ pub struct Evaluator {
 impl Drop for Evaluator {
     fn drop(&mut self) {
         self.input.take();
+        if self.outstanding > 0 {
+            let _ = self.child.kill();
+        }
         let _ = self.child.wait();
     }
 }
@@ -356,6 +434,7 @@ impl Evaluator {
             input: child.stdin.take(),
             output: BufReader::new(child.stdout.take().unwrap()),
             child,
+            outstanding: 0,
             stages: vec![],
             keys: vec![],
             bound: false,
@@ -412,15 +491,22 @@ impl Evaluator {
     fn exchange(&mut self, msg: &Row) -> io::Result<Row> {
         let input = self.input.as_mut().unwrap();
         let mut buffer = Vec::new();
-        write_row(&mut buffer, msg)?;
+        write_message(&mut buffer, msg)?;
         buffer.push(10);
         input.write_all(&buffer)?;
+        self.receive()
+    }
+    fn receive(&mut self) -> io::Result<Row> {
+        let input = self.input.as_mut().unwrap();
+        let mut buffer = Vec::new();
         loop {
             buffer.clear();
             if self.output.read_until(10, &mut buffer)? == 0 {
-                return Err(io::Error::other("snippet interpreter exited"));
+                return Err(crate::status_error(
+                    self.child.wait()?.code().unwrap_or(255),
+                ));
             }
-            let response = crate::json::decode(&buffer, false)
+            let response = crate::json::decode(&buffer, self.language == Language::Javascript)
                 .ok_or_else(|| io::Error::other("invalid snippet response"))?;
             let Some(op) = response.get("record_method").and_then(Value::as_str) else {
                 return Ok(response);
@@ -461,11 +547,75 @@ impl Evaluator {
         }
         context.insert("phase".into(), phase.into());
         context.insert("r".into(), row.clone().into());
-        let reply = self.exchange(&context)?;
+        let mut reply = if self.outstanding > 0 {
+            self.outstanding -= 1;
+            self.receive()?
+        } else {
+            self.exchange(&context)?
+        };
+        if matches!(self.language, Language::Perl | Language::PerlSdk) {
+            for key in ["r", "value"] {
+                if let Some(Value::Object(new)) = reply.get_mut(key) {
+                    retain_numbers(row, new)
+                }
+            }
+        }
         if let Some(error) = reply.get("error") {
             return Err(io::Error::other(error.text()));
         }
         Ok(reply)
+    }
+    // The first request establishes paths. Later bundles include only
+    // complete records already available in the reader, so pipes never
+    // wait for a full bundle. The Perl worker can still make SDK calls
+    // between replies without consuming a queued request as an RPC reply.
+    fn prime(
+        &mut self,
+        rows: &VecDeque<(Row, String)>,
+        line: u64,
+        transform: bool,
+    ) -> io::Result<()> {
+        if !self.bound || rows.len() < 2 || self.outstanding != 0 {
+            return Ok(());
+        }
+        let perl = matches!(self.language, Language::Perl | Language::PerlSdk);
+        let mut buf = Vec::with_capacity(4096);
+        if perl {
+            buf.push(b'[');
+        }
+        let mut count = 0;
+        for (i, (record, name)) in rows.iter().enumerate() {
+            let mut q = Row::from([
+                ("phase".into(), "code".into()),
+                ("line".into(), (line + i as u64 + 1).into()),
+                ("filename".into(), name.clone().into()),
+                ("r".into(), record.clone().into()),
+            ]);
+            if transform {
+                q.insert("before".into(), Value::Array(vec![]));
+                q.insert("after".into(), Value::Array(vec![]));
+            }
+            let mark = buf.len();
+            write_message(&mut buf, &q)?;
+            buf.push(if perl { b',' } else { 10 });
+            // Plain newline workers cannot wait for host callbacks. Keep
+            // their entire packet smaller than a single pipe write.
+            if !perl && buf.len() > 4096 {
+                buf.truncate(mark);
+                break;
+            }
+            count += 1;
+        }
+        if count < 2 {
+            return Ok(());
+        }
+        if perl {
+            buf.pop();
+            buf.extend_from_slice(b"]\n");
+        }
+        self.input.as_mut().unwrap().write_all(&buf)?;
+        self.outstanding = count;
+        Ok(())
     }
     pub fn join(code: String, js: bool) -> io::Result<Self> {
         Self::new(&Options {
@@ -860,6 +1010,24 @@ impl Runner {
         if self.options.files.is_empty() {
             self.options.files.push("-".to_owned())
         }
+        let o = &self.options;
+        let batch = matches!(o.mode.as_str(), "grep" | "xform" | "eval")
+            && o.before == 0
+            && o.after == 0
+            && o.imports.is_empty()
+            && o.pre.is_empty()
+            && o.post.is_empty()
+            && ![
+                "push_input",
+                "eval",
+                "require",
+                "use ",
+                "goto",
+                "&",
+                "*main",
+            ]
+            .iter()
+            .any(|s| o.code.contains(s));
         for name in std::mem::take(&mut self.options.files) {
             let source: Box<dyn Read> = if name == "-" {
                 Box::new(io::stdin())
@@ -889,6 +1057,25 @@ impl Runner {
                     return Ok(crate::json::invalid(&line, false));
                 };
                 self.pending.push_back((row, name.clone()));
+                if batch && self.line > 0 {
+                    let mut used = 0;
+                    for next in input.buffer().split_inclusive(|&c| c == 10).take(31) {
+                        if next.last() != Some(&10) || next.len() + used > 32768 {
+                            break;
+                        }
+                        let Some(row) = crate::json::decode(next, false) else {
+                            break;
+                        };
+                        self.pending.push_back((row, name.clone()));
+                        used += next.len();
+                    }
+                    input.consume(used);
+                    self.vm.borrow_mut().prime(
+                        &self.pending,
+                        self.line,
+                        self.options.mode == "xform",
+                    )?;
+                }
                 let code = self.drain(false, out)?;
                 if code != 0 {
                     return Ok(code);
@@ -957,8 +1144,14 @@ pub fn run(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<Option
         return Ok(None);
     };
     options.typescript = ts;
+    let original = options.language == Language::Perl;
     let runner = match Runner::create(options) {
         Ok(r) => r,
+        Err(e) if original && e.to_string().starts_with("Compilation error:") => {
+            eprintln!("{e}");
+            crate::help::show(&[args[0].clone(), "--help".into()])?;
+            return Ok(Some(1));
+        }
         Err(e) => {
             eprintln!("recs: {e}");
             return Ok(Some(255));
@@ -966,6 +1159,7 @@ pub fn run(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<Option
     };
     match runner.run(out) {
         Ok(code) => Ok(Some(code)),
+        Err(e) if crate::exit_code(&e).is_some() => Ok(crate::exit_code(&e)),
         Err(e) if e.kind() == io::ErrorKind::Other => {
             eprintln!("recs: {e}");
             Ok(Some(255))

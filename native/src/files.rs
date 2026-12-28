@@ -17,11 +17,17 @@ pub fn is_input(path: &str) -> bool {
     Path::new(path).metadata().is_ok_and(|meta| !meta.is_dir())
 }
 
-fn annotate(name: &str, field: &str, cmd: &str, invert: bool, code: &str) -> Option<Operation> {
+fn annotate(
+    name: &str,
+    field: &str,
+    cmd: &str,
+    invert: bool,
+    expr: std::rc::Rc<Expr>,
+) -> Option<Operation> {
     let name = name.to_owned();
     let field = field.to_owned();
     let grep = cmd == "grep";
-    let expr = Expr::parse(code, false)?;
+
     let mut emitted = false;
     Some(Box::new(move |data, out| {
         let Some(data) = data else {
@@ -71,11 +77,14 @@ pub fn run(args: &[String], out: &mut impl Write) -> io::Result<Option<i32>> {
     {
         return Ok(None);
     }
+    let expr = std::rc::Rc::new(Expr::parse(code, false).unwrap());
     if names.is_empty() {
-        let op = annotate("-", field.unwrap(), cmd, invert, code).unwrap();
+        let op = annotate("-", field.unwrap(), cmd, invert, expr).unwrap();
         return resume(op, args, out, io::stdin()).map(Some);
     }
     let mut status = i32::from(cmd == "grep");
+    // A list of filenames is one logical input for keyspec binding.
+    let mut plan = Plan::parse(&args[..args.len() - names.len()], false);
     for name in names {
         let mut single = args[..args.len() - names.len()].to_vec();
         if name != "-" {
@@ -86,16 +95,17 @@ pub fn run(args: &[String], out: &mut impl Write) -> io::Result<Option<i32>> {
             single.push(name.clone());
         }
         let result = if let Some(k) = field {
-            let op = annotate(name, k, cmd, invert, code).unwrap();
+            let op = annotate(name, k, cmd, invert, expr.clone()).unwrap();
             if name == "-" {
                 resume(op, &single, out, io::stdin())?
             } else {
                 resume(op, &single, out, File::open(name)?)?
             }
         } else {
-            let Some(plan) = Plan::parse(&single, false) else {
+            let Some(plan) = plan.as_mut() else {
                 return Err(io::Error::other("input file changed during processing"));
             };
+            plan.file = (name != "-").then(|| name.clone());
             plan.run(&single, out)?
         };
         if result > 1 {

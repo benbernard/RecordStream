@@ -34,7 +34,7 @@ pub enum Stage {
     Ordered(Operation),
     Bulk(Box<Bulk>),
     Script(Box<Runner>),
-    Program(Vec<String>, File, bool),
+    Program(Vec<String>, File),
 }
 impl Stage {
     pub(crate) fn parse(args: &[String]) -> Option<Self> {
@@ -55,16 +55,21 @@ impl Stage {
     pub(crate) fn feed(&mut self, line: &[u8], out: &mut Vec<u8>) -> io::Result<()> {
         match self {
             Self::Ordered(op) => {
-                if let Flow::Exit(n) = op(Some(line), out).ok_or_else(invalid)? {
+                let failed = || crate::status_error(crate::json::invalid(line, false));
+                if let Flow::Exit(n) = op(Some(line), out).ok_or_else(failed)? {
                     if n != 0 {
-                        return Err(invalid());
+                        return Err(crate::status_error(n));
                     }
                 }
                 Ok(())
             }
             Self::Bulk(b) => b.push(line, out),
-            Self::Script(r) => r.push(decode(line, false).ok_or_else(invalid)?, out),
-            Self::Program(_, f, _) => {
+            Self::Script(r) => r.push(
+                decode(line, false)
+                    .ok_or_else(|| crate::status_error(crate::json::invalid(line, false)))?,
+                out,
+            ),
+            Self::Program(_, f) => {
                 f.write_all(line)?;
                 writeln!(f)
             }
@@ -78,7 +83,7 @@ impl Stage {
             }
             Self::Bulk(b) => return b.finish(out),
             Self::Script(mut r) => r.finish(&mut buf)?,
-            Self::Program(cmd, mut f, ts) => {
+            Self::Program(cmd, mut f) => {
                 f.rewind()?;
                 let mut child = Command::new(&cmd[0])
                     .args(&cmd[1..])
@@ -86,9 +91,9 @@ impl Stage {
                     .stdout(Stdio::piped())
                     .spawn()?;
                 io::copy(&mut child.stdout.take().unwrap(), out)?;
-                if !child.wait()?.success() && !ts {
-                    return Err(io::Error::other("pipeline command failed"));
-                }
+                // A shell filter can signal no matches with status 1. Its
+                // output is still valid and the remaining stages must close.
+                child.wait()?;
             }
         }
         out.write_all(&buf)
@@ -345,7 +350,7 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
             continue;
         }
         if !recs {
-            stages.push(Stage::Program(stage.to_vec(), tempfile::tempfile()?, ts));
+            stages.push(Stage::Program(stage.to_vec(), tempfile::tempfile()?));
             continue;
         }
         let mut cmd = normal(stage).ok_or_else(invalid)?;

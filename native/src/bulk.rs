@@ -298,7 +298,7 @@ impl Bulk {
     pub fn push(&mut self, line: &[u8], out: &mut Vec<u8>) -> io::Result<()> {
         if let Kind::Sort(s) = &mut self.kind {
             if !s.push_line(line)? {
-                return Err(io::Error::other("invalid sort record"));
+                return Err(crate::status_error(crate::json::invalid(line, false)));
             }
             return Ok(());
         }

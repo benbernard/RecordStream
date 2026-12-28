@@ -185,6 +185,10 @@ impl Graph {
                 let code = crate::json::invalid(&line, false);
                 return Ok(if self.gd || code == 2 { code } else { 25 });
             };
+            if first {
+                self.fields = crate::groups::available(&self.fields.join(","), &row)?;
+                series.resize_with(self.fields.len(), Vec::new);
+            }
             if first && self.gd && self.dump {
                 for field in &self.fields {
                     writeln!(out, "field: {field}")?;
@@ -193,7 +197,17 @@ impl Graph {
             first = false;
             let mut values = vec![];
             for (i, k) in self.fields.iter().enumerate() {
-                let v = row.get(k).unwrap_or(&Value::Null);
+                // GD::Graph indexes the resulting names directly, whereas
+                // tognuplot resolves each selected path on the record.
+                let v = if self.gd {
+                    row.get(k)
+                } else {
+                    crate::expr::lookup(&row, k)
+                }
+                .unwrap_or(&Value::Null);
+                if self.gd && self.dump && v.is_null() {
+                    eprintln!("Use of uninitialized value $record_spec[{i}] in join");
+                }
                 if self.gd {
                     series[i].push(v.clone());
                 }

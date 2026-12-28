@@ -126,3 +126,47 @@ pub fn expand(spec: &str, row: &Row) -> io::Result<Vec<String>> {
     }
     Ok(result)
 }
+
+// Perl checks that intermediate containers exist when binding a key group.
+// A missing final leaf is still selectable. A scalar cannot be traversed.
+pub fn available(spec: &str, row: &Row) -> io::Result<Vec<String>> {
+    let mut fields = expand(spec, row)?;
+    if TYPESCRIPT.get().copied().unwrap_or_default() {
+        return Ok(fields);
+    }
+    let mut kept = Vec::with_capacity(fields.len());
+    for field in fields.drain(..) {
+        // A regex walk already found its containers, also for the
+        // literal #index path that Perl rejects only on access.
+        if field.contains("/#index/") || container_exists(row, &field)? {
+            kept.push(field);
+        }
+    }
+    Ok(kept)
+}
+pub fn container_exists(row: &Row, spec: &str) -> io::Result<bool> {
+    if !spec.contains('/') {
+        return Ok(true);
+    }
+    let mut parts = crate::expr::components(spec);
+    let Some(first) = parts.next() else {
+        return Ok(true);
+    };
+    let mut node = row.get(first.as_ref());
+    for part in parts {
+        node = match node {
+            None | Some(Value::Null) => return Ok(false),
+            Some(Value::Object(map)) => map.get(part.as_ref()),
+            Some(Value::Array(arr)) => part
+                .strip_prefix('#')
+                .and_then(|i| i.parse::<usize>().ok())
+                .and_then(|i| arr.get(i)),
+            _ => {
+                return Err(io::Error::other(format!(
+                    "Cannot look for {part} in scalar"
+                )))
+            }
+        }
+    }
+    Ok(true)
+}

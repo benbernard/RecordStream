@@ -37,6 +37,15 @@ def cases(Case):
     yield exact("large sum and mean",["collate","-a","sum,x","-a","avg,x"],src,
                 '{"avg_x":1000000000000000001,"sum_x":2000000000000000002}\n')
     yield exact("large variance",["collate","-a","var,x"],src,'{"var_x":1}\n')
+    # x offsets are [0,2,4,6], y offsets are [6,4,2,0]. The population
+    # variance is (9+1+1+9)/4, and y is a perfect decreasing linear fit.
+    z, neg = ("0.0", "-1.0") if os.environ.get("RECS_JSON_BACKEND") == "XS" else ("0", "-1")
+    for order in [(0,2,4,6), (6,4,2,0), (2,4,6,0)]:
+        points = "".join(json.dumps({"x":10**16+k, "y":10**16+6-k})+"\n" for k in order)
+        yield exact("centered statistics " + str(order),
+                    ["collate","-a","var,x","-a","cov,x,y","-a","corr,x,y","-a","linreg,x,y"],
+                    points, '{"corr_x_y":%s,"cov_x_y":-5,"linreg_x_y":{"alpha":2e+16,'
+                    '"alpha_se":%s,"beta":%s,"beta_se":%s},"var_x":5}\n' % (neg,z,neg,z))
     yield exact("large delta",["delta","-k","x"],src,'{"x":2}\n')
     yield exact("large sort",["sort","-k","x=n"],'{"x":1000000000000000001}\n{"x":1e+18}\n',
                 '{"x":%s}\n{"x":1000000000000000001}\n'%wide_json(Decimal('1e+18'),'1e+18'))

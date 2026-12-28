@@ -1,7 +1,7 @@
 //! Line-oriented input and presentation commands.
 use crate::value::Value;
 use crate::{
-    expr::{key, scalar, truth, Row},
+    expr::{scalar, truth, Row},
     ordered::{json, Flow, Operation},
     stream::{decode, keys},
 };
@@ -124,7 +124,12 @@ fn fromre(args: &[String]) -> Option<Operation> {
             if let Some(found) = re.captures(std::str::from_utf8(line).ok()?) {
                 let mut row = Row::new();
                 for (i, v) in found.into_iter().skip(1).enumerate() {
-                    row.insert(fields.get(i).cloned().unwrap_or_else(|| i.to_string()), v);
+                    let name = fields.get(i).cloned().unwrap_or_else(|| i.to_string());
+                    let name = name
+                        .strip_prefix('@')
+                        .map(|k| crate::expr::fuzzy(&row, k))
+                        .unwrap_or(name);
+                    *crate::expr::path_mut(&mut row, &name)? = v;
                 }
                 json(out, &row)?;
             }
@@ -166,7 +171,7 @@ pub fn multi(args: &[String], ts: bool) -> Option<Operation> {
             names
                 .split(',')
                 .map(|s| {
-                    (key(s)
+                    (!s.starts_with('$')
                         || s.strip_prefix('$')
                             .is_some_and(|n| n.parse::<usize>().is_ok()))
                     .then(|| s.to_owned())
@@ -200,9 +205,6 @@ pub fn multi(args: &[String], ts: bool) -> Option<Operation> {
                     let n = n.parse::<usize>().ok()?;
                     *used.get_mut(n)? = true;
                     let field = caps.get(n)?.text();
-                    if !key(&field) {
-                        return None;
-                    }
                     fields.push(field.to_owned());
                 } else {
                     fields.push(name.clone())
@@ -224,7 +226,7 @@ pub fn multi(args: &[String], ts: bool) -> Option<Operation> {
                     && (if ts {
                         row.contains_key(&k)
                     } else {
-                        !row.entry(k.clone()).or_insert(Value::Null).is_null()
+                        !crate::expr::path_mut(&mut row, &k)?.is_null()
                     })
                 {
                     pre = true;
@@ -234,7 +236,17 @@ pub fn multi(args: &[String], ts: bool) -> Option<Operation> {
             if pre && (!ts || !row.is_empty()) {
                 flush(&mut row, out)?;
             }
-            row.extend(pairs);
+            for (key, value) in pairs {
+                if ts {
+                    row.insert(key, value);
+                } else {
+                    let key = key
+                        .strip_prefix('@')
+                        .map(|k| crate::expr::fuzzy(&row, k))
+                        .unwrap_or(key);
+                    *crate::expr::path_mut(&mut row, &key)? = value;
+                }
+            }
             if *after {
                 flush(&mut row, out)?;
             }
@@ -416,18 +428,25 @@ fn pretty(args: &[String]) -> Option<Operation> {
         };
         limit -= 1;
         let row = decode(data, false)?;
-        let names: Vec<_> = if fields.is_empty() {
-            row.keys().collect()
+        let mut names = if fields.is_empty() {
+            row.keys().cloned().collect()
         } else {
-            fields.iter().collect()
+            match crate::groups::available(&fields.join(","), &row) {
+                Ok(keys) => keys,
+                Err(error) => {
+                    eprintln!("{error}");
+                    return Some(Flow::Exit(255));
+                }
+            }
         };
+        names.sort();
         if align {
             fmt.width = fmt
                 .width
                 .max(names.iter().map(|k| k.width()).max().unwrap_or(0));
         }
         writeln!(out, "{:-<70}", "").ok()?;
-        for k in names {
+        for k in &names {
             fmt.print(
                 out,
                 0,

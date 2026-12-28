@@ -1,7 +1,7 @@
 //! Stateful streaming operations retain only operation state and the current line.
 use crate::value::Value;
 use crate::{
-    expr::{key, scalar, truth, Expr, Row},
+    expr::{scalar, truth, Expr, Row},
     stream::{decode, keys},
 };
 use std::{
@@ -130,7 +130,7 @@ fn flatten(row: &mut Row, name: String, value: Value, depth: i32, sep: &str) -> 
             _ => {}
         }
     }
-    row.insert(name, value);
+    *crate::expr::path_mut(row, &name)? = value;
     Some(())
 }
 
@@ -143,7 +143,7 @@ fn transform(args: &[String]) -> Option<Operation> {
         let arg = it.next()?;
         match flag.as_str() {
             "--depth" => depth = arg.parse().ok()?,
-            "--separator" if !arg.contains(['/', '@', '\\']) => sep = arg.clone(),
+            "--separator" => sep = arg.clone(),
             f => {
                 let depth = match f {
                     "--key" | "-k" | "--field" | "-f" => depth,
@@ -162,10 +162,28 @@ fn transform(args: &[String]) -> Option<Operation> {
             }
         }
     }
+    let mut bound = None;
     Some(records(move |mut row, out| {
-        for (k, d) in &fields {
-            let val = row.remove(k).unwrap_or(Value::Null);
-            flatten(&mut row, k.clone(), val, *d, &sep)?;
+        if bound.is_none() {
+            let mut specs = Vec::new();
+            for (k, depth) in &fields {
+                for field in crate::groups::available(k, &row).ok()? {
+                    specs.push((field, *depth));
+                }
+            }
+            bound = Some(specs);
+        }
+        for (k, d) in bound.as_ref()? {
+            let val = if let Some((parent, leaf)) = k.rsplit_once('/') {
+                let Some(obj) = crate::expr::path_mut(&mut row, parent)?.as_object_mut() else {
+                    eprintln!("Cannot flatten into non-hash reference, skipping spec {k}");
+                    continue;
+                };
+                obj.remove(leaf)
+            } else {
+                row.remove(k)
+            };
+            flatten(&mut row, k.clone(), val.unwrap_or(Value::Null), *d, &sep)?;
         }
         json(out, &row)
     }))
@@ -202,7 +220,21 @@ fn top(args: &[String]) -> Option<Operation> {
             fields = if spec.is_empty() {
                 vec![]
             } else {
-                crate::groups::expand(&spec, &row).ok()?
+                let selected = match crate::groups::available(&spec, &row) {
+                    Ok(keys) => keys,
+                    Err(e) => {
+                        eprintln!("{e}");
+                        return Some(Flow::Exit(255));
+                    }
+                };
+                for k in &fields {
+                    if let Some((parent, _)) =
+                        k.split_once('/').filter(|_| !k.starts_with(['!', '@']))
+                    {
+                        row.entry(parent.into()).or_default();
+                    }
+                }
+                selected
             };
             bound = true;
         }
@@ -377,7 +409,7 @@ fn substream(args: &[String]) -> Option<Operation> {
         if flag == "--lang" {
             continue;
         }
-        let predicate = if let Some(e) = Expr::parse(code, false).filter(|_| !js) {
+        let predicate = if let Some(e) = Expr::ordered(code).filter(|_| !js) {
             Predicate::Native(Box::new(e))
         } else {
             Predicate::Script(Box::new(
@@ -391,6 +423,7 @@ fn substream(args: &[String]) -> Option<Operation> {
         }
     }
     let mut line_no = 0;
+    let mut end_line = 0;
     let mut active = false;
     Some(Box::new(move |line, out| {
         let Some(line) = line else {
@@ -407,7 +440,8 @@ fn substream(args: &[String]) -> Option<Operation> {
         if active {
             json(out, &row)?;
             if let Some(expr) = &mut end {
-                if expr.test(&mut row, line_no)? {
+                end_line += 1;
+                if expr.test(&mut row, end_line)? {
                     return Some(Flow::Exit(0));
                 }
             }
@@ -462,7 +496,7 @@ fn pivot(args: &[String]) -> Option<Operation> {
     let [flag, k] = args else {
         return None;
     };
-    if !matches!(flag.as_str(), "-f" | "--field") || !key(k) {
+    if !matches!(flag.as_str(), "-f" | "--field") || k.is_empty() {
         return None;
     }
     let k = k.clone();
@@ -471,7 +505,15 @@ fn pivot(args: &[String]) -> Option<Operation> {
     Some(Box::new(move |line, out| {
         if let Some(data) = line {
             let mut row = decode(data, false)?;
-            let name = scalar(&row.remove(&k).unwrap_or(Value::Null))?;
+            let name = if k.contains(['/', '@']) {
+                let key = k.strip_prefix('@').map(|n| crate::expr::fuzzy(&row, n));
+                scalar(crate::expr::path_mut(
+                    &mut row,
+                    key.as_deref().unwrap_or(&k),
+                )?)?
+            } else {
+                scalar(&row.remove(&k).unwrap_or(Value::Null))?
+            };
             let n = columns.entry(name.clone()).or_default();
             if *n == rows.len() {
                 rows.push(Row::new());
@@ -567,7 +609,11 @@ fn decollate(args: &[String]) -> Option<Operation> {
         };
         match op {
             Step::Array(src, dst) => {
-                if let Some(a) = crate::expr::lookup(row, src).and_then(Value::as_array) {
+                if let Some(value) = crate::expr::lookup(row, src).filter(|v| !v.is_null()) {
+                    let Some(a) = value.as_array() else {
+                        eprintln!("Can't use scalar as an ARRAY ref");
+                        return Some(Flow::Exit(255));
+                    };
                     for v in a {
                         emit(dst, v.clone(), None)?
                     }
@@ -639,15 +685,25 @@ fn join(args: &[String]) -> Option<Operation> {
     if !crate::files::is_input(path) {
         return None;
     }
-    fn group(row: &Row, fields: &[String]) -> Option<String> {
-        Some(
-            fields
-                .iter()
-                .map(|k| scalar(crate::expr::lookup(row, k).unwrap_or(&Value::Null)))
-                .collect::<Option<Vec<_>>>()?
-                .join("\x1e"),
-        )
-    }
+    // Perl fetches a reference for each join key, which leaves a null
+    // in both records when a field does not exist. TS reads without writing.
+    let ts = js || crate::groups::TYPESCRIPT.get().copied().unwrap_or_default();
+    let group = move |row: &mut Row, fields: &[String]| -> Option<String> {
+        fields
+            .iter()
+            .map(|key| {
+                if let Some(value) = crate::expr::lookup(row, key) {
+                    return scalar(value);
+                }
+                if !ts {
+                    let name = key.strip_prefix('@').map(|k| crate::expr::fuzzy(row, k));
+                    crate::expr::path_mut(row, name.as_deref().unwrap_or(key))?;
+                }
+                Some(String::new())
+            })
+            .collect::<Option<Vec<_>>>()
+            .map(|pieces| pieces.join("\x1e"))
+    };
     let mut lookup: HashMap<String, Vec<Row>> = HashMap::new();
     let mut insertion_order = vec![];
     for (i, line) in BufReader::new(std::fs::File::open(path).ok()?)
@@ -660,8 +716,8 @@ fn join(args: &[String]) -> Option<Operation> {
         } else {
             &line
         };
-        let row = decode(bytes, false)?;
-        let k = group(&row, &db)?;
+        let mut row = decode(bytes, false)?;
+        let k = group(&mut row, &db)?;
         if js && !lookup.contains_key(&k) {
             insertion_order.push(k.clone());
         }
@@ -670,8 +726,8 @@ fn join(args: &[String]) -> Option<Operation> {
     let mut seen = std::collections::HashSet::new();
     Some(Box::new(move |line, out| {
         if let Some(line) = line {
-            let row = decode(line, false)?;
-            let k = group(&row, &input)?;
+            let mut row = decode(line, false)?;
+            let k = group(&mut row, &input)?;
             if let Some(matches) = lookup.get_mut(&k) {
                 for item in matches {
                     if accumulate {

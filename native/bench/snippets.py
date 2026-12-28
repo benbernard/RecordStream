@@ -21,6 +21,17 @@ MODES = {
 }
 
 
+def comparisons():
+    # Same expression, record order, validation and process-level timing.
+    # TS also defaults to JavaScript and accepts Perl/Python SDK programs.
+    for name, opts in MODES.items():
+        yield name, BINS["rust"] + ["grep", *opts]
+        if name in {"automatic", "Perl expression"}:
+            yield name, BINS["perl"] + ["grep", *opts]
+        if name in {"automatic", "JS", "Python SDK", "Perl SDK"}:
+            yield name, BINS["ts"] + ["grep", *opts]
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--output", default="snippets.csv")
@@ -37,9 +48,9 @@ def main():
             rows = [{"value": (i+50) % 100} for i in range(size)]
             expected = [r for r in rows if r["value"] > 49]
             data.write_text("".join(json.dumps(r, separators=(",", ":"))+"\n" for r in rows))
-            for name, opts in MODES.items():
-                cmd = BINS["rust"] + ["grep", *opts]
-                result = subprocess.check_output(cmd, input=data.read_bytes(), timeout=30)
+            for name, cmd in comparisons():
+                result = subprocess.check_output(cmd, input=data.read_bytes(), timeout=90,
+                                                 env=dict(os.environ, RECS_RUNTIME=str(Path.cwd())))
                 assert [json.loads(line) for line in result.splitlines()] == expected, name
                 samples = [measure([cmd], data, False) for _ in range(args.runs)]
                 actual = {r[3] for r in samples}

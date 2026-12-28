@@ -364,6 +364,10 @@ def driver_cases(tmp):
     png = tmp / "graph.png"
     yield Case("GD line graph", ["togdgraph","--type","line","--key","a,value","--png-file",str(png),
                                  "--dump-use-spec"], data, artifact=png)
+    for spec in ("n/a,n/b", "c d,e.f"):
+        yield Case("GD keyspec " + spec, ["togdgraph","-k",spec,"--png-file",str(png),
+                   "--dump-use-spec"], b'{"n":{"a":1,"b":2},"c d":1,"e.f":2}\n'
+                   b'{"n":{"a":2,"b":1},"c d":2,"e.f":1}\n', artifact=png)
     db = tmp / "write.sqlite"
     yield Case("SQLite write", ["todb","--table","sample","-k","a=INTEGER,value=INTEGER",
                                 "--dbfile",str(db)], data, artifact=db)
@@ -593,7 +597,7 @@ def check(case):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--group", choices=["help","data","unicode","drivers","properties","keys","all"], default="all")
+    parser.add_argument("--group", choices=["help","data","unicode","drivers","properties","keys","review","all"], default="all")
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--seed", type=int, default=786129)
     parser.add_argument("--report")
@@ -653,6 +657,11 @@ def main():
             from tests.properties import keys as key_cases
             for case in key_cases(Case):
                 case.group = "keys"
+                cases.append(case)
+        if opts.group in ("all", "review", "data"):
+            from tests.review import cases as review_cases
+            for case in review_cases(tmp, Case):
+                case.group = "review"
                 cases.append(case)
         with ThreadPoolExecutor(opts.jobs) as pool:
             results = list(pool.map(check, cases))

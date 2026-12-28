@@ -178,6 +178,10 @@ fn input(args: &[String], csv: bool) -> Option<Operation> {
                 .filter(|k| !csv || !(k.is_empty() || k.as_str() == "0"))
                 .cloned()
                 .unwrap_or_else(|| i.to_string());
+            let name = name
+                .strip_prefix('@')
+                .map(|k| crate::expr::fuzzy(&row, k))
+                .unwrap_or(name);
             *crate::expr::path_mut(&mut row, &name)? = if undefined.contains(&i) {
                 crate::value::Value::Null
             } else {
@@ -190,7 +194,7 @@ fn input(args: &[String], csv: bool) -> Option<Operation> {
 
 // Text::CSV's binary mode uses escape + '0' for an embedded NUL.
 pub fn csv_field(out: &mut Vec<u8>, s: &str, sep: char) {
-    if s.contains(sep) || s.bytes().any(|b| b <= b' ' || b == b'"') {
+    if s.contains(sep) || s.bytes().any(|b| b <= b' ' || b == 127 || b == b'"') {
         out.push(b'"');
         for b in s.bytes() {
             match b {
@@ -218,12 +222,7 @@ fn output(args: &[String]) -> Option<Operation> {
             _ => return None,
         }
     }
-    if sep == '"'
-        || fields
-            .iter()
-            .enumerate()
-            .any(|(i, k)| fields[..i].contains(k))
-    {
+    if sep == '"' {
         return None;
     }
     let mut first = true;
@@ -236,7 +235,13 @@ fn output(args: &[String]) -> Option<Operation> {
             if fields.is_empty() {
                 fields.extend(row.keys().cloned());
             } else {
-                fields = crate::groups::expand(&fields.join(","), &row).ok()?;
+                fields = match crate::groups::available(&fields.join(","), &row) {
+                    Ok(f) => f,
+                    Err(e) => {
+                        eprintln!("{e}");
+                        return Some(Flow::Exit(255));
+                    }
+                };
             }
             first = false;
         }
