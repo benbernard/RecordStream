@@ -50,6 +50,7 @@ jobs:
           python native/log_drivers.py "$RUNNER_TEMP/perl"
           export PERL5LIB="$RUNNER_TEMP/perl"
           /usr/bin/python3 native/diff.py --group drivers --report drivers.json
+          python native/coverage.py differences.json drivers.json > coverage.md
           python native/diff.py --group data --report xs.json
       - uses: actions/upload-artifact@v4
         if: matrix.platform == 'linux-x64' && always()
@@ -58,6 +59,7 @@ jobs:
           path: |
             differences.json
             drivers.json
+            coverage.md
             xs.json
             measurements.csv
       - name: Package compatibility runtime

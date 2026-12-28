@@ -29,12 +29,15 @@ class Case:
     expected: tuple | None = None
     backend: str = "rust"
     artifact: Path | None = None
+    group: str = "data"
+    namespace: bool = False
 
 
 def invoke(cmd, case):
     if case.artifact:
         case.artifact.unlink(missing_ok=True)
-    result = sp.run(cmd + case.args, input=case.data, capture_output=True, timeout=25)
+    prefix = ["--ts"] if cmd == NATIVE and case.namespace else []
+    result = sp.run(cmd + prefix + case.args, input=case.data, capture_output=True, timeout=25)
     data = result.stdout
     if case.artifact:
         if not case.artifact.exists():
@@ -107,6 +110,9 @@ def help_cases():
             yield Case(f"ts {cmd} {flag}", [cmd, flag], reference="ts")
         if cmd not in options:
             yield Case(f"ts help {cmd}", ["help", cmd], reference="ts")
+    for args in [["help"], ["story"], ["examples"], ["help","grep"], ["grep","--help-snippet"],
+                 ["collate","--help-aggregators"]]:
+        yield Case("--ts "+" ".join(args), args, reference="ts", namespace=True)
     for flag in ["--list", "list", "-V"]:
         yield Case("ts " + flag, [flag], reference="ts")
 
@@ -199,6 +205,29 @@ def data_cases(tmp):
     ]:
         for cmd in [["grep","1"], ["grep","{{x}} > 0"], ["xform","{{n}} = {{x}} + 1"]]:
             yield Case(label + " " + " ".join(cmd), cmd, blob)
+    for label, args, data in [
+        ("invalid suffix after predicate", ["grep","{{x}} == 1"], b'{"x":1,"unselected":]}\n'),
+        ("trailing comma", ["grep","1"], b'{"x":1,}\n'),
+        ("nested duplicate escape", ["grep","1"], b'{"v":{"x":1,"\\u0078":2}}\n'),
+        ("escaped controls", ["grep","1"], b'{"x":"\\r\\n\\t\\u0000"}\n'),
+        ("signed numeric text", ["eval","{{x}}"], b'{"x":"-0001"}\n'),
+        ("prefix sort", ["sort","-k","x=-l,n=n"], b'{"x":"a","n":2}\n{"x":"a\\u0000","n":1}\n{"x":"ab","n":3}\n'),
+        ("ALL placement", ["sort","-k","x=n*"], b'{"x":1}\n{"x":"ALL"}\n{"x":-1}\n'),
+        ("quoted CSV control", ["fromcsv","--header"], b'key,value\r\nx,"a,b"\r\n'),
+        ("annotation first group", ["annotate","-k","x","{{n}} = $line"], b'{"x":1}\n{"x":1}\n{"x":2}\n'),
+        ("replay after output", ["eval","$line"], b'{"x":1}\n{"x":2.5}\n'),
+        ("sort empty", ["sort","-k","x=n"], b""),
+        ("table empty", ["totable","-k","x"], b""),
+        ("spreadsheet empty", ["totable","--spreadsheet","-k","x"], b""),
+        ("count empty", ["collate","-a","count"], b""),
+    ]:
+        yield Case(label, args, data)
+    # A seekable input exercises the parallel range reader, including a
+    # boundary within a large record and a late handoff to the Perl parser.
+    wide = tmp / "bounded.jsonl"
+    wide.write_bytes((b'{"x":0,"padding":"' + b"a"*2048 + b'"}\n')*2300 +
+                     b'{"x":1,"padding":"' + b"b"*9000 + b'"}\n{"x":2.5}\n')
+    yield Case("regular file fallback after range boundary", ["grep","{{x}} > 0",str(wide)])
     for lang, expr in [("js","{{id}} > 1"),("javascript","{{id}} > 1"),
                        ("ts","{{id}} > 1"),("typescript","{{id}} > 1"),
                        ("py","r['id'] > 1"),("python","r['id'] > 1"),
@@ -257,6 +286,7 @@ def mongo_case():
     try:
         case = Case("MongoDB cursor", ["frommongo","--host",server.uri+"/?serverSelectionTimeoutMS=5000",
                                        "--name","test","--collection","zip","--query","{x:'abc',}"])
+        case.group = "drivers"
         result = check(case)
         assert queries == [("zip", {"x":"abc"})] * 2 and case.backend == "mongo", (queries, case.backend)
         return result
@@ -296,6 +326,15 @@ def unicode_cases(tmp):
     yield fixture("invalid UTF-8", ["grep","1"], b'{"x":"\xff"}\n', "", 2)
     path = tmp / "文書 🌙.jsonl"
     path.write_text(raw, encoding="utf8")
+    yield fixture("normalization preserved", ["grep","1"], '{"é":"é","é":"é"}\n', '{"é":"é","é":"é"}\n')
+    yield fixture("RTL", ["eval","{{س}}"], '{"س":"مرحبا"}\n', 'مرحبا\n')
+    yield fixture("zero width joiner", ["eval","length({{x}})"], '{"x":"👩‍💻"}\n', "3\n")
+    yield fixture("transformed key", ["xform",'{{名}} = "李"'], '{}\n','{"名":"李"}\n')
+    yield fixture("array", ["fromjsonarray"], '[{"名":"李"},{"🌙":"😀"}]', '{"名":"李"}\n{"🌙":"😀"}\n')
+    yield fixture("sort escapes", ["sort","-k","x"], '{"x":"🌙"}\n{"x":"\\u00e9"}\n', '{"x":"é"}\n{"x":"🌙"}\n')
+    yield fixture("group key", ["collate","-k","名","-a","count"], '{"名":"李"}\n{"名":"李"}\n', '{"count":2,"名":"李"}\n')
+    yield fixture("BOM CSV", ["fromcsv","--header"], '\ufeffメモ\n🌙\n', '{"メモ":"🌙"}\n')
+    yield fixture("invalid CSV bytes", ["fromcsv","-k","name"], b'bad\xff\n', "", 2)
     yield fixture("filename", ["grep","1",str(path)], "", raw)
     for lang, op in [("js","==="),("ts","==="),("py","=="),("pl","eq")]:
         yield fixture(lang + " snippet", ["grep","--lang",lang,'{{x}} '+op+' "'+text+'"'], raw, raw)
@@ -305,6 +344,9 @@ def unicode_cases(tmp):
 # Text::CSV_XS. Pure-Perl installations have different scalar flags, an
 # incremental array parser and a different interpretation of loose quotes.
 def xs_result(case, perl):
+    if case.name == "quoted CSV control":
+        # CSV_PP retains the carriage return and splits a quoted comma.
+        return b'{"key":"x","value":"a,b"}\n', "silent", 0
     if case.args == ["collate", "-k", "team", "-a", "average,value"]:
         return (perl[0].replace(b'"average_value":0,', b'"average_value":0.0,'), *perl[1:])
     if case.args == ["toptable","-x","team","-y","id","-v","value","--records"]:
@@ -366,7 +408,11 @@ def check(case):
         print("FAIL", case.name, "expected", str(expected[0][:125]), expected[1:],
               "got", str(native[0][:125]), native[1:], flush=True)
     differences = [k for k, a, b in zip(["stdout", "stderr", "exit"], perl, ts) if a != b]
-    result = (case.name, expected == native, differences, reason, case.backend, case.args[0])
+    native_diffs = [k for k, a, b in zip(["stdout","stderr","exit"], perl, native) if a != b]
+    if "address in n" in reason:
+        native_diffs = ["address"]
+    result = (case.name, expected == native, differences, reason, case.backend, case.args[0],
+              case.group, native[2], native_diffs)
     if case.reference == "utf8":
         result += ({k: [v[0].decode("utf-8", "backslashreplace"), *v[1:]]
                     for k, v in zip(["perl", "ts", "native"], (perl, ts, native))},)
@@ -394,14 +440,12 @@ def main():
         HAVE_XS = sp.run(["perl","-MCpanel::JSON::XS","-MText::CSV_XS","-e","1"],
                          stderr=sp.DEVNULL).returncode == 0
         cases = []
-        if opts.group == "drivers":
-            cases.extend(driver_cases(tmp))
-        if opts.group in ("help","all"):
-            cases.extend(help_cases())
-        if opts.group in ("data","all"):
-            cases.extend(data_cases(tmp))
-        if opts.group in ("unicode", "all"):
-            cases.extend(unicode_cases(tmp))
+        for group, generate in [("drivers", lambda: driver_cases(tmp)), ("help", help_cases),
+                                ("data", lambda: data_cases(tmp)), ("unicode", lambda: unicode_cases(tmp))]:
+            if opts.group == group or (opts.group == "all" and group != "drivers"):
+                for case in generate():
+                    case.group = group
+                    cases.append(case)
         with ThreadPoolExecutor(opts.jobs) as pool:
             results = list(pool.map(check, cases))
         if opts.group == "drivers":
