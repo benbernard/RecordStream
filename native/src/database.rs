@@ -479,6 +479,12 @@ impl Database {
                         .map(SqlValue::Integer)
                         .unwrap_or_else(|_| SqlValue::Text(i.to_string())),
                     Value::Number(n) => SqlValue::Real(n.float()),
+                    Value::Literal(pair) => {
+                        match pair.0.integral().and_then(|i| i64::try_from(i).ok()) {
+                            Some(i) => SqlValue::Integer(i),
+                            None => SqlValue::Text(pair.1.clone()),
+                        }
+                    }
                     Value::String(s) => SqlValue::Text(s.clone()),
                     Value::Bool(b) => SqlValue::Integer(i64::from(*b)),
                     v => SqlValue::Text(v.to_string()),

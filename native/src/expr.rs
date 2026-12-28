@@ -381,7 +381,7 @@ fn flag(v: bool) -> Value {
 }
 fn numeric(v: &Value) -> Number {
     let n = v.num();
-    if matches!(v, Value::Number(_)) {
+    if matches!(v, Value::Number(_) | Value::Literal(_)) {
         if let Some(i) = n.integral() {
             return Number::Int(i);
         }
@@ -702,6 +702,7 @@ pub fn truth(v: &Value) -> bool {
         Value::Null => false,
         Value::Bool(b) => *b,
         Value::Number(n) => n.float() != 0.,
+        Value::Literal(pair) => pair.0.float() != 0.,
         Value::String(s) => !s.is_empty() && s != "0",
         _ => true,
     }

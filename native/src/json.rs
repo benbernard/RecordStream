@@ -56,12 +56,27 @@ impl<'a> Parser<'a> {
             self.digits()?;
         }
         let raw = &original[..original.len() - self.rest.len()];
+        // The new fast language promises lexical round trips for untouched
+        // numeric tokens, including -0 and bare integers beyond the UV limit.
+        // In-range integer tokens other than -0 already print identically.
+        if self.fast && (float || raw == "-0") {
+            return Some(Value::Literal(Box::new((
+                Number::decimal(raw)?,
+                raw.to_owned(),
+            ))));
+        }
         if !float {
-            if *crate::value::JSON_XS && raw == "-9223372036854775808" {
+            if !self.fast && *crate::value::JSON_XS && raw == "-9223372036854775808" {
                 return Some(raw.into());
             }
             if let Some(i) = raw.parse::<i128>().ok().and_then(Number::integer) {
                 return Some(i.into());
+            }
+            if self.fast {
+                return Some(Value::Literal(Box::new((
+                    Number::decimal(raw)?,
+                    raw.to_owned(),
+                ))));
             }
             // XS preserves an out-of-range integer as a string. JSON::PP
             // converts up to 20 characters to a native numeric scalar.
@@ -71,6 +86,18 @@ impl<'a> Parser<'a> {
         }
         let value = match Number::decimal(raw)? {
             Number::Float(x) => x,
+            n if float && (!*PURE || *crate::value::JSON_XS) => {
+                // Wide integral decimals still belong to the XS float family
+                // for JSON output. Use its exponent spelling only if decoding
+                // it would produce the same exact integer, even after spilling.
+                let canonical = crate::value::decimal(n.float(), true);
+                let token = if Number::decimal(&canonical) == Some(n) {
+                    canonical
+                } else {
+                    raw.to_owned()
+                };
+                return Some(Value::Literal(Box::new((n, token))));
+            }
             n => return Some(n.into()),
         };
         if float && *PURE && !*crate::value::JSON_XS && value.fract() == 0. {

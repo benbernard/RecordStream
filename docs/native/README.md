@@ -20,8 +20,8 @@ are required for the differential tests.
   `grep '{{value}} > 49'`. Each native run required an explicit Rust
   trace with no snippet interpreter. The rest of the matrix is running.
 * Local checks passed 721 comparisons with JSON::PP and 382 data cases
-  with each XS decoder. Those totals include 9 and 21 intentional
-  arithmetic differences respectively. 42 optional driver cases passed.
+  with each XS decoder. Those totals include 9 intentional arithmetic
+  differences with PP, 18 with Cpanel::JSON::XS and 17 with JSON::XS. 42 optional driver cases passed.
   The [isolated mixed-input checks](../../native/tests/mixed.py) passed
   38/38 with no executables on PATH, including no snippet interpreter.
   The suites overlap. Work to map every original test is ongoing.
@@ -74,6 +74,10 @@ arithmetic such as `{{fee}} = {{price}} * 2` compile to native operations.
 The [fast language](../../native/fast.txt) supports nested paths,
 arithmetic, logical operations, string functions and regular expressions.
 Use `recs help --fast` for examples. It never invokes an interpreter.
+Fast mode retains untouched JSON number tokens verbatim, even inside
+arrays. Compatibility mode follows the selected Perl encoder unless it
+would lose an exact wide integer. See the [literal comparison](review.md#number-literals)
+for examples, arithmetic results and the exceptions.
 
 For user programs outside the compiled subset, the CLI launches an
 evaluator and exchanges records with it over pipes. One interpreter serves
@@ -118,7 +122,7 @@ a diagnostic and status 2. Some drivers, legacy Perl modules and SDKs have
 their own decoding and error rules. Rendering a glyph
 still depends on the font or terminal. The [Unicode table](coverage.md#unicode-observations)
 shows actual output, diagnostic class and exit code for each implementation
-across 35 text cases and two additional driver cases, including filenames, nested key specs, input escapes, SDK
+across 38 text cases and two additional driver cases, including filenames, nested key specs, input escapes, SDK
 languages, RTL, combining characters, zero-width joiners and malformed bytes.
 
 ## Ordering, memory and disk
@@ -170,6 +174,7 @@ python3 native/tests/perl_api.py --report perl-api.json
 python3 native/tests/ts.py --verify-units --report ts-replay.json
 python3 native/tests/cli.py --report ts-cli.json
 bun native/tests/js_api.ts js-api.json
+python3 native/tests/literals.py --report literals.json
 python3 native/diff.py --report differences.json
 ```
 

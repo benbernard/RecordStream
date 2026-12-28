@@ -30,6 +30,9 @@ pub enum Value {
     Null,
     Bool(bool),
     Number(Number),
+    // Only validated number tokens enter here. Their JSON spelling and their
+    // arithmetic value live independently so even a nested copy round-trips.
+    Literal(Box<(Number, String)>),
     String(String),
     Array(Vec<Value>),
     Object(Row),
@@ -116,6 +119,7 @@ impl Value {
     pub fn num(&self) -> Number {
         match self {
             Self::Number(n) => *n,
+            Self::Literal(pair) => pair.0,
             Self::Bool(b) => Number::Int(i128::from(*b)),
             Self::Null => Number::Float(0.),
             Self::String(s) => Number::coerce(s),
@@ -133,6 +137,7 @@ impl Value {
             Self::Null => String::new(),
             Self::Bool(b) => u8::from(*b).to_string(),
             Self::Number(n) => n.to_string(),
+            Self::Literal(pair) => pair.0.to_string(),
             Self::String(s) => s.clone(),
             Self::Array(_) => format!("ARRAY(0x{:x})", self.identity()),
             Self::Object(_) => format!("HASH(0x{:x})", self.identity()),
@@ -143,6 +148,7 @@ impl Value {
             Self::Null => out.write_all(b"null"),
             Self::Bool(b) => out.write_all(if *b { b"true" } else { b"false" }),
             Self::Number(n) => n.write(out),
+            Self::Literal(pair) => out.write_all(pair.1.as_bytes()),
             Self::String(s) => Ok(serde_json::to_writer(out, s)?),
             Self::Object(row) => write_row(out, row),
             Self::Array(list) => {

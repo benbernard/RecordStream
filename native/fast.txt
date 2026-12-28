@@ -16,6 +16,8 @@ Other functions  defined, coalesce, abs, int
 Comparisons yield 1 or an empty string. Length and offsets count Unicode
 code points. Numeric context accepts leading numeric text. Integers beyond
 the signed and unsigned 64-bit ranges promote to double for arithmetic.
+Untouched JSON numbers keep their spelling, including 1.50 and -0.
+Whole values like 1e18 use exact integer arithmetic within those ranges.
 Invalid UTF-8, malformed input, invalid expressions and division by zero
 return 2. No scripting runtime is used for fast expressions.
 

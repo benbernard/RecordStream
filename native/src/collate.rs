@@ -1041,7 +1041,7 @@ impl Bucket {
                                 "".into()
                             } else if *PURE
                                 && capacity.is_none()
-                                && matches!(value, Value::Number(_))
+                                && matches!(value, Value::Number(_) | Value::Literal(_))
                             {
                                 value.text().into()
                             } else {
