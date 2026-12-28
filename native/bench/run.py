@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""Linux end-to-end measurements. Run from the repo root, with compiled binaries."""
+import argparse
+import csv
+import itertools
+import json
+import os
+from pathlib import Path
+import statistics
+import subprocess as sp
+import sys
+import tempfile
+import time
+
+BINS = {"perl": ["perl", "perl/recs"], "ts": ["bin/recs"],
+        "rust": [os.getenv("RECS_NATIVE", "native/target/release/recs")]}
+FIELDS = "id,team,value,text"
+FILTER = ["grep", "{{value}} > 49"]
+CHANGE = ["xform", "{{n}} = {{value}} + 1"]
+CASES = {
+    "identity": ["grep", "1"],
+    "grep": FILTER,
+    "xform": CHANGE,
+    "eval": ["eval", "{{value}} * 2"],
+    "sort": ["sort", "-k", "value=n"],
+    "collate": ["collate", "-k", "team", "-a", "count", "-a", "sum,value", "-a", "max,value"],
+    "join": ["join", "team", "team", "DB"],
+    "totable": ["totable", "-k", "id,team,value"],
+    "tocsv": ["tocsv", "-k", FIELDS],
+    "multiplex": ["multiplex", "-n", "1000", "recs-collate", "-a", "count"],
+    "chain": ["chain", "recs-grep", FILTER[1], "|", "recs-xform", CHANGE[1]],
+    "pipe": [*FILTER, "|", *CHANGE],
+    "fromcsv": ["fromcsv", "-k", FIELDS],
+    "fromsplit": ["fromsplit", "-k", FIELDS],
+    "fromjsonarray": ["fromjsonarray"],
+}
+FORMATS = {"fromcsv": "csv", "fromsplit": "csv", "fromjsonarray": "array"}
+SIZES = {"empty": 0, "one": 1, "ten": 10, "short": 100000,
+         "array": 64000000, "1GB": 10**9, "10GB": 10**10}
+STREAM = {"identity", "grep", "xform", "eval", "collate", "fromcsv", "fromsplit"}
+
+
+def generate(path, size, fmt):
+    # Repeat a varied block. Exact counts and file sizes go in the results.
+    wide = size in ("array", "1GB", "10GB")
+    rows = []
+    for i in range(1000):
+        row = [i, f"t{i % 16}", i * 37 % 100, "abcdefgh" * (256 if wide else 3)]
+        if fmt == "csv":
+            rows.append(",".join(map(str, row)))
+        else:
+            rows.append(json.dumps(dict(zip(FIELDS.split(","), row)), separators=(",", ":")))
+    sep = ",\n" if fmt == "array" else "\n"
+    block = (sep.join(rows) + sep).encode()
+    target = SIZES[size]
+    repeats = (target + len(block) - 1) // len(block) if wide else target // len(rows)
+    with path.open("wb") as f:
+        if fmt == "array" and target:
+            f.write(b"[")
+        for _ in range(repeats):
+            f.write(block)
+        if not wide and target % len(rows):
+            f.write((sep.join(rows[:target]) + sep).encode())
+        if fmt == "array" and target:
+            f.seek(-2, 1)
+            f.write(b"]\n")
+    return repeats * len(rows) if wide else target
+
+
+def command(name, impl, db):
+    args = [str(db) if a == "DB" else a for a in CASES[name]]
+    if impl == "ts" and name in ("chain", "multiplex"):
+        args = [a.removeprefix("recs-") for a in args]
+        if name == "multiplex":
+            args.insert(3, "--")
+    if name == "pipe":
+        return [[*BINS[impl], *FILTER], [*BINS[impl], *CHANGE]]
+    return [[*BINS[impl], *args]]
+
+
+def measure(commands, path, no_match):
+    with path.open("rb") as data, tempfile.TemporaryFile() as err:
+        start = time.perf_counter()
+        procs = []
+        source = data
+        for i, cmd in enumerate(commands):
+            proc = sp.Popen(cmd, stdin=source, stdout=sp.DEVNULL if i == len(commands)-1
+                            else sp.PIPE, stderr=err)
+            procs.append(proc)
+            if source != data:
+                source.close()
+            source = proc.stdout
+        cpu, rss, codes = 0, 0, []
+        for proc in procs:
+            _, status, ru = os.wait4(proc.pid, 0)
+            proc.returncode = os.waitstatus_to_exitcode(status)
+            codes.append(proc.returncode)
+            cpu += ru.ru_utime + ru.ru_stime
+            rss = max(rss, ru.ru_maxrss)
+        wall = time.perf_counter() - start
+        if (codes != [int(no_match)] + [0] * (len(codes)-1)) or err.tell():
+            err.seek(0)
+            raise RuntimeError(f"{codes} {err.read(300)!r}")
+        return wall, cpu, rss
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--sizes", default="empty,one,ten,short,array,1GB,10GB")
+    p.add_argument("--engines", default="perl,ts,rust")
+    p.add_argument("--cases", default=",".join(CASES))
+    p.add_argument("--runs", type=int)
+    p.add_argument("--output", default="measurements.csv")
+    p.add_argument("--cpus", help="comma-separated logical CPUs")
+    opts = p.parse_args()
+    if opts.cpus:
+        os.sched_setaffinity(0, set(map(int, opts.cpus.split(","))))
+    print("CPUs", sorted(os.sched_getaffinity(0)), file=sys.stderr)
+    with tempfile.TemporaryDirectory(dir=".") as tmp, open(opts.output, "w") as out:
+        work = Path(tmp).absolute()
+        os.environ.update(HARNESS_ACTIVE="1", COLUMNS="100", LINES="30",
+                          XDG_CONFIG_HOME=str(work), LC_ALL="C")
+        (work / "recs").mkdir()
+        (work / "recs/last-update-check").write_text(str(int(time.time()*1000)))
+        db = work / "db"
+        db.write_text("".join(json.dumps({"team": f"t{i}", "label": i})+"\n" for i in range(16)))
+        w = csv.writer(out, lineterminator="\n")
+        w.writerow("size case engine bytes records runs wall_ms stdev_ms cpu_ms peak_KiB records_s".split())
+        for size in opts.sizes.split(","):
+            for fmt, cases in itertools.groupby(opts.cases.split(","), lambda k: FORMATS.get(k, "json")):
+                cases = [c for c in cases if (size != "10GB" or c in STREAM)
+                         and (size != "1GB" or fmt != "array")
+                         and (size != "array" or fmt == "array")]
+                if not cases:
+                    continue
+                path = work / "data"
+                count = generate(path, size, fmt)
+                runs = opts.runs or (11 if count <= 10 else 3)
+                for name in cases:
+                    for engine in opts.engines.split(","):
+                        cmd = command(name, engine, db)
+                        no_match = (name == "identity" and not count) or (
+                            name in ("grep", "pipe") and count <= 1)
+                        try:
+                            if count <= 10:
+                                measure(cmd, path, no_match)
+                            samples = [measure(cmd, path, no_match) for _ in range(runs)]
+                        except RuntimeError as e:
+                            if size == "empty" and name == "fromjsonarray" and engine == "ts":
+                                print("TS rejects empty array input", e, file=sys.stderr)
+                                continue
+                            raise RuntimeError(f"{size} {engine} {name}: {e}") from e
+                        wall, cpu, rss = zip(*samples)
+                        median = statistics.median(wall)
+                        row = [size, name, engine, path.stat().st_size, count, runs,
+                               round(median*1000, 3), round(statistics.pstdev(wall)*1000, 3),
+                               round(statistics.median(cpu)*1000, 3), max(rss), round(count/median)]
+                        w.writerow(row)
+                        out.flush()
+                        print(*row, flush=True)
+                path.unlink()
+
+
+if __name__ == "__main__":
+    main()

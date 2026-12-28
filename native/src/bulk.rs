@@ -1,0 +1,351 @@
+//! Operators which need the end of the stream before they can emit output.
+//! Keep a rewindable input so a late Perl-specific scalar or a malformed
+//! record can still be handed to the original command without losing rows.
+use crate::{
+    compat,
+    expr::{key, scalar, Row},
+    stream::{decode, keys},
+};
+use rayon::prelude::*;
+use serde_json::Value;
+use std::{
+    collections::HashMap,
+    fs::File,
+    io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write},
+};
+use tempfile::{spooled_tempfile, SpooledTempFile};
+
+const MEMORY: usize = 8 * 1024 * 1024;
+
+struct Source {
+    reader: Box<dyn ReadSeek>,
+    start: u64,
+}
+trait ReadSeek: Read + Seek {}
+impl<R: Read + Seek> ReadSeek for R {}
+
+impl Source {
+    fn open(path: Option<&str>) -> io::Result<Self> {
+        if let Some(p) = path {
+            return Ok(Self {
+                reader: Box::new(File::open(p)?),
+                start: 0,
+            });
+        }
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsFd;
+            let mut file = File::from(io::stdin().as_fd().try_clone_to_owned()?);
+            if file.metadata()?.is_file() {
+                let start = file.stream_position()?;
+                return Ok(Self {
+                    reader: Box::new(file),
+                    start,
+                });
+            }
+        }
+        let mut spool = spooled_tempfile(MEMORY);
+        io::copy(&mut io::stdin().lock(), &mut spool)?;
+        spool.rewind()?;
+        Ok(Self {
+            reader: Box::new(spool),
+            start: 0,
+        })
+    }
+    fn rewind(&mut self) -> io::Result<()> {
+        self.reader.seek(SeekFrom::Start(self.start))?;
+        Ok(())
+    }
+}
+
+struct Aggregate {
+    key: Option<String>,
+    functions: Vec<(String, String, String)>,
+    groups: HashMap<String, usize>,
+    rows: Vec<Row>,
+}
+impl Aggregate {
+    fn parse(args: &[String]) -> Option<Self> {
+        let mut groups = None;
+        let mut functions = vec![];
+        let mut it = args.iter();
+        while let Some(opt) = it.next() {
+            let spec = it.next()?;
+            match opt.as_str() {
+                "-k" | "--key" if key(spec) && groups.is_none() => groups = Some(spec.clone()),
+                "-a" | "--aggregator" => {
+                    let (op, k) = spec.split_once(',').unwrap_or((spec.as_str(), ""));
+                    let name = match op {
+                        "count" if spec == "count" => op.to_string(),
+                        "sum" | "max" | "min" if key(k) => format!("{op}_{k}"),
+                        _ => return None,
+                    };
+                    if functions.iter().any(|(n, _, _)| n == &name) {
+                        return None;
+                    }
+                    functions.push((name, op.to_owned(), k.to_owned()));
+                }
+                _ => return None,
+            }
+        }
+        if functions.is_empty() || functions.iter().any(|(n, _, _)| Some(n) == groups.as_ref()) {
+            return None;
+        }
+        Some(Self {
+            key: groups,
+            functions,
+            groups: HashMap::new(),
+            rows: vec![],
+        })
+    }
+
+    fn push(&mut self, row: &Row) -> Option<()> {
+        let group = if let Some(k) = &self.key {
+            match row.get(k)? {
+                Value::String(s) => s.clone(),
+                Value::Number(n) => n.to_string(),
+                _ => return None,
+            }
+        } else {
+            String::new()
+        };
+        let index = *self.groups.entry(group).or_insert_with(|| {
+            let mut group = Row::new();
+            if let Some(k) = &self.key {
+                group.insert(k.clone(), row[k].clone());
+            }
+            self.rows.push(group);
+            self.rows.len() - 1
+        });
+        let state = &mut self.rows[index];
+        for (name, op, k) in &self.functions {
+            let old = state.get(name).and_then(Value::as_i64);
+            let x = if op == "count" {
+                1
+            } else {
+                row.get(k)?.as_i64()?
+            };
+            let v = match op.as_str() {
+                "min" => old.unwrap_or(x).min(x),
+                "max" => old.unwrap_or(x).max(x),
+                _ => old.unwrap_or(0).checked_add(x)?,
+            };
+            state.insert(name.clone(), v.into());
+        }
+        Some(())
+    }
+
+    fn finish(mut self, out: &mut impl Write) -> io::Result<()> {
+        if self.rows.is_empty() {
+            self.rows.push(
+                self.functions
+                    .into_iter()
+                    .map(|(name, _, _)| (name, Value::Null))
+                    .collect(),
+            );
+        }
+        for row in self.rows {
+            serde_json::to_writer(&mut *out, &row)?;
+            out.write_all(b"\n")?;
+        }
+        Ok(())
+    }
+}
+
+struct Table {
+    names: Vec<String>,
+    widths: Vec<usize>,
+    lines: SpooledTempFile,
+    header: bool,
+}
+impl Table {
+    fn push(&mut self, row: &Row) -> io::Result<bool> {
+        for (k, w) in self.names.iter().zip(&mut self.widths) {
+            let v = row.get(k).unwrap_or(&Value::Null);
+            let text = match v {
+                Value::Bool(_) | Value::Object(_) | Value::Array(_) => v.to_string(),
+                _ => scalar(v).unwrap(),
+            };
+            *w = (*w).max(text.len());
+            self.lines.write_all(text.as_bytes())?;
+            self.lines.write_all(b"\n")?;
+        }
+        Ok(true)
+    }
+
+    fn finish(mut self, out: &mut impl Write) -> io::Result<()> {
+        let empty = self.lines.stream_position()? == 0;
+        if self.header {
+            if empty {
+                return out.write_all(b"\n\n");
+            }
+            for (name, w) in self.names.iter().zip(&mut self.widths) {
+                *w = (*w).max(name.len());
+            }
+            for underline in [false, true] {
+                for (i, (k, &w)) in self.names.iter().zip(&self.widths).enumerate() {
+                    if i != 0 {
+                        out.write_all(b"   ")?;
+                    }
+                    if underline {
+                        write!(out, "{:-<w$}", "")?;
+                    } else {
+                        write!(out, "{k:<w$}")?;
+                    }
+                }
+                writeln!(out)?;
+            }
+        }
+        self.lines.rewind()?;
+        let mut buf = BufReader::new(self.lines);
+        let mut value = String::new();
+        let mut i = 0;
+        loop {
+            value.clear();
+            if buf.read_line(&mut value)? == 0 {
+                break;
+            }
+            value.pop();
+            if i != 0 {
+                out.write_all(b"   ")?;
+            }
+            write!(out, "{value:<w$}", w = self.widths[i])?;
+            i += 1;
+            if i == self.names.len() {
+                writeln!(out)?;
+                i = 0;
+            }
+        }
+        Ok(())
+    }
+}
+
+enum Kind {
+    Group(Aggregate),
+    Table(Table),
+    Sort(crate::sort::Sort),
+}
+pub struct Bulk {
+    kind: Kind,
+    file: Option<String>,
+}
+impl Bulk {
+    pub fn parse(args: &[String]) -> Option<Self> {
+        let cmd = args[0].as_str();
+        if !matches!(cmd, "sort" | "collate" | "multiplex" | "totable") {
+            return None;
+        }
+        let mut opts = &args[1..];
+        let mut file = None;
+        if opts
+            .last()
+            .is_some_and(|p| !p.starts_with('-') && std::path::Path::new(p).is_file())
+            && opts.len() % 2 == 1
+            && matches!(cmd, "collate" | "sort" | "totable")
+        {
+            file = opts.last().cloned();
+            opts = &opts[..opts.len() - 1];
+        }
+        let kind = match cmd {
+            "sort" => Kind::Sort(crate::sort::Sort::parse(opts)?),
+            "collate" => Kind::Group(Aggregate::parse(opts)?),
+            "multiplex" => {
+                let [opt, k, sub, rest @ ..] = opts else {
+                    return None;
+                };
+                if sub != "recs-collate" {
+                    return None;
+                }
+                let mut spec = vec![];
+                match opt.as_str() {
+                    "-k" | "--key" if key(k) => spec.extend_from_slice(&opts[..2]),
+                    // --size limits the number of active keys. Without a
+                    // grouping key Perl has a single global bucket.
+                    "-n" | "--size" if k.parse::<u32>().is_ok() => {}
+                    _ => return None,
+                }
+                if rest.iter().any(|s| s == "-k" || s == "--key") {
+                    return None;
+                }
+                spec.extend_from_slice(rest);
+                Kind::Group(Aggregate::parse(&spec)?)
+            }
+            "totable" => {
+                let mut names = vec![];
+                let mut header = true;
+                let mut it = opts.iter();
+                while let Some(flag) = it.next() {
+                    match flag.as_str() {
+                        "-k" | "--key" | "-f" | "--field" => names.extend(keys(it.next()?)?),
+                        "-n" | "--no-header" => header = false,
+                        _ => return None,
+                    }
+                }
+                if names.is_empty()
+                    || names
+                        .iter()
+                        .enumerate()
+                        .any(|(i, k)| names[..i].contains(k))
+                {
+                    return None;
+                }
+                Kind::Table(Table {
+                    widths: vec![0; names.len()],
+                    names,
+                    lines: spooled_tempfile(MEMORY),
+                    header,
+                })
+            }
+            _ => return None,
+        };
+        Some(Self { kind, file })
+    }
+
+    pub fn run(mut self, args: &[String], out: &mut impl Write) -> io::Result<i32> {
+        let mut src = Source::open(self.file.as_deref())?;
+        let mut r = BufReader::with_capacity(128 * 1024, &mut src.reader);
+        let mut block = Vec::with_capacity(4 * 1024 * 1024);
+        let mut ok = true;
+        'batch: loop {
+            block.clear();
+            while block.len() < 4 * 1024 * 1024 && r.read_until(10, &mut block)? != 0 {}
+            if block.is_empty() {
+                break;
+            }
+            let lines: Vec<_> = block.split_inclusive(|&b| b == 10).collect();
+            let parse = |line: &&[u8]| decode(line, false);
+            let rows: Option<Vec<_>> = if block.len() < 128 * 1024 {
+                lines.iter().map(parse).collect()
+            } else {
+                lines.par_iter().map(parse).collect()
+            };
+            let Some(rows) = rows else {
+                ok = false;
+                break;
+            };
+            for row in rows {
+                ok = match &mut self.kind {
+                    Kind::Group(a) => a.push(&row).is_some(),
+                    Kind::Table(t) => t.push(&row)?,
+                    Kind::Sort(s) => s.push(&row)?,
+                };
+                if !ok {
+                    break 'batch;
+                }
+            }
+        }
+        if !ok {
+            src.rewind()?;
+            return compat::replay(
+                &args[..args.len() - usize::from(self.file.is_some())],
+                src.reader,
+            );
+        }
+        match self.kind {
+            Kind::Group(a) => a.finish(out)?,
+            Kind::Table(t) => t.finish(out)?,
+            Kind::Sort(s) => s.finish(out)?,
+        }
+        Ok(0)
+    }
+}

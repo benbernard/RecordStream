@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+"""Compare real CLI processes. Run from the checkout root after building both binaries."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import subprocess as sp
+import tempfile
+import time
+
+PERL = ["perl", "perl/recs"]
+TS = ["bin/recs"]
+NATIVE = [os.getenv("RECS_NATIVE", "native/target/release/recs")]
+OPTIONAL = {"fromdb", "fromapache", "fromatomfeed", "frommongo", "fromtcpdump",
+            "fromxferlog", "fromxml", "todb", "togdgraph"}
+
+
+@dataclass
+class Case:
+    name: str
+    args: list
+    data: bytes = b""
+    reference: str = "perl"
+
+
+def invoke(cmd, case):
+    result = sp.run(cmd + case.args, input=case.data, capture_output=True, timeout=25)
+    message = result.stderr.lower()
+    category = "silent"
+    if message:
+        category = "diagnostic"
+        for pattern, label in [(b"not a recs command|unknown command", "command"),
+                               (b"missing module|can.t locate", "dependency"),
+                               (b"unknown option|unrecognized option", "option"),
+                               (b"json|malformed|unexpected end", "format"),
+                               (b"uninitialized|warning", "warning")]:
+            if re.search(pattern, message):
+                category = label
+                break
+    return result.stdout, category, result.returncode
+
+
+def help_cases():
+    inventory = sp.check_output(PERL + [str(Path("native/help.pl").resolve()), "inventory"]).decode()
+    options = {row.split()[0]: set(row.split()[1:]) for row in inventory.splitlines()}
+    for flag in ["--help", "-h", "--version", "-l", "--list-commands"]:
+        yield Case("global " + flag, [flag])
+    yield Case("help", ["help"])
+    for cmd, flags in options.items():
+        if not flags:
+            yield Case(cmd, [cmd])
+        for flag in sorted(flags | {"--help"}):
+            yield Case(f"{cmd} {flag}", [cmd, flag])
+        yield Case(f"help {cmd}", ["help", cmd])
+    for cmd, kind in [("collate", "aggregator"), ("collate", "clumper"),
+                      ("multiplex", "clumper"), ("decollate", "deaggregator")]:
+        args = [cmd, "--list-" + kind + "s"]
+        yield Case(" ".join(args), args)
+        listing, _, _ = invoke(PERL, Case("", args))
+        assert listing, args
+        for row in listing.decode().splitlines():
+            for name in row.split(":")[0].split(", "):
+                args = [cmd, "--show-" + kind, name]
+                yield Case(" ".join(args), args)
+    yield Case("collate --list", ["collate", "--list"])
+    # TS-only flags are additions. The explicit --ts namespace retains both
+    # the JS examples and TypeScript's distinct formatting for common flags.
+    for path in sorted(Path("src/operations").glob("*/*.ts")):
+        cmd = path.stem
+        body = path.read_text()
+        if "export const documentation" not in body:
+            continue
+        topics = re.findall(r'(?:useHelpType|addCustomHelpType)\(\s*"([^"]+)"', body)
+        flags = {"--help"} | {"--help-" + t for t in topics}
+        if topics:
+            flags.add("--help-all")
+        for flag in sorted(flags - options.get(cmd, set())):
+            yield Case(f"ts {cmd} {flag}", [cmd, flag], reference="ts")
+        if cmd not in options:
+            yield Case(f"ts help {cmd}", ["help", cmd], reference="ts")
+    for flag in ["--list", "list", "-V"]:
+        yield Case("ts " + flag, [flag], reference="ts")
+
+
+def data_cases(tmp):
+    db = tmp / "lookup.jsonl"
+    db.write_text('{"team":"a","label":"A"}\n{"team":"a","label":"B"}\n')
+    data = b'{"id":2,"team":"a","value":5}\n{"id":1,"team":"b","value":0}\n{"id":3,"team":"a","value":2}\n'
+    path = tmp / "input with spaces"
+    path.write_bytes(data)
+    # Adapted from perl/tests/RecordStream/Operation/grep.t and
+    # tests/operations/transform/grep.test.ts.
+    perl_rows = b"".join(('{"foo":%d,"zoo":"biz%d"}\n' % (i, i)).encode() for i in range(1, 6))
+    for flag in [[], ["-v"], ["-A", "1"], ["-B", "1"], ["-C", "1"]]:
+        yield Case("Perl grep " + " ".join(flag), ["grep", *flag, "$r->{foo} > 2"], perl_rows)
+    for flag in [[], ["-v"]]:
+        yield Case("TS grep " + " ".join(flag), ["grep", *flag, "{{x}} > 2"],
+                   b'{"x":1}\n{"x":3}\n{"x":5}\n')
+    # Command documentation examples and both suites' operation fixtures.
+    for cmd in [
+        "grep 1", "grep 0", "grep '{{value}} > 0'", "grep -e '{{id}} == 1'",
+        "grep '{{team}} eq \"a\"'", "grep '{{missing}} == 0'", "grep '$line % 2'",
+        "eval '{{value}} * 2'", "eval '{{value}} > 1'", "eval '$r->{team}'",
+        "xform '{{n}} = {{value}} + 1'", "xform '$r->{id} = $r->{id} - 1'",
+        "xform 'push_output($r, $r)'", "xform '{{nest/item}} = $line'",
+        "assert '{{id}}'", "assert '{{value}}'", "annotate -k team '{{n}} = $line'",
+        "sort --key id=numeric", "sort -k value=n", "sort -k team -r", "sort -k team,id=-n",
+        "collate -k team -a count -a sum,value -a max,value", "collate -a count",
+        "collate -k team -a average,value", "collate -k team -a min,value -a max,value",
+        "multiplex -k team recs-collate -a count", "multiplex -n 1000 recs-collate -a count",
+        "chain recs-grep '{{value}} > 0' '|' recs-xform '{{n}} = {{value}} + 1'",
+        "delta --key=value", "normalizetime --epoch -k value -n 3", "topn -k team -n 1",
+        "substream -b '{{id}} == 1'", "stream2table --field team", "tohtml -k id,team",
+        "toprettyprint", "tocsv -k id,team,value", "tocsv --noheader -k id,value -d :",
+        "totable -k id,team,value", "totable --spreadsheet -k id,team", "tojsonarray",
+        "toptable --x team --y id --value value", "grep --invalid-option 1",
+    ]:
+        yield Case(cmd, shlex.split(cmd), data)
+    for cmd in [["join","team","team",str(db)], ["join","--outer","team","team",str(db)],
+                ["grep","1",str(path)], ["grep","--filename-key","file","1",str(path)],
+                ["eval","{{id}}",str(path),str(path)]]:
+        yield Case("file " + " ".join(cmd[:-1]).replace(str(path), "FILE"), cmd)
+    for cmd, text in [
+        ("fromcsv -k id,team", '1,hello\n2,"quoted, item"\n'),
+        ("fromcsv -k id,team", '1,hello\n2,world\n'),
+        ("fromcsv --header", 'id,name\n1,"two\nlines"\n'),
+        ("fromsplit -k x,y", "x,y\n1,2\n3,\n"),
+        ("fromre --key name,age '^Hello, my name is (.*) and I am ([0-9]*) years? old$'",
+         "Hello, my name is Ben and I am 30 years old\n"),
+        ("frommultire --re 'fname,lname=^Name: (.*) (.*)$' --re 'addr=^Address: (.*)$'",
+         "Name: Ada Lovelace\nAddress: London\n"),
+        ("fromjsonarray", '[{"id":1},{"id":2}]\n'), ("fromkv", "name=sample\n"),
+        ("flatten --deep x", '{"x":{"a":1}}\n'),
+        ("decollate -d unarray,x", '{"x":[1,2,3]}\n'),
+        ("generate 'echo {}'", "{}\n"),
+        ("tocsv -k x,y", '{"x":"hello world","y":"a,b"}\n{}\n'),
+    ]:
+        yield Case(cmd + " " + str(len(text)), shlex.split(cmd), text.encode())
+    for label, blob in [
+        ("empty", b""), ("missing", b"{}\n"), ("eof", b'{"x":4}'),
+        ("raw utf8", '{"x":"🐈é字"}\n'.encode()), ("escaped", b'{"x":"\\u00e9\\n"}\n'),
+        ("huge", b'{"x":123456789012345678901234567890}\n'),
+        ("float", b'{"x":1.000000000001e-25}\n'), ("malformed", b'{"x":1}\n{bad}\n'),
+        ("deep", b'{"x":' + b"["*180 + b"1" + b"]"*180 + b"}\n"),
+        ("long", b'{"x":"' + b"a"*5_000_000 + b'"}\n'),
+        ("numeric string", b'{"x":"42"}\n'), ("null", b'{"x":null}\n'),
+        ("boolean", b'{"x":false}\n'), ("array", b'{"x":[1,2]}\n'),
+    ]:
+        for cmd in [["grep","1"], ["grep","{{x}} > 0"], ["xform","{{n}} = {{x}} + 1"]]:
+            yield Case(label + " " + " ".join(cmd), cmd, blob)
+    for lang, expr in [("js","{{id}} > 1"),("javascript","{{id}} > 1"),
+                       ("ts","{{id}} > 1"),("typescript","{{id}} > 1"),
+                       ("py","r['id'] > 1"),("python","r['id'] > 1"),
+                       ("pl","$r->{id} > 1"),("perl","$r->{id} > 1")]:
+        yield Case("lang "+lang, ["grep","--lang",lang,expr], data, "ts")
+
+
+def check(case):
+    perl, ts, native = (invoke(c, case) for c in [PERL, TS, NATIVE])
+    expected = perl if case.reference == "perl" else ts
+    reason = ""
+    if case.reference == "ts":
+        reason = "TS extension"
+    elif case.args[0] in OPTIONAL or (case.args[0] == "help" and case.args[-1] in OPTIONAL):
+        if perl[1] in ("dependency", "command") and native[0]:
+            # Check the exact formatted Perl usage with data drivers disabled.
+            cmd = case.args[0] if case.args[0] != "help" else case.args[1]
+            flag = case.args[1] if case.args[0] != "help" else "--help"
+            expected = invoke(PERL, Case("", [str(Path("native/help.pl").resolve()), cmd, flag]))
+            reason = "Perl help without optional drivers"
+    # Numeric conversion of a Perl reference returns its process-local
+    # address. Only mask n in these two cases, after proving it varies.
+    if case.name in ("deep xform {{n}} = {{x}} + 1", "array xform {{n}} = {{x}} + 1"):
+        again = invoke(PERL, case)
+        if again != perl:
+            def mask(result):
+                assert re.match(rb'^\{"n":[0-9]{7,},', result[0])
+                return (re.sub(rb'^\{"n":[0-9]+,', b'{"n":ADDRESS,', result[0]), *result[1:])
+            expected, native = mask(perl), mask(native)
+            reason = "Perl reference address in n varies between processes"
+    if expected != native:
+        print("FAIL", case.name, "expected", str(expected[0][:125]), expected[1:],
+              "got", str(native[0][:125]), native[1:], flush=True)
+    differences = [k for k, a, b in zip(["stdout", "stderr", "exit"], perl, ts) if a != b]
+    return (case.name, expected == native, differences, reason)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--group", choices=["help","data","all"], default="all")
+    parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--report")
+    opts = parser.parse_args()
+    with tempfile.TemporaryDirectory() as directory:
+        tmp = Path(directory)
+        (tmp/"recs").mkdir()
+        (tmp/"recs/last-update-check").write_text(str(int(time.time()*1000)))
+        os.environ.update(HARNESS_ACTIVE="1", PERL_HASH_SEED="0", PERL_PERTURB_KEYS="0",
+                          COLUMNS="100", LINES="30", LC_ALL="C", TZ="UTC", PAGER="cat",
+                          XDG_CONFIG_HOME=directory, RECS_RUNTIME=str(Path.cwd()))
+        cases = []
+        if opts.group != "data":
+            cases.extend(help_cases())
+        if opts.group != "help":
+            cases.extend(data_cases(tmp))
+        with ThreadPoolExecutor(opts.jobs) as pool:
+            results = list(pool.map(check, cases))
+        if opts.report:
+            Path(opts.report).write_text(json.dumps(results, indent=2)+"\n")
+        passed = sum(r[1] for r in results)
+        print(f"{passed}/{len(results)} passed, {sum(bool(r[2]) for r in results)} Perl/TS differences")
+        return int(passed != len(results))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

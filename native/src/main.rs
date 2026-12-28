@@ -1,0 +1,155 @@
+mod bulk;
+mod compat;
+mod expr;
+mod sort;
+mod stream;
+
+use std::{
+    env,
+    io::{self, Write},
+    path::Path,
+};
+
+fn run(mut args: Vec<String>) -> io::Result<i32> {
+    let exe = args.remove(0);
+    if let Some(name) = Path::new(&exe)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .and_then(|s| s.strip_prefix("recs-"))
+    {
+        args.insert(0, name.into());
+    }
+    let Some(command) = args.first().map(String::as_str) else {
+        return compat::exec(compat::perl()?, &args);
+    };
+    let flags = &args[1..];
+    if command == "--ts" {
+        return compat::exec(compat::ts()?, flags);
+    }
+    if command == "--help-fast"
+        || (command == "help" && flags == ["--fast"])
+        || (matches!(command, "grep" | "eval" | "xform") && flags == ["--help-fast"])
+    {
+        print!("{}", include_str!("../fast.txt"));
+        return Ok(0);
+    }
+    if command == "todb"
+        && matches!(
+            flags.first().map(String::as_str).unwrap_or(""),
+            "--help-keys" | "--help-keygroups"
+        )
+        && flags.len() == 1
+    {
+        return compat::exec(compat::ts()?, &args);
+    }
+    // These operations normally fail to load before parsing --help if an
+    // optional data driver is absent. Load only their documentation instead.
+    let (topic, flag) = if command == "help" && flags.len() == 1 {
+        (flags[0].as_str(), "--help")
+    } else {
+        (command, flags.first().map(String::as_str).unwrap_or(""))
+    };
+    if flags.len() == 1
+        && matches!(
+            topic,
+            "fromapache"
+                | "fromatomfeed"
+                | "fromdb"
+                | "frommongo"
+                | "fromtcpdump"
+                | "fromxferlog"
+                | "fromxml"
+                | "todb"
+                | "togdgraph"
+        )
+        && (flag == "--help"
+            || (matches!(topic, "todb" | "togdgraph")
+                && matches!(
+                    flag,
+                    "--help-all" | "--help-keyspecs" | "--help-keygroups" | "--help-keys"
+                )))
+    {
+        let mut cmd = compat::perl()?;
+        cmd.arg(compat::root()?.join("native/help.pl"))
+            .arg(topic)
+            .arg(flag);
+        return compat::exec(cmd, &[]);
+    }
+    if matches!(
+        (command, flag),
+        ("generate", "--help-snippet") | ("assert", "--help-keyspecs")
+    ) && flags.len() == 1
+    {
+        return compat::exec(compat::ts()?, &args);
+    }
+    let snippets = matches!(
+        command,
+        "grep" | "eval" | "xform" | "annotate" | "generate" | "assert"
+    );
+    let fast = snippets
+        && (flags.first().is_some_and(|a| a == "--lang=fast")
+            || (matches!(flags.first().map(String::as_str), Some("--lang" | "-l"))
+                && flags.get(1).is_some_and(|a| a == "fast")));
+    if !fast
+        && (matches!(
+            command,
+            "expandjson"
+                | "fromxls"
+                | "parsedate"
+                | "tochart"
+                | "alias"
+                | "explorer"
+                | "--list"
+                | "list"
+                | "-V"
+                | "install-manpages"
+        ) || (command == "help"
+            && matches!(
+                flags.first().map(String::as_str),
+                Some("expandjson" | "fromxls" | "parsedate" | "tochart")
+            ))
+            || (snippets
+                && flags
+                    .iter()
+                    .take_while(|s| s.as_str() != "--")
+                    .any(|s| s == "--lang" || s == "-l" || s.starts_with("--lang="))))
+    {
+        return compat::exec(compat::ts()?, &args);
+    }
+    if fast
+        || (env::var_os("RECS_SITELIB").is_none()
+            && env::var_os("RECS_TRACE").is_none()
+            && !env::var_os("HOME").is_some_and(|d| Path::new(&d).join(".recs/site").is_dir()))
+    {
+        let mut out = io::BufWriter::with_capacity(128 * 1024, io::stdout().lock());
+        if let Some(plan) = stream::Plan::parse(&args, fast) {
+            let code = plan.run(&args, &mut out)?;
+            out.flush()?;
+            return Ok(code);
+        }
+        if !fast {
+            if let Some(plan) = bulk::Bulk::parse(&args) {
+                let code = plan.run(&args, &mut out)?;
+                out.flush()?;
+                return Ok(code);
+            }
+        }
+        if fast {
+            eprintln!("recs: invalid fast expression or options. See recs help --fast");
+            return Ok(2);
+        }
+    }
+    compat::exec(compat::perl()?, &args)
+}
+
+fn main() {
+    let status = match run(env::args().collect()) {
+        Ok(n) => n,
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => 141,
+        Err(e) => {
+            eprintln!("recs: {e}");
+            1
+        }
+    };
+    std::process::exit(status);
+}

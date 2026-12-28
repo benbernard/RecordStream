@@ -19,7 +19,7 @@ import { loadAliases, setAlias, removeAlias, resolveAlias } from "../src/aliases
 
 const args = process.argv.slice(2);
 const command = args[0];
-const noUpdateCheck = args.includes("--no-update-check");
+const noUpdateCheck = Boolean(process.env["RECS_RUNTIME"]) || args.includes("--no-update-check");
 
 // Handle internal --check-update-internal call (run in background subprocess)
 if (command === "--check-update-internal") {
@@ -91,7 +91,7 @@ if (command === "--list" || command === "-l" || command === "list") {
 if (command === "examples") {
   const { readFileSync } = await import("node:fs");
   const { join } = await import("node:path");
-  const docsDir = join(import.meta.dir, "..", "docs", "guide");
+  const docsDir = join(process.env["RECS_RUNTIME"] ?? join(import.meta.dir, ".."), "docs", "guide");
   try {
     const content = readFileSync(join(docsDir, "examples.md"), "utf-8");
     console.log(content);
@@ -105,7 +105,7 @@ if (command === "examples") {
 if (command === "story") {
   const { readFileSync } = await import("node:fs");
   const { join } = await import("node:path");
-  const docsDir = join(import.meta.dir, "..", "docs", "guide");
+  const docsDir = join(process.env["RECS_RUNTIME"] ?? join(import.meta.dir, ".."), "docs", "guide");
   try {
     const content = readFileSync(join(docsDir, "story.md"), "utf-8");
     console.log(content);

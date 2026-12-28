@@ -1,0 +1,392 @@
+use crate::{
+    compat,
+    expr::{key, scalar, truth, Expr, Row},
+};
+use rayon::prelude::*;
+use serde_json::Value;
+use std::{
+    collections::HashMap,
+    fs::File,
+    io::{self, BufRead, BufReader, Read, Write},
+};
+
+enum Action {
+    Grep(Expr, bool),
+    Eval(Expr),
+    Xform(Expr),
+    Input {
+        csv: bool,
+        fields: Vec<String>,
+        delimiter: u8,
+    },
+    Csv(Vec<String>, u8, bool),
+    Join(String, HashMap<String, Vec<Row>>),
+    Array,
+}
+
+pub struct Plan {
+    actions: Vec<Action>,
+    file: Option<String>,
+    fast: bool,
+}
+
+pub fn keys(s: &str) -> Option<Vec<String>> {
+    s.split(',').map(|k| key(k).then(|| k.to_owned())).collect()
+}
+
+fn snippet(cmd: &str, args: &[String], fast: bool) -> Option<Action> {
+    let (invert, code) = match args {
+        [code] => (false, code),
+        [flag, code] if cmd == "grep" && flag == "-v" => (true, code),
+        [flag, code] if flag == "-e" => (false, code),
+        _ => return None,
+    };
+    if code.starts_with('-') && !fast {
+        return None;
+    }
+    let expr = Expr::parse(code, fast)?;
+    match cmd {
+        "grep" => Some(Action::Grep(expr, invert)),
+        "eval" => Some(Action::Eval(expr)),
+        "xform" => Some(Action::Xform(expr)),
+        _ => None,
+    }
+}
+
+fn action(cmd: &str, args: &[String], fast: bool) -> Option<Action> {
+    match cmd {
+        "fromcsv" | "fromsplit" | "tocsv" if !fast => {
+            let mut fields = vec![];
+            let mut delim = b',';
+            let mut header = true;
+            let mut it = args.iter();
+            while let Some(arg) = it.next() {
+                match arg.as_str() {
+                    "-k" | "--key" => fields.extend(keys(it.next()?)?),
+                    "-d" | "--delim" => {
+                        let s = it.next()?;
+                        if s.len() != 1 || !matches!(s.as_bytes()[0], b',' | b';' | b'\t' | b':') {
+                            return None;
+                        }
+                        delim = s.as_bytes()[0];
+                    }
+                    "--noheader" | "--nh" if cmd == "tocsv" => header = false,
+                    _ => return None,
+                }
+            }
+            if cmd == "tocsv" {
+                if fields.is_empty()
+                    || fields
+                        .iter()
+                        .enumerate()
+                        .any(|(i, k)| fields[..i].contains(k))
+                {
+                    return None;
+                }
+                Some(Action::Csv(fields, delim, header))
+            } else {
+                Some(Action::Input {
+                    csv: cmd == "fromcsv",
+                    fields,
+                    delimiter: delim,
+                })
+            }
+        }
+        "join" if !fast => {
+            let [left, right, file] = args else {
+                return None;
+            };
+            if !key(left) || !key(right) {
+                return None;
+            }
+            let mut db: HashMap<String, Vec<Row>> = HashMap::new();
+            let f = File::open(file).ok()?;
+            if !f.metadata().ok()?.is_file() {
+                return None;
+            }
+            for line in BufReader::new(f).split(b'\n') {
+                let row = decode(&line.ok()?, false)?;
+                db.entry(scalar(row.get(right)?)?).or_default().push(row);
+            }
+            Some(Action::Join(left.clone(), db))
+        }
+        "tojsonarray" if !fast && args.is_empty() => Some(Action::Array),
+        _ => snippet(cmd, args, fast),
+    }
+}
+
+pub fn decode(line: &[u8], fast: bool) -> Option<Row> {
+    // JSON::PP and Cpanel::JSON::XS differ on floating point formatting,
+    // large numbers, escapes and byte/character conversion. Leave those
+    // inputs to the exact installed Perl backend in compatibility mode.
+    if !fast && (!line.is_ascii() || memchr::memchr(b'\\', line).is_some()) {
+        return None;
+    }
+    let row: Row = sonic_rs::from_slice(line).ok()?;
+    if !fast && !row.values().all(compatible) {
+        return None;
+    }
+    Some(row)
+}
+
+fn compatible(v: &Value) -> bool {
+    match v {
+        Value::Number(n) => n
+            .as_i64()
+            .is_some_and(|i| i.unsigned_abs() <= 9_007_199_254_740_991),
+        Value::Array(a) => a.iter().all(compatible),
+        Value::Object(m) => m.values().all(compatible),
+        _ => true,
+    }
+}
+
+fn json(out: &mut Vec<u8>, row: &Row) -> Option<()> {
+    sonic_rs::to_writer(&mut *out, row).ok()?;
+    out.push(b'\n');
+    Some(())
+}
+
+fn csv_field(out: &mut Vec<u8>, s: &str, sep: u8) {
+    if s.bytes().any(|b| b == sep || b <= 32 || b == b'"') {
+        out.push(b'"');
+        for b in s.bytes() {
+            if b == b'"' {
+                out.push(b);
+            }
+            out.push(b);
+        }
+        out.push(b'"');
+    } else {
+        out.extend_from_slice(s.as_bytes());
+    }
+}
+
+fn input(line: &[u8], fields: &[String], sep: u8, csv: bool) -> Option<Row> {
+    if !line.is_ascii()
+        || line.contains(&b'\r')
+        || (csv && (line.contains(&b'"') || line.contains(&b'\\')))
+    {
+        return None;
+    }
+    let mut row = Row::new();
+    if !csv && line.is_empty() {
+        return Some(row);
+    }
+    for (i, s) in line.split(|&b| b == sep).enumerate() {
+        let s = std::str::from_utf8(s).ok()?;
+        if csv && s.trim() != s {
+            return None;
+        }
+        let name = fields
+            .get(i)
+            .filter(|k| !csv || k.as_str() != "0")
+            .cloned()
+            .unwrap_or_else(|| i.to_string());
+        row.insert(name, s.into());
+    }
+    Some(row)
+}
+
+impl Plan {
+    pub fn parse(args: &[String], fast: bool) -> Option<Self> {
+        let cmd = args[0].as_str();
+        let mut flags = &args[1..];
+        if fast {
+            flags = &flags[if flags[0] == "--lang=fast" { 1 } else { 2 }..];
+        }
+        let mut file = None;
+        let actions = if cmd == "chain" {
+            let mut actions = vec![];
+            for segment in flags.split(|a| a == "|") {
+                let (op, opts) = segment.split_first()?;
+                let a = snippet(op.strip_prefix("recs-")?, opts, false)?;
+                if matches!(a, Action::Eval(_)) {
+                    return None;
+                }
+                actions.push(a);
+            }
+            actions
+        } else if let Some(a) = action(cmd, flags, fast) {
+            vec![a]
+        } else {
+            let (path, opts) = flags.split_last()?;
+            if path.starts_with('-') || !std::path::Path::new(path).is_file() {
+                return None;
+            }
+            file = Some(path.to_owned());
+            vec![action(cmd, opts, fast)?]
+        };
+        Some(Self {
+            actions,
+            file,
+            fast,
+        })
+    }
+
+    fn record(&self, line: &[u8], out: &mut Vec<u8>) -> Option<()> {
+        let mut row = if let Action::Input {
+            csv,
+            fields,
+            delimiter,
+        } = &self.actions[0]
+        {
+            input(line, fields, *delimiter, *csv)?
+        } else {
+            decode(line, self.fast)?
+        };
+        for step in &self.actions {
+            match step {
+                Action::Grep(e, invert) => {
+                    if truth(&e.run(&mut row)?) == *invert {
+                        return Some(());
+                    }
+                }
+                Action::Xform(e) => {
+                    e.run(&mut row)?;
+                }
+                Action::Eval(e) => {
+                    out.extend_from_slice(scalar(&e.run(&mut row)?)?.as_bytes());
+                    out.push(b'\n');
+                    return Some(());
+                }
+                Action::Input { .. } => {}
+                Action::Csv(fields, sep, _) => {
+                    for (i, k) in fields.iter().enumerate() {
+                        if i > 0 {
+                            out.push(*sep);
+                        }
+                        csv_field(out, &scalar(row.get(k).unwrap_or(&Value::Null))?, *sep);
+                    }
+                    out.push(b'\n');
+                    return Some(());
+                }
+                Action::Join(key, db) => {
+                    if let Some(matches) = db.get(&scalar(row.get(key)?)?) {
+                        for r in matches {
+                            let mut merged = row.clone();
+                            merged.extend(r.clone());
+                            json(out, &merged)?;
+                        }
+                    }
+                    return Some(());
+                }
+                Action::Array => unreachable!(),
+            }
+        }
+        json(out, &row)
+    }
+
+    fn chunk(&self, data: &[u8]) -> Option<Vec<u8>> {
+        let mut out = Vec::with_capacity(data.len());
+        for line in data.split_inclusive(|&c| c == b'\n') {
+            self.record(line.strip_suffix(b"\n").unwrap_or(line), &mut out)?;
+        }
+        Some(out)
+    }
+
+    pub fn run(&self, args: &[String], out: &mut impl Write) -> io::Result<i32> {
+        let source: Box<dyn Read> = if let Some(name) = &self.file {
+            Box::new(File::open(name)?)
+        } else {
+            Box::new(io::stdin())
+        };
+        let mut reader = BufReader::with_capacity(4 * 1024 * 1024, source);
+        if matches!(self.actions[0], Action::Array) {
+            return array(reader, out);
+        }
+        let mut emitted = false;
+        let mut extra = vec![];
+        loop {
+            let buf = reader.fill_buf()?;
+            if buf.is_empty() {
+                break;
+            }
+            let mut consumed = 0;
+            let block = if let Some(end) = memchr::memrchr(b'\n', buf) {
+                consumed = end + 1;
+                &buf[..consumed]
+            } else {
+                extra.clear();
+                reader.read_until(b'\n', &mut extra)?;
+                &extra[..]
+            };
+            let mut parts = vec![];
+            let mut rest = block;
+            const TARGET: usize = 128 * 1024;
+            while rest.len() > TARGET {
+                let Some(n) = memchr::memchr(b'\n', &rest[TARGET..]) else {
+                    break;
+                };
+                let (part, next) = rest.split_at(TARGET + n + 1);
+                parts.push(part);
+                rest = next;
+            }
+            if !rest.is_empty() {
+                parts.push(rest);
+            }
+            let result: Option<Vec<_>> = if parts.len() == 1 {
+                self.chunk(block).map(|v| vec![v])
+            } else {
+                parts.par_iter().map(|part| self.chunk(part)).collect()
+            };
+            let Some(result) = result else {
+                if self.fast {
+                    for line in block.split_inclusive(|&b| b == 10) {
+                        let mut v = vec![];
+                        if self
+                            .record(line.strip_suffix(b"\n").unwrap_or(line), &mut v)
+                            .is_none()
+                        {
+                            eprintln!("recs: invalid record, operand type or integer overflow");
+                            return Ok(2);
+                        }
+                        out.write_all(&v)?;
+                    }
+                    unreachable!();
+                }
+                out.flush()?;
+                let mut tail_args = args[..args.len() - usize::from(self.file.is_some())].to_vec();
+                if emitted && matches!(self.actions[0], Action::Csv(_, _, true)) {
+                    tail_args.push("--noheader".into());
+                }
+                let prefix = if consumed == 0 { extra.as_slice() } else { &[] };
+                let code = compat::replay(&tail_args, prefix.chain(reader))?;
+                return Ok(if emitted && args[0] == "grep" && code == 1 {
+                    0
+                } else {
+                    code
+                });
+            };
+            if let Action::Csv(keys, sep, true) = &self.actions[0] {
+                if !emitted {
+                    writeln!(out, "{}", keys.join(&(*sep as char).to_string()))?;
+                }
+            }
+            for chunk in result {
+                emitted |= !chunk.is_empty();
+                out.write_all(&chunk)?;
+            }
+            reader.consume(consumed);
+        }
+        Ok(i32::from(!emitted && args[0] == "grep"))
+    }
+}
+
+fn array(mut r: impl BufRead, out: &mut impl Write) -> io::Result<i32> {
+    let mut line = vec![];
+    let mut first = true;
+    loop {
+        line.clear();
+        if r.read_until(10, &mut line)? == 0 {
+            break;
+        }
+        out.write_all(if first { b"[" } else { b"," })?;
+        first = false;
+        out.write_all(&line)?;
+        if !line.ends_with(b"\n") {
+            out.write_all(b"\n")?;
+        }
+    }
+    out.write_all(if first { b"[]\n" } else { b"]\n" })?;
+    Ok(0)
+}
