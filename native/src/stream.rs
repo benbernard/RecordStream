@@ -18,6 +18,7 @@ enum Action {
         csv: bool,
         fields: Vec<String>,
         delimiter: u8,
+        order: Vec<usize>,
     },
     Csv(Vec<String>, u8, bool),
     Join(String, HashMap<String, Vec<Row>>),
@@ -85,7 +86,18 @@ fn action(cmd: &str, args: &[String], fast: bool) -> Option<Action> {
                 }
                 Some(Action::Csv(fields, delim, header))
             } else {
+                let mut order = vec![];
+                if fields.len() <= 32
+                    && !fields
+                        .iter()
+                        .enumerate()
+                        .any(|(i, k)| k == "0" || fields[..i].contains(k))
+                {
+                    order.extend(0..fields.len());
+                    order.sort_unstable_by_key(|&i| &fields[i]);
+                }
                 Some(Action::Input {
+                    order,
                     csv: cmd == "fromcsv",
                     fields,
                     delimiter: delim,
@@ -136,6 +148,57 @@ fn csv_field(out: &mut Vec<u8>, s: &str, sep: u8) {
     } else {
         out.extend_from_slice(s.as_bytes());
     }
+}
+
+// Fast path for named, unquoted fields. Require the exact field count and
+// check all strings before writing anything. Otherwise the general importer
+// handles quoting, omitted names, whitespace, escapes and irregular rows.
+fn simple_input(
+    line: &[u8],
+    fields: &[String],
+    order: &[usize],
+    sep: u8,
+    csv: bool,
+    out: &mut Vec<u8>,
+) -> bool {
+    if order.is_empty()
+        || line.is_empty()
+        || memchr::memchr2(b'"', b'\\', line).is_some()
+        || (!line.is_ascii() && simdutf8::basic::from_utf8(line).is_err())
+    {
+        return false;
+    }
+    let mut ranges = [&[][..]; 32];
+    let mut start = 0;
+    let mut n = 0;
+    for end in memchr::memchr_iter(sep, line).chain(std::iter::once(line.len())) {
+        let v = &line[start..end];
+        if n == fields.len()
+            || v.iter().copied().min().is_some_and(|b| b < 32)
+            || (csv && (v.first() == Some(&b' ') || v.last() == Some(&b' ')))
+        {
+            return false;
+        }
+        ranges[n] = v;
+        n += 1;
+        start = end + 1;
+    }
+    if n != fields.len() {
+        return false;
+    }
+    out.push(b'{');
+    for (i, &j) in order.iter().enumerate() {
+        if i != 0 {
+            out.push(b',');
+        }
+        out.push(b'"');
+        out.extend_from_slice(fields[j].as_bytes());
+        out.extend_from_slice(b"\":\"");
+        out.extend_from_slice(ranges[j]);
+        out.push(b'"');
+    }
+    out.extend_from_slice(b"}\n");
+    true
 }
 
 fn input(line: &[u8], fields: &[String], sep: u8, csv: bool) -> Option<Row> {
@@ -218,8 +281,12 @@ impl Plan {
             csv,
             fields,
             delimiter,
+            order,
         } = &self.actions[0]
         {
+            if simple_input(line, fields, order, *delimiter, *csv, out) {
+                return Some(());
+            }
             input(line, fields, *delimiter, *csv)?
         } else {
             decode(line, self.fast)?
@@ -301,6 +368,10 @@ impl Plan {
             return Ok(());
         }
         let mut base = f.stream_position()?;
+        let mut prefix = [0; 3];
+        if f.read_exact_at(&mut prefix, base).is_ok() && prefix == [0xef, 0xbb, 0xbf] {
+            base += 3;
+        }
         let workers = rayon::current_num_threads().min(32);
         let mut buffers: Vec<_> = (0..workers).map(|_| vec![0; STRIDE + OVERLAP]).collect();
         while metadata.len().saturating_sub(base) >= (2 * STRIDE) as u64 {
@@ -345,7 +416,7 @@ impl Plan {
             };
             if matches!(
                 self.actions[0],
-                Action::Grep(..) | Action::Eval(..) | Action::Xform(..)
+                Action::Grep(..) | Action::Eval(..) | Action::Xform(..) | Action::Input { .. }
             ) {
                 self.parallel_file(&mut f, out, &mut emitted)?;
             }
