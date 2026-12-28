@@ -57,6 +57,9 @@ impl<'a> Parser<'a> {
         }
         let raw = &original[..original.len() - self.rest.len()];
         if !float {
+            if raw.len() > 19 && *crate::value::PP_SHORT {
+                return Some(raw.into());
+            }
             if let Some(i) = raw.parse::<i128>().ok().and_then(Number::integer) {
                 return Some(i.into());
             }
@@ -157,7 +160,8 @@ pub fn invalid(line: &[u8], fast: bool) -> i32 {
         eprintln!("recs: invalid record or expression operand");
         return 2;
     }
-    if *PURE || line.windows(2).any(|w| w == b":]") || line.is_empty() {
+    if (*PURE && !*crate::value::PP_SHORT) || line.windows(2).any(|w| w == b":]") || line.is_empty()
+    {
         eprintln!("malformed JSON record");
     } else {
         eprintln!("invalid record: expected distinct key names and well-formed values");

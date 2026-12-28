@@ -32,19 +32,16 @@ impl Database {
         let mut fields = vec![];
         let mut drop_table = false;
         let mut path = None;
-        let mut db_options = false;
+
         let mut it = args[1..].iter();
         while let Some(a) = it.next() {
             match a.as_str() {
-                "--dbfile" => {
-                    db_options = true;
-                    path = Some(it.next()?.clone())
-                }
-                "--type" if it.next()? == "sqlite" => db_options = true,
-                "--sql" if !insert && !db_options => sql = Some(it.next()?.clone()),
-                "--table" if !db_options => table = Some(it.next()?.clone()),
-                "--drop" if insert && !db_options => drop_table = true,
-                "-k" | "--key" | "-f" | "--fields" if insert && !db_options => {
+                "--dbfile" => path = Some(it.next()?.clone()),
+                "--type" if it.next()? == "sqlite" => {}
+                "--sql" if !insert => sql = Some(it.next()?.clone()),
+                "--table" => table = Some(it.next()?.clone()),
+                "--drop" if insert => drop_table = true,
+                "-k" | "--key" | "-f" | "--fields" if insert => {
                     for field in it.next()?.split(',') {
                         let (name, kind) = field.split_once('=').unwrap_or((field, ""));
                         if !key(name)

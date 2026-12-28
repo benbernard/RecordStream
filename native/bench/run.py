@@ -156,6 +156,7 @@ def main():
     p.add_argument("--sizes", default="empty,one,ten,short,array,1GB,10GB")
     p.add_argument("--corpus", choices=["mixed","integer"], default="mixed")
     p.add_argument("--require-native", action="store_true")
+    p.add_argument("--data-cache", type=Path, help="Shared generated inputs for pinned lanes. Remove after use.")
     p.add_argument("--engines", default="perl,ts,rust")
     p.add_argument("--cases", default=",".join(CASES))
     p.add_argument("--runs", type=int)
@@ -183,7 +184,18 @@ def main():
                 if not cases:
                     continue
                 path = work / "data"
-                count = generate(path, size, fmt, opts.corpus)
+                if opts.data_cache:
+                    import fcntl
+                    path = opts.data_cache / f"{opts.corpus}-{size}-{fmt}"
+                    with path.with_suffix(".lock").open("w") as lock:
+                        fcntl.flock(lock,fcntl.LOCK_EX)
+                        meta = path.with_suffix(".count")
+                        if not path.exists() or not meta.exists():
+                            count = generate(path, size, fmt, opts.corpus)
+                            meta.write_text(str(count))
+                        count = int(meta.read_text())
+                else:
+                    count = generate(path, size, fmt, opts.corpus)
                 runs = opts.runs or (11 if count <= 10 else 3)
                 for name in cases:
                     for engine in opts.engines.split(","):
@@ -197,7 +209,11 @@ def main():
                         try:
                             if count <= 10:
                                 measure(cmd, path, no_match)
-                            samples = [measure(cmd, path, no_match) for _ in range(runs)]
+                            samples = []
+                            for trial in range(runs):
+                                samples.append(measure(cmd, path, no_match))
+                                if count>100000:
+                                    print(size,name,engine,trial+1,*samples[-1],file=sys.stderr,flush=True)
                         except RuntimeError as e:
                             if size == "empty" and name == "fromjsonarray" and engine == "ts":
                                 print("TS rejects empty array input", e, file=sys.stderr)
@@ -215,7 +231,8 @@ def main():
                         print(*row, flush=True)
                         if engine == "rust" and opts.require_native and routes[0] != "rust":
                             raise RuntimeError(f"{name} handed off to {routes[0]}")
-                path.unlink()
+                if not opts.data_cache:
+                    path.unlink()
 
 
 if __name__ == "__main__":

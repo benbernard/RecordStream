@@ -1,5 +1,5 @@
 //! Fold simple, independent file invocations without starting an interpreter
-//! per record. Keep original argv for late Perl fallback, including filenames.
+//! per record. Preserve input file boundaries for header and filename options.
 use crate::{
     expr::{key, truth, Expr},
     ordered::{json, resume, Flow, Operation},
@@ -92,4 +92,67 @@ pub fn run(args: &[String], out: &mut impl Write) -> io::Result<Option<i32>> {
         }
     }
     Ok(Some(status))
+}
+
+pub fn delimited(args: &[String], out: &mut impl Write) -> io::Result<Option<i32>> {
+    let mut options = vec![];
+    let mut files = vec![];
+    let mut key = None;
+    let mut it = args[1..].iter();
+    while let Some(s) = it.next() {
+        match s.as_str() {
+            "--filename-key" | "--fk" => key = it.next().cloned(),
+            "--header" | "--strict" => options.push(s.clone()),
+            "-f" | "--field" | "--keys" | "--key" | "-k" | "-d" | "--delim" | "--quote"
+            | "--escape" => {
+                options.push(s.clone());
+                let Some(arg) = it.next() else {
+                    return Ok(None);
+                };
+                options.push(arg.clone());
+            }
+            _ if s == "-" || !s.starts_with('-') => files.push(s.clone()),
+            _ => return Ok(None),
+        }
+    }
+    if files.is_empty() {
+        if key.is_none() {
+            return Ok(None);
+        }
+        files.push("-".into())
+    }
+    for path in files {
+        let Some(mut parse) = crate::delimited::parse(&args[0], &options) else {
+            return Ok(None);
+        };
+        let field = key.clone();
+        let filename = path.clone();
+        let op: Operation = Box::new(move |line, buf| {
+            let result = parse(line, buf)?;
+            if let Some(k) = &field {
+                if !buf.is_empty() {
+                    let mut r = decode(buf, false)?;
+                    r.insert(k.clone(), filename.clone().into());
+                    buf.clear();
+                    json(buf, &r)?;
+                }
+            }
+            Some(result)
+        });
+        let status = if path == "-" {
+            resume(op, args, out, io::stdin())?
+        } else {
+            match File::open(&path) {
+                Ok(f) => resume(op, args, out, f)?,
+                Err(e) => {
+                    eprintln!("Can't open {path}: {e}");
+                    continue;
+                }
+            }
+        };
+        if status != 0 {
+            return Ok(Some(status));
+        }
+    }
+    Ok(Some(0))
 }

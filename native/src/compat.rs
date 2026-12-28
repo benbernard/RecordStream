@@ -28,7 +28,17 @@ pub fn root() -> io::Result<PathBuf> {
     ))
 }
 
+fn require_legacy() -> io::Result<()> {
+    if env::var_os("RECS_NO_ENGINES").is_some() {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "operation needs a legacy recs engine",
+        ));
+    }
+    Ok(())
+}
 pub fn perl() -> io::Result<Command> {
+    require_legacy()?;
     if env::var_os("RECS_TRACE_BACKEND").is_some() {
         eprintln!("recs-backend=perl");
     }
@@ -91,6 +101,7 @@ pub fn text(args: &[String]) -> io::Result<Command> {
 }
 
 pub fn ts() -> io::Result<Command> {
+    require_legacy()?;
     if env::var_os("RECS_TRACE_BACKEND").is_some() {
         eprintln!("recs-backend=ts");
     }

@@ -1,175 +1,318 @@
-//! Two-dimensional pivot, with first-encounter order on each axis.
-use crate::value::Value;
+//! One encounter-ordered tree per pivot axis. Only observed tuples exist.
+//! The last observation at an intersection supplies its displayed value.
 use crate::{
-    expr::{key, scalar, Row},
+    expr::{lookup, Row},
     ordered::{json, Flow, Operation},
     stream::decode,
+    value::{Number, Value},
 };
+use linked_hash_map::LinkedHashMap;
 use std::{collections::HashMap, io::Write};
 use unicode_width::UnicodeWidthStr;
 
 #[derive(Default)]
+struct Node {
+    children: LinkedHashMap<String, (Value, Node)>,
+    index: Option<usize>,
+}
+#[derive(Default)]
 struct Axis {
-    name: String,
-    values: Vec<(String, Value)>,
-    index: HashMap<String, usize>,
+    tree: Node,
+    names: Vec<String>,
+    length: usize,
 }
 impl Axis {
-    fn add(&mut self, value: Value) -> Option<usize> {
-        let label = scalar(&value)?;
-        Some(*self.index.entry(label.clone()).or_insert_with(|| {
-            let n = self.values.len();
-            self.values.push((label, value));
-            n
-        }))
+    fn touch(&mut self, row: &Row, field: &str) -> usize {
+        let mut node = &mut self.tree;
+        for k in &self.names {
+            let v = if k == "FIELD" {
+                field.into()
+            } else {
+                lookup(row, k).cloned().unwrap_or_else(|| "".into())
+            };
+            node = &mut node
+                .children
+                .entry(v.text())
+                .or_insert_with(|| (v, Node::default()))
+                .1;
+        }
+        *node.index.get_or_insert_with(|| {
+            self.length += 1;
+            self.length - 1
+        })
     }
-    fn order(&self, orders: &HashMap<String, String>) -> Option<Vec<usize>> {
-        let mut indices = (0..self.values.len()).collect::<Vec<_>>();
-        if let Some(order) = orders.get(&self.name) {
-            match order.as_str() {
-                "n" | "num" | "numeric" => {
-                    // Parse every label before sorting. Preserve integer precision
-                    // and let Perl handle values requiring nonnumeric coercion.
-                    let integers: Option<Vec<i64>> = self
-                        .values
-                        .iter()
-                        .map(|(s, _)| s.trim().parse().ok())
-                        .collect();
-                    if let Some(values) = integers {
-                        indices.sort_by_key(|&i| values[i]);
-                    } else {
-                        let values: Vec<f64> =
-                            self.values
-                                .iter()
-                                .map(|(s, _)| {
-                                    s.trim().parse().ok().filter(|x: &f64| {
-                                        x.is_finite() && x.abs() < 9007199254740992.0
-                                    })
-                                })
-                                .collect::<Option<_>>()?;
-                        indices.sort_by(|&i, &j| values[i].partial_cmp(&values[j]).unwrap());
+    fn ordered(&self, sort: &HashMap<String, String>) -> Vec<(usize, Vec<Value>)> {
+        fn visit(
+            node: &Node,
+            names: &[String],
+            path: &mut Vec<Value>,
+            sort: &HashMap<String, String>,
+            out: &mut Vec<(usize, Vec<Value>)>,
+        ) {
+            let Some((name, tail)) = names.split_first() else {
+                out.push((node.index.unwrap_or(0), path.clone()));
+                return;
+            };
+            let mut values = node.children.iter().collect::<Vec<_>>();
+            if let Some(mode) = sort.get(name) {
+                values.sort_by(|(a, _), (b, _)| {
+                    if mode.contains('*') && (*a == "ALL" || *b == "ALL") {
+                        return (*a == "ALL").cmp(&(*b == "ALL"));
                     }
-                }
-                "l" | "lex" | "lexical" => indices.sort_by_key(|&i| &self.values[i].0),
-                _ => return None,
+                    let order = match mode.trim_start_matches(['*', '+', '-']) {
+                        "n" | "num" | "numeric" => Number::coerce(a)
+                            .sort_key()
+                            .cmp(&Number::coerce(b).sort_key()),
+                        "nat" | "natural" => crate::pivot::natural(a, b),
+                        _ => a.cmp(b),
+                    };
+                    if mode.contains('-') {
+                        order.reverse()
+                    } else {
+                        order
+                    }
+                })
+            }
+            for (_, (v, next)) in values {
+                path.push(v.clone());
+                visit(next, tail, path, sort, out);
+                path.pop();
             }
         }
-        Some(indices)
+        let mut out = Vec::new();
+        visit(&self.tree, &self.names, &mut vec![], sort, &mut out);
+        out
+    }
+}
+fn natural(a: &str, b: &str) -> std::cmp::Ordering {
+    let (mut a, mut b) = (a.as_bytes(), b.as_bytes());
+    while !a.is_empty() && !b.is_empty() {
+        if a[0].is_ascii_digit() && b[0].is_ascii_digit() {
+            let i = a.iter().take_while(|x| x.is_ascii_digit()).count();
+            let j = b.iter().take_while(|x| x.is_ascii_digit()).count();
+            let c = i.cmp(&j).then(a[..i].cmp(&b[..j]));
+            if !c.is_eq() {
+                return c;
+            }
+            a = &a[i..];
+            b = &b[j..];
+        } else {
+            let c = a[0].cmp(&b[0]);
+            if !c.is_eq() {
+                return c;
+            }
+            a = &a[1..];
+            b = &b[1..];
+        }
+    }
+    a.len().cmp(&b.len())
+}
+fn fields(specs: &[String], rows: &[Row]) -> Option<Vec<String>> {
+    let mut names = vec![];
+    for row in rows {
+        for spec in specs {
+            for name in crate::groups::expand(spec, row).ok()? {
+                if !names.contains(&name) {
+                    names.push(name)
+                }
+            }
+        }
+        if specs.iter().all(|s| !s.contains(['!', '@'])) {
+            break;
+        }
+    }
+    Some(names)
+}
+fn place(row: &mut Row, names: &[String], tuple: &[Value], value: Value) -> Option<()> {
+    if let Some((k, tail)) = names.split_first() {
+        let cells = row
+            .entry(k.clone())
+            .or_insert_with(|| Row::new().into())
+            .as_object_mut()?;
+        let label = tuple[0].text();
+        if tail.is_empty() {
+            cells.insert(label, value);
+        } else {
+            place(
+                cells
+                    .entry(label)
+                    .or_insert_with(|| Row::new().into())
+                    .as_object_mut()?,
+                tail,
+                &tuple[1..],
+                value,
+            )?
+        }
+    }
+    Some(())
+}
+fn labels(axis: &[(usize, Vec<Value>)], n: usize, mut put: impl FnMut(usize, usize, String)) {
+    let mut previous = vec![String::new(); n];
+    for (i, (_, values)) in axis.iter().enumerate() {
+        for (j, v) in values.iter().enumerate() {
+            let s = v.text();
+            if previous[j] != s {
+                previous[j] = s.clone();
+                previous[j + 1..].fill(String::new());
+                put(i, j, s)
+            }
+        }
     }
 }
 pub fn parse(args: &[String]) -> Option<Operation> {
-    let (mut x, mut y) = (Axis::default(), Axis::default());
-    let (mut field, mut pins, mut orders) = (String::new(), HashMap::new(), HashMap::new());
-    let (mut headers, mut records) = (true, false);
+    let mut xs = vec![];
+    let mut ys = vec![];
+    let mut vs = vec![];
+    let mut pins = HashMap::new();
+    let mut orders = HashMap::new();
+    let (mut headers, mut records, mut all) = (true, false, false);
     let mut it = args.iter();
+    let mut files = vec![];
     while let Some(a) = it.next() {
         match a.as_str() {
-            "-x" | "--x" | "--x-field" if x.name.is_empty() => x.name = it.next()?.clone(),
-            "-y" | "--y" | "--y-field" if y.name.is_empty() => y.name = it.next()?.clone(),
-            "-v" | "--v" | "--v-field" if field.is_empty() => field = it.next()?.clone(),
+            "-x" | "--x" | "--x-field" => xs.push(it.next()?.clone()),
+            "-y" | "--y" | "--y-field" => ys.push(it.next()?.clone()),
+            "-v" | "--v" | "--v-field" => vs.push(it.next()?.clone()),
             "--noheaders" => headers = false,
             "--records" | "--recs" => records = true,
-            "--pin" | "--sort" => {
-                for p in it.next()?.split(',') {
-                    let (k, v) = p.split_once('=')?;
-                    if !key(k) {
-                        return None;
-                    }
-                    if a == "--pin" {
-                        pins.insert(k.to_owned(), v.to_owned());
-                    } else {
+            "--sort-all-to-end" | "--sa" => all = true,
+            "--pin" | "--p" | "--sort" => {
+                for pair in it.next()?.split(',') {
+                    let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+                    if a == "--sort" {
                         orders.insert(k.to_owned(), v.to_owned());
+                    } else {
+                        pins.insert(k.to_owned(), v.to_owned());
                     }
                 }
             }
-            _ => return None,
+            _ => files.push(a.clone()),
         }
     }
-    if !key(&x.name) || !key(&y.name) || !key(&field) || x.name == "FIELD" || y.name == "FIELD" {
-        return None;
-    }
-    let mut cells = HashMap::new();
+    let mut rows = vec![];
     Some(Box::new(move |data, out| {
         if let Some(line) = data {
-            let row = decode(line, false)?;
-            for (k, v) in &pins {
-                if (if k == "FIELD" {
-                    field.clone()
-                } else {
-                    scalar(row.get(k).unwrap_or(&Value::Null))?
-                }) != *v
-                {
-                    return Some(Flow::Next);
-                }
-            }
-            if let Some(value) = row.get(&field) {
-                let i = x.add(row.get(&x.name).cloned().unwrap_or_else(|| "".into()))?;
-                let j = y.add(row.get(&y.name).cloned().unwrap_or_else(|| "".into()))?;
-                cells.insert((i, j), value.clone());
+            if files.is_empty() {
+                rows.push(decode(line, false)?)
             }
             return Some(Flow::Next);
         }
-        let xs = x.order(&orders)?;
-        let ys = y.order(&orders)?;
+        for path in &files {
+            match std::fs::read(path) {
+                Ok(bytes) => {
+                    for line in bytes.split(|b| *b == 10).filter(|s| !s.is_empty()) {
+                        rows.push(decode(line, false)?)
+                    }
+                }
+                Err(e) => eprintln!("Can't open {path}: {e}"),
+            }
+        }
+        let mut x = Axis {
+            names: fields(&xs, &rows)?,
+            ..Default::default()
+        };
+        let mut y = Axis {
+            names: fields(&ys, &rows)?,
+            ..Default::default()
+        };
+        if all {
+            if !orders.is_empty() {
+                eprintln!("Cannot specify both --sort and --sort-all-to-end");
+                return Some(Flow::Exit(1));
+            }
+            for k in x.names.iter().chain(&y.names) {
+                writeln!(out, "creating comp for {k}").ok()?;
+                orders.insert(k.clone(), "*".into());
+            }
+        }
+        let values = if vs.is_empty() {
+            let used = x
+                .names
+                .iter()
+                .chain(&y.names)
+                .chain(pins.keys())
+                .map(|k| k.split('/').next().unwrap())
+                .collect::<std::collections::HashSet<_>>();
+            rows.iter()
+                .flat_map(|r| r.keys())
+                .filter(|k| !used.contains(k.as_str()))
+                .cloned()
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect()
+        } else {
+            fields(&vs, &rows)?
+        };
+        let mut cells = HashMap::new();
+        for row in rows.drain(..) {
+            if pins.iter().any(|(k, v)| {
+                k != "FIELD" && lookup(&row, k).map(Value::text).unwrap_or_default() != *v
+            }) {
+                continue;
+            }
+            for k in &values {
+                if pins.get("FIELD").is_some_and(|v| v != k) {
+                    continue;
+                }
+                let v = lookup(&row, k).cloned().unwrap_or_else(|| "".into());
+                cells.insert((x.touch(&row, k), y.touch(&row, k)), v);
+            }
+        }
+        let cols = x.ordered(&orders);
+        let lines = y.ordered(&orders);
         if records {
-            for j in ys {
-                let mut values = Row::new();
-                for &i in &xs {
-                    values.insert(
-                        x.values[i].0.clone(),
-                        cells.remove(&(i, j)).unwrap_or_else(|| "".into()),
-                    );
+            for (j, tuple) in &lines {
+                let mut r: Row = y.names.iter().cloned().zip(tuple.iter().cloned()).collect();
+                for (i, t) in &cols {
+                    place(
+                        &mut r,
+                        &x.names,
+                        t,
+                        cells.remove(&(*i, *j)).unwrap_or_else(|| "".into()),
+                    )?
                 }
-                let mut row = Row::new();
-                row.insert(y.name.clone(), y.values[j].1.clone());
-                row.insert(x.name.clone(), Value::Object(values));
-                json(out, &row)?;
+                json(out, &r)?;
             }
             return Some(Flow::Next);
         }
-        let offset = 1 + usize::from(headers);
-        let mut widths = vec![0; xs.len() + offset];
+        let (left, top) = (
+            y.names.len() + usize::from(headers),
+            x.names.len() + usize::from(headers),
+        );
+        let mut table = vec![vec![String::new(); left + cols.len()]; top + lines.len()];
         if headers {
-            widths[0] = y.name.width();
-            widths[1] = x.name.width();
+            for (i, k) in x.names.iter().enumerate() {
+                table[i][left - 1] = k.clone()
+            }
+            for (i, k) in y.names.iter().enumerate() {
+                table[top - 1][i] = k.clone()
+            }
         }
-        for (k, &i) in xs.iter().enumerate() {
-            widths[k + offset] = x.values[i].0.width();
-        }
-        for &j in &ys {
-            widths[0] = widths[0].max(y.values[j].0.width());
-        }
-        for (n, &i) in xs.iter().enumerate() {
-            for &j in &ys {
-                if let Some(v) = cells.get(&(i, j)) {
-                    widths[n + offset] = widths[n + offset].max(scalar(v)?.width());
+        labels(&cols, x.names.len(), |i, j, s| table[j][left + i] = s);
+        labels(&lines, y.names.len(), |i, j, s| table[top + i][j] = s);
+        for (r, (j, _)) in lines.iter().enumerate() {
+            for (c, (i, _)) in cols.iter().enumerate() {
+                if let Some(v) = cells.get(&(*i, *j)) {
+                    table[top + r][left + c] = v.text()
                 }
             }
         }
-        let mut rule = String::from("+");
-        for w in &widths {
-            rule.push_str(&"-".repeat(*w));
-            rule.push('+');
+        let mut widths = vec![0; left + cols.len()];
+        for row in &table {
+            for (w, s) in widths.iter_mut().zip(row) {
+                *w = (*w).max(s.width());
+            }
         }
-        for j in 0..ys.len() + offset {
+        let rule = widths
+            .iter()
+            .fold("+".to_owned(), |s, w| s + &"-".repeat(*w) + "+");
+        for row in table {
             writeln!(out, "{rule}").ok()?;
             out.push(b'|');
-            for (i, w) in widths.iter().enumerate() {
-                let text = match (i, j) {
-                    (1, 0) if headers => x.name.clone(),
-                    (0, 1) if headers => y.name.clone(),
-                    (i, 0) if i >= offset => x.values[xs[i - offset]].0.clone(),
-                    (0, j) if j >= offset => y.values[ys[j - offset]].0.clone(),
-                    (i, j) if i >= offset && j >= offset => scalar(
-                        cells
-                            .get(&(xs[i - offset], ys[j - offset]))
-                            .unwrap_or(&Value::Null),
-                    )?,
-                    _ => String::new(),
-                };
-                write!(out, "{text}{:pad$}|", "", pad = w - text.width()).ok()?;
+            for (s, w) in row.iter().zip(&widths) {
+                write!(out, "{s}{:pad$}|", "", pad = *w - s.width()).ok()?
             }
-            out.push(10);
+            out.push(10)
         }
         writeln!(out, "{rule}").ok()?;
         Some(Flow::Next)

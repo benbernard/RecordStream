@@ -307,7 +307,7 @@ impl<'a> Parser<'a> {
         Some(left)
     }
 }
-fn path_mut<'a>(row: &'a mut Row, k: &str) -> Option<&'a mut Value> {
+pub fn path_mut<'a>(row: &'a mut Row, k: &str) -> Option<&'a mut Value> {
     let mut parts = k.split('/');
     let mut v = row.entry(parts.next()?.into()).or_default();
     for part in parts {
@@ -702,7 +702,7 @@ fn conservative_parse() {
     assert_eq!(row["a"], 8.into());
 }
 
-fn fuzzy(row: &Row, k: &str) -> String {
+pub fn fuzzy(row: &Row, k: &str) -> String {
     let mut output = String::new();
     let mut object = Some(row);
     let mut node = None;

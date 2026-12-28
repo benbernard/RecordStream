@@ -1,11 +1,10 @@
 //! The simple byte-delimited case runs on parallel chunks in stream.rs.
-//! This scanner owns quote state across physical lines. On syntax it cannot
-//! interpret it yields to the installed Text::CSV implementation.
+//! This scanner owns quote state across physical lines and rejects malformed strict input.
 use crate::value::Value;
 use crate::{
-    expr::{key, scalar, Row},
+    expr::{scalar, Row},
     ordered::{json, Flow, Operation},
-    stream::{decode, keys},
+    stream::decode,
 };
 use regex::Regex;
 
@@ -99,8 +98,10 @@ fn input(args: &[String], csv: bool) -> Option<Operation> {
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
-            "--key" | "-k" | "--field" | "-f" => fields.extend(keys(it.next()?)?),
-            "--keys" if csv => fields.extend(keys(it.next()?)?),
+            "--key" | "-k" | "--field" | "-f" => {
+                fields.extend(it.next()?.split(',').map(str::to_owned))
+            }
+            "--keys" if csv => fields.extend(it.next()?.split(',').map(str::to_owned)),
             "--header" => header = true,
             "--strict" => parser.strict = true,
             "--delim" | "-d" => delim = it.next()?.clone(),
@@ -152,9 +153,6 @@ fn input(args: &[String], csv: bool) -> Option<Operation> {
         };
         if header {
             header = false;
-            if values.iter().any(|v| !v.is_empty() && !key(v)) {
-                return None;
-            }
             fields.extend(values);
             return Some(Flow::Next);
         }
@@ -165,7 +163,7 @@ fn input(args: &[String], csv: bool) -> Option<Operation> {
                 .filter(|k| !csv || !(k.is_empty() || k.as_str() == "0"))
                 .cloned()
                 .unwrap_or_else(|| i.to_string());
-            row.insert(name, v.into());
+            *crate::expr::path_mut(&mut row, &name)? = v.into();
         }
         json(out, &row)
     }))
@@ -197,7 +195,7 @@ fn output(args: &[String]) -> Option<Operation> {
         match a.as_str() {
             "--noheader" | "--nh" => header = false,
             "-d" | "--delim" => sep = one(it.next()?)?,
-            "-k" | "--key" => fields.extend(keys(it.next()?)?),
+            "-k" | "--key" => fields.extend(it.next()?.split(',').map(str::to_owned)),
             _ => return None,
         }
     }
@@ -218,6 +216,8 @@ fn output(args: &[String]) -> Option<Operation> {
         if first {
             if fields.is_empty() {
                 fields.extend(row.keys().cloned());
+            } else {
+                fields = crate::groups::expand(&fields.join(","), &row).ok()?;
             }
             first = false;
         }

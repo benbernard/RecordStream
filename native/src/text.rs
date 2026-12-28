@@ -225,11 +225,11 @@ fn html(args: &[String]) -> Option<Operation> {
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--key" | "--keys" | "-k" | "--fields" | "--field" | "-f" => {
-                fields.extend(keys(it.next()?)?)
+                fields.extend(it.next()?.split(',').map(str::to_owned))
             }
             "--noheader" => header = false,
-            "--rowattributes" => tr = it.next()?.clone(),
-            "--cellattributes" => td = it.next()?.clone(),
+            "--rowattributes" | "--row" => tr = it.next()?.clone(),
+            "--cellattributes" | "--cell" => td = it.next()?.clone(),
             _ => return None,
         }
     }
@@ -245,6 +245,8 @@ fn html(args: &[String]) -> Option<Operation> {
             out.extend_from_slice(b"<table>\n");
             if fields.is_empty() {
                 fields.extend(row.keys().cloned())
+            } else {
+                fields = crate::groups::expand(&fields.join(","), &row).ok()?;
             }
             if header {
                 writeln!(out, "  <tr {tr}>").ok()?;

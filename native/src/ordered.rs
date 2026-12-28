@@ -36,7 +36,9 @@ pub fn resume(
     }
     let mut line = Vec::new();
     let mut bytes = Vec::new();
+    let mut line_no = 0;
     loop {
+        line_no += 1;
         line.clear();
         let eof = input.read_until(10, &mut line)? == 0;
         if simdutf8::basic::from_utf8(&line).is_err() {
@@ -50,7 +52,12 @@ pub fn resume(
                 args[0].as_str(),
                 "fromcsv" | "fromsplit" | "fromre" | "frommultire" | "fromkv"
             ) {
-                eprintln!("invalid input for {}", args[0]);
+                if args[0] == "fromcsv" {
+                    let pos = line.iter().position(|c| *c == b'"').unwrap_or(0) + 1;
+                    eprintln!("fromcsv: parse error: invalid quote, roughly at position {pos}, line {line_no}, file NONE");
+                } else {
+                    eprintln!("invalid input for {}", args[0]);
+                }
                 return Ok(255);
             }
             return Ok(crate::json::invalid(&line, false));
@@ -85,7 +92,7 @@ fn select(args: &[String]) -> Option<Vec<String>> {
         if !matches!(flag.as_str(), "-k" | "--key" | "--keys") {
             return None;
         }
-        names.extend(keys(args.next()?)?);
+        names.extend(args.next()?.split(',').map(str::to_owned));
     }
     Some(names)
 }
@@ -175,7 +182,7 @@ fn top(args: &[String]) -> Option<Operation> {
     let mut it = args.iter();
     while let Some(flag) = it.next() {
         match flag.as_str() {
-            "--key" | "-k" => fields.extend(keys(it.next()?)?),
+            "--key" | "-k" => fields.push(it.next()?.clone()),
             "--topn" | "-n" => n = it.next()?.parse::<i64>().ok()?,
             "--delimiter" => sep = it.next()?.clone(),
             _ => return None,
@@ -185,10 +192,24 @@ fn top(args: &[String]) -> Option<Operation> {
         return None;
     }
     let mut seen = HashMap::new();
+    let spec = fields.join(",");
+    let mut bound = false;
     Some(records(move |row, out| {
+        if !bound {
+            fields = if spec.is_empty() {
+                vec![]
+            } else {
+                crate::groups::expand(&spec, &row).ok()?
+            };
+            bound = true;
+        }
         let mut group = String::new();
         for k in &fields {
-            group.push_str(&scalar(row.get(k).unwrap_or(&Value::Null))?);
+            group.push_str(
+                &crate::expr::lookup(&row, k)
+                    .map(Value::text)
+                    .unwrap_or_default(),
+            );
             group.push_str(&sep);
         }
         let count = seen.entry(group).or_insert(0i64);
@@ -201,16 +222,19 @@ fn top(args: &[String]) -> Option<Operation> {
 }
 
 fn delta(args: &[String]) -> Option<Operation> {
-    let fields = select(args)?;
+    let mut fields = select(args)?;
     if fields.is_empty() {
         return None;
     }
     let mut previous: Option<Row> = None;
     Some(records(move |mut row, out| {
+        if previous.is_none() {
+            fields = crate::groups::expand(&fields.join(","), &row).ok()?;
+        }
         if let Some(mut last) = previous.take() {
             for k in &fields {
-                let next = row.entry(k.clone()).or_insert(Value::Null);
-                let old = last.entry(k.clone()).or_insert(Value::Null);
+                let next = crate::expr::path_mut(&mut row, k)?;
+                let old = crate::expr::path_mut(&mut last, k)?;
                 *old = if truth(next) && truth(old) {
                     next.num().math(old.num(), "-")?.into()
                 } else {
@@ -224,6 +248,51 @@ fn delta(args: &[String]) -> Option<Operation> {
     }))
 }
 
+fn duration(s: &str) -> Option<i64> {
+    if let Ok(x) = s.parse::<i64>() {
+        return Some(x);
+    }
+    let split = s.find(|c: char| !c.is_ascii_digit())?;
+    let n = s[..split].parse::<i64>().ok()?;
+    n.checked_mul(
+        match s[split..].trim().to_ascii_lowercase().trim_end_matches('s') {
+            "" | "second" | "sec" => 1,
+            "m" | "min" | "minute" => 60,
+            "h" | "hr" | "hour" => 3600,
+            "d" | "day" => 86400,
+            "w" | "week" => 604800,
+            _ => return None,
+        },
+    )
+}
+pub fn timestamp(text: &str) -> Option<i64> {
+    use chrono::{DateTime, NaiveDate, NaiveDateTime};
+    if let Ok(d) =
+        DateTime::parse_from_rfc3339(text).or_else(|_| DateTime::parse_from_rfc2822(text))
+    {
+        return Some(d.timestamp());
+    }
+    let raw = text
+        .trim()
+        .trim_end_matches(" UTC")
+        .trim_end_matches(" GMT");
+    for fmt in [
+        "%Y %b %d %H:%M:%S",
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%dT%H:%M:%S",
+        "%m/%d/%Y %H:%M:%S",
+        "%d/%b/%Y:%H:%M:%S",
+        "%a %b %d %H:%M:%S %Y",
+    ] {
+        if let Ok(t) = NaiveDateTime::parse_from_str(raw, fmt) {
+            return Some(t.and_utc().timestamp());
+        }
+    }
+    NaiveDate::parse_from_str(raw, "%Y-%m-%d")
+        .ok()?
+        .and_hms_opt(0, 0, 0)
+        .map(|d| d.and_utc().timestamp())
+}
 fn normalize(args: &[String]) -> Option<Operation> {
     let (mut epoch, mut strict, mut field, mut threshold) = (false, false, None, None);
     let mut it = args.iter();
@@ -232,22 +301,30 @@ fn normalize(args: &[String]) -> Option<Operation> {
             "-e" | "--epoch" => epoch = true,
             "-s" | "--strict" => strict = true,
             "-k" | "--key" => field = Some(it.next()?.clone()),
-            "-n" | "--threshold" => threshold = Some(it.next()?.parse::<i64>().ok()?),
+            "-n" | "--n" | "--threshold" => threshold = Some(duration(it.next()?)?),
             _ => return None,
         }
     }
     let (k, t) = (field?, threshold?);
-    if !epoch || !key(&k) || t <= 0 {
+    if t <= 0 {
         return None;
     }
     let mut prior = None;
     Some(records(move |mut row, out| {
-        let time = row.get(&k).unwrap_or(&Value::Null).num().float() as i64;
+        let v = crate::expr::lookup(&row, &k).unwrap_or(&Value::Null);
+        let time = if epoch {
+            v.num().float() as i64
+        } else if let Some(n) = timestamp(&v.text()) {
+            n
+        } else {
+            eprintln!("I can't understand Key: {k}, with value: {}", v.text());
+            return Some(Flow::Exit(255));
+        };
         let current = time / t * t;
         if strict || prior.is_none() || prior != current.checked_sub(t) {
             prior = Some(current);
         }
-        row.insert(format!("n_{k}"), prior?.into());
+        row.insert(format!("n_{}", k.replacen('/', "_", 1)), prior?.into());
         json(out, &row)
     }))
 }
@@ -348,40 +425,96 @@ fn pivot(args: &[String]) -> Option<Operation> {
 }
 
 fn decollate(args: &[String]) -> Option<Operation> {
-    let [flag, spec] = args else {
-        return None;
-    };
-    if !matches!(flag.as_str(), "-d" | "--deaggregator") || spec.contains(':') {
-        return None;
+    enum Step {
+        Split(String, regex::Regex, String),
+        Array(String, String),
+        Hash(String, String, Option<String>),
     }
-    let fields = spec.split(',').map(str::to_owned).collect::<Vec<_>>();
-    let (src, dest, sep) = match fields.as_slice() {
-        [op, k, d] if op == "unarray" => (k.clone(), d.clone(), None),
-        [op, k, s, d] if op == "split" && !s.starts_with('/') && !s.is_empty() => {
-            (k.clone(), d.clone(), Some(s.clone()))
+    let mut steps = vec![];
+    let mut it = args.iter();
+    while let Some(flag) = it.next() {
+        if !matches!(flag.as_str(), "-d" | "--deaggregator" | "--dldeaggregator") {
+            return None;
         }
-        _ => return None,
-    };
-    if !key(&src) || !key(&dest) {
-        return None;
-    }
-    Some(records(move |mut row, out| {
-        let values = match &sep {
-            None => row.get(&src)?.as_array()?.clone(),
-            Some(sep) => {
-                let text = row.get(&src)?.as_str()?;
-                if text.is_empty() {
-                    return Some(Flow::Next);
+        let specs = it.next()?;
+        for s in specs.split(':') {
+            let dl = flag == "--dldeaggregator";
+            let (name, args) = crate::collate::call(s, dl)?;
+            let args = args
+                .iter()
+                .map(|x| x.trim_matches(['\'', '"']))
+                .collect::<Vec<_>>();
+            steps.push(match (name, args.as_slice()) {
+                ("unarray", [src, dst]) => Step::Array(src.to_string(), dst.to_string()),
+                ("unhash", [src, k, ..]) if args.len() <= 3 => Step::Hash(
+                    src.to_string(),
+                    k.to_string(),
+                    args.get(2).map(|s| s.to_string()),
+                ),
+                ("split", [src, delim, dst]) => {
+                    let pat = if let Some(body) =
+                        delim.strip_prefix('/').and_then(|s| s.strip_suffix("/i"))
+                    {
+                        format!("(?i){body}")
+                    } else if let Some(body) =
+                        delim.strip_prefix('/').and_then(|s| s.strip_suffix('/'))
+                    {
+                        body.to_owned()
+                    } else {
+                        regex::escape(delim)
+                    };
+                    Step::Split(
+                        src.to_string(),
+                        regex::Regex::new(&pat).ok()?,
+                        dst.to_string(),
+                    )
                 }
-                text.split(sep).map(Value::from).collect()
-            }
+                _ => return None,
+            })
+        }
+    }
+    fn apply(steps: &[Step], row: &Row, out: &mut Vec<u8>) -> Option<Flow> {
+        let Some((op, rest)) = steps.split_first() else {
+            return json(out, row);
         };
-        for value in values {
-            row.insert(dest.clone(), value);
-            json(out, &row)?;
+        let mut emit = |k: &String, v: Value, more: Option<(&String, &Value)>| -> Option<()> {
+            let mut child = row.clone();
+            child.insert(k.clone(), v);
+            if let Some((key, value)) = more {
+                child.insert(key.clone(), value.clone());
+            }
+            apply(rest, &child, out)?;
+            Some(())
+        };
+        match op {
+            Step::Array(src, dst) => {
+                if let Some(a) = crate::expr::lookup(row, src).and_then(Value::as_array) {
+                    for v in a {
+                        emit(dst, v.clone(), None)?
+                    }
+                }
+            }
+            Step::Hash(src, key, val) => {
+                if let Some(map) = crate::expr::lookup(row, src).and_then(Value::as_object) {
+                    for (k, v) in map {
+                        emit(key, k.clone().into(), val.as_ref().map(|name| (name, v)))?
+                    }
+                }
+            }
+            Step::Split(src, pat, dst) => {
+                let text = crate::expr::lookup(row, src)
+                    .map(Value::text)
+                    .unwrap_or_default();
+                if !text.is_empty() {
+                    for part in pat.split(&text) {
+                        emit(dst, part.into(), None)?
+                    }
+                }
+            }
         }
         Some(Flow::Next)
-    }))
+    }
+    Some(records(move |row, out| apply(&steps, &row, out)))
 }
 
 // The DB file is Perl's left-hand side. Within a key, matches retain DB
@@ -482,11 +615,15 @@ fn ordered_snippet(cmd: &str, opts: &[String]) -> Option<Operation> {
     let mut invert = false;
     let mut code = None;
     let mut diagnostic = String::new();
+    let mut verbose = false;
+    let mut chomp = false;
     let mut it = opts.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "-e" if code.is_none() => code = Some(it.next()?),
             "-v" if cmd == "grep" => invert = true,
+            "-v" | "--verbose" if cmd == "assert" => verbose = true,
+            "-c" | "--chomp" if cmd == "eval" => chomp = true,
             "-d" | "--diagnostic" if cmd == "assert" => diagnostic = it.next()?.clone(),
             s if cmd == "grep"
                 && (s.starts_with("-A") || s.starts_with("-B") || s.starts_with("-C")) =>
@@ -548,12 +685,23 @@ fn ordered_snippet(cmd: &str, opts: &[String]) -> Option<Operation> {
                 json(out, &row)
             }
             "eval" => {
-                out.extend_from_slice(scalar(&result)?.as_bytes());
+                let value = scalar(&result)?;
+                out.extend_from_slice(
+                    if chomp {
+                        value.strip_suffix('\n').unwrap_or(&value)
+                    } else {
+                        &value
+                    }
+                    .as_bytes(),
+                );
                 out.push(10);
                 Some(Flow::Next)
             }
             "assert" if !truth(&result) => {
                 eprintln!("Assertion failed! {diagnostic}\nExpression: « {code} »\nFilename: -\nLine: {number}");
+                if verbose {
+                    eprintln!("Record: $r = {}", Value::Object(row));
+                }
                 Some(Flow::Exit(255))
             }
             _ => json(out, &row),

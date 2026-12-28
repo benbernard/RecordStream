@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Run captured CLI cases against a single executable with no engine on PATH."""
+import argparse
+from collections import Counter
+import json
+import os
+import re
+from pathlib import Path
+import shutil
+import subprocess
+from tempfile import TemporaryDirectory
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def records(s):
+    # Test::More::is_deeply compares scalar values as strings. Keep the
+    # byte-for-byte comparisons, including number types, in diff.py.
+    return [json.loads(line, parse_int=str, parse_float=str)
+            for line in s.splitlines() if line.strip()]
+
+
+def run(case, exe, work, env):
+    cmd = [exe, *map(str, case['args'])]
+    try:
+        p = subprocess.run(cmd, cwd=work, env=env, input=case['input'].encode(),
+                           capture_output=True, timeout=10)
+        if p.stderr.splitlines().count(b'recs-backend=rust') != 1:
+            return f'exit {p.returncode} {p.stderr[:100]!r}'
+        if any(s.startswith(b'recs-backend=') and s != b'recs-backend=rust'
+               for s in p.stderr.splitlines()):
+            return 'legacy engine'
+        # These original Perl tests wrap do_match in eval and check the
+        # exception. They do not assert the keeper's partial output.
+        args = case['args']
+        errors = []
+        if args[0] == "assert" and not case['expected']:
+            errors = [r'\{\{zoo\}\}',r'Line:\s*2']
+            if '-v' in args:
+                errors += ['ohhai',r'Record: \$r = \{.*?boo2']
+        if args[0] == "fromcsv" and not case['expected'] and '--strict' in args:
+            line = 1 + case['input'].splitlines().index('foo "bar" bat')
+            errors = ['fromcsv: parse error:',fr'position \d, line {line}, file NONE']
+        if args == ["fromapache","--fast","--strict"]:
+            errors = ["only one option from 'strict' or 'fast' required"]
+        if args[0] == 'fromapache' and args[-1]=='["common"':
+            errors = [fr'eval of option {args[1][2:]} failed\. syntax error at']
+        if errors:
+            if p.returncode and all(re.search(pattern,p.stderr.decode(),re.S) for pattern in errors):
+                return ''
+            return f"expected error {errors}, got {p.stderr[:150]!r}"
+        if p.returncode:
+            return f'exit {p.returncode} {p.stderr[:100]!r}'
+        actual, expected = p.stdout.decode(), case['expected']
+        if args[0]=='toptable' and '--sa' in args:
+            # The CLI writes this debug output directly, bypassing the
+            # operation helper's keeper. Compare it as well as its table.
+            expected=''.join(f'creating comp for {args[args.index(a)+1]}\n' for a in ['--x','--y'])+expected
+        if case['records']:
+            actual, expected = records(actual), records(expected)
+        if actual != expected:
+            return f'got {str(actual)[:110]!r}, expected {str(expected)[:110]!r}'
+    except (ValueError, subprocess.TimeoutExpired) as e:
+        return str(e)
+    return ''
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('commands', nargs='*')
+    parser.add_argument('--binary', type=Path, default=ROOT/'native/target/release/recs')
+    parser.add_argument('--report', type=Path)
+    opts = parser.parse_args()
+    cases = [json.loads(line) for line in Path(__file__).with_name('perl.jsonl').read_text().splitlines()]
+    results = []
+    with TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        exe = work / 'recs'
+        shutil.copy2(opts.binary, exe)
+        (work/'tests').mkdir()
+        shutil.copytree(ROOT/'perl/tests/files', work/'tests/files')
+        env = dict(PATH=str(work), HOME=tmp, COLUMNS='100', LINES='30',
+                   RECS_TRACE_BACKEND='1', RECS_NO_ENGINES='1', LC_ALL='C')
+        for case in cases:
+            if opts.commands and case['args'][0] not in opts.commands:
+                continue
+            error = run(case, exe, work, env)
+            results.append(dict(source=case['source'], case=case['case'], command=case['args'][0], error=error))
+            if error:
+                print(case['source'].split('/')[-1], case['case'], error)
+    if opts.report:
+        opts.report.write_text(json.dumps(results,indent=2)+'\n')
+    failures = Counter(r['command'] for r in results if r['error'])
+    print(f"{len(results)-sum(failures.values())}/{len(results)} passed. Failures {dict(failures)}")
+    return int(bool(failures))
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

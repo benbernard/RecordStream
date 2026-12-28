@@ -2,11 +2,7 @@
 //! preserves Perl's all-or-nothing behavior on invalid arrays and lets us
 //! validate without retaining a file-sized DOM.
 use crate::value::Value;
-use crate::{
-    expr::Row,
-    flat::Flat,
-    stream::{decode, keys},
-};
+use crate::{expr::Row, flat::Flat, stream::decode};
 use std::io::{self, BufRead, BufReader, BufWriter, Seek, Write};
 use tempfile::spooled_tempfile;
 
@@ -92,7 +88,10 @@ fn arrays(mut input: impl BufRead, fields: &[String], mut out: impl Write) -> io
                 if !fields.is_empty() {
                     let mut selected = Row::new();
                     for k in fields {
-                        selected.insert(k.clone(), row.remove(k).unwrap_or(Value::Null));
+                        selected.insert(
+                            k.clone(),
+                            crate::expr::lookup(&row, k).cloned().unwrap_or(Value::Null),
+                        );
                     }
                     row = selected;
                 }
@@ -121,7 +120,7 @@ impl Import {
         let mut file = None;
         while let Some(a) = it.next() {
             match a.as_str() {
-                "-k" | "--key" => fields.extend(keys(it.next()?)?),
+                "-k" | "--key" => fields.extend(it.next()?.split(',').map(str::to_owned)),
                 path if !path.starts_with('-')
                     && file.is_none()
                     && std::path::Path::new(path).is_file() =>

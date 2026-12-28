@@ -1,5 +1,6 @@
 mod array;
 mod bulk;
+mod collate;
 mod compat;
 mod database;
 mod delimited;
@@ -8,6 +9,7 @@ mod files;
 mod flat;
 mod generate;
 mod graph;
+mod groups;
 mod help;
 mod json;
 mod logs;
@@ -155,6 +157,7 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
         }
         if !fast {
             let direct = match command {
+                "fromcsv" | "fromsplit" => files::delimited(&args, &mut out)?,
                 "eval" | "grep" | "xform" => files::run(&args, &mut out)?,
                 "generate" => match generate::Generator::parse(flags) {
                     Some(plan) => Some(plan.run(&args, &mut out)?),

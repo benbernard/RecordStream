@@ -1,0 +1,737 @@
+//! Nested clumpers. The insertion order of one level and recency of another
+//! are independent, including when evicting a parent with active children.
+use crate::expr::{lookup, path_mut, Expr};
+use crate::value::{write_row, Number, Row, Value, PURE};
+use linked_hash_map::LinkedHashMap;
+use std::{
+    cmp::Ordering,
+    collections::VecDeque,
+    io::{self, Write},
+};
+
+enum Input {
+    Key(String),
+    Expression(Box<Expr>),
+    Record,
+    Empty,
+}
+impl Input {
+    fn parse(s: &str, dl: bool) -> Option<Self> {
+        let s = s.trim();
+        if !dl {
+            return Some(Self::Key(s.into()));
+        }
+        let mut s = s;
+        for wrapper in ["val", "snip", "key", "field"] {
+            if let Some(arg) = s
+                .strip_prefix(wrapper)
+                .and_then(|s| s.strip_prefix('('))
+                .and_then(|s| s.strip_suffix(')'))
+            {
+                s = arg.trim();
+            }
+        }
+        if let Some(code) = s.strip_prefix("<<").and_then(|s| s.strip_suffix(">>")) {
+            return Some(Self::Expression(Box::new(Expr::parse(code, false)?)));
+        }
+        if let Some(code) = s
+            .strip_prefix("sub")
+            .and_then(|s| s.trim().strip_prefix('{'))
+            .and_then(|s| s.strip_suffix('}'))
+        {
+            let access = regex::Regex::new(r#"(?:shift|\$_\[0\])->\{['"]?([\w/]+)['"]?\}"#).ok()?;
+            let text = access.replace_all(code, "{{$1}}");
+            return Some(Self::Expression(Box::new(Expr::parse(&text, false)?)));
+        }
+        if s.contains("{{") {
+            return Some(Self::Expression(Box::new(Expr::parse(s, false)?)));
+        }
+        Some(Self::Key(unquote(s).into()))
+    }
+    fn get<'a>(&self, row: &'a Row) -> std::borrow::Cow<'a, Value> {
+        use std::borrow::Cow::*;
+        match self {
+            Input::Key(k) => Borrowed(lookup(row, k).unwrap_or(&Value::Null)),
+            Input::Expression(e) => {
+                e.bind(row);
+                Owned(e.run(&mut row.clone()).unwrap_or_default())
+            }
+            Input::Record => Owned(row.clone().into()),
+            Input::Empty => Borrowed(&Value::Null),
+        }
+    }
+}
+fn unquote(s: &str) -> &str {
+    s.trim().trim_matches(['\'', '"'])
+}
+
+fn arguments(s: &str) -> Vec<&str> {
+    let mut result = vec![];
+    let mut start = 0;
+    let mut depth = 0i32;
+    let mut quote = None;
+    let mut escaped = false;
+    for (i, ch) in s.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' {
+            escaped = true;
+            continue;
+        }
+        if let Some(q) = quote {
+            if q == ch {
+                quote = None
+            }
+            continue;
+        }
+        match ch {
+            '\'' | '"' => quote = Some(ch),
+            '(' | '{' | '[' => depth += 1,
+            ')' | '}' | ']' => depth -= 1,
+            ',' if depth == 0 => {
+                result.push(s[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    if start < s.len() {
+        result.push(s[start..].trim())
+    }
+    result
+}
+pub fn call(s: &str, dl: bool) -> Option<(&str, Vec<&str>)> {
+    if dl {
+        let (op, params) = s.split_once('(').unwrap_or((s, ")"));
+        Some((op.trim(), arguments(params.strip_suffix(')')?)))
+    } else {
+        let (op, params) = s.split_once(',').unwrap_or((s, ""));
+        Some((
+            op,
+            if params.is_empty() {
+                vec![]
+            } else {
+                params.split(',').collect()
+            },
+        ))
+    }
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Op {
+    Count,
+    Sum,
+    Min,
+    Max,
+    First,
+    Last,
+    MinRow,
+    MaxRow,
+    Array,
+    Unique,
+    Concat,
+    UniqueConcat,
+    Mode,
+    Histogram,
+    Distinct,
+    ToKeys,
+    Percentile,
+    Percentiles,
+    Mean,
+    Variance,
+    Stddev,
+    Covariance,
+    Correlation,
+    Regression,
+    Reduce,
+    Inject,
+}
+struct Function {
+    name: String,
+    op: Op,
+    x: Input,
+    y: Input,
+    param: String,
+    reduce: Option<Box<[Expr; 2]>>,
+}
+fn fold_expr(code: &str) -> Option<Expr> {
+    Expr::parse(
+        &code
+            .replace("$a", "{{__accumulator}}")
+            .replace("$b", "{{__mapped}}"),
+        false,
+    )
+}
+impl Function {
+    fn fold(name: &str, map: &str, combine: &str, end: &str, inject: bool) -> Option<Self> {
+        Some(Self {
+            name: name.into(),
+            op: if inject { Op::Inject } else { Op::Reduce },
+            x: Input::Expression(Box::new(fold_expr(map)?)),
+            y: Input::Empty,
+            param: String::new(),
+            reduce: Some(Box::new([fold_expr(combine)?, fold_expr(end)?])),
+        })
+    }
+    fn parse(spec: &str, dl: bool) -> Option<Self> {
+        use Op::*;
+        let (name, s) = if let Some((name, s)) = spec.split_once('=') {
+            (name.to_owned(), s)
+        } else {
+            (
+                spec.split(',')
+                    .map(|k| k.replacen('/', "_", 1))
+                    .collect::<Vec<_>>()
+                    .join("_"),
+                spec,
+            )
+        };
+        let (op, args) = call(s, dl)?;
+        let kind = match op {
+            "count" | "ct" => Count,
+            "sum" => Sum,
+            "avg" | "average" => Mean,
+            "var" | "variance" => Variance,
+            "stddev" => Stddev,
+            "correlation" | "corr" | "correl" => Correlation,
+            "covariance" | "cov" | "covar" => Covariance,
+            "linearregression" | "linreg" => Regression,
+            "max" | "maximum" => Max,
+            "min" | "minimum" => Min,
+            "first" | "firstrec" | "firstrecord" => First,
+            "last" | "lastrec" | "lastrecord" => Last,
+            "recformax" | "recordformax" | "recformaximum" | "recordformaximum" => MaxRow,
+            "recformin" | "recordformin" | "recforminimum" | "recordforminimum" => MinRow,
+            "array" | "records" | "recs" => Array,
+            "uarray" => Unique,
+            "concat" | "concatenate" => Concat,
+            "uconcat" | "uconcatenate" => UniqueConcat,
+            "mode" => Mode,
+            "countby" | "cb" => Histogram,
+            "dcount" | "dct" | "distinctcount" | "distinctct" => Distinct,
+            "valuestokeys" | "vk" => ToKeys,
+            "percentile" | "perc" => Percentile,
+            "percentilemap" | "percmap" => Percentiles,
+            _ => return None,
+        };
+        let mut param = String::new();
+        let mut y = Input::Empty;
+        let x = match kind {
+            Count if args.is_empty() => Input::Empty,
+            _ if matches!(
+                op,
+                "records" | "recs" | "firstrec" | "firstrecord" | "lastrec" | "lastrecord"
+            ) && args.is_empty() =>
+            {
+                Input::Record
+            }
+            Concat | UniqueConcat | Percentile | Percentiles if args.len() == 2 => {
+                param = unquote(args[0]).into();
+                Input::parse(args[1], dl)?
+            }
+            Correlation | Covariance | Regression | ToKeys if args.len() == 2 => {
+                y = Input::parse(args[1], dl)?;
+                Input::parse(args[0], dl)?
+            }
+            _ if args.len() == 1 => Input::parse(args[0], dl)?,
+            _ => return None,
+        };
+        Some(Self {
+            name,
+            op: kind,
+            x,
+            y,
+            param,
+            reduce: None,
+        })
+    }
+}
+#[derive(Default)]
+struct Cell {
+    value: Value,
+    chosen: Value,
+    values: Vec<Value>,
+    counts: Row,
+    sums: [f64; 5],
+}
+fn arithmetic(v: &Value) -> Number {
+    let n = v.num();
+    n.integral().map(Number::Int).unwrap_or(n)
+}
+fn promote(v: &mut Value) {
+    if let Value::String(s) = v {
+        let n = Number::coerce(s);
+        if !*PURE && n.to_string() == *s {
+            *v = n.into()
+        }
+    }
+}
+fn exact(x: f64) -> Value {
+    Number::Float(x)
+        .integral()
+        .map(Number::Int)
+        .unwrap_or(Number::Float(x))
+        .into()
+}
+impl Cell {
+    fn update(&mut self, f: &Function, row: &Row, n: u64) {
+        use Op::*;
+        if f.op == Count {
+            return;
+        }
+        let x = f.x.get(row);
+        match f.op {
+            Sum if !x.is_null() => {
+                self.value = if self.value.is_null() {
+                    x.into_owned()
+                } else {
+                    arithmetic(&self.value)
+                        .math(arithmetic(&x), "+")
+                        .unwrap()
+                        .into()
+                }
+            }
+            First if self.value.is_null() => self.value = x.into_owned(),
+            Last if !x.is_null() => self.value = x.into_owned(),
+            Min | Max | MaxRow | MinRow => {
+                let record = matches!(f.op, MaxRow | MinRow);
+                if !record && x.is_null() {
+                    return;
+                }
+                let cmp = self.value.num().cmp_numeric(x.num());
+                let better = if matches!(f.op, Max | MaxRow) {
+                    Ordering::Less
+                } else {
+                    Ordering::Greater
+                };
+                if n == 1
+                    || (!record && self.value.is_null())
+                    || cmp == Some(better)
+                    || (record && cmp == Some(Ordering::Equal))
+                {
+                    self.value = x.into_owned();
+                    if record {
+                        self.chosen = row.clone().into()
+                    }
+                }
+                if n > 1 {
+                    promote(&mut self.value)
+                }
+            }
+            Array | Concat | Percentile | Percentiles => {
+                if !x.is_null() || matches!(f.op, Array | Concat) {
+                    self.values.push(x.into_owned())
+                }
+            }
+            Unique | UniqueConcat | Histogram | Distinct | Mode => {
+                if x.is_null() && !matches!(f.op, Unique | UniqueConcat | Distinct) {
+                    return;
+                }
+                let slot = self.counts.entry(x.text()).or_insert_with(|| 0.into());
+                *slot = slot.num().math(Number::Int(1), "+").unwrap().into();
+            }
+            ToKeys => {
+                self.counts.insert(x.text(), f.y.get(row).into_owned());
+            }
+            Mean | Variance | Stddev | Covariance | Correlation | Regression => {
+                let x = x.num().float();
+                let y = f.y.get(row).num().float();
+                for (s, v) in self.sums.iter_mut().zip([x, y, x * x, y * y, x * y]) {
+                    *s += v;
+                }
+            }
+            Reduce | Inject => {
+                if n == 1 {
+                    self.value = x.clone().into_owned();
+                    if f.op == Reduce {
+                        return;
+                    }
+                }
+                let mut input = row.clone();
+                input.insert("__accumulator".into(), self.value.clone());
+                input.insert("__mapped".into(), x.into_owned());
+                self.value = f.reduce.as_ref().unwrap()[0]
+                    .run(&mut input)
+                    .unwrap_or_default();
+            }
+            _ => {}
+        }
+    }
+    fn result(&mut self, f: &Function, n: u64) -> io::Result<Value> {
+        use Op::*;
+        if n == 0
+            && matches!(
+                f.op,
+                Concat
+                    | Mean
+                    | Variance
+                    | Stddev
+                    | Covariance
+                    | Correlation
+                    | Regression
+                    | MaxRow
+                    | MinRow
+            )
+        {
+            return Err(io::Error::other(
+                "Can't use an undefined value as an ARRAY reference",
+            ));
+        }
+        Ok(match f.op {
+            Count if n > 0 => n.into(),
+            MaxRow | MinRow => self.chosen.clone(),
+            Array if n > 0 => Value::Array(self.values.clone()),
+            Concat => self
+                .values
+                .iter()
+                .map(Value::text)
+                .collect::<Vec<_>>()
+                .join(&f.param)
+                .into(),
+            Unique => Value::Array(self.counts.keys().cloned().map(Value::String).collect()),
+            UniqueConcat => self
+                .counts
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(&f.param)
+                .into(),
+            Distinct => self.counts.len().into(),
+            Histogram | ToKeys => self.counts.clone().into(),
+            Mode => self
+                .counts
+                .iter()
+                .max_by_key(|(_, v)| v.num().integral())
+                .map(|(k, _)| k.clone())
+                .into(),
+            Percentile | Percentiles => {
+                self.values
+                    .sort_by(|a, b| a.num().cmp_numeric(b.num()).unwrap_or(Ordering::Equal));
+                let at = |p: &str| {
+                    let len = self.values.len();
+                    let i = (len as f64 * (Number::coerce(p).float() / 100.)) as usize;
+                    let mut v = self
+                        .values
+                        .get(if i == len { i.saturating_sub(1) } else { i })
+                        .cloned()
+                        .unwrap_or_default();
+                    if len > 1 {
+                        promote(&mut v)
+                    }
+                    v
+                };
+                if f.op == Percentile {
+                    at(&f.param)
+                } else {
+                    Value::Object(
+                        f.param
+                            .split_whitespace()
+                            .map(|k| (k.into(), at(k)))
+                            .collect(),
+                    )
+                }
+            }
+            Mean | Variance | Stddev | Covariance | Correlation | Regression => {
+                let [x, y, xx, yy, xy] = self.sums;
+                let n = n as f64;
+                let var = xx / n - (x / n).powi(2);
+                let sx = xx * n - x * x;
+                let sy = yy * n - y * y;
+                let sxy = xy * n - x * y;
+                match f.op {
+                    Mean => (x / n).into(),
+                    Variance => exact(var),
+                    Stddev => var.sqrt().into(),
+                    Covariance => exact(xy / n - (x / n) * (y / n)),
+                    Correlation if sx * sy != 0. => (sxy / (sx * sy).sqrt()).into(),
+                    Regression if sx != 0. && n != 2. => {
+                        let b = sxy / sx;
+                        let a = (y - b * x) / n;
+                        let se = ((yy + a * a * n + b * b * xx - 2. * a * y + 2. * a * b * x
+                            - 2. * b * xy)
+                            / (n - 2.)
+                            / (xx - x * x / n))
+                            .sqrt();
+                        Row::from([
+                            ("alpha".into(), a.into()),
+                            ("beta".into(), b.into()),
+                            ("beta_se".into(), se.into()),
+                            ("alpha_se".into(), (se * (xx / n).sqrt()).into()),
+                        ])
+                        .into()
+                    }
+                    _ => return Err(io::Error::other("Illegal division by zero")),
+                }
+            }
+            Reduce | Inject => f.reduce.as_ref().unwrap()[1]
+                .run(&mut Row::from([(
+                    "__accumulator".into(),
+                    self.value.clone(),
+                )]))
+                .unwrap_or_default(),
+            _ => self.value.clone(),
+        })
+    }
+}
+
+enum Level {
+    Keys(String),
+    Key {
+        name: String,
+        source: Input,
+        capacity: Option<usize>,
+        cube: bool,
+    },
+    Window(usize),
+}
+impl Level {
+    fn parse(s: &str, dl: bool) -> Option<Self> {
+        let (op, args) = call(s, dl)?;
+        match (op, args.as_slice()) {
+            ("window", [n]) => Some(Self::Window(n.parse().ok()?)),
+            ("keyperfect" | "key" | "cubekeyperfect" | "cubekey", [k]) => {
+                let source = Input::parse(k, dl)?;
+                let Input::Key(name) = &source else {
+                    return None;
+                };
+                Some(Self::Key {
+                    name: name.clone(),
+                    source,
+                    capacity: None,
+                    cube: op.starts_with("cube"),
+                })
+            }
+            ("keylru" | "key", [k, n]) => Some(Self::Key {
+                name: unquote(k).into(),
+                source: Input::parse(k, dl)?,
+                capacity: Some(n.parse().ok()?),
+                cube: false,
+            }),
+            ("keylru" | "key", [name, s, n]) if dl => Some(Self::Key {
+                name: unquote(name).into(),
+                source: Input::parse(s, true)?,
+                capacity: Some(n.parse().ok()?),
+                cube: false,
+            }),
+            _ => None,
+        }
+    }
+}
+#[derive(Default)]
+struct Plan {
+    functions: Vec<Function>,
+    incremental: bool,
+    originals: bool,
+}
+#[derive(Default)]
+struct Bucket {
+    keys: Row,
+    count: u64,
+    state: Vec<Cell>,
+    history: VecDeque<Row>,
+    groups: LinkedHashMap<String, Bucket>,
+}
+impl Bucket {
+    fn emit(&mut self, plan: &Plan, out: &mut impl Write) -> io::Result<()> {
+        self.state.resize_with(plan.functions.len(), Cell::default);
+        let mut result = Row::new();
+        for (f, cell) in plan.functions.iter().zip(&mut self.state) {
+            if let Some(slot) = path_mut(&mut result, &f.name) {
+                *slot = cell.result(f, self.count)?
+            }
+        }
+        let mut emit = |base: &Row| -> io::Result<()> {
+            let mut row = base.clone();
+            row.extend(result.clone());
+            write_row(out, &row)?;
+            writeln!(out)
+        };
+        if plan.originals {
+            for row in &self.history {
+                emit(row)?
+            }
+        } else {
+            emit(&self.keys)?
+        }
+        Ok(())
+    }
+    fn push(
+        &mut self,
+        plan: &Plan,
+        levels: &[Level],
+        row: &Row,
+        out: &mut impl Write,
+    ) -> io::Result<()> {
+        let Some((first, rest)) = levels.split_first() else {
+            self.count += 1;
+            if plan.originals {
+                self.history.push_back(row.clone())
+            }
+            if self.count == 1 {
+                self.state.resize_with(plan.functions.len(), Cell::default)
+            }
+            for (f, state) in plan.functions.iter().zip(&mut self.state) {
+                state.update(f, row, self.count)
+            }
+            if plan.incremental {
+                self.emit(plan, out)?
+            }
+            return Ok(());
+        };
+        match first {
+            Level::Keys(_) => unreachable!(),
+            Level::Window(n) => {
+                self.history.push_back(row.clone());
+                if self.history.len() > *n {
+                    self.history.pop_front();
+                }
+                if self.history.len() == *n {
+                    let mut inner = Bucket {
+                        keys: self.keys.clone(),
+                        ..Default::default()
+                    };
+                    for r in &self.history {
+                        inner.push(plan, rest, r, out)?
+                    }
+                    inner.finish(plan, rest, out)?;
+                }
+            }
+            Level::Key {
+                name,
+                source,
+                capacity,
+                cube,
+            } => {
+                let key = source.get(row);
+                let mut add = |value: &Value| -> io::Result<()> {
+                    let k = value.text();
+                    if !self.groups.contains_key(&k) {
+                        let mut keys = self.keys.clone();
+                        if let Some(slot) = path_mut(&mut keys, name) {
+                            *slot = if value.is_null() {
+                                "".into()
+                            } else {
+                                value.clone()
+                            };
+                        }
+                        self.groups.insert(
+                            k.clone(),
+                            Bucket {
+                                keys,
+                                ..Default::default()
+                            },
+                        );
+                    }
+                    let next = if capacity.is_some() {
+                        self.groups.get_refresh(&k)
+                    } else {
+                        self.groups.get_mut(&k)
+                    }
+                    .unwrap();
+                    next.push(plan, rest, row, out)?;
+                    if capacity.is_some_and(|n| self.groups.len() > n) {
+                        self.groups.pop_front().unwrap().1.finish(plan, rest, out)?;
+                    }
+                    Ok(())
+                };
+                add(&key)?;
+                if *cube {
+                    add(&"ALL".into())?
+                }
+            }
+        }
+        Ok(())
+    }
+    fn finish(mut self, plan: &Plan, levels: &[Level], out: &mut impl Write) -> io::Result<()> {
+        if let Some((_, rest)) = levels.split_first() {
+            for (_, child) in self.groups {
+                child.finish(plan, rest, out)?
+            }
+            Ok(())
+        } else {
+            self.emit(plan, out)
+        }
+    }
+}
+#[derive(Default)]
+pub struct Aggregate {
+    plan: Plan,
+    root: Bucket,
+    levels: Vec<Level>,
+    size: Option<usize>,
+    cube: bool,
+    bound: bool,
+}
+impl Aggregate {
+    pub fn parse(args: &[String]) -> Option<Self> {
+        let mut a = Self::default();
+        let mut it = args.iter().map(String::as_str);
+        while let Some(opt) = it.next() {
+            match opt {
+                "-k" | "--key" | "--k" => a.levels.push(Level::Keys(it.next()?.into())),
+                "-K" | "--dlkey" => {
+                    let (name, code) = it.next()?.split_once('=')?;
+                    a.levels.push(Level::Key {
+                        name: name.into(),
+                        source: Input::parse(code, true)?,
+                        capacity: None,
+                        cube: false,
+                    });
+                }
+                "-a" | "--a" | "--aggregator" | "-A" | "--dlaggregator" => {
+                    let f = Function::parse(it.next()?, matches!(opt, "-A" | "--dlaggregator"))?;
+                    a.plan.functions.retain(|v| v.name != f.name);
+                    a.plan.functions.push(f);
+                }
+                "--mr-agg" | "--ii-agg" => a.plan.functions.push(Function::fold(
+                    it.next()?,
+                    it.next()?,
+                    it.next()?,
+                    it.next()?,
+                    opt == "--ii-agg",
+                )?),
+                "-c" | "--clumper" | "-C" | "--dlclumper" => a.levels.push(Level::parse(
+                    it.next()?,
+                    matches!(opt, "-C" | "--dlclumper"),
+                )?),
+                "--cube" => a.cube = true,
+                "--size" | "--sz" | "-n" => a.size = Some(it.next()?.parse().ok()?),
+                "--adjacent" | "-1" => a.size = Some(1),
+                "-i" | "--incremental" => a.plan.incremental = true,
+                "--bucket" => a.plan.originals = false,
+                "--nobucket" | "--no-bucket" => a.plan.originals = true,
+                _ => return None,
+            }
+        }
+        if a.cube && a.size.is_some() {
+            return None;
+        }
+        Some(a)
+    }
+    pub fn push(&mut self, row: &Row, out: &mut impl Write) -> io::Result<()> {
+        if !self.bound {
+            for level in std::mem::take(&mut self.levels) {
+                match level {
+                    Level::Keys(spec) => {
+                        for name in crate::groups::expand(&spec, row)?.into_iter().rev() {
+                            self.levels.push(Level::Key {
+                                source: Input::Key(name.clone()),
+                                name,
+                                capacity: self.size,
+                                cube: self.cube,
+                            });
+                        }
+                    }
+                    level => self.levels.push(level),
+                }
+            }
+            self.bound = true;
+        }
+        self.root.push(&self.plan, &self.levels, row, out)
+    }
+    pub fn finish(self, out: &mut impl Write) -> io::Result<()> {
+        self.root
+            .finish(&self.plan, if self.bound { &self.levels } else { &[] }, out)
+    }
+}

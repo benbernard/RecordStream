@@ -546,7 +546,14 @@ def main():
         global HAVE_XS
         HAVE_XS = sp.run(["perl","-MCpanel::JSON::XS","-MText::CSV_XS","-e","1"],
                          stderr=sp.DEVNULL).returncode == 0
-        os.environ["RECS_JSON_BACKEND"] = "XS" if HAVE_XS else "PP"
+        # JSON::PP releases differ in their native integer width threshold
+        # and exception wording. Probe the reference once before running any
+        # cases. The executable itself never invokes Perl to detect a mode.
+        old_pp = not HAVE_XS and sp.check_output([
+            "perl", "-MJSON::PP", "-e",
+            'print encode_json(decode_json("[-9223372036854775808]"))'
+        ]).startswith(b'["')
+        os.environ["RECS_JSON_BACKEND"] = "XS" if HAVE_XS else ("PP19" if old_pp else "PP")
         cases = []
         if opts.group in ("all","help"):
             cases.extend([Case("bare invocation", [], group="help"),

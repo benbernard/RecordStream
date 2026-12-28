@@ -26,7 +26,14 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
                     value
                 };
                 if value.starts_with('[') {
-                    formats = serde_json::from_str::<Vec<String>>(value).ok()?;
+                    let Ok(parsed) = serde_json::from_str::<Vec<String>>(value) else {
+                        let name = flag.trim_start_matches('-').to_string();
+                        return Some(Box::new(move |_, _| {
+                            eprintln!("eval of option {name} failed. syntax error at input");
+                            Some(Flow::Exit(1))
+                        }));
+                    };
+                    formats = parsed;
                 } else if !matches!(value, "" | "0" | "1") {
                     return None;
                 }
@@ -37,7 +44,10 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
                 }
             }
             if strict && fast {
-                return None;
+                return Some(Box::new(move |_, _| {
+                    eprintln!("only one option from 'strict' or 'fast' required");
+                    Some(Flow::Exit(1))
+                }));
             }
             r#"^(?:(?<vhost>\S+) )?(?<rhost>\S+) (?<logname>\S+) (?<user>\S+) \[(?<datetime>(?<date>[^:]+):(?<time>\S+) (?<timezone>[^\]]+))\] "(?<request>(?:\\.|[^"\\])*)" (?<status>\d+) (?<bytes>\d+|-)(?: "(?<referer>(?:\\.|[^"\\])*)" "(?<agent>(?:\\.|[^"\\])*)"(?:\s+.*)?)?\s*$"#
         }

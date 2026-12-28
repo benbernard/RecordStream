@@ -2,11 +2,10 @@
 use crate::value::Value;
 use crate::{
     expr::{key, scalar, Row},
-    stream::{decode, keys},
+    stream::decode,
 };
 use rayon::prelude::*;
 use std::{
-    collections::HashMap,
     fs::File,
     io::{self, BufRead, BufReader, BufWriter, Read, Seek, Write},
 };
@@ -15,132 +14,10 @@ use unicode_width::UnicodeWidthStr;
 
 const MEMORY: usize = 8 * 1024 * 1024;
 
-struct Aggregate {
-    key: Option<String>,
-    functions: Vec<(String, String, String)>,
-    groups: HashMap<String, usize>,
-    rows: Vec<Row>,
-    counts: Vec<u64>,
-}
-impl Aggregate {
-    fn parse(args: &[String]) -> Option<Self> {
-        let mut groups = None;
-        let mut functions = vec![];
-        let mut it = args.iter();
-        while let Some(opt) = it.next() {
-            let spec = it.next()?;
-            match opt.as_str() {
-                "-k" | "--key" if key(spec) && groups.is_none() => groups = Some(spec.clone()),
-                "-a" | "--aggregator" => {
-                    let (op, k) = spec.split_once(',').unwrap_or((spec.as_str(), ""));
-                    let name = match op {
-                        "count" if spec == "count" => op.to_string(),
-                        "sum" | "max" | "min" | "avg" | "average" if key(k) => format!("{op}_{k}"),
-                        _ => return None,
-                    };
-                    if functions.iter().any(|(n, _, _)| n == &name) {
-                        return None;
-                    }
-                    functions.push((name, op.to_owned(), k.to_owned()));
-                }
-                _ => return None,
-            }
-        }
-        if functions.is_empty() || functions.iter().any(|(n, _, _)| Some(n) == groups.as_ref()) {
-            return None;
-        }
-        Some(Self {
-            key: groups,
-            functions,
-            groups: HashMap::new(),
-            rows: vec![],
-            counts: vec![],
-        })
-    }
-
-    fn push(&mut self, row: &Row) {
-        let key = self
-            .key
-            .as_ref()
-            .and_then(|k| crate::expr::lookup(row, k))
-            .filter(|v| !v.is_null());
-        let group = key.map(Value::text).unwrap_or_default();
-        let index = *self.groups.entry(group).or_insert_with(|| {
-            let mut group = Row::new();
-            if let Some(name) = &self.key {
-                group.insert(name.clone(), key.cloned().unwrap_or_else(|| "".into()));
-            }
-            self.rows.push(group);
-            self.counts.push(0);
-            self.rows.len() - 1
-        });
-        self.counts[index] += 1;
-        let state = &mut self.rows[index];
-        for (name, op, k) in &self.functions {
-            if op == "count" {
-                state.insert(name.clone(), self.counts[index].into());
-                continue;
-            }
-            let value = crate::expr::lookup(row, k).unwrap_or(&Value::Null);
-            let old = state.entry(name.clone()).or_default();
-            if value.is_null() {
-                continue;
-            }
-            if old.is_null() {
-                *old = value.clone();
-                continue;
-            }
-            let numeric = |v: &Value| match v {
-                Value::Number(n) => n.integral().map(crate::value::Number::Int).unwrap_or(*n),
-                _ => v.num(),
-            };
-            if matches!(op.as_str(), "min" | "max") {
-                let cmp = old.num().cmp_numeric(value.num());
-                if (op == "max" && cmp == Some(std::cmp::Ordering::Less))
-                    || (op == "min" && cmp == Some(std::cmp::Ordering::Greater))
-                {
-                    *old = value.clone();
-                }
-                if let Value::String(s) = old {
-                    let n = crate::value::Number::coerce(s);
-                    if n.to_string() == *s {
-                        *old = n.into()
-                    }
-                }
-            } else {
-                *old = numeric(old).math(numeric(value), "+").unwrap().into();
-            }
-        }
-    }
-    fn finalize_means(&mut self) {
-        for (name, op, _) in &self.functions {
-            if !matches!(op.as_str(), "average" | "avg") {
-                continue;
-            }
-            for (row, count) in self.rows.iter_mut().zip(&self.counts) {
-                let mean = row[name].num().float() / *count as f64;
-                row.insert(name.clone(), mean.into());
-            }
-        }
-    }
-    fn finish(mut self, out: &mut impl Write) -> io::Result<()> {
-        if self.rows.is_empty() {
-            self.rows.push(
-                self.functions
-                    .into_iter()
-                    .map(|(name, _, _)| (name, Value::Null))
-                    .collect(),
-            );
-        }
-        for row in self.rows {
-            crate::value::write_row(out, &row)?;
-            out.write_all(b"\n")?;
-        }
-        Ok(())
-    }
-}
+use crate::collate::Aggregate;
 
 struct Table {
+    patterns: Vec<String>,
     names: Vec<String>,
     widths: Vec<usize>,
     lines: BufWriter<SpooledTempFile>,
@@ -150,8 +27,25 @@ struct Table {
 }
 impl Table {
     fn push(&mut self, row: &Row) -> io::Result<bool> {
+        for pattern in &self.patterns {
+            let new_names = if pattern == "!.!returnrefs!sort" {
+                row.keys().filter(|k| !k.is_empty()).cloned().collect()
+            } else {
+                crate::groups::expand(pattern, row)?
+            };
+            for name in new_names {
+                if !self.names.contains(&name) {
+                    self.names.push(name);
+                    self.widths.push(0)
+                }
+            }
+        }
+        // A later record may introduce columns. Earlier records implicitly
+        // supply empty cells for those columns, without rewriting the spool.
+        self.lines
+            .write_all(&(self.names.len() as u64).to_le_bytes())?;
         for (k, w) in self.names.iter().zip(&mut self.widths) {
-            let v = row.get(k).unwrap_or(&Value::Null);
+            let v = crate::expr::lookup(row, k).unwrap_or(&Value::Null);
             let text = match v {
                 Value::Bool(_) | Value::Object(_) | Value::Array(_) => v.to_string(),
                 _ => scalar(v).unwrap(),
@@ -196,42 +90,45 @@ impl Table {
         self.lines.rewind()?;
         let mut buf = BufReader::with_capacity(128 * 1024, self.lines.into_inner()?);
         let mut storage = Vec::new();
-        let mut i = 0;
         let mut last = vec![String::new(); self.names.len()];
         while !buf.fill_buf()?.is_empty() {
             let mut size = [0; 8];
             buf.read_exact(&mut size)?;
-            storage.resize(u64::from_le_bytes(size) as usize, 0);
-            buf.read_exact(&mut storage)?;
-            let mut value = std::str::from_utf8(&storage).map_err(io::Error::other)?;
-            if self.clear {
-                if value == last[i] {
-                    value = "";
+            let count = u64::from_le_bytes(size) as usize;
+            for i in 0..self.names.len() {
+                if i < count {
+                    buf.read_exact(&mut size)?;
+                    storage.resize(u64::from_le_bytes(size) as usize, 0);
+                    buf.read_exact(&mut storage)?;
                 } else {
-                    last[i] = value.to_owned();
-                    for cell in &mut last[i + 1..] {
-                        cell.clear();
+                    storage.clear()
+                }
+                let mut value = std::str::from_utf8(&storage).map_err(io::Error::other)?;
+                if self.clear {
+                    if value == last[i] {
+                        value = "";
+                    } else {
+                        last[i] = value.to_owned();
+                        for cell in &mut last[i + 1..] {
+                            cell.clear();
+                        }
                     }
                 }
+                if i != 0 {
+                    out.write_all(self.separator.as_deref().unwrap_or("   ").as_bytes())?;
+                }
+                if self.separator.is_some() {
+                    out.write_all(value.as_bytes())?;
+                } else {
+                    write!(
+                        out,
+                        "{value}{:pad$}",
+                        "",
+                        pad = self.widths[i] - value.width()
+                    )?;
+                }
             }
-            if i != 0 {
-                out.write_all(self.separator.as_deref().unwrap_or("   ").as_bytes())?;
-            }
-            if self.separator.is_some() {
-                out.write_all(value.as_bytes())?;
-            } else {
-                write!(
-                    out,
-                    "{value}{:pad$}",
-                    "",
-                    pad = self.widths[i] - value.width()
-                )?;
-            }
-            i += 1;
-            if i == self.names.len() {
-                writeln!(out)?;
-                i = 0;
-            }
+            writeln!(out)?;
         }
         Ok(())
     }
@@ -288,7 +185,7 @@ impl Bulk {
                 Kind::Group(Aggregate::parse(&spec)?)
             }
             "totable" => {
-                let mut names = vec![];
+                let mut patterns = vec![];
                 let mut header = true;
                 let mut clear = false;
                 let mut spreadsheet = false;
@@ -296,7 +193,9 @@ impl Bulk {
                 let mut it = opts.iter();
                 while let Some(flag) = it.next() {
                     match flag.as_str() {
-                        "-k" | "--key" | "-f" | "--field" => names.extend(keys(it.next()?)?),
+                        "-k" | "--k" | "--key" | "-f" | "--field" => {
+                            patterns.push(it.next()?.clone())
+                        }
                         "-n" | "--no-header" => header = false,
                         "-s" | "--spreadsheet" => spreadsheet = true,
                         "-d" | "--delim" => delim = it.next()?.clone(),
@@ -304,15 +203,20 @@ impl Bulk {
                         _ => return None,
                     }
                 }
-                if names.is_empty()
-                    || names
-                        .iter()
-                        .enumerate()
-                        .any(|(i, k)| names[..i].contains(k))
-                {
-                    return None;
+                if patterns.is_empty() {
+                    patterns.push("!.!returnrefs!sort".into())
+                }
+                let mut names = vec![];
+                if patterns.iter().all(|spec| !spec.contains(['!', '@'])) {
+                    for k in patterns.iter().flat_map(|s| s.split(',')) {
+                        if !names.iter().any(|n| n == k) {
+                            names.push(k.to_owned());
+                        }
+                    }
+                    patterns.clear();
                 }
                 Kind::Table(Table {
+                    patterns,
                     widths: vec![0; names.len()],
                     names,
                     lines: BufWriter::with_capacity(128 * 1024, spooled_tempfile(MEMORY)),
@@ -337,23 +241,6 @@ impl Bulk {
             r.consume(3);
         }
         let mut block = Vec::with_capacity(4 * 1024 * 1024);
-        let mut selected: Vec<String> = match &self.kind {
-            Kind::Table(t) => t.names.clone(),
-            Kind::Group(a) => a
-                .key
-                .iter()
-                .cloned()
-                .chain(
-                    a.functions
-                        .iter()
-                        .filter(|(_, op, _)| op != "count")
-                        .map(|(_, _, k)| k.clone()),
-                )
-                .collect(),
-            Kind::Sort(_) => vec![],
-        };
-        selected.sort();
-        selected.dedup();
         let mut ok = true;
         'batch: loop {
             block.clear();
@@ -382,17 +269,7 @@ impl Bulk {
                 }
                 continue;
             }
-            let parse = |line: &&[u8]| {
-                if let Some(flat) = crate::flat::Flat::parse(line) {
-                    return Some(
-                        selected
-                            .iter()
-                            .filter_map(|k| Some((k.clone(), flat.get(k)?)))
-                            .collect::<Row>(),
-                    );
-                }
-                decode(line, false)
-            };
+            let parse = |line: &&[u8]| decode(line, false);
             let rows: Option<Vec<_>> = if block.len() < 128 * 1024 {
                 lines.iter().map(parse).collect()
             } else {
@@ -409,7 +286,7 @@ impl Bulk {
             for row in rows {
                 ok = match &mut self.kind {
                     Kind::Group(a) => {
-                        a.push(&row);
+                        a.push(&row, out)?;
                         true
                     }
                     Kind::Table(t) => t.push(&row)?,
@@ -419,9 +296,6 @@ impl Bulk {
                     break 'batch;
                 }
             }
-        }
-        if let Kind::Group(a) = &mut self.kind {
-            a.finalize_means();
         }
         if !ok {
             return Ok(crate::json::invalid(&block, false));

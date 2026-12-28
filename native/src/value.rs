@@ -9,8 +9,15 @@ use std::{
 };
 pub type Row = BTreeMap<String, Value>;
 
-pub static PURE: LazyLock<bool> =
-    LazyLock::new(|| std::env::var("RECS_JSON_BACKEND").as_deref() == Ok("PP"));
+pub static PURE: LazyLock<bool> = LazyLock::new(|| {
+    matches!(
+        std::env::var("RECS_JSON_BACKEND").as_deref(),
+        Ok("PP" | "PP19")
+    )
+});
+/// Older pure Perl decoders store 20-character integers as strings.
+pub static PP_SHORT: LazyLock<bool> =
+    LazyLock::new(|| std::env::var("RECS_JSON_BACKEND").as_deref() == Ok("PP19"));
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Number {
     Int(i128),
