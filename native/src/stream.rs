@@ -1,9 +1,6 @@
-use crate::{
-    compat,
-    expr::{key, scalar, truth, Expr, Row},
-};
+use crate::expr::{key, scalar, truth, Expr, Row};
+use crate::value::Value;
 use rayon::prelude::*;
-use serde_json::Value;
 use std::{
     collections::HashMap,
     fs::File,
@@ -118,7 +115,9 @@ fn action(cmd: &str, args: &[String], fast: bool) -> Option<Action> {
             }
             for line in BufReader::new(f).split(b'\n') {
                 let row = decode(&line.ok()?, false)?;
-                db.entry(scalar(row.get(right)?)?).or_default().push(row);
+                db.entry(scalar(row.get(right).unwrap_or(&Value::Null))?)
+                    .or_default()
+                    .push(row);
             }
             Some(Action::Join(left.clone(), db))
         }
@@ -130,7 +129,7 @@ fn action(cmd: &str, args: &[String], fast: bool) -> Option<Action> {
 pub use crate::json::decode;
 
 fn json(out: &mut Vec<u8>, row: &Row) -> Option<()> {
-    sonic_rs::to_writer(&mut *out, row).ok()?;
+    crate::value::write_row(out, row).ok()?;
     out.push(b'\n');
     Some(())
 }
@@ -245,12 +244,28 @@ impl Plan {
         })
     }
 
+    fn bind(&self, line: &[u8]) {
+        if !matches!(
+            self.actions.first(),
+            Some(Action::Grep(..) | Action::Eval(..) | Action::Xform(..))
+        ) {
+            return;
+        }
+        if let Some(row) = decode(line, self.fast) {
+            for a in &self.actions {
+                if let Action::Grep(e, _) | Action::Eval(e) | Action::Xform(e) = a {
+                    e.bind(&row);
+                }
+            }
+        }
+    }
     fn record(&self, line: &[u8], out: &mut Vec<u8>) -> Option<()> {
         if let [Action::Grep(expr, _) | Action::Eval(expr) | Action::Xform(expr)] =
             self.actions.as_slice()
         {
-            if let Some(flat) = crate::flat::Flat::parse(line) {
-                let v = flat.eval(expr)?;
+            if let Some((flat, v)) =
+                crate::flat::Flat::parse(line).and_then(|f| f.eval(expr).map(|v| (f, v)))
+            {
                 match &self.actions[0] {
                     Action::Grep(_, invert) if truth(&v) == *invert => {}
                     Action::Eval(_) => {
@@ -307,7 +322,7 @@ impl Plan {
                     return Some(());
                 }
                 Action::Join(key, db) => {
-                    if let Some(matches) = db.get(&scalar(row.get(key)?)?) {
+                    if let Some(matches) = db.get(&scalar(row.get(key).unwrap_or(&Value::Null))?) {
                         for r in matches {
                             let mut merged = row.clone();
                             merged.extend(r.clone());
@@ -361,6 +376,10 @@ impl Plan {
         if f.read_exact_at(&mut prefix, base).is_ok() && prefix == [0xef, 0xbb, 0xbf] {
             base += 3;
         }
+        f.seek(SeekFrom::Start(base))?;
+        let mut first = vec![];
+        BufReader::new(&mut *f).read_until(10, &mut first)?;
+        self.bind(&first);
         let workers = rayon::current_num_threads().min(32);
         let mut buffers: Vec<_> = (0..workers).map(|_| vec![0; STRIDE + OVERLAP]).collect();
         while metadata.len().saturating_sub(base) >= (2 * STRIDE) as u64 {
@@ -432,6 +451,7 @@ impl Plan {
             return array(reader, out);
         }
         let mut extra = vec![];
+        let mut bound = checked_bom;
         loop {
             let buf = reader.fill_buf()?;
             if buf.is_empty() {
@@ -446,6 +466,10 @@ impl Plan {
                 reader.read_until(b'\n', &mut extra)?;
                 &extra[..]
             };
+            if !bound {
+                self.bind(block.split(|&c| c == 10).next().unwrap_or_default());
+                bound = true;
+            }
             let mut parts = vec![];
             let mut rest = block;
             const TARGET: usize = 128 * 1024;
@@ -470,45 +494,34 @@ impl Plan {
                     eprintln!("recs: input is not valid UTF-8");
                     return Ok(2);
                 }
-                if self.fast {
-                    for line in block.split_inclusive(|&b| b == 10) {
-                        let mut v = vec![];
-                        if self
-                            .record(line.strip_suffix(b"\n").unwrap_or(line), &mut v)
-                            .is_none()
-                        {
-                            eprintln!("recs: invalid record, operand type or integer overflow");
-                            return Ok(2);
-                        }
-                        out.write_all(&v)?;
-                    }
-                    unreachable!();
-                }
-                out.flush()?;
-                let mut tail_args = args[..args.len() - usize::from(self.file.is_some())].to_vec();
-                if emitted && matches!(self.actions[0], Action::Csv(_, _, true)) {
-                    tail_args.push("--noheader".into());
-                }
                 if matches!(self.actions[0], Action::Input { .. }) {
-                    if let Some(op) = crate::ordered::parse(&tail_args) {
+                    // Continue the uncommitted block in the stateful Rust
+                    // CSV scanner when quoted records span physical lines.
+                    let opts = &args[..args.len() - usize::from(self.file.is_some())];
+                    if let Some(op) = crate::ordered::parse(opts) {
                         if consumed != 0 {
                             extra.clear();
                         }
                         return crate::ordered::resume(
                             op,
-                            &tail_args,
+                            opts,
                             out,
                             io::Cursor::new(extra).chain(reader),
                         );
                     }
                 }
-                let prefix = if consumed == 0 { extra.as_slice() } else { &[] };
-                let code = compat::replay(&tail_args, prefix.chain(reader))?;
-                return Ok(if emitted && filter_status && code == 1 {
-                    0
-                } else {
-                    code
-                });
+                // Locate the first invalid line in this uncommitted batch.
+                // Earlier batches are never rewound or sent to a subprocess.
+                let mut v = vec![];
+                for line in block.split_inclusive(|&b| b == 10) {
+                    let line = line.strip_suffix(b"\n").unwrap_or(line);
+                    v.clear();
+                    if self.record(line, &mut v).is_none() {
+                        return Ok(crate::json::invalid(line, self.fast));
+                    }
+                    out.write_all(&v)?;
+                }
+                unreachable!();
             };
             if let Action::Csv(keys, sep, true) = &self.actions[0] {
                 if !emitted {

@@ -1,5 +1,11 @@
 # Native recs
 
+> **Work in progress.** The 0.606 s result below was for wide, integer-only
+> JSON records. At `0e770d5`, even a single decimal could send a whole stream
+> through Perl. That result does not predict performance on mixed records.
+> The comparison and coverage figures below describe the earlier prototype.
+> Native option coverage, standalone tests and new measurements are in progress.
+
 This branch adds a Rust executable alongside the existing Perl and TypeScript
 CLIs. On the measured Linux build, empty `grep 1` took **1.025 ms**. A
 10 GB JSONL filter with cached input and discarded output took **0.606 s**

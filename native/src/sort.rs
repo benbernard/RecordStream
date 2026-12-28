@@ -12,7 +12,7 @@ use tempfile::tempfile;
 
 #[derive(PartialOrd, Ord, PartialEq, Eq)]
 enum Key {
-    Number(i64),
+    Number(u128),
     Bytes(Vec<u8>),
 }
 type Entry = (Key, u64, Vec<u8>);
@@ -107,7 +107,9 @@ impl Sort {
     }
 
     pub fn push_line(&mut self, line: &[u8]) -> io::Result<bool> {
-        if let Some(flat) = crate::flat::Flat::parse(line) {
+        if let Some(flat) = crate::flat::Flat::parse(line)
+            .filter(|r| self.fields.iter().all(|f| r.get(&f.name).is_some()))
+        {
             let Some(k) = self.make_key(|name| flat.get(name)) else {
                 return Ok(false);
             };
@@ -115,32 +117,38 @@ impl Sort {
             flat.write(&mut encoded, None);
             return self.insert(k, encoded);
         }
-        let Some(row) = crate::json::decode(line, false) else {
+        let Some(mut row) = crate::json::decode(line, false) else {
             return Ok(false);
         };
+        for field in &self.fields {
+            let v = row.entry(field.name.clone()).or_default();
+            if v.is_null() && self.seq > 0 {
+                eprintln!("Use of uninitialized value in comparison");
+            }
+        }
         self.push(&row)
     }
 
     // Lexicographically comparable composite keys. Escape NUL and use a
     // smaller terminator so a prefix sorts before any longer field. Flip
     // the sign bit for signed integers and invert descending components.
-    fn make_key(&self, get: impl Fn(&str) -> Option<serde_json::Value>) -> Option<Key> {
+    fn make_key(&self, get: impl Fn(&str) -> Option<crate::value::Value>) -> Option<Key> {
         if self.numeric {
-            return Some(Key::Number(get(&self.fields[0].name)?.as_i64()?));
+            return Some(Key::Number(get(&self.fields[0].name)?.num().sort_key()));
         }
         let mut bytes = vec![];
         for field in &self.fields {
             let v = get(&field.name)?;
             let start = bytes.len();
-            let all = field.all && v == "ALL";
+            let all = field.all && v.as_str() == Some("ALL");
             if field.all {
                 bytes.push(u8::from(all));
             }
             if !all {
                 if field.numeric {
-                    bytes.extend_from_slice(&((v.as_i64()? as u64) ^ (1 << 63)).to_be_bytes());
+                    bytes.extend_from_slice(&v.num().sort_key().to_be_bytes());
                 } else {
-                    for b in scalar(&v).filter(|_| !v.is_null())?.bytes() {
+                    for b in scalar(&v)?.bytes() {
                         bytes.push(b);
                         if b == 0 {
                             bytes.push(255);
@@ -161,7 +169,8 @@ impl Sort {
         let Some(k) = self.make_key(|name| row.get(name).cloned()) else {
             return Ok(false);
         };
-        let mut line = sonic_rs::to_vec(row).map_err(io::Error::other)?;
+        let mut line = vec![];
+        crate::value::write_row(&mut line, row)?;
         line.push(10);
         self.insert(k, line)
     }
@@ -277,7 +286,10 @@ fn read_entry(r: &mut impl io::BufRead, numeric: bool) -> io::Result<Option<Entr
     let seq = u64::from_le_bytes(buf);
     r.read_exact(&mut buf)?;
     let key = if numeric {
-        Key::Number(i64::from_le_bytes(buf))
+        let mut wide = [0; 16];
+        wide[..8].copy_from_slice(&buf);
+        r.read_exact(&mut wide[8..])?;
+        Key::Number(u128::from_le_bytes(wide))
     } else {
         let mut s = vec![0; u64::from_le_bytes(buf) as usize];
         r.read_exact(&mut s)?;
@@ -301,8 +313,9 @@ fn external_matches_memory() {
                 let mut sort = Sort::parse(&args).unwrap();
                 sort.limit = limit;
                 for n in 0..100 {
-                    let row = serde_json::json!({"x":n*37%11,"n":n});
-                    assert!(sort.push(row.as_object().unwrap()).unwrap());
+                    let row =
+                        Row::from([("x".into(), (n * 37 % 11).into()), ("n".into(), n.into())]);
+                    assert!(sort.push(&row).unwrap());
                 }
                 let mut bytes = vec![];
                 sort.finish(&mut bytes).unwrap();

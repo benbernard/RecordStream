@@ -1,6 +1,6 @@
 //! Offline classic pcap records, Ethernet link type. Length checks happen
 //! before interpreting each header. Do not allocate from an unbounded caplen.
-use crate::expr::Row;
+type Row = serde_json::Map<String, serde_json::Value>;
 use serde_json::{json, Value};
 use std::{
     fs::File,

@@ -1,12 +1,12 @@
 //! XML/Atom importer. Retain just the outermost matching subtree. Nested
 //! selectors must not emit the children twice. Never resolve external DTDs.
-use crate::expr::Row;
+type Row = serde_json::Map<String, serde_json::Value>;
 use quick_xml::{events::Event, Reader, XmlVersion};
 use serde_json::Value;
 use std::{
     collections::VecDeque,
     fs::File,
-    io::{self, BufRead, BufReader, Seek, Write},
+    io::{self, BufRead, BufReader, Write},
 };
 
 struct Element {
@@ -109,37 +109,18 @@ impl Xml {
         }
         Some(plan)
     }
-    pub fn run(mut self, args: &[String], out: &mut impl Write) -> io::Result<i32> {
-        // Twig can handle encoding declarations and internal entities that
-        // quick-xml does not. Commit output only after successful parsing.
-        let mut staging = tempfile::spooled_tempfile(8 * 1024 * 1024);
-        let mut source = if self.sources.is_empty() && !self.atom {
-            Some(crate::bulk::Source::open(None)?)
+    pub fn run(mut self, _args: &[String], out: &mut impl Write) -> io::Result<i32> {
+        let result = if self.sources.is_empty() && !self.atom {
+            self.read(io::stdin().lock(), out).map(|_| 0)
         } else {
-            None
-        };
-        let result = if let Some(input) = &mut source {
-            self.read(BufReader::new(&mut input.reader), &mut staging)
-                .map(|_| 0)
-        } else {
-            self.files(&mut staging)
+            self.files(out)
         };
         match result {
-            Ok(status) => {
-                staging.rewind()?;
-                io::copy(&mut staging, out)?;
-                Ok(status)
-            }
             Err(e) if e.kind() == io::ErrorKind::InvalidData => {
-                drop(staging);
-                if let Some(mut input) = source {
-                    input.rewind()?;
-                    crate::compat::replay(args, input.reader)
-                } else {
-                    crate::compat::exec(crate::compat::perl()?, args)
-                }
+                eprintln!("{e}");
+                Ok(255)
             }
-            Err(e) => Err(e),
+            other => other,
         }
     }
     fn files(&mut self, out: &mut impl Write) -> io::Result<i32> {
@@ -177,16 +158,25 @@ impl Xml {
         Ok(())
     }
     fn read(&mut self, source: impl BufRead, out: &mut impl Write) -> io::Result<()> {
-        let mut reader = Reader::from_reader(source);
+        let mut reader = Reader::from_reader(quick_xml::encoding::DecodingReader::new(source));
+        let mut entities = std::collections::HashMap::<String, String>::new();
         reader.config_mut().expand_empty_elements = true;
         let mut stack: Vec<Element> = vec![];
         let mut depth = 0usize;
         let mut attributes = Vec::new();
         let mut buf = vec![];
+        let declaration =
+            regex::Regex::new(r#"<!ENTITY\s+([\w:.-]+)\s+(?:"([^"<&]*)"|'([^'<&]*)')\s*>"#)
+                .unwrap();
         let version = XmlVersion::Implicit1_0;
         while self.remaining > 0 {
             buf.clear();
             match reader.read_event_into(&mut buf).map_err(invalid)? {
+                Event::Decl(decl) => {
+                    if let Some(encoding) = decl.encoder() {
+                        reader.get_mut().set_encoding(encoding);
+                    }
+                }
                 Event::Start(tag) => {
                     depth += 1;
                     if depth > 256 {
@@ -250,6 +240,7 @@ impl Xml {
                         } else {
                             node.text.push_str(
                                 quick_xml::escape::resolve_predefined_entity(&r)
+                                    .or_else(|| entities.get(&*r).map(String::as_str))
                                     .ok_or_else(|| invalid("unknown entity"))?,
                             );
                         }
@@ -285,6 +276,17 @@ impl Xml {
                         io::ErrorKind::PermissionDenied,
                         "external XML entities are disabled",
                     ));
+                }
+                Event::DocType(d) => {
+                    // Only literal, internal, non-recursive entities. No network
+                    // access and no nested substitution of entity definitions.
+                    for c in declaration.captures_iter(&d) {
+                        let text = c.get(2).or_else(|| c.get(3)).unwrap().as_str();
+                        if text.len() > 4096 || entities.len() >= 256 {
+                            return Err(invalid("entity limit"));
+                        }
+                        entities.insert(c[1].to_owned(), text.to_owned());
+                    }
                 }
                 Event::Eof if depth == 0 => break,
                 Event::Eof => return Err(invalid("unclosed element")),

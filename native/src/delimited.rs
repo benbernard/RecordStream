@@ -1,13 +1,13 @@
 //! The simple byte-delimited case runs on parallel chunks in stream.rs.
 //! This scanner owns quote state across physical lines. On syntax it cannot
 //! interpret it yields to the installed Text::CSV implementation.
+use crate::value::Value;
 use crate::{
     expr::{key, scalar, Row},
     ordered::{json, Flow, Operation},
     stream::{decode, keys},
 };
 use regex::Regex;
-use serde_json::Value;
 
 fn one(s: &str) -> Option<char> {
     let mut chars = s.chars();
@@ -217,9 +217,6 @@ fn output(args: &[String]) -> Option<Operation> {
         let row = decode(line, false)?;
         if first {
             if fields.is_empty() {
-                if row.keys().any(|k| !key(k)) {
-                    return None;
-                }
                 fields.extend(row.keys().cloned());
             }
             first = false;
@@ -239,7 +236,11 @@ fn output(args: &[String]) -> Option<Operation> {
             if i > 0 {
                 out.extend_from_slice(&delim)
             }
-            csv_field(out, &scalar(row.get(k).unwrap_or(&Value::Null))?, sep);
+            csv_field(
+                out,
+                &scalar(crate::expr::lookup(&row, k).unwrap_or(&Value::Null))?,
+                sep,
+            );
         }
         out.push(10);
         Some(Flow::Next)

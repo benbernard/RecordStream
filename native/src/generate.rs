@@ -5,7 +5,7 @@ use crate::{
     json::driver,
 };
 use std::{
-    io::{self, BufRead, BufReader, Read, Write},
+    io::{self, BufRead, BufReader, Write},
     process::{Command, Stdio},
 };
 
@@ -37,7 +37,7 @@ impl Generator {
             passthrough,
         })
     }
-    pub fn run(self, args: &[String], out: &mut impl Write) -> io::Result<i32> {
+    pub fn run(self, _args: &[String], out: &mut impl Write) -> io::Result<i32> {
         let mut input = io::stdin().lock();
         let mut line = Vec::new();
         let mut first = true;
@@ -52,10 +52,10 @@ impl Generator {
             first = false;
             let Some(mut row) = driver(&line) else {
                 out.flush()?;
-                return crate::compat::replay(args, line.as_slice().chain(input));
+                return Ok(crate::json::invalid(&line, false));
             };
             if self.passthrough {
-                serde_json::to_writer(&mut *out, &row)?;
+                crate::value::write_row(out, &row)?;
                 out.write_all(b"\n")?;
             }
             let cmd = self
@@ -96,17 +96,11 @@ impl Generator {
                     first = false;
                     let Some(mut generated) = driver(&data) else {
                         out.flush()?;
-                        let mut prefix = serde_json::to_vec(&row)?;
-                        prefix.push(10);
-                        prefix.extend_from_slice(&data);
-                        let script = crate::compat::root()?.join("native/generated.pl");
-                        return crate::compat::replay(
-                            &[script.to_string_lossy().into_owned(), self.key.clone()],
-                            prefix.as_slice().chain(pipe),
-                        );
+                        eprintln!("malformed JSON from generator");
+                        return Ok(29);
                     };
                     generated.insert(self.key.clone(), row.clone().into());
-                    serde_json::to_writer(&mut *out, &generated)?;
+                    crate::value::write_row(out, &generated)?;
                     out.write_all(b"\n")?;
                 }
                 Ok(0)

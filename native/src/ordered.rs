@@ -1,17 +1,13 @@
-//! Stateful streaming operations. A pipe may not be seekable, so retain a
-//! rewindable copy for cases where a later value needs Perl semantics.
+//! Stateful streaming operations retain only operation state and the current line.
+use crate::value::Value;
 use crate::{
-    compat,
     expr::{key, scalar, truth, Expr, Row},
     stream::{decode, keys},
 };
-use serde_json::Value;
 use std::{
     collections::HashMap,
-    io::{self, BufRead, BufReader, Read, Seek, Write},
-    process::Stdio,
+    io::{self, BufRead, BufReader, Read, Write},
 };
-use tempfile::spooled_tempfile;
 
 pub enum Flow {
     Next,
@@ -19,7 +15,7 @@ pub enum Flow {
 }
 pub type Operation = Box<dyn FnMut(Option<&[u8]>, &mut Vec<u8>) -> Option<Flow>>;
 pub fn json(out: &mut Vec<u8>, row: &Row) -> Option<Flow> {
-    sonic_rs::to_writer(&mut *out, row).ok()?;
+    crate::value::write_row(out, row).ok()?;
     out.push(10);
     Some(Flow::Next)
 }
@@ -34,14 +30,12 @@ pub fn resume(
     out: &mut impl Write,
     source: impl Read + Send + 'static,
 ) -> io::Result<i32> {
-    let mut history = spooled_tempfile(8 * 1024 * 1024);
     let mut input = BufReader::with_capacity(128 * 1024, source);
     if input.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
         input.consume(3);
     }
     let mut line = Vec::new();
     let mut bytes = Vec::new();
-    let mut written = 0u64;
     loop {
         line.clear();
         let eof = input.read_until(10, &mut line)? == 0;
@@ -49,41 +43,19 @@ pub fn resume(
             eprintln!("recs: input is not valid UTF-8");
             return Ok(2);
         }
-        history.write_all(&line)?;
         bytes.clear();
         let data = (!eof).then(|| line.strip_suffix(b"\n").unwrap_or(&line));
         let Some(flow) = op(data, &mut bytes) else {
-            out.flush()?;
-            history.rewind()?;
-            let source = history.chain(input);
-            if written == 0 {
-                return compat::replay(args, source);
+            if matches!(
+                args[0].as_str(),
+                "fromcsv" | "fromsplit" | "fromre" | "frommultire" | "fromkv"
+            ) {
+                eprintln!("invalid input for {}", args[0]);
+                return Ok(255);
             }
-            // Restore operation state without printing the committed prefix
-            // twice. Read and write concurrently to avoid pipe backpressure.
-            let mut child = compat::text(args)?
-                .args(args)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .spawn()?;
-            let mut pipe = child.stdin.take().unwrap();
-            let mut response = child.stdout.take().unwrap();
-            let sender = std::thread::spawn(move || io::copy(&mut { source }, &mut pipe));
-            io::copy(&mut response.by_ref().take(written), &mut io::sink())?;
-            io::copy(&mut response, out)?;
-            let status = child.wait()?;
-            if let Err(e) = sender
-                .join()
-                .map_err(|_| io::Error::other("input thread failed"))?
-            {
-                if e.kind() != io::ErrorKind::BrokenPipe {
-                    return Err(e);
-                }
-            }
-            return Ok(status.code().unwrap_or(1));
+            return Ok(crate::json::invalid(&line, false));
         };
         out.write_all(&bytes)?;
-        written += bytes.len() as u64;
         if let Flow::Exit(code) = flow {
             return Ok(code);
         }
@@ -123,9 +95,6 @@ fn flatten(row: &mut Row, name: String, value: Value, depth: i32, sep: &str) -> 
         match value {
             Value::Object(obj) => {
                 for (k, v) in obj {
-                    if !key(&k) {
-                        return None;
-                    }
                     flatten(
                         row,
                         format!("{name}{sep}{k}"),
@@ -219,7 +188,7 @@ fn top(args: &[String]) -> Option<Operation> {
     Some(records(move |row, out| {
         let mut group = String::new();
         for k in &fields {
-            group.push_str(&scalar(row.get(k).filter(|v| !v.is_null())?)?);
+            group.push_str(&scalar(row.get(k).unwrap_or(&Value::Null))?);
             group.push_str(&sep);
         }
         let count = seen.entry(group).or_insert(0i64);
@@ -240,10 +209,10 @@ fn delta(args: &[String]) -> Option<Operation> {
     Some(records(move |mut row, out| {
         if let Some(mut last) = previous.take() {
             for k in &fields {
-                let next = row.entry(k).or_insert(Value::Null);
-                let old = last.entry(k).or_insert(Value::Null);
+                let next = row.entry(k.clone()).or_insert(Value::Null);
+                let old = last.entry(k.clone()).or_insert(Value::Null);
                 *old = if truth(next) && truth(old) {
-                    next.as_i64()?.checked_sub(old.as_i64()?)?.into()
+                    next.num().math(old.num(), "-")?.into()
                 } else {
                     Value::Null
                 };
@@ -273,7 +242,7 @@ fn normalize(args: &[String]) -> Option<Operation> {
     }
     let mut prior = None;
     Some(records(move |mut row, out| {
-        let time = row.get(&k)?.as_i64()?;
+        let time = row.get(&k).unwrap_or(&Value::Null).num().float() as i64;
         let current = time / t * t;
         if strict || prior.is_none() || prior != current.checked_sub(t) {
             prior = Some(current);
@@ -335,7 +304,7 @@ fn annotate(args: &[String]) -> Option<Operation> {
     Some(records(move |mut row, out| {
         let group = fields
             .iter()
-            .map(|k| scalar(row.get(k)?))
+            .map(|k| scalar(row.get(k).unwrap_or(&Value::Null)))
             .collect::<Option<Vec<_>>>()?
             .join("\x1e");
         if let Some(v) = cache.get(&group) {
@@ -447,7 +416,7 @@ fn join(args: &[String]) -> Option<Operation> {
         Some(
             fields
                 .iter()
-                .map(|k| scalar(row.get(k)?))
+                .map(|k| scalar(row.get(k).unwrap_or(&Value::Null)))
                 .collect::<Option<Vec<_>>>()?
                 .join("\x1e"),
         )
@@ -475,7 +444,7 @@ fn join(args: &[String]) -> Option<Operation> {
                 for item in matches {
                     if accumulate {
                         for (name, value) in &row {
-                            item.entry(name).or_insert_with(|| value.clone());
+                            item.entry(name.clone()).or_insert_with(|| value.clone());
                         }
                     } else {
                         let mut merged = row.clone();
@@ -490,11 +459,12 @@ fn join(args: &[String]) -> Option<Operation> {
                 json(out, &row)?;
             }
         } else if left {
-            let mut remaining = lookup.iter().filter(|(name, _)| !seen.contains(*name));
-            if let Some((_, rows)) = remaining.next() {
-                if remaining.next().is_some() {
-                    return None;
-                }
+            let mut remaining: Vec<_> = lookup
+                .iter()
+                .filter(|(name, _)| !seen.contains(*name))
+                .collect();
+            remaining.sort_unstable_by_key(|(k, _)| *k);
+            for (_, rows) in remaining {
                 for row in rows {
                     json(out, row)?;
                 }

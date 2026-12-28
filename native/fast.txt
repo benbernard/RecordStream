@@ -1,18 +1,26 @@
 Usage: recs grep|eval|xform --lang fast EXPRESSION [file]
 
-Use .name or {{name}} for a top-level field. Write an integer or a quoted
-UTF-8 string as a literal. length(.field) counts Unicode code points. A single expression may combine two operands
-with +, - or *, an integer comparison (==, !=, <, <=, >, >=), or a string
-comparison (eq, ne). Assign a result with =. Use signed 64-bit integers.
-Comparisons yield 1 or an empty string. Missing fields read as null.
-Duplicate object keys, non-integer numbers, invalid UTF-8, invalid expressions,
-type mismatches and overflow exit with status 2.
-This language never invokes an interpreter.
+Read fields with .name or {{name}}. Use .event.tags[0] or
+{{event/tags/#0}} for a nested value. Missing fields read as null.
+Literals include integers, decimals, exponents, quoted strings, true,
+false and null. Assign with =. Use parentheses to group operations.
+
+Arithmetic       + - * / %
+Comparison       == != < <= > >=  (numeric), eq ne lt le gt ge (string)
+Logic            ! && ||
+Text             . (concatenate), length, upper, lower, trim, index,
+                 substr, contains, starts_with, ends_with, replace
+Regular patterns =~ /pattern/i, !~ /pattern/, match(text, "pattern")
+Other functions  defined, coalesce, abs, int
+
+Comparisons yield 1 or an empty string. Length and offsets count Unicode
+code points. Numeric context accepts leading numeric text. Integers beyond
+the signed and unsigned 64-bit ranges promote to double for arithmetic.
+Invalid UTF-8, malformed input, invalid expressions and division by zero
+return 2. No scripting runtime is used for fast expressions.
 
 Examples
-  recs grep --lang fast '.score >= 90'
-  recs xform --lang fast '.total = .price * .count'
-  recs eval --lang fast '.name'
-
-Without --lang, snippets follow Perl. For the TypeScript CLI and its
-JavaScript, Python and Perl SDK examples, run recs --ts help grep.
+  recs grep --lang fast '.score >= 90.5 && .name =~ /^m/i'
+  recs xform --lang fast '.invoice.total = .price * .count'
+  recs eval --lang fast 'upper(trim(.user.name))'
+  recs eval --lang fast 'coalesce(.event.tags[0], "unknown")'

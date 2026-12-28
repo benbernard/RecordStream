@@ -1,10 +1,10 @@
 //! Two-dimensional pivot, with first-encounter order on each axis.
+use crate::value::Value;
 use crate::{
     expr::{key, scalar, Row},
     ordered::{json, Flow, Operation},
     stream::decode,
 };
-use serde_json::Value;
 use std::{collections::HashMap, io::Write};
 use unicode_width::UnicodeWidthStr;
 

@@ -18,6 +18,7 @@ mod processes;
 mod sort;
 mod stream;
 mod text;
+mod value;
 mod xml;
 
 use std::{
@@ -207,6 +208,9 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
 }
 
 fn main() {
+    if env::var_os("RECS_TRACE_BACKEND").is_some() {
+        eprintln!("recs-backend=rust");
+    }
     let args = env::args_os()
         .map(|s| {
             s.into_string()

@@ -1,12 +1,12 @@
 //! SQLite operations. Other DBI drivers and database-specific SQL options
 //! are left to the compatibility runtime before opening a connection.
+use crate::value::{Row, Value};
 use crate::{
     expr::{key, scalar},
     json::driver,
 };
 use rusqlite::{params_from_iter, types::ValueRef, Connection};
-use serde_json::{Map, Value};
-use std::io::{self, BufRead, Seek, Write};
+use std::io::{self, BufRead, Write};
 
 pub struct Database {
     path: String,
@@ -91,36 +91,23 @@ impl Database {
         })
     }
 
-    pub fn run(self, args: &[String], out: &mut impl Write) -> io::Result<i32> {
-        if let Some(sql) = &self.sql {
-            let mut staging = tempfile::spooled_tempfile(8 * 1024 * 1024);
-            if let Ok(true) = self.select(sql, &mut staging) {
-                staging.rewind()?;
-                io::copy(&mut staging, out)?;
-                return Ok(0);
+    pub fn run(self, _args: &[String], out: &mut impl Write) -> io::Result<i32> {
+        let result = if let Some(sql) = &self.sql {
+            self.select(sql, out)
+        } else {
+            let mut input = io::stdin().lock();
+            if input.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
+                input.consume(3);
             }
-            drop(staging);
-            return crate::compat::exec(crate::compat::perl()?, args);
+            self.insert(&mut input)
+        };
+        if let Err(e) = result {
+            eprintln!("SQLite error: {e}");
+            return Ok(255);
         }
-        let inferred = self.fields.is_empty();
-        crate::json::preflight(
-            args,
-            |row, first| {
-                // Perl infers its physical schema in hash iteration order.
-                (!first || !inferred || (row.len() == 1 && row.keys().all(|k| key(k))))
-                    && row.values().all(|v| !v.is_object() && !v.is_array())
-            },
-            |input| {
-                // Roll back before asking DBI to handle an unsupported schema or
-                // driver error. In particular, never replay a committed prefix.
-                match self.insert(input) {
-                    Ok(()) => Ok(Some(0)),
-                    Err(_) => Ok(None),
-                }
-            },
-        )
+        Ok(0)
     }
-    fn select(&self, sql: &str, out: &mut impl Write) -> io::Result<bool> {
+    fn select(&self, sql: &str, out: &mut impl Write) -> io::Result<()> {
         let db = Connection::open(&self.path).map_err(io::Error::other)?;
         let mut q = db.prepare(sql).map_err(io::Error::other)?;
         if !q.readonly() {
@@ -129,14 +116,12 @@ impl Database {
         let cols = q.column_names().map(|k| k.to_string()).collect::<Vec<_>>();
         let mut rows = q.query([]).map_err(io::Error::other)?;
         while let Some(row) = rows.next().map_err(io::Error::other)? {
-            let mut values = Map::new();
+            let mut values = Row::new();
             for (n, k) in cols.iter().enumerate() {
                 let v = match row.get_ref(n).map_err(io::Error::other)? {
                     ValueRef::Null => Value::Null,
                     ValueRef::Integer(i) => i.into(),
-                    // SQLite and Perl differ in precision and exponent spelling.
-                    // Defer to the installed serializer before publishing any rows.
-                    ValueRef::Real(_) => return Ok(false),
+                    ValueRef::Real(x) => x.into(),
                     ValueRef::Text(bytes) | ValueRef::Blob(bytes) => {
                         match std::str::from_utf8(bytes) {
                             Ok(s) => s.into(),
@@ -151,11 +136,11 @@ impl Database {
                 };
                 values.insert(k.clone(), v);
             }
-            serde_json::to_writer(&mut *out, &values)?;
+            crate::value::write_row(out, &values)?;
             out.write_all(b"\n")?;
         }
 
-        Ok(true)
+        Ok(())
     }
     fn insert(mut self, input: &mut dyn BufRead) -> io::Result<()> {
         let mut connection = Connection::open(&self.path).map_err(io::Error::other)?;
@@ -204,7 +189,7 @@ impl Database {
                 .fields
                 .iter()
                 .map(|(k, kind)| {
-                    let value = scalar(row.get(k).unwrap_or(&Value::Null))
+                    let value = scalar(crate::expr::lookup(&row, k).unwrap_or(&Value::Null))
                         .ok_or_else(|| io::Error::other("SQLite requires scalar values"))?;
                     Ok(if kind.is_empty() {
                         value.chars().take(255).collect()

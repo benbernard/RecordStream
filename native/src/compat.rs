@@ -1,11 +1,6 @@
 //! Launch the original CLIs with argv and stdio intact. Do not resolve a
 //! companion relative to the caller's working directory or invoke a shell.
-use std::{
-    env,
-    io::{self, Read},
-    path::PathBuf,
-    process::{Command, Stdio},
-};
+use std::{env, io, path::PathBuf, process::Command};
 
 pub fn root() -> io::Result<PathBuf> {
     let exe = env::current_exe()?;
@@ -120,20 +115,6 @@ pub fn exec(mut cmd: Command, args: &[String]) -> io::Result<i32> {
     {
         Ok(cmd.status()?.code().unwrap_or(1))
     }
-}
-
-pub fn replay(args: &[String], mut input: impl Read) -> io::Result<i32> {
-    let mut child = text(args)?.args(args).stdin(Stdio::piped()).spawn()?;
-    let mut pipe = child.stdin.take().unwrap();
-    let result = io::copy(&mut input, &mut pipe);
-    drop(pipe);
-    let status = child.wait()?;
-    if let Err(e) = result {
-        if e.kind() != io::ErrorKind::BrokenPipe {
-            return Err(e);
-        }
-    }
-    Ok(status.code().unwrap_or(1))
 }
 
 // Build the BSON driver separately to keep its dependency features isolated.

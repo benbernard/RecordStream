@@ -1,0 +1,398 @@
+//! Perl numeric context is distinct from a JSON string's original spelling.
+//! Integer operations use the union of the signed and unsigned 64-bit ranges.
+use std::{
+    cmp::Ordering,
+    collections::BTreeMap,
+    fmt,
+    io::{self, Write},
+    sync::LazyLock,
+};
+pub type Row = BTreeMap<String, Value>;
+
+pub static PURE: LazyLock<bool> =
+    LazyLock::new(|| std::env::var("RECS_JSON_BACKEND").as_deref() == Ok("PP"));
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Number {
+    Int(i128),
+    Float(f64),
+    NegativeZero,
+}
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Value {
+    #[default]
+    Null,
+    Bool(bool),
+    Number(Number),
+    String(String),
+    Array(Vec<Value>),
+    Object(Row),
+}
+
+impl From<Number> for Value {
+    fn from(v: Number) -> Self {
+        Self::Number(v)
+    }
+}
+impl From<f64> for Value {
+    fn from(v: f64) -> Self {
+        Self::Number(Number::Float(v))
+    }
+}
+impl From<bool> for Value {
+    fn from(v: bool) -> Self {
+        Self::Bool(v)
+    }
+}
+impl From<String> for Value {
+    fn from(v: String) -> Self {
+        Self::String(v)
+    }
+}
+impl From<&str> for Value {
+    fn from(v: &str) -> Self {
+        Self::String(v.to_owned())
+    }
+}
+impl From<Row> for Value {
+    fn from(v: Row) -> Self {
+        Self::Object(v)
+    }
+}
+impl<T: Into<Value>> From<Option<T>> for Value {
+    fn from(v: Option<T>) -> Self {
+        v.map(Into::into).unwrap_or_default()
+    }
+}
+macro_rules! numbers {
+    ($($t:ty),*) => {$(impl From<$t> for Value {fn from(v:$t)->Self{Self::Number(Number::Int(v as i128))}})*};
+}
+numbers!(u8, i32, i64, u32, u64, usize);
+impl Value {
+    pub fn as_str(&self) -> Option<&str> {
+        if let Self::String(s) = self {
+            Some(s)
+        } else {
+            None
+        }
+    }
+    pub fn as_array(&self) -> Option<&Vec<Value>> {
+        if let Self::Array(a) = self {
+            Some(a)
+        } else {
+            None
+        }
+    }
+    pub fn as_object(&self) -> Option<&Row> {
+        if let Self::Object(a) = self {
+            Some(a)
+        } else {
+            None
+        }
+    }
+    pub fn as_array_mut(&mut self) -> Option<&mut Vec<Value>> {
+        if let Self::Array(a) = self {
+            Some(a)
+        } else {
+            None
+        }
+    }
+    pub fn as_object_mut(&mut self) -> Option<&mut Row> {
+        if let Self::Object(a) = self {
+            Some(a)
+        } else {
+            None
+        }
+    }
+    pub fn is_null(&self) -> bool {
+        matches!(self, Self::Null)
+    }
+    pub fn num(&self) -> Number {
+        match self {
+            Self::Number(n) => *n,
+            Self::Bool(b) => Number::Int(i128::from(*b)),
+            Self::Null => Number::Float(0.),
+            Self::String(s) => Number::coerce(s),
+            Self::Array(_) | Self::Object(_) => Number::Int(self.identity() as i128),
+        }
+    }
+    // Emulate scalar reference identity without publishing process pointers.
+    fn identity(&self) -> u64 {
+        use std::hash::{BuildHasher, RandomState};
+        static STATE: LazyLock<RandomState> = LazyLock::new(RandomState::new);
+        (STATE.hash_one(std::ptr::from_ref(self)) & 0x3fff_ffff_fff8) | 0x4000_0000_0000
+    }
+    pub fn text(&self) -> String {
+        match self {
+            Self::Null => String::new(),
+            Self::Bool(b) => u8::from(*b).to_string(),
+            Self::Number(n) => n.to_string(),
+            Self::String(s) => s.clone(),
+            Self::Array(_) => format!("ARRAY(0x{:x})", self.identity()),
+            Self::Object(_) => format!("HASH(0x{:x})", self.identity()),
+        }
+    }
+    pub fn write(&self, out: &mut impl Write) -> io::Result<()> {
+        match self {
+            Self::Null => out.write_all(b"null"),
+            Self::Bool(b) => out.write_all(if *b { b"true" } else { b"false" }),
+            Self::Number(n) => n.write(out),
+            Self::String(s) => Ok(serde_json::to_writer(out, s)?),
+            Self::Object(row) => write_row(out, row),
+            Self::Array(list) => {
+                out.write_all(b"[")?;
+                for (i, v) in list.iter().enumerate() {
+                    if i > 0 {
+                        out.write_all(b",")?;
+                    }
+                    v.write(out)?;
+                }
+                out.write_all(b"]")
+            }
+        }
+    }
+}
+pub fn write_row(out: &mut impl Write, row: &Row) -> io::Result<()> {
+    out.write_all(b"{")?;
+    for (i, (k, v)) in row.iter().enumerate() {
+        if i > 0 {
+            out.write_all(b",")?;
+        }
+        serde_json::to_writer(&mut *out, k)?;
+        out.write_all(b":")?;
+        v.write(out)?;
+    }
+    out.write_all(b"}")
+}
+
+impl fmt::Display for Number {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Int(x) => write!(f, "{x}"),
+            Self::NegativeZero => f.write_str("0"),
+            Self::Float(x) if *x == 0. => f.write_str("0"),
+            Self::Float(x) => f.write_str(&decimal(*x, false)),
+        }
+    }
+}
+// Perl uses 15 significant digits. Rust scientific formatting performs
+// round-to-nearest-even before we place the point or pad the exponent.
+pub fn decimal(x: f64, json: bool) -> String {
+    if !x.is_finite() {
+        return if json && !*PURE {
+            "null"
+        } else if x.is_nan() {
+            "NaN"
+        } else if x < 0. {
+            "-Inf"
+        } else {
+            "Inf"
+        }
+        .into();
+    }
+    let mut s = String::with_capacity(24);
+    if x.is_sign_negative() && (x != 0. || (json && !*PURE)) {
+        s.push('-');
+    }
+    let sci = format!("{:.14e}", x.abs());
+    let (mantissa, exp) = sci.split_once('e').unwrap();
+    let exp: i32 = exp.parse().unwrap();
+    let mantissa = mantissa.trim_end_matches('0').trim_end_matches('.');
+    if !(-4..15).contains(&exp) {
+        s.push_str(mantissa);
+        use fmt::Write;
+        write!(s, "e{exp:+03}").unwrap();
+    } else {
+        let mut digits = [0; 15];
+        let mut n = 0;
+        for c in mantissa.bytes().filter(|&c| c != b'.') {
+            digits[n] = c;
+            n += 1;
+        }
+        let digits = std::str::from_utf8(&digits[..n]).unwrap();
+        if exp < 0 {
+            s.push_str("0.");
+            for _ in 0..(-exp - 1) {
+                s.push('0');
+            }
+            s.push_str(digits);
+        } else {
+            let split = (exp + 1) as usize;
+            if n > split {
+                s.push_str(&digits[..split]);
+                s.push('.');
+                s.push_str(&digits[split..]);
+            } else {
+                s.push_str(digits);
+                for _ in n..split {
+                    s.push('0');
+                }
+                if json && !*PURE {
+                    s.push_str(".0");
+                }
+            }
+        }
+    }
+    s
+}
+impl Number {
+    pub fn integer(n: i128) -> Option<Self> {
+        (i64::MIN as i128..=u64::MAX as i128)
+            .contains(&n)
+            .then_some(Self::Int(n))
+    }
+    pub fn float(self) -> f64 {
+        match self {
+            Self::Int(n) => n as f64,
+            Self::Float(x) => x,
+            Self::NegativeZero => -0.,
+        }
+    }
+    pub fn integral(self) -> Option<i128> {
+        match self {
+            Self::Int(n) => Some(n),
+            Self::NegativeZero => Some(0),
+            Self::Float(x) if x.fract() == 0. => Self::integer(x as i128).map(|_| x as i128),
+            _ => None,
+        }
+    }
+    pub fn coerce(s: &str) -> Self {
+        let s = s.trim_matches(|c: char| c.is_ascii_whitespace());
+        if let Ok(n) = s.parse::<i128>() {
+            if let Some(n) = Self::integer(n) {
+                return n;
+            }
+        }
+        let bytes = s.as_bytes();
+        let mut pos = usize::from(s.starts_with(['-', '+']));
+        for word in ["infinity", "inf", "nan"] {
+            if s[pos..]
+                .get(..word.len())
+                .is_some_and(|v| v.eq_ignore_ascii_case(word))
+            {
+                return Self::Float(if word == "nan" {
+                    f64::NAN
+                } else if s.starts_with('-') {
+                    f64::NEG_INFINITY
+                } else {
+                    f64::INFINITY
+                });
+            }
+        }
+        while bytes.get(pos).is_some_and(u8::is_ascii_digit) {
+            pos += 1;
+        }
+        let dot = bytes.get(pos) == Some(&b'.');
+        if dot {
+            pos += 1;
+            while bytes.get(pos).is_some_and(u8::is_ascii_digit) {
+                pos += 1;
+            }
+        }
+        if matches!(bytes.get(pos), Some(b'e' | b'E')) {
+            let mut end = pos + 1;
+            if matches!(bytes.get(end), Some(b'+' | b'-')) {
+                end += 1;
+            }
+            if bytes.get(end).is_some_and(u8::is_ascii_digit) {
+                while bytes.get(end).is_some_and(u8::is_ascii_digit) {
+                    end += 1;
+                }
+                pos = end;
+            }
+        }
+        let x = s[..pos].parse::<f64>().unwrap_or(0.);
+        if !dot
+            && pos == s.len()
+            && s.contains(['e', 'E'])
+            && x.fract() == 0.
+            && x.abs() < 9_007_199_254_740_992.
+        {
+            return Self::Int(x as i128);
+        }
+        Self::Float(x)
+    }
+    pub fn cmp_numeric(self, other: Self) -> Option<Ordering> {
+        match (self, other) {
+            (Self::Int(x), Self::Int(y)) => Some(x.cmp(&y)),
+            _ => self.float().partial_cmp(&other.float()),
+        }
+    }
+    pub fn math(self, other: Self, op: &str) -> Option<Self> {
+        let (a, b) = (self.float(), other.float());
+        if let (Self::Int(x), Self::Int(y)) = (self, other) {
+            let n = match op {
+                "+" => x.checked_add(y),
+                "-" => x.checked_sub(y),
+                "*" => x.checked_mul(y),
+                _ => None,
+            };
+            if let Some(n) = n.and_then(Self::integer) {
+                return Some(n);
+            }
+        }
+        Some(Self::Float(match op {
+            "+" => a + b,
+            "-" => a - b,
+            "*" => a * b,
+            "/" if b != 0. => a / b,
+            "%" if b.trunc() != 0. => {
+                let (x, y) = (a as i128, b as i128);
+                let r = x.checked_rem(y)?;
+                return Self::integer(if r != 0 && (r < 0) != (y < 0) {
+                    r + y
+                } else {
+                    r
+                });
+            }
+            _ => return None,
+        }))
+    }
+    fn write(self, out: &mut impl Write) -> io::Result<()> {
+        match self {
+            Self::Int(i) => write!(out, "{i}"),
+            Self::NegativeZero => out.write_all(b"-0"),
+            Self::Float(x) => out.write_all(decimal(x, true).as_bytes()),
+        }
+    }
+}
+impl fmt::Display for Value {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut buf = Vec::new();
+        self.write(&mut buf).map_err(|_| fmt::Error)?;
+        f.write_str(std::str::from_utf8(&buf).map_err(|_| fmt::Error)?)
+    }
+}
+
+impl Number {
+    // Encode a normalized significand with space for all 64 integer bits.
+    // This keeps adjacent integers above 2^53 distinct in external sort runs.
+    pub fn sort_key(self) -> u128 {
+        let (neg, significand, exponent) = match self {
+            Self::Int(n) => (n < 0, n.unsigned_abs() as u64, 0),
+            Self::Float(f) if f.is_nan() => (false, 0, 0),
+            Self::Float(f) => {
+                let bits = f.to_bits();
+                let exp = ((bits >> 52) & 2047) as i32;
+                let mantissa = bits & ((1 << 52) - 1);
+                (
+                    f.is_sign_negative(),
+                    mantissa | if exp > 0 { 1 << 52 } else { 0 },
+                    exp.max(1) - 1075,
+                )
+            }
+            Self::NegativeZero => (false, 0, 0),
+        };
+        let zero = 1u128 << 127;
+        if significand == 0 {
+            return zero;
+        }
+        let shift = significand.leading_zeros();
+        let exp = exponent + 63 - shift as i32 + 1075;
+        let magnitude = ((exp as u128) << 64) | ((significand << shift) as u128);
+        if neg {
+            zero - magnitude
+        } else {
+            zero + magnitude
+        }
+    }
+}

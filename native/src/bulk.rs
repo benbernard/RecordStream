@@ -1,63 +1,19 @@
 //! Operators which need the end of the stream before they can emit output.
-//! Keep a rewindable input so a late Perl-specific scalar or a malformed
-//! record can still be handed to the original command without losing rows.
+use crate::value::Value;
 use crate::{
-    compat,
     expr::{key, scalar, Row},
     stream::{decode, keys},
 };
 use rayon::prelude::*;
-use serde_json::Value;
 use std::{
     collections::HashMap,
     fs::File,
-    io::{self, BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write},
+    io::{self, BufRead, BufReader, BufWriter, Read, Seek, Write},
 };
 use tempfile::{spooled_tempfile, SpooledTempFile};
 use unicode_width::UnicodeWidthStr;
 
 const MEMORY: usize = 8 * 1024 * 1024;
-
-pub(crate) struct Source {
-    pub(crate) reader: Box<dyn ReadSeek>,
-    start: u64,
-}
-pub(crate) trait ReadSeek: Read + Seek {}
-impl<R: Read + Seek> ReadSeek for R {}
-
-impl Source {
-    pub(crate) fn open(path: Option<&str>) -> io::Result<Self> {
-        if let Some(p) = path {
-            return Ok(Self {
-                reader: Box::new(File::open(p)?),
-                start: 0,
-            });
-        }
-        #[cfg(unix)]
-        {
-            use std::os::fd::AsFd;
-            let mut file = File::from(io::stdin().as_fd().try_clone_to_owned()?);
-            if file.metadata()?.is_file() {
-                let start = file.stream_position()?;
-                return Ok(Self {
-                    reader: Box::new(file),
-                    start,
-                });
-            }
-        }
-        let mut spool = spooled_tempfile(MEMORY);
-        io::copy(&mut io::stdin().lock(), &mut spool)?;
-        spool.rewind()?;
-        Ok(Self {
-            reader: Box::new(spool),
-            start: 0,
-        })
-    }
-    pub(crate) fn rewind(&mut self) -> io::Result<()> {
-        self.reader.seek(SeekFrom::Start(self.start))?;
-        Ok(())
-    }
-}
 
 struct Aggregate {
     key: Option<String>,
@@ -102,20 +58,17 @@ impl Aggregate {
         })
     }
 
-    fn push(&mut self, row: &Row) -> Option<()> {
-        let group = if let Some(k) = &self.key {
-            match row.get(k)? {
-                Value::String(s) => s.clone(),
-                Value::Number(n) => n.to_string(),
-                _ => return None,
-            }
-        } else {
-            String::new()
-        };
+    fn push(&mut self, row: &Row) {
+        let key = self
+            .key
+            .as_ref()
+            .and_then(|k| crate::expr::lookup(row, k))
+            .filter(|v| !v.is_null());
+        let group = key.map(Value::text).unwrap_or_default();
         let index = *self.groups.entry(group).or_insert_with(|| {
             let mut group = Row::new();
-            if let Some(k) = &self.key {
-                group.insert(k.clone(), row[k].clone());
+            if let Some(name) = &self.key {
+                group.insert(name.clone(), key.cloned().unwrap_or_else(|| "".into()));
             }
             self.rows.push(group);
             self.counts.push(0);
@@ -124,55 +77,52 @@ impl Aggregate {
         self.counts[index] += 1;
         let state = &mut self.rows[index];
         for (name, op, k) in &self.functions {
-            let old = state.get(name).and_then(Value::as_i64);
-            let x = if op == "count" {
-                1
+            if op == "count" {
+                state.insert(name.clone(), self.counts[index].into());
+                continue;
+            }
+            let value = crate::expr::lookup(row, k).unwrap_or(&Value::Null);
+            let old = state.entry(name.clone()).or_default();
+            if value.is_null() {
+                continue;
+            }
+            if old.is_null() {
+                *old = value.clone();
+                continue;
+            }
+            let numeric = |v: &Value| match v {
+                Value::Number(n) => n.integral().map(crate::value::Number::Int).unwrap_or(*n),
+                _ => v.num(),
+            };
+            if matches!(op.as_str(), "min" | "max") {
+                let cmp = old.num().cmp_numeric(value.num());
+                if (op == "max" && cmp == Some(std::cmp::Ordering::Less))
+                    || (op == "min" && cmp == Some(std::cmp::Ordering::Greater))
+                {
+                    *old = value.clone();
+                }
+                if let Value::String(s) = old {
+                    let n = crate::value::Number::coerce(s);
+                    if n.to_string() == *s {
+                        *old = n.into()
+                    }
+                }
             } else {
-                row.get(k)?.as_i64()?
-            };
-            let v = match op.as_str() {
-                "min" => old.unwrap_or(x).min(x),
-                "max" => old.unwrap_or(x).max(x),
-                _ => old.unwrap_or(0).checked_add(x)?,
-            };
-            state.insert(name.clone(), v.into());
+                *old = numeric(old).math(numeric(value), "+").unwrap().into();
+            }
         }
-        Some(())
     }
-
-    // Perl XS writes integral division results with a decimal point. Use
-    // Rust only for means whose shortest spelling is also Perl's %.15g.
-    fn finalize_means(&mut self) -> bool {
+    fn finalize_means(&mut self) {
         for (name, op, _) in &self.functions {
             if !matches!(op.as_str(), "average" | "avg") {
                 continue;
             }
-            if self.rows.is_empty() {
-                return false;
-            }
             for (row, count) in self.rows.iter_mut().zip(&self.counts) {
-                let n = row[name].as_i64().unwrap();
-                if n.unsigned_abs() > (1 << 53) {
-                    return false;
-                }
-                let mean = n as f64 / *count as f64;
-                if (mean != 0.0 && mean.abs() < 0.0001)
-                    || mean.abs() >= 1e15
-                    || mean
-                        .to_string()
-                        .chars()
-                        .filter(char::is_ascii_digit)
-                        .count()
-                        > 15
-                {
-                    return false;
-                }
+                let mean = row[name].num().float() / *count as f64;
                 row.insert(name.clone(), mean.into());
             }
         }
-        true
     }
-
     fn finish(mut self, out: &mut impl Write) -> io::Result<()> {
         if self.rows.is_empty() {
             self.rows.push(
@@ -183,7 +133,7 @@ impl Aggregate {
             );
         }
         for row in self.rows {
-            serde_json::to_writer(&mut *out, &row)?;
+            crate::value::write_row(out, &row)?;
             out.write_all(b"\n")?;
         }
         Ok(())
@@ -376,9 +326,13 @@ impl Bulk {
         Some(Self { kind, file })
     }
 
-    pub fn run(mut self, args: &[String], out: &mut impl Write) -> io::Result<i32> {
-        let mut src = Source::open(self.file.as_deref())?;
-        let mut r = BufReader::with_capacity(128 * 1024, &mut src.reader);
+    pub fn run(mut self, _args: &[String], out: &mut impl Write) -> io::Result<i32> {
+        let src: Box<dyn Read> = if let Some(path) = self.file {
+            Box::new(File::open(path)?)
+        } else {
+            Box::new(io::stdin())
+        };
+        let mut r = BufReader::with_capacity(128 * 1024, src);
         if r.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
             r.consume(3);
         }
@@ -454,7 +408,10 @@ impl Bulk {
             };
             for row in rows {
                 ok = match &mut self.kind {
-                    Kind::Group(a) => a.push(&row).is_some(),
+                    Kind::Group(a) => {
+                        a.push(&row);
+                        true
+                    }
                     Kind::Table(t) => t.push(&row)?,
                     Kind::Sort(_) => unreachable!(),
                 };
@@ -464,14 +421,10 @@ impl Bulk {
             }
         }
         if let Kind::Group(a) = &mut self.kind {
-            ok = ok && a.finalize_means();
+            a.finalize_means();
         }
         if !ok {
-            src.rewind()?;
-            return compat::replay(
-                &args[..args.len() - usize::from(self.file.is_some())],
-                src.reader,
-            );
+            return Ok(crate::json::invalid(&block, false));
         }
         match self.kind {
             Kind::Group(a) => a.finish(out)?,

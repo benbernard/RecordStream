@@ -1,11 +1,11 @@
 //! Line-oriented input and presentation commands.
+use crate::value::Value;
 use crate::{
     expr::{key, scalar, truth, Row},
     ordered::{json, Flow, Operation},
     stream::{decode, keys},
 };
 use regex::Regex;
-use serde_json::Value;
 use std::io::Write;
 use unicode_width::UnicodeWidthStr;
 
@@ -148,7 +148,7 @@ fn multi(args: &[String]) -> Option<Operation> {
                     .cloned()
                     .unwrap_or_else(|| format!("{index}-{n}"));
                 // Perl's lvalue lookup creates a null entry even on a miss.
-                if !clobber && !row.entry(&k).or_insert(Value::Null).is_null() {
+                if !clobber && !row.entry(k.clone()).or_insert(Value::Null).is_null() {
                     pre = true;
                 }
                 pairs.push((k, Value::from(matched.map(|m| m.as_str()))));
@@ -244,9 +244,6 @@ fn html(args: &[String]) -> Option<Operation> {
             first = false;
             out.extend_from_slice(b"<table>\n");
             if fields.is_empty() {
-                if row.keys().any(|k| !key(k)) {
-                    return None;
-                }
                 fields.extend(row.keys().cloned())
             }
             if header {
@@ -259,7 +256,7 @@ fn html(args: &[String]) -> Option<Operation> {
         }
         writeln!(out, "  <tr {tr}>").ok()?;
         for k in &fields {
-            let v = row.get(k).unwrap_or(&Value::Null);
+            let v = crate::expr::lookup(&row, k).unwrap_or(&Value::Null);
             let text = if truth(v) { scalar(v)? } else { String::new() };
             writeln!(out, "    <td {td}>{text}</td>").ok()?;
         }
@@ -340,9 +337,6 @@ fn pretty(args: &[String]) -> Option<Operation> {
         limit -= 1;
         let row = decode(data, false)?;
         let names: Vec<_> = if fields.is_empty() {
-            if row.keys().any(|k| !key(k)) {
-                return None;
-            }
             row.keys().collect()
         } else {
             fields.iter().collect()
@@ -354,7 +348,12 @@ fn pretty(args: &[String]) -> Option<Operation> {
         }
         writeln!(out, "{:-<70}", "").ok()?;
         for k in names {
-            fmt.print(out, 0, k, row.get(k).unwrap_or(&Value::Null))?;
+            fmt.print(
+                out,
+                0,
+                k,
+                crate::expr::lookup(&row, k).unwrap_or(&Value::Null),
+            )?;
         }
         Some(Flow::Next)
     }))

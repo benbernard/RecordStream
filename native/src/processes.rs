@@ -1,7 +1,7 @@
 //! Linux process table projections. Only read fields the caller requested.
 #[cfg(target_os = "linux")]
 pub fn run(args: &[String], out: &mut impl std::io::Write) -> std::io::Result<Option<i32>> {
-    use crate::expr::Row;
+    type Row = serde_json::Map<String, serde_json::Value>;
     use std::{collections::HashMap, fs};
     let mut keys = vec![];
     let mut it = args.iter();

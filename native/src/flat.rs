@@ -2,7 +2,7 @@
 //! fields, including those after a predicate match. Anything outside this
 //! grammar is parsed by the general decoder, never silently discarded.
 use crate::expr::{key, Expr};
-use serde_json::Value;
+use crate::value::Value;
 
 #[derive(Clone, Copy, Default)]
 struct Field<'a> {
@@ -76,7 +76,13 @@ impl<'a> Flat<'a> {
 
     pub fn get(&self, k: &str) -> Option<Value> {
         let f = self.fields[..self.len].iter().find(|f| f.name == k)?;
-        serde_json::from_slice(f.raw).ok()
+        Some(match f.raw {
+            b"null" => Value::Null,
+            b"true" => true.into(),
+            b"false" => false.into(),
+            s if s.starts_with(b"\"") => std::str::from_utf8(&s[1..s.len() - 1]).ok()?.into(),
+            n => std::str::from_utf8(n).ok()?.parse::<i64>().ok()?.into(),
+        })
     }
 
     pub fn eval(&self, expr: &Expr) -> Option<Value> {
@@ -108,7 +114,7 @@ impl<'a> Flat<'a> {
             out.extend_from_slice(key.as_bytes());
             out.extend_from_slice(b"\":");
             if let Some(v) = new {
-                serde_json::to_writer(&mut *out, v).unwrap();
+                v.write(out).unwrap();
             } else {
                 out.extend_from_slice(old);
             }

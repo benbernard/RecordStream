@@ -1,5 +1,11 @@
 # Native recs performance
 
+> **Work in progress.** The 0.606 s result below was for wide, integer-only
+> JSON records. At `0e770d5`, even a single decimal could send a whole stream
+> through Perl. That result does not predict performance on mixed records.
+> The comparison and coverage figures below describe the earlier prototype.
+> Native option coverage, standalone tests and new measurements are in progress.
+
 [Startup and throughput tables](results/tables.md) · [All measurements](results/measurements.csv) · [Parser research](parsing.md)
 
 On a six-core CPU set, the median empty `grep 1` was 1.025 ms. Filtering

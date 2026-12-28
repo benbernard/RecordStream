@@ -31,9 +31,9 @@ def main():
         os.sched_setaffinity(0, set(map(int, args.cpus.split(","))))
     with tempfile.TemporaryDirectory(dir=".") as tmp, open(args.output, "w") as out:
         report = csv.writer(out, lineterminator="\n")
-        report.writerow("mode records matches runs median_ms sd_ms records_s".split())
+        report.writerow("mode engine records matches runs median_ms sd_ms records_s".split())
         data = Path(tmp) / "data"
-        for size in (1, 1000):
+        for size in (1, 1000, 100000):
             rows = [{"value": (i+50) % 100} for i in range(size)]
             expected = [r for r in rows if r["value"] > 49]
             data.write_text("".join(json.dumps(r, separators=(",", ":"))+"\n" for r in rows))
@@ -41,9 +41,12 @@ def main():
                 cmd = BINS["rust"] + ["grep", *opts]
                 result = subprocess.check_output(cmd, input=data.read_bytes(), timeout=30)
                 assert [json.loads(line) for line in result.splitlines()] == expected, name
-                times = [measure([cmd], data, False)[0] for _ in range(args.runs)]
+                samples = [measure([cmd], data, False) for _ in range(args.runs)]
+                actual = {r[3] for r in samples}
+                assert len(actual) == 1
+                times = [r[0] for r in samples]
                 wall = statistics.median(times)
-                row = [name, size, len(expected), args.runs, round(wall*1000, 3),
+                row = [name, actual.pop(), size, len(expected), args.runs, round(wall*1000, 3),
                        round(statistics.pstdev(times)*1000, 3), round(size/wall)]
                 report.writerow(row)
                 out.flush()

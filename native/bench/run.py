@@ -5,6 +5,8 @@ import csv
 import itertools
 import json
 import os
+import random
+import re
 from pathlib import Path
 import statistics
 import subprocess as sp
@@ -16,7 +18,7 @@ BINS = {"perl": ["perl", "perl/recs"], "ts": ["bin/recs"],
         "rust": [os.getenv("RECS_NATIVE", "native/target/release/recs")]}
 FIELDS = "id,team,value,text"
 FILTER = ["grep", "{{value}} > 49"]
-CHANGE = ["xform", "{{n}} = {{value}} + 1"]
+CHANGE = ["xform", "{{adjusted}} = {{value}} + 1"]
 CASES = {
     "identity": ["grep", "1"],
     "grep": FILTER,
@@ -40,16 +42,44 @@ SIZES = {"empty": 0, "one": 1, "ten": 10, "short": 100000,
 STREAM = {"identity", "grep", "xform", "eval", "collate", "fromcsv", "fromsplit"}
 
 
-def generate(path, size, fmt):
-    # Repeat a varied block. Exact counts and file sizes go in the results.
+def generate(path, size, fmt, corpus="mixed"):
+    # The two corpora have distinct names in the CSV. The old wide integer
+    # fixture is a control for the scanner, never a proxy for log processing.
     wide = size in ("array", "1GB", "10GB")
     rows = []
-    for i in range(1000):
-        row = [i, f"t{i % 16}", i * 37 % 100, "abcdefgh" * (256 if wide else 3)]
-        if fmt == "csv":
-            rows.append(",".join(map(str, row)))
+    rng = random.Random(7)
+    for i in range(4096 if corpus == "mixed" else 1000):
+        if corpus == "mixed":
+            value = rng.random() * 100
+            if i % 8 == 3:
+                value = f"{value:.3f}"
+            elif i % 8 == 7:
+                value = int(value)
+            team = f"t{i % 16}"
+            name = ("gamma", "délta", "東京", "alpha", "🌙", "é", "عربي")[i % 7]
+            text = f"GET /api/v{1+i%3}/orders/{i}/items?origin={name}&page={i%31} HTTP/1.1"
+            event = dict(id=i, team=team, value=value, text=text, name=name,
+                         host=f"h{i%113}", tags=["api", "orders", str(i%13)],
+                         nested={"x": i%101, "y": "z"*(i%27)}, ok=bool(i%5))
+            if i % 4 == 1:
+                event.pop("tags")
+                event["amount"] = f"{i/100:.2f}"
+            if i % 5 == 0:
+                event.pop("nested")
+            if i % 7 == 0:
+                event["note"] = None
+            if i % 3:
+                event["latency"] = rng.random() * 1000
+            if fmt == "csv":
+                rows.append(",".join(str(event[k]) for k in FIELDS.split(",")))
+            else:
+                rows.append(json.dumps(event, ensure_ascii=False))
         else:
-            rows.append(json.dumps(dict(zip(FIELDS.split(","), row)), separators=(",", ":")))
+            row = [i, f"t{i % 16}", i * 37 % 100, "abcdefgh" * (256 if wide else 3)]
+            if fmt == "csv":
+                rows.append(",".join(map(str, row)))
+            else:
+                rows.append(json.dumps(dict(zip(FIELDS.split(","), row)), separators=(",", ":")))
     sep = ",\n" if fmt == "array" else "\n"
     block = (sep.join(rows) + sep).encode()
     target = SIZES[size]
@@ -75,17 +105,33 @@ def command(name, impl, db):
             args.insert(3, "--")
     if name == "pipe":
         return [[*BINS[impl], *FILTER], [*BINS[impl], *CHANGE]]
+    if impl == "perl" and name == "fromcsv":
+        return [["perl", "-COE", "perl/recs", *args]]
     return [[*BINS[impl], *args]]
+
+
+def trace(stderr, commands):
+    marks = re.findall(rb"^recs-backend=(rust|perl|ts|mongo)\n", stderr, re.M)
+    stderr = re.sub(rb"^recs-backend=(rust|perl|ts|mongo)\n", b"", stderr, flags=re.M)
+    if commands[0][0] == BINS["rust"][0]:
+        if marks.count(b"rust") != len(commands):
+            raise RuntimeError(f"missing Rust dispatch trace for {commands}")
+        bridges = sorted({m.decode() for m in marks if m not in (b"rust", b"mongo")})
+        engine = "handoff-" + "+".join(bridges) if bridges else "rust"
+    else:
+        engine = "perl" if commands[0][0] == BINS["perl"][0] else "ts"
+    return engine, stderr
 
 
 def measure(commands, path, no_match):
     with path.open("rb") as data, tempfile.TemporaryFile() as err:
+        env = dict(os.environ, RECS_TRACE_BACKEND="1", RECS_RUNTIME=str(Path.cwd()))
         start = time.perf_counter()
         procs = []
         source = data
         for i, cmd in enumerate(commands):
             proc = sp.Popen(cmd, stdin=source, stdout=sp.DEVNULL if i == len(commands)-1
-                            else sp.PIPE, stderr=err)
+                            else sp.PIPE, stderr=err, env=env)
             procs.append(proc)
             if source != data:
                 source.close()
@@ -98,15 +144,18 @@ def measure(commands, path, no_match):
             cpu += ru.ru_utime + ru.ru_stime
             rss = max(rss, ru.ru_maxrss)
         wall = time.perf_counter() - start
-        if (codes != [int(no_match)] + [0] * (len(codes)-1)) or err.tell():
-            err.seek(0)
-            raise RuntimeError(f"{codes} {err.read(300)!r}")
-        return wall, cpu, rss
+        err.seek(0)
+        actual, message = trace(err.read(65536), commands)
+        if codes != [int(no_match)] + [0] * (len(codes)-1) or message:
+            raise RuntimeError(f"{codes} {message[:300]!r}")
+        return wall, cpu, rss, actual
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--sizes", default="empty,one,ten,short,array,1GB,10GB")
+    p.add_argument("--corpus", choices=["mixed","integer"], default="mixed")
+    p.add_argument("--require-native", action="store_true")
     p.add_argument("--engines", default="perl,ts,rust")
     p.add_argument("--cases", default=",".join(CASES))
     p.add_argument("--runs", type=int)
@@ -125,7 +174,7 @@ def main():
         db = work / "db"
         db.write_text("".join(json.dumps({"team": f"t{i}", "label": i})+"\n" for i in range(16)))
         w = csv.writer(out, lineterminator="\n")
-        w.writerow("size case engine bytes records runs wall_ms stdev_ms cpu_ms peak_KiB records_s".split())
+        w.writerow("corpus size case requested engine bytes records runs wall_ms stdev_ms cpu_ms peak_KiB records_s".split())
         for size in opts.sizes.split(","):
             for fmt, cases in itertools.groupby(opts.cases.split(","), lambda k: FORMATS.get(k, "json")):
                 cases = [c for c in cases if (size != "10GB" or c in STREAM)
@@ -134,7 +183,7 @@ def main():
                 if not cases:
                     continue
                 path = work / "data"
-                count = generate(path, size, fmt)
+                count = generate(path, size, fmt, opts.corpus)
                 runs = opts.runs or (11 if count <= 10 else 3)
                 for name in cases:
                     for engine in opts.engines.split(","):
@@ -154,14 +203,18 @@ def main():
                                 print("TS rejects empty array input", e, file=sys.stderr)
                                 continue
                             raise RuntimeError(f"{size} {engine} {name}: {e}") from e
-                        wall, cpu, rss = zip(*samples)
+                        wall, cpu, rss, routes = zip(*samples)
+                        if len(set(routes)) != 1:
+                            raise RuntimeError(f"inconsistent engine trace: {routes}")
                         median = statistics.median(wall)
-                        row = [size, name, engine, path.stat().st_size, count, runs,
+                        row = [opts.corpus, size, name, engine, routes[0], path.stat().st_size, count, runs,
                                round(median*1000, 3), round(statistics.pstdev(wall)*1000, 3),
                                round(statistics.median(cpu)*1000, 3), max(rss), round(count/median)]
                         w.writerow(row)
                         out.flush()
                         print(*row, flush=True)
+                        if engine == "rust" and opts.require_native and routes[0] != "rust":
+                            raise RuntimeError(f"{name} handed off to {routes[0]}")
                 path.unlink()
 
 

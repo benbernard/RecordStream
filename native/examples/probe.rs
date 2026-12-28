@@ -6,6 +6,9 @@ mod expr;
 #[allow(dead_code)]
 #[path = "../src/flat.rs"]
 mod flat;
+#[allow(dead_code)]
+#[path = "../src/value.rs"]
+mod value;
 use serde_json::Value;
 use std::{hint::black_box, time::Instant};
 

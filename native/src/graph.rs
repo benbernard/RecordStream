@@ -1,7 +1,8 @@
 //! Shape the data and plot commands in Rust. Use the same renderers as Perl
 //! so font metrics, PNG palettes and vendor-specific options stay available.
+use crate::value::Value;
 use crate::{expr::scalar, stream::keys};
-use serde_json::{json, Value};
+use serde_json::json;
 use std::{
     io::{self, BufRead, Write},
     process::{Command, Stdio},
@@ -140,17 +141,12 @@ impl Graph {
         script.push_str(&plots.join(", "));
         script
     }
-    pub fn run(self, args: &[String], out: &mut impl Write) -> io::Result<i32> {
-        let fields = self.fields.clone();
-        crate::json::preflight(
-            args,
-            |row, _| {
-                fields
-                    .iter()
-                    .all(|k| row.get(k).is_none_or(|v| !v.is_array() && !v.is_object()))
-            },
-            |input| self.render(input, out).map(Some),
-        )
+    pub fn run(self, _args: &[String], out: &mut impl Write) -> io::Result<i32> {
+        let mut input = io::stdin().lock();
+        if input.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
+            input.consume(3);
+        }
+        self.render(&mut input, out)
     }
     fn render(mut self, input: &mut dyn BufRead, out: &mut impl Write) -> io::Result<i32> {
         if self.gd && self.dump {
@@ -174,8 +170,11 @@ impl Graph {
         };
         let mut first = true;
         for line in input.split(10) {
-            let row =
-                crate::json::driver(&line?).ok_or_else(|| io::Error::other("invalid plot JSON"))?;
+            let line = line?;
+            let Some(row) = crate::json::driver(&line) else {
+                let code = crate::json::invalid(&line, false);
+                return Ok(if self.gd || code == 2 { code } else { 25 });
+            };
             if first && self.gd && self.dump {
                 for field in &self.fields {
                     writeln!(out, "field: {field}")?;
@@ -186,7 +185,7 @@ impl Graph {
             for (i, k) in self.fields.iter().enumerate() {
                 let v = row.get(k).unwrap_or(&Value::Null);
                 if self.gd {
-                    series[i].push(v.clone());
+                    series[i].push(serde_json::from_str::<serde_json::Value>(&v.to_string())?);
                 }
                 let value = if !self.gd && v.is_null() {
                     "0".to_string()

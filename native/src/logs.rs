@@ -7,6 +7,8 @@ use regex::Regex;
 
 pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
     let mut strict = false;
+    let mut verbose = false;
+    let ftp = cmd == "fromxferlog";
     let mut formats = Vec::new();
     let re = match cmd {
         "fromapache" => {
@@ -15,7 +17,8 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
             while let Some(opt) = it.next() {
                 let (flag, value) = opt.split_once('=').unwrap_or((opt, ""));
                 if flag == "--verbose" {
-                    return None;
+                    verbose = true;
+                    continue;
                 }
                 let value = if value.is_empty() && it.peek().is_some_and(|s| !s.starts_with('-')) {
                     it.next()?.as_str()
@@ -36,7 +39,7 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
             if strict && fast {
                 return None;
             }
-            r#"^(?:(?<vhost>\S+) )?(?<rhost>\S+) (?<logname>\S+) (?<user>\S+) \[(?<datetime>(?<date>[^:]+):(?<time>\S+) (?<timezone>[^\]]+))\] "(?<request>(?:\\.|[^"\\])*)" (?<status>\d+) (?<bytes>\d+|-)(?: "(?<referer>(?:\\.|[^"\\])*)" "(?<agent>(?:\\.|[^"\\])*)")?\s*$"#
+            r#"^(?:(?<vhost>\S+) )?(?<rhost>\S+) (?<logname>\S+) (?<user>\S+) \[(?<datetime>(?<date>[^:]+):(?<time>\S+) (?<timezone>[^\]]+))\] "(?<request>(?:\\.|[^"\\])*)" (?<status>\d+) (?<bytes>\d+|-)(?: "(?<referer>(?:\\.|[^"\\])*)" "(?<agent>(?:\\.|[^"\\])*)"(?:\s+.*)?)?\s*$"#
         }
         "fromxferlog" if args.is_empty() => {
             r"^(?<day_name>\w+)\s+(?<month>\w+)\s+(?<day>\d+)\s+(?<current_time>[\d:]+)\s+(?<year>\d+)\s+(?<transfer_time>\d+)\s+(?<remote_host>\S+)\s+(?<file_size>\d+)\s+(?<filename>.+?)\s+(?<transfer_type>\S+)\s+(?<special_action_flag>\S+)\s+(?<direction>\S+)\s+(?<access_mode>\S+)\s+(?<username>\S+)\s+(?<service_name>\S+)\s+(?<authentication_method>\S+)\s+(?<authenticated_user_id>\S+)\s+(?<completion_status>\S+)\s*$"
@@ -48,10 +51,26 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
         let Some(line) = data else {
             return Some(Flow::Next);
         };
-        // Unrecognized lines can still be meaningful to the original parser
-        // (for example a combined log with a trailing field or a short xferlog).
-        let caps = re.captures(std::str::from_utf8(line).ok()?)?;
+        let text = std::str::from_utf8(line).ok()?;
         let mut row = Row::new();
+        let Some(caps) = re.captures(text) else {
+            if ftp {
+                let mut parts = text.split_ascii_whitespace();
+                for name in re.capture_names().flatten() {
+                    let value = if name == "filename" {
+                        "".into()
+                    } else {
+                        crate::value::Value::from(parts.next())
+                    };
+                    row.insert(name.into(), value);
+                }
+                return json(out, &row);
+            }
+            if verbose {
+                eprintln!("unknown format: {text}");
+            }
+            return Some(Flow::Next);
+        };
         for k in re.capture_names().flatten() {
             if let Some(m) = caps.name(k) {
                 let text = m.as_str();
@@ -87,12 +106,14 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
             let Some((method, rest)) = request.split_once(' ') else {
                 return Some(Flow::Next);
             };
-            let (path, proto) = rest.rsplit_once(' ')?;
+            let Some((path, proto)) = rest.rsplit_once(' ') else {
+                return Some(Flow::Next);
+            };
             if !strict && path.contains(' ') {
                 return Some(Flow::Next);
             }
             if !proto.starts_with("HTTP/") || path.is_empty() {
-                return None;
+                return Some(Flow::Next);
             }
             for (k, v) in [("method", method), ("path", path), ("proto", proto)] {
                 row.insert(k.into(), v.into());

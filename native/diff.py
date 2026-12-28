@@ -41,14 +41,21 @@ def invoke(cmd, case):
     result = sp.run(cmd + prefix + case.args, input=case.data, capture_output=True, timeout=25)
     data = result.stdout
     if not case.args and cmd in [PERL,NATIVE]:
-        assert result.stderr == Path("native/usage.txt").read_bytes()
+        assert result.stderr.removeprefix(b"recs-backend=rust\n") == Path("native/usage.txt").read_bytes()
     if case.artifact:
         if not case.artifact.exists():
             assert cmd == TS, case.name
             data += b"missing output"
         elif case.args[0] == "todb":
             with sqlite3.connect(case.artifact) as db:
-                data += repr(db.execute("select * from sample order by id").fetchall()).encode()
+                cursor = db.execute("select * from sample order by id")
+                if case.name == "SQLite insert inferred columns":
+                    # Perl's inferred column order follows its randomized hash.
+                    # Compare named values, preserving row order.
+                    names = [d[0] for d in cursor.description]
+                    data += repr([sorted(zip(names,row)) for row in cursor]).encode()
+                else:
+                    data += repr(cursor.fetchall()).encode()
         else:
             data += case.artifact.read_bytes()
             assert cmd == TS or b"PNG" in data, case.name
@@ -58,9 +65,10 @@ def invoke(cmd, case):
         assert data or cmd == TS, case.name
     message = result.stderr.lower()
     if cmd == NATIVE:
-        marks = re.findall(rb"^recs-backend=(perl|ts|mongo)\n", message, re.M)
-        case.backend = marks[-1].decode() if marks else "rust"
-        message = re.sub(rb"^recs-backend=(perl|ts|mongo)\n", b"", message, flags=re.M)
+        marks = re.findall(rb"^recs-backend=(rust|perl|ts|mongo)\n", message, re.M)
+        assert marks, f"missing engine trace for {case.name}"
+        case.backend = marks[-1].decode()
+        message = re.sub(rb"^recs-backend=(rust|perl|ts|mongo)\n", b"", message, flags=re.M)
     category = "silent"
     if message:
         category = "diagnostic"
@@ -429,8 +437,6 @@ def xs_result(case, perl):
     if case.name == "quoted CSV control":
         # CSV_PP retains the carriage return and splits a quoted comma.
         return b'{"key":"x","value":"a,b"}\n', "silent", 0
-    if case.args == ["collate", "-k", "team", "-a", "average,value"]:
-        return (perl[0].replace(b'"average_value":0,', b'"average_value":0.0,'), *perl[1:])
     if case.args == ["toptable","-x","team","-y","id","-v","value","--records"]:
         # JSON::PP emits the stringified y key. XS preserves integer type.
         return (re.sub(rb'"id":"([123])"', rb'"id":\1', perl[0]), *perl[1:])
@@ -540,6 +546,7 @@ def main():
         global HAVE_XS
         HAVE_XS = sp.run(["perl","-MCpanel::JSON::XS","-MText::CSV_XS","-e","1"],
                          stderr=sp.DEVNULL).returncode == 0
+        os.environ["RECS_JSON_BACKEND"] = "XS" if HAVE_XS else "PP"
         cases = []
         if opts.group in ("all","help"):
             cases.extend([Case("bare invocation", [], group="help"),

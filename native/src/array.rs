@@ -1,14 +1,12 @@
 //! Drop each item as soon as it has been encoded. Staging the encoded output
 //! preserves Perl's all-or-nothing behavior on invalid arrays and lets us
-//! retry uncommon scalar formats without retaining a file-sized DOM.
+//! validate without retaining a file-sized DOM.
+use crate::value::Value;
 use crate::{
-    bulk::Source,
-    compat,
     expr::Row,
     flat::Flat,
     stream::{decode, keys},
 };
-use serde_json::Value;
 use std::io::{self, BufRead, BufReader, BufWriter, Seek, Write};
 use tempfile::spooled_tempfile;
 
@@ -98,7 +96,7 @@ fn arrays(mut input: impl BufRead, fields: &[String], mut out: impl Write) -> io
                     }
                     row = selected;
                 }
-                sonic_rs::to_writer(&mut encoded, &row).map_err(io::Error::other)?;
+                crate::value::write_row(&mut encoded, &row)?;
                 encoded.push(10);
             }
             out.write_all(&encoded)?;
@@ -142,20 +140,21 @@ impl Import {
         }
         Some(Self { file, fields })
     }
-    pub fn run(self, args: &[String], out: &mut impl Write) -> io::Result<i32> {
-        let mut source = Source::open(self.file.as_deref())?;
-        let mut input = BufReader::with_capacity(128 * 1024, &mut source.reader);
+    pub fn run(self, _args: &[String], out: &mut impl Write) -> io::Result<i32> {
+        let source: Box<dyn io::Read> = if let Some(path) = self.file {
+            Box::new(std::fs::File::open(path)?)
+        } else {
+            Box::new(io::stdin())
+        };
+        let mut input = BufReader::with_capacity(128 * 1024, source);
         if input.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
             input.consume(3)
         }
         let mut data = spooled_tempfile(8 * 1024 * 1024);
         let mut sink = BufWriter::with_capacity(128 * 1024, &mut data);
         if !arrays(input, &self.fields, &mut sink)? {
-            source.rewind()?;
-            return compat::replay(
-                &args[..args.len() - usize::from(self.file.is_some())],
-                source.reader,
-            );
+            eprintln!("malformed JSON array input");
+            return Ok(255);
         }
         sink.flush()?;
         drop(sink);
@@ -179,7 +178,7 @@ fn split_in_any_byte() {
         let actual = std::str::from_utf8(&out)
             .unwrap()
             .lines()
-            .map(|s| serde_json::from_str::<Value>(s).unwrap())
+            .map(|s| serde_json::from_str::<serde_json::Value>(s).unwrap())
             .collect::<Vec<_>>();
         assert_eq!(
             actual,
