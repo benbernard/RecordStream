@@ -68,8 +68,8 @@ sub prune_to {
 }
 
 sub to_hash {
-    my ($self) = @_;
-    return { %$self };
+    # Unlike TO_JSON this is a live view, including writes by the caller.
+    return $_[0];
 }
 
 # TO_JSON — called by JSON::PP with convert_blessed to serialize.

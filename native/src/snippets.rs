@@ -22,12 +22,30 @@ enum Language {
 }
 impl Language {
     fn parse(s: &str) -> Option<Self> {
-        Some(match s {
+        Some(match s.to_ascii_lowercase().as_str() {
             "perl" | "pl" => Self::PerlSdk,
             "python" | "py" => Self::Python,
             "javascript" | "js" | "typescript" | "ts" => Self::Javascript,
             _ => return None,
         })
+    }
+    fn validate(args: &[String]) -> io::Result<()> {
+        let mut iter = args.iter().take_while(|s| s.as_str() != "--");
+        while let Some(arg) = iter.next() {
+            let language = if matches!(arg.as_str(), "--lang" | "-l") {
+                iter.next().map(String::as_str)
+            } else {
+                arg.strip_prefix("--lang=")
+            };
+            if let Some(lang) = language {
+                if Self::parse(lang).is_none() && lang != "fast" {
+                    return Err(io::Error::other(format!(
+                        "Unknown snippet language: {lang}"
+                    )));
+                }
+            }
+        }
+        Ok(())
     }
     fn interpreter(self) -> Command {
         let (name, program) = match self {
@@ -189,6 +207,25 @@ fn record_method(op: &str, msg: &Row) -> io::Result<Value> {
         .and_then(Value::as_str)
         .ok_or_else(invalid)?;
     match op {
+        "parse_group" => Ok(crate::groups::parse(spec)?.into()),
+        "sort" => {
+            let sort = crate::sort::Sort::parse(&["-k".into(), spec.into()]).ok_or_else(invalid)?;
+            let mut rows = msg
+                .get("other")
+                .and_then(Value::as_array)
+                .ok_or_else(invalid)?
+                .iter()
+                .map(Value::as_object)
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(invalid)?
+                .into_iter()
+                .enumerate()
+                .collect::<Vec<_>>();
+            rows.sort_by(|(_, a), (_, b)| sort.compare(a, b));
+            Ok(Value::Array(
+                rows.into_iter().map(|(i, _)| i.into()).collect(),
+            ))
+        }
         "compare" => {
             let other = msg
                 .get("other")
@@ -641,7 +678,13 @@ impl Runner {
                     if o.pass {
                         emit(out, row, filename, &o.filename)?;
                     }
-                    for mut generated in objects(value) {
+                    let mut rows = if result.get("suppress").is_some_and(truth) {
+                        vec![]
+                    } else {
+                        objects(value)
+                    };
+                    rows.extend(objects(result.remove("output")));
+                    for mut generated in rows {
                         *crate::expr::path_mut(&mut generated, &o.key)
                             .ok_or_else(|| io::Error::other("invalid chain key"))? =
                             row.clone().into();
@@ -736,6 +779,7 @@ impl Runner {
     }
 }
 pub fn run(args: &[String], out: &mut impl Write) -> io::Result<Option<i32>> {
+    Language::validate(args)?;
     let Some(options) = Options::parse(args) else {
         return Ok(None);
     };

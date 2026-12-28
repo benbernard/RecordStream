@@ -40,6 +40,8 @@ jobs:
         run: |
           python native/tests/sqlite.py
           python native/tests/standalone.py --report standalone.json
+          python native/tests/perl_api.py --report perl-api.json
+          python native/tests/cli.py
           python native/tests/ts.py --report ts-replay.json
           python native/diff.py --report differences.json
           python native/bench/run.py --sizes empty,ten,short --cases grep,xform,eval,sort,collate,fromcsv --runs 3 --require-native
@@ -67,6 +69,7 @@ jobs:
             xs.json
             measurements.csv
             standalone.json
+            perl-api.json
             ts-replay.json
             mixed.json
             servers.json

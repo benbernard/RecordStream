@@ -28,7 +28,8 @@ sub as_hashref { +{%{$_[0]}} }
 sub cmp { my ($r,$other,@keys)=@_; return main::record_method('compare',$r,join(',',@keys),$other); }
 sub sort {
     my ($list,@keys)=@_;
-    return CORE::sort { $a->cmp($b,@keys) } @$list;
+    my $indices=main::record_method('sort',{},join(',',@keys),$list);
+    return @$list[@$indices];
 }
 sub get_key_list_for_spec { main::record_method('keys',@_) }
 sub has_key_spec { scalar(@{$_[0]->get_key_list_for_spec($_[1])}) ? 1 : 0 }
@@ -56,3 +57,36 @@ sub get_group_values {
     return [ map { ${$r->guess_key_from_spec($_)} } @{$r->get_keys_for_group(@args)} ];
 }
 package main;
+
+package App::RecordStream::KeySpec;
+sub new { bless {spec=>$_[1]}, $_[0] }
+sub guess_key { $_[1]->guess_key_from_spec($_[0]{spec},@_[2..$#_]) }
+sub find_key { my $r=shift; $r->guess_key_from_spec(@_) }
+sub has_key_spec { $_[1]->has_key_spec($_[0]{spec}) }
+sub get_key_list_for_spec { $_[1]->get_key_list_for_spec($_[0]{spec}) }
+
+package App::RecordStream::KeyGroups::Group;
+my %spelling;
+sub new { my $self=bless {},shift; $self->parse_group(@_); return $self; }
+sub parse_group {
+    my ($self,$spec)=@_;
+    %$self=%{main::record_method('parse_group',{},$spec)};
+    $spelling{$self}=$spec;
+}
+sub DESTROY {delete $spelling{$_[0]}}
+sub get_fields {main::record_method('group',$_[1],$spelling{$_[0]})}
+
+package App::RecordStream::KeyGroups;
+sub new {
+    my $class=shift;
+    my @groups=map { /^!/ ? App::RecordStream::KeyGroups::Group->new($_) : $_ } split /,/,join(',',@_);
+    return bless {KEY_GROUPS=>\@groups},$class;
+}
+sub has_any_group { scalar grep {ref} @{$_[0]{KEY_GROUPS}} }
+sub get_keyspecs_for_record {
+    my ($self,$r)=@_;
+    return [map { @{ref($_) ? $_->get_fields($r) : main::record_method('group',$r,$_)} } @{$self->{KEY_GROUPS}}];
+}
+package main;
+# User snippets may explicitly import the already bundled record classes.
+$INC{"App/RecordStream/$_.pm"}=__FILE__ for qw(Record KeySpec KeyGroups);
