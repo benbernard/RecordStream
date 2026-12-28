@@ -2,6 +2,7 @@ mod bulk;
 mod compat;
 mod expr;
 mod flat;
+mod ordered;
 mod sort;
 mod stream;
 
@@ -129,6 +130,11 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
             return Ok(code);
         }
         if !fast {
+            if let Some(op) = ordered::parse(&args) {
+                let code = ordered::run(op, &args, &mut out)?;
+                out.flush()?;
+                return Ok(code);
+            }
             if let Some(plan) = bulk::Bulk::parse(&args) {
                 let code = plan.run(&args, &mut out)?;
                 out.flush()?;

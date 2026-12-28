@@ -1,0 +1,421 @@
+//! Stateful streaming operations. A pipe may not be seekable, so retain a
+//! rewindable copy for cases where a later value needs Perl semantics.
+use crate::{
+    compat,
+    expr::{key, scalar, truth, Expr, Row},
+    stream::{decode, keys},
+};
+use serde_json::Value;
+use std::{
+    collections::HashMap,
+    io::{self, BufRead, BufReader, Read, Seek, Write},
+    process::Stdio,
+};
+use tempfile::spooled_tempfile;
+
+pub enum Flow {
+    Next,
+    Exit(i32),
+}
+pub type Operation = Box<dyn FnMut(Option<&[u8]>, &mut Vec<u8>) -> Option<Flow>>;
+pub fn json(out: &mut Vec<u8>, row: &Row) -> Option<Flow> {
+    sonic_rs::to_writer(&mut *out, row).ok()?;
+    out.push(10);
+    Some(Flow::Next)
+}
+
+pub fn run(mut op: Operation, args: &[String], out: &mut impl Write) -> io::Result<i32> {
+    let mut history = spooled_tempfile(8 * 1024 * 1024);
+    let mut input = BufReader::new(io::stdin());
+    let mut line = Vec::new();
+    let mut bytes = Vec::new();
+    let mut written = 0u64;
+    loop {
+        line.clear();
+        let eof = input.read_until(10, &mut line)? == 0;
+        history.write_all(&line)?;
+        bytes.clear();
+        let data = (!eof).then(|| line.strip_suffix(b"\n").unwrap_or(&line));
+        let Some(flow) = op(data, &mut bytes) else {
+            out.flush()?;
+            history.rewind()?;
+            let source = history.chain(input);
+            if written == 0 {
+                return compat::replay(args, source);
+            }
+            // Restore operation state without printing the committed prefix
+            // twice. Read and write concurrently to avoid pipe backpressure.
+            let mut child = compat::perl()?
+                .args(args)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()?;
+            let mut pipe = child.stdin.take().unwrap();
+            let mut response = child.stdout.take().unwrap();
+            let sender = std::thread::spawn(move || io::copy(&mut { source }, &mut pipe));
+            io::copy(&mut response.by_ref().take(written), &mut io::sink())?;
+            io::copy(&mut response, out)?;
+            let status = child.wait()?;
+            if let Err(e) = sender
+                .join()
+                .map_err(|_| io::Error::other("input thread failed"))?
+            {
+                if e.kind() != io::ErrorKind::BrokenPipe {
+                    return Err(e);
+                }
+            }
+            return Ok(status.code().unwrap_or(1));
+        };
+        out.write_all(&bytes)?;
+        written += bytes.len() as u64;
+        if let Flow::Exit(code) = flow {
+            return Ok(code);
+        }
+        if eof {
+            return Ok(0);
+        }
+    }
+}
+
+fn options(args: &[String]) -> Vec<String> {
+    args.iter()
+        .flat_map(|a| {
+            if a.starts_with("--") {
+                if let Some((flag, v)) = a.split_once('=') {
+                    return vec![flag.to_owned(), v.to_owned()];
+                }
+            }
+            vec![a.clone()]
+        })
+        .collect()
+}
+
+fn select(args: &[String]) -> Option<Vec<String>> {
+    let mut names = vec![];
+    let mut args = args.iter();
+    while let Some(flag) = args.next() {
+        if !matches!(flag.as_str(), "-k" | "--key" | "--keys") {
+            return None;
+        }
+        names.extend(keys(args.next()?)?);
+    }
+    Some(names)
+}
+
+fn flatten(row: &mut Row, name: String, value: Value, depth: i32, sep: &str) -> Option<()> {
+    if depth != 0 {
+        match value {
+            Value::Object(obj) => {
+                for (k, v) in obj {
+                    if !key(&k) {
+                        return None;
+                    }
+                    flatten(
+                        row,
+                        format!("{name}{sep}{k}"),
+                        v,
+                        depth.saturating_sub(1),
+                        sep,
+                    )?;
+                }
+                return Some(());
+            }
+            Value::Array(arr) => {
+                for (i, v) in arr.into_iter().enumerate() {
+                    flatten(
+                        row,
+                        format!("{name}{sep}{i}"),
+                        v,
+                        depth.saturating_sub(1),
+                        sep,
+                    )?;
+                }
+                return Some(());
+            }
+            _ => {}
+        }
+    }
+    row.insert(name, value);
+    Some(())
+}
+
+fn transform(args: &[String]) -> Option<Operation> {
+    let mut depth = 1;
+    let mut sep = String::from("-");
+    let mut fields = vec![];
+    let mut it = args.iter();
+    while let Some(flag) = it.next() {
+        let arg = it.next()?;
+        match flag.as_str() {
+            "--depth" => depth = arg.parse().ok()?,
+            "--separator" if !arg.contains(['/', '@', '\\']) => sep = arg.clone(),
+            f => {
+                let depth = match f {
+                    "--key" | "-k" | "--field" | "-f" => depth,
+                    "--deep" => -1,
+                    _ => {
+                        let n = f.strip_prefix('-')?.parse::<i32>().ok()?;
+                        if !(1..=9).contains(&n) {
+                            return None;
+                        }
+                        n
+                    }
+                };
+                for k in keys(arg)? {
+                    fields.push((k, depth));
+                }
+            }
+        }
+    }
+    Some(records(move |mut row, out| {
+        for (k, d) in &fields {
+            let val = row.remove(k).unwrap_or(Value::Null);
+            flatten(&mut row, k.clone(), val, *d, &sep)?;
+        }
+        json(out, &row)
+    }))
+}
+
+fn records(mut apply: impl FnMut(Row, &mut Vec<u8>) -> Option<Flow> + 'static) -> Operation {
+    Box::new(move |line, out| match line {
+        Some(data) => apply(decode(data, false)?, out),
+        None => Some(Flow::Next),
+    })
+}
+
+fn top(args: &[String]) -> Option<Operation> {
+    let mut n = 10;
+    let mut fields = vec![];
+    let mut sep = String::from("9t%7Oz%]");
+    let mut it = args.iter();
+    while let Some(flag) = it.next() {
+        match flag.as_str() {
+            "--key" | "-k" => fields.extend(keys(it.next()?)?),
+            "--topn" | "-n" => n = it.next()?.parse::<i64>().ok()?,
+            "--delimiter" => sep = it.next()?.clone(),
+            _ => return None,
+        }
+    }
+    if n == 0 {
+        return None;
+    }
+    let mut seen = HashMap::new();
+    Some(records(move |mut row, out| {
+        let mut group = String::new();
+        for k in &fields {
+            group.push_str(&scalar(row.entry(k).or_insert(Value::Null))?);
+            group.push_str(&sep);
+        }
+        let count = seen.entry(group).or_insert(0i64);
+        *count += 1;
+        if *count <= n {
+            json(out, &row)?;
+        }
+        Some(Flow::Next)
+    }))
+}
+
+fn delta(args: &[String]) -> Option<Operation> {
+    let fields = select(args)?;
+    if fields.is_empty() {
+        return None;
+    }
+    let mut previous: Option<Row> = None;
+    Some(records(move |mut row, out| {
+        if let Some(mut last) = previous.take() {
+            for k in &fields {
+                let next = row.entry(k).or_insert(Value::Null);
+                let old = last.entry(k).or_insert(Value::Null);
+                *old = if truth(next) && truth(old) {
+                    next.as_i64()?.checked_sub(old.as_i64()?)?.into()
+                } else {
+                    Value::Null
+                };
+            }
+            json(out, &last)?;
+        }
+        previous = Some(row);
+        Some(Flow::Next)
+    }))
+}
+
+fn normalize(args: &[String]) -> Option<Operation> {
+    let (mut epoch, mut strict, mut field, mut threshold) = (false, false, None, None);
+    let mut it = args.iter();
+    while let Some(flag) = it.next() {
+        match flag.as_str() {
+            "-e" | "--epoch" => epoch = true,
+            "-s" | "--strict" => strict = true,
+            "-k" | "--key" => field = Some(it.next()?.clone()),
+            "-n" | "--threshold" => threshold = Some(it.next()?.parse::<i64>().ok()?),
+            _ => return None,
+        }
+    }
+    let (k, t) = (field?, threshold?);
+    if !epoch || !key(&k) || t <= 0 {
+        return None;
+    }
+    let mut prior = None;
+    Some(records(move |mut row, out| {
+        let time = row.get(&k)?.as_i64()?;
+        let current = time / t * t;
+        if strict || prior.is_none() || prior != current.checked_sub(t) {
+            prior = Some(current);
+        }
+        row.insert(format!("n_{k}"), prior?.into());
+        json(out, &row)
+    }))
+}
+
+fn substream(args: &[String]) -> Option<Operation> {
+    let mut begin = None;
+    let mut end = None;
+    let mut it = args.iter();
+    while let Some(flag) = it.next() {
+        let expr = Expr::parse(it.next()?, false)?;
+        match flag.as_str() {
+            "--begin" | "-b" => begin = Some(expr),
+            "--end" | "-e" => end = Some(expr),
+            _ => return None,
+        }
+    }
+    let mut active = false;
+    Some(Box::new(move |line, out| {
+        let Some(line) = line else {
+            return Some(Flow::Exit(i32::from(!active)));
+        };
+        let mut row = decode(line, false)?;
+        if !active {
+            active = match &begin {
+                None => true,
+                Some(expr) => truth(&expr.run(&mut row)?),
+            };
+        }
+        if active {
+            json(out, &row)?;
+            if let Some(expr) = &end {
+                if truth(&expr.run(&mut row)?) {
+                    return Some(Flow::Exit(0));
+                }
+            }
+        }
+        Some(Flow::Next)
+    }))
+}
+
+fn annotate(args: &[String]) -> Option<Operation> {
+    let (code, opts) = args.split_last()?;
+    let mut fields = select(opts)?;
+    if fields.is_empty() {
+        return None;
+    }
+    fields.sort();
+    let expr = Expr::parse(code, false)?;
+    let dest = expr.dest()?.to_owned();
+    let mut cache: HashMap<String, Value> = HashMap::new();
+    Some(records(move |mut row, out| {
+        let group = fields
+            .iter()
+            .map(|k| scalar(row.get(k)?))
+            .collect::<Option<Vec<_>>>()?
+            .join("\x1e");
+        if let Some(v) = cache.get(&group) {
+            row.insert(dest.clone(), v.clone());
+        } else {
+            let v = expr.run(&mut row)?;
+            cache.insert(group, v);
+        }
+        json(out, &row)
+    }))
+}
+
+fn pivot(args: &[String]) -> Option<Operation> {
+    let [flag, k] = args else {
+        return None;
+    };
+    if !matches!(flag.as_str(), "-f" | "--field") || !key(k) {
+        return None;
+    }
+    let k = k.clone();
+    let mut columns: HashMap<String, usize> = HashMap::new();
+    let mut rows = vec![];
+    Some(Box::new(move |line, out| {
+        if let Some(data) = line {
+            let mut row = decode(data, false)?;
+            let name = scalar(&row.remove(&k).unwrap_or(Value::Null))?;
+            let n = columns.entry(name.clone()).or_default();
+            if *n == rows.len() {
+                rows.push(Row::new());
+            }
+            rows[*n].insert(name, Value::Object(row));
+            *n += 1;
+        } else {
+            for row in rows.drain(..) {
+                json(out, &row)?;
+            }
+        }
+        Some(Flow::Next)
+    }))
+}
+
+fn decollate(args: &[String]) -> Option<Operation> {
+    let [flag, spec] = args else {
+        return None;
+    };
+    if !matches!(flag.as_str(), "-d" | "--deaggregator") || spec.contains(':') {
+        return None;
+    }
+    let fields = spec.split(',').map(str::to_owned).collect::<Vec<_>>();
+    let (src, dest, sep) = match fields.as_slice() {
+        [op, k, d] if op == "unarray" => (k.clone(), d.clone(), None),
+        [op, k, s, d] if op == "split" && !s.starts_with('/') && !s.is_empty() => {
+            (k.clone(), d.clone(), Some(s.clone()))
+        }
+        _ => return None,
+    };
+    if !key(&src) || !key(&dest) {
+        return None;
+    }
+    Some(records(move |mut row, out| {
+        let values = match &sep {
+            None => row.get(&src)?.as_array()?.clone(),
+            Some(sep) => {
+                let text = row.get(&src)?.as_str()?;
+                if text.is_empty() {
+                    return Some(Flow::Next);
+                }
+                text.split(sep).map(Value::from).collect()
+            }
+        };
+        for value in values {
+            row.insert(dest.clone(), value);
+            json(out, &row)?;
+        }
+        Some(Flow::Next)
+    }))
+}
+
+pub fn parse(args: &[String]) -> Option<Operation> {
+    let cmd = args[0].as_str();
+    let opts = &args[1..];
+    match cmd {
+        "delta" => delta(&options(opts)),
+        "flatten" => transform(&options(opts)),
+        "topn" => top(&options(opts)),
+        "normalizetime" => normalize(&options(opts)),
+        "substream" => substream(opts),
+        "annotate" => annotate(opts),
+        "stream2table" => pivot(opts),
+        "decollate" => decollate(opts),
+        "assert" if opts.len() == 1 => {
+            let expr = Expr::parse(&opts[0], false)?;
+            Some(records(move |mut row, out| {
+                if !truth(&expr.run(&mut row)?) {
+                    return None;
+                }
+                json(out, &row)
+            }))
+        }
+        _ => None,
+    }
+}

@@ -305,7 +305,79 @@ impl Plan {
         Some(out)
     }
 
+    // Each worker owns all records between two cuts. A cut is the first LF
+    // at or after a nominal offset. Adjacent workers see the same 4 KiB of
+    // overlap, so they agree on the cut without coordinating. If the line
+    // is longer, leave the whole uncommitted batch to the buffered reader.
+    #[cfg(unix)]
+    fn parallel_file(
+        &self,
+        f: &mut File,
+        out: &mut impl Write,
+        emitted: &mut bool,
+    ) -> io::Result<()> {
+        use std::{
+            io::{Seek, SeekFrom},
+            os::unix::fs::FileExt,
+        };
+        const STRIDE: usize = 1024 * 1024;
+        const OVERLAP: usize = 4096;
+        let metadata = f.metadata()?;
+        if !metadata.is_file() || metadata.len() < 2 * STRIDE as u64 {
+            return Ok(());
+        }
+        let mut base = f.stream_position()?;
+        let workers = rayon::current_num_threads().min(32);
+        let mut buffers: Vec<_> = (0..workers).map(|_| vec![0; STRIDE + OVERLAP]).collect();
+        while metadata.len().saturating_sub(base) >= (2 * STRIDE) as u64 {
+            let remaining = metadata.len() - base;
+            let n = workers.min(((remaining - OVERLAP as u64) / STRIDE as u64) as usize);
+            let output: Option<Vec<_>> = buffers[..n]
+                .par_iter_mut()
+                .enumerate()
+                .map(|(i, buf)| {
+                    f.read_exact_at(buf, base + (i * STRIDE) as u64).ok()?;
+                    let start = if i == 0 {
+                        0
+                    } else {
+                        memchr::memchr(10, &buf[..OVERLAP])? + 1
+                    };
+                    let end = STRIDE + memchr::memchr(10, &buf[STRIDE..])? + 1;
+                    Some((end, self.chunk(&buf[start..end])?))
+                })
+                .collect();
+            let Some(output) = output else {
+                break;
+            };
+            base += ((n - 1) * STRIDE + output[n - 1].0) as u64;
+            for (_, block) in output {
+                *emitted |= !block.is_empty();
+                out.write_all(&block)?;
+            }
+        }
+        f.seek(SeekFrom::Start(base))?;
+        Ok(())
+    }
+
     pub fn run(&self, args: &[String], out: &mut impl Write) -> io::Result<i32> {
+        let mut emitted = false;
+        #[cfg(unix)]
+        let source = {
+            use std::os::fd::AsFd;
+            let mut f = if let Some(name) = &self.file {
+                File::open(name)?
+            } else {
+                File::from(io::stdin().as_fd().try_clone_to_owned()?)
+            };
+            if matches!(
+                self.actions[0],
+                Action::Grep(..) | Action::Eval(..) | Action::Xform(..)
+            ) {
+                self.parallel_file(&mut f, out, &mut emitted)?;
+            }
+            f
+        };
+        #[cfg(not(unix))]
         let source: Box<dyn Read> = if let Some(name) = &self.file {
             Box::new(File::open(name)?)
         } else {
@@ -315,7 +387,6 @@ impl Plan {
         if matches!(self.actions[0], Action::Array) {
             return array(reader, out);
         }
-        let mut emitted = false;
         let mut extra = vec![];
         loop {
             let buf = reader.fill_buf()?;
