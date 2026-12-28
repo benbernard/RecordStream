@@ -337,17 +337,6 @@ impl Plan {
         json(out, &row)
     }
 
-    fn needs_order(&self, data: &[u8]) -> bool {
-        if !self.actions.iter().any(|a| match a {
-            Action::Grep(e, _) | Action::Xform(e) | Action::Eval(e) => e.floating_pending(),
-            _ => false,
-        }) {
-            return false;
-        }
-        // Only a decimal or exponent lexeme can expose the original NV flag.
-        // The first mixed block must observe prior rows in source order.
-        memchr::memchr3_iter(b'.', b'e', b'E', data).any(|i| i > 0 && data[i - 1].is_ascii_digit())
-    }
     fn chunk(&self, data: &[u8]) -> Option<Vec<u8>> {
         let mut out = Vec::with_capacity(data.len());
         let mut start = 0;
@@ -412,11 +401,7 @@ impl Plan {
                 .collect();
             let Some(ranges) = ranges else { break };
             let process = |(end, bytes): &(usize, &[u8])| Some((*end, self.chunk(bytes)?));
-            let output: Option<Vec<_>> = if ranges.par_iter().any(|(_, b)| self.needs_order(b)) {
-                ranges.iter().map(process).collect()
-            } else {
-                ranges.par_iter().map(process).collect()
-            };
+            let output: Option<Vec<_>> = ranges.par_iter().map(process).collect();
             let Some(output) = output else {
                 break;
             };
@@ -502,7 +487,7 @@ impl Plan {
             if !rest.is_empty() {
                 parts.push(rest);
             }
-            let result: Option<Vec<_>> = if parts.len() == 1 || self.needs_order(block) {
+            let result: Option<Vec<_>> = if parts.len() == 1 {
                 self.chunk(block).map(|v| vec![v])
             } else {
                 parts.par_iter().map(|part| self.chunk(part)).collect()

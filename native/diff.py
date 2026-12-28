@@ -138,10 +138,8 @@ def data_cases(tmp):
     from tests.generated_values import cases
     for args, data in cases():
         yield Case("generated " + " ".join(args), args, data)
-    for op in ("+", "-"):
-        for order in ("1e+18 1e+18 0.5", "0.5 1e+18 1e+18"):
-            stream = "".join('{"x":%s}\n' % v for v in order.split())
-            yield Case(f"NV addition {op} {order}", ["eval", "{{x}} "+op+" 1"], stream.encode())
+    from tests.arithmetic import cases as arithmetic_cases
+    yield from arithmetic_cases(Case)
     db = tmp / "lookup.jsonl"
     db.write_text('{"team":"a","label":"A"}\n{"team":"a","label":"B"}\n')
     data = b'{"id":2,"team":"a","value":5}\n{"id":1,"team":"b","value":0}\n{"id":3,"team":"a","value":2}\n'
@@ -492,7 +490,14 @@ def check(case):
         perl, ts, native = map(projection, (perl, ts, native))
     expected = perl if case.reference == "perl" else ts
     reason = ""
-    if case.reference == "utf8":
+    from tests.arithmetic import generated, REASON
+    if case.reference == "integer":
+        expected = case.expected
+        reason = REASON
+    elif (adjusted := generated(case, perl)) is not None and adjusted != perl:
+        expected = adjusted
+        reason = REASON
+    elif case.reference == "utf8":
         expected = case.expected
         reason = "UTF-8 contract, code point length and terminal cell width"
     elif case.name == "offline packet payload":
@@ -547,7 +552,7 @@ def check(case):
         native_diffs = ["address"]
     result = (case.name, expected == native, differences, reason, case.backend, case.args[0] if case.args else "(bare)",
               case.group, native[2], native_diffs)
-    if case.reference == "utf8":
+    if case.reference in ("utf8","integer"):
         result += ({k: [v[0].decode("utf-8", "backslashreplace"), *v[1:]]
                     for k, v in zip(["perl", "ts", "native"], (perl, ts, native))},)
     return result
@@ -579,14 +584,7 @@ def main():
         decoder = sp.check_output(["perl","-MJSON::MaybeXS","-e","print JSON::MaybeXS::JSON()"]).decode()
         os.environ["RECS_JSON_BACKEND"] = {"JSON::PP":"PP", "JSON::XS":"JSONXS",
                                            "Cpanel::JSON::XS":"XS"}[decoder]
-        # Perl 5.38 and 5.40 have different addition fast paths for NVs
-        # larger than 2**53. Detect the behavior of this Perl executable.
-        legacy = sp.check_output(PERL+["eval","{{x}} + 1"],input=b'{"x":0.5}\n{"x":1e+18}\n')
-        if legacy.splitlines()[-1]==b"1000000000000000001":
-            os.environ["RECS_PERL_NV_ADD"]="wide"
-        else:
-            os.environ.pop("RECS_PERL_NV_ADD",None)
-        print("Perl reference decoder", decoder, "NV addition", os.getenv("RECS_PERL_NV_ADD", "default"), flush=True)
+        print("Perl reference decoder",decoder,flush=True)
         cases = []
         if opts.group in ("all","help"):
             cases.extend([Case("bare invocation", [], group="help"),
@@ -605,6 +603,8 @@ def main():
             Path(opts.report).write_text(json.dumps(results, indent=2)+"\n")
         passed = sum(r[1] for r in results)
         print(f"{passed}/{len(results)} passed, {sum(bool(r[2]) for r in results)} Perl/TS differences")
+        print(sum(bool(r[8]) and r[3].startswith("Exact integer") for r in results),
+              "intentional arithmetic differences",flush=True)
         return int(passed != len(results))
 
 

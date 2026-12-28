@@ -272,6 +272,36 @@ impl Number {
             _ => None,
         }
     }
+    /// Above the exact-integer range of binary64, recover whole decimal
+    /// values from their original digits before rounding to a double.
+    pub fn decimal(s: &str) -> Option<Self> {
+        let x = s.parse::<f64>().ok()?;
+        if (9_007_199_254_740_992.0..=18_446_744_073_709_551_616.0).contains(&x.abs()) {
+            if let Some(n) = Self::whole_decimal(s) {
+                return Some(n);
+            }
+        }
+        Some(Self::Float(x))
+    }
+    fn whole_decimal(s: &str) -> Option<Self> {
+        let (digits, exponent) = if let Some((d, e)) = s.split_once(['e', 'E']) {
+            (d, e.parse::<i32>().ok()?)
+        } else {
+            (s, 0)
+        };
+        let sign = if digits.starts_with('-') { -1 } else { 1 };
+        let digits = digits.trim_start_matches(['-', '+']);
+        let (whole, frac) = digits.split_once('.').unwrap_or((digits, ""));
+        let digits = format!("{whole}{frac}");
+        let digits = digits.trim_start_matches('0');
+        let significant = digits.trim_end_matches('0');
+        let zeros = i32::try_from(digits.len() - significant.len()).ok()?;
+        let power = exponent
+            .checked_sub(i32::try_from(frac.len()).ok()?)?
+            .checked_add(zeros)?;
+        let factor = 10i128.checked_pow(power.try_into().ok()?)?;
+        Self::integer(sign * significant.parse::<i128>().ok()?.checked_mul(factor)?)
+    }
     pub fn coerce(s: &str) -> Self {
         let s = s.trim_matches(|c: char| c.is_ascii_whitespace());
         if let Ok(n) = s.parse::<i128>() {
@@ -317,7 +347,11 @@ impl Number {
                 pos = end;
             }
         }
-        let x = s[..pos].parse::<f64>().unwrap_or(0.);
+        let x = match Self::decimal(&s[..pos]) {
+            Some(Self::Float(x)) => x,
+            Some(i) => return i,
+            None => 0.,
+        };
         if !dot
             && pos == s.len()
             && s.contains(['e', 'E'])
@@ -331,7 +365,8 @@ impl Number {
     pub fn cmp_numeric(self, other: Self) -> Option<Ordering> {
         match (self, other) {
             (Self::Int(x), Self::Int(y)) => Some(x.cmp(&y)),
-            _ => self.float().partial_cmp(&other.float()),
+            (Self::Float(x), _) | (_, Self::Float(x)) if x.is_nan() => None,
+            _ => Some(self.sort_key().cmp(&other.sort_key())),
         }
     }
     pub fn math(self, other: Self, op: &str) -> Option<Self> {
@@ -341,6 +376,15 @@ impl Number {
                 "+" => x.checked_add(y),
                 "-" => x.checked_sub(y),
                 "*" => x.checked_mul(y),
+                "/" if y != 0 && x % y == 0 && x.unsigned_abs() >= 1 << 53 => Some(x / y),
+                "%" if y != 0 => {
+                    let r = x % y;
+                    Some(if r != 0 && (r < 0) != (y < 0) {
+                        r + y
+                    } else {
+                        r
+                    })
+                }
                 _ => None,
             };
             if let Some(n) = n.and_then(Self::integer) {

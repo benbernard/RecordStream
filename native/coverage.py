@@ -69,7 +69,14 @@ def report(paths):
     print("Each cell shows stdout, stderr category and exit status as JSON. Invalid bytes are "
           "backslash-escaped. See [the Unicode contract](README.md#unicode) for the rationale.\n")
     table(["Case","Perl","TS","New CLI"], [(r[0],*(f"`{json.dumps(r[9][k], ensure_ascii=False)}`"
-          for k in ("perl","ts","native"))) for r in rows if len(r) > 9])
+          for k in ("perl","ts","native"))) for r in rows if len(r) > 9 and r[6]=="unicode"])
+    print("## Order-independent arithmetic\n")
+    print("The same input value always gives the same arithmetic result. "
+          "The test oracle computes exact whole numbers from the original JSON digits with "
+          "Python Decimal. In the generated mixed cases it replaces only affected numeric "
+          "tokens, retaining Perl’s check of other fields, ordering, diagnostics and exit status.\n")
+    table(["Case","Perl","TS","New CLI"], [(r[0],*(f"`{json.dumps(r[9][k], ensure_ascii=False)}`"
+          for k in ("perl","ts","native"))) for r in rows if len(r) > 9 and r[3].startswith("Exact integer")])
     print("## Case ledger\n")
     print("The TS and new CLI columns name the comparisons that differed from Perl. "
           "A dash means the results agreed. Perl is the reference except where noted. "

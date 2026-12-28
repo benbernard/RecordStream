@@ -69,7 +69,10 @@ impl<'a> Parser<'a> {
                 return Some(raw.into());
             }
         }
-        let value = raw.parse::<f64>().ok()?;
+        let value = match Number::decimal(raw)? {
+            Number::Float(x) => x,
+            n => return Some(n.into()),
+        };
         if float && *PURE && !*crate::value::JSON_XS && value.fract() == 0. {
             if let Some(n) = Number::integer(value as i128) {
                 return Some(n.into());

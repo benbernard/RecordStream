@@ -450,6 +450,8 @@ struct Cell {
     values: Vec<Value>,
     counts: Row,
     sums: [f64; 5],
+    integer_sum: Option<i128>,
+    origin: [i128; 2],
     observations: u64,
     nested: Option<Box<Cell>>,
     fields: std::collections::BTreeMap<String, (u64, Cell)>,
@@ -474,6 +476,44 @@ fn exact(x: f64) -> Value {
         .into()
 }
 impl Cell {
+    // At 10^18 two neighboring integer samples round to the same double.
+    // Subtract the first wide sample as an integer before forming moments.
+    // For small numbers keep the order of operations of the Perl routines.
+    fn sample(&mut self, n: u64, x: Number, y: Number) -> [f64; 2] {
+        self.integer_sum = if n == 1 { Some(0) } else { self.integer_sum }
+            .zip(x.integral())
+            .and_then(|(sum, value)| sum.checked_add(value));
+        let mut pair = [0.; 2];
+        for (i, v) in [x, y].into_iter().enumerate() {
+            if n == 1 {
+                self.origin[i] = v
+                    .integral()
+                    .filter(|n| n.unsigned_abs() >= 1 << 53)
+                    .unwrap_or(0);
+            }
+            pair[i] = if self.origin[i] == 0 {
+                v.float()
+            } else if let Some(k) = v.integral() {
+                (k - self.origin[i]) as f64
+            } else {
+                v.float() - self.origin[i] as f64
+            };
+        }
+        pair
+    }
+    fn mean(&self, n: u64) -> Value {
+        if let Some(sum) = self.integer_sum {
+            if sum.unsigned_abs() >= 1 << 53 || self.origin[0] != 0 {
+                if sum % i128::from(n) == 0 {
+                    if let Some(mean) = Number::integer(sum / i128::from(n)) {
+                        return mean.into();
+                    }
+                }
+                return (sum as f64 / n as f64).into();
+            }
+        }
+        (self.sums[0] / n as f64 + self.origin[0] as f64).into()
+    }
     fn update(&mut self, f: &Function, row: &Row, n: u64) -> io::Result<()> {
         use Op::*;
         if let Some(inner) = &f.inner {
@@ -590,8 +630,7 @@ impl Cell {
                     return Ok(());
                 }
                 self.observations += 1;
-                let x = x.num().float();
-                let y = y.num().float();
+                let [x, y] = self.sample(self.observations, x.num(), y.num());
                 let values = if f.op == Uni {
                     [x, x * x, x * x * x, x * x * x * x, 0.]
                 } else {
@@ -605,8 +644,7 @@ impl Cell {
                 if x.is_null() {
                     eprintln!("Use of uninitialized value $x in multiplication (*)");
                 }
-                let x = x.num().float();
-                let y = f.y.get(row)?.num().float();
+                let [x, y] = self.sample(n, x.num(), f.y.get(row)?.num());
                 for (s, v) in self.sums.iter_mut().zip([x, y, x * x, y * y, x * y]) {
                     *s += v;
                 }
@@ -735,7 +773,7 @@ impl Cell {
                 let stddev = variance.sqrt();
                 let mut stats = Row::from([
                     ("count".into(), self.observations.into()),
-                    ("mean".into(), mean.into()),
+                    ("mean".into(), self.mean(self.observations)),
                     ("variance".into(), variance.into()),
                     ("stddev".into(), stddev.into()),
                 ]);
@@ -767,11 +805,16 @@ impl Cell {
                 if sx != 0. {
                     let b = sxy / sx;
                     stats.insert("beta".into(), b.into());
-                    stats.insert("alpha".into(), ((y - b * x) / n).into());
+                    stats.insert(
+                        "alpha".into(),
+                        ((y - b * x) / n + self.origin[1] as f64 - b * self.origin[0] as f64)
+                            .into(),
+                    );
                 }
                 stats.into()
             }
-            Mean | Variance | Stddev | Covariance | Correlation | Regression => {
+            Mean => self.mean(n),
+            Variance | Stddev | Covariance | Correlation | Regression => {
                 let [x, y, xx, yy, xy] = self.sums;
                 let n = n as f64;
                 let var = xx / n - (x / n).powi(2);
@@ -779,7 +822,6 @@ impl Cell {
                 let sy = yy * n - y * y;
                 let sxy = xy * n - x * y;
                 match f.op {
-                    Mean => (x / n).into(),
                     Variance => exact(var),
                     Stddev => var.sqrt().into(),
                     Covariance => exact(xy / n - (x / n) * (y / n)),
@@ -793,10 +835,16 @@ impl Cell {
                             / (xx - x * x / n))
                             .sqrt();
                         Row::from([
-                            ("alpha".into(), a.into()),
+                            (
+                                "alpha".into(),
+                                (a + self.origin[1] as f64 - b * self.origin[0] as f64).into(),
+                            ),
                             ("beta".into(), b.into()),
                             ("beta_se".into(), se.into()),
-                            ("alpha_se".into(), (se * (xx / n).sqrt()).into()),
+                            ("alpha_se".into(), {
+                                let base = self.origin[0] as f64;
+                                (se * (xx / n + 2. * base * x / n + base * base).sqrt()).into()
+                            }),
                         ])
                         .into()
                     }

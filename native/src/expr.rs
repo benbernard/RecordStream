@@ -4,13 +4,6 @@ pub use crate::value::Row;
 use crate::value::{Number, Value, PURE};
 use regex::{Regex, RegexBuilder};
 use std::cmp::Ordering;
-use std::sync::LazyLock;
-
-// In older Perl the first non-integral operation changes the constant's
-// scalar flags. Later additions can then use an integral NV above 2**53.
-static WIDE_ADD: LazyLock<bool> =
-    LazyLock::new(|| std::env::var("RECS_PERL_NV_ADD").as_deref() == Ok("wide"));
-
 pub fn key(s: &str) -> bool {
     !s.is_empty() && s.chars().all(key_char)
 }
@@ -35,10 +28,6 @@ pub struct Expr {
     resolved: std::sync::OnceLock<Vec<(String, String)>>,
     root: Atom,
     pub fast: bool,
-    // Perl caches floating context on the other operand of a binary
-    // operation. Once a constant has acquired it, a subsequent integral NV
-    // retains its decimal flag when the source record is serialized.
-    float_context: std::sync::atomic::AtomicBool,
 }
 struct Parser<'a> {
     s: &'a str,
@@ -187,7 +176,7 @@ impl<'a> Parser<'a> {
             if let Some(n) = raw.parse().ok().and_then(Number::integer) {
                 return Some(Atom::Literal(n.into()));
             }
-            return Some(Atom::Literal(raw.parse::<f64>().ok()?.into()));
+            return Some(Atom::Literal(Number::decimal(raw)?.into()));
         }
         let name = self.ident()?;
         match name {
@@ -569,7 +558,6 @@ impl Expr {
             fast,
             fuzzy_dest,
             resolved: Default::default(),
-            float_context: Default::default(),
         })
     }
     pub fn dest(&self) -> Option<&str> {
@@ -659,19 +647,8 @@ impl Expr {
     pub fn run(&self, row: &mut Row) -> Option<Value> {
         self.run_at(row, 0)
     }
-    pub fn floating_pending(&self) -> bool {
-        !self.fast
-            && (!*PURE || *WIDE_ADD)
-            && matches!(&self.root,Atom::Binary(a,op,b)
-           if matches!((&**a,&**b),(Atom::Field(..),Atom::Literal(Value::Number(Number::Int(_))))) &&
-           matches!(op.as_str(), "+"|"-"|"*"|">"|"<"|">="|"<="|"=="|"!="))
-            && !self
-                .float_context
-                .load(std::sync::atomic::Ordering::Relaxed)
-    }
     pub fn run_at(&self, row: &mut Row, line: u64) -> Option<Value> {
         self.bind(row);
-        let pending = self.floating_pending();
         let v = self.root.eval(
             &mut |k, create, num| {
                 let k = if create { self.resolution(k) } else { k };
@@ -688,24 +665,7 @@ impl Expr {
                     return Some(Value::Null);
                 }
                 let v = path_mut(row, k)?;
-                if num && (!*PURE || *WIDE_ADD) {
-                    if pending
-                        && matches!(v.num(), Number::Float(_))
-                        && (v.num().integral().is_none() || !matches!(v, Value::Number(_)))
-                    {
-                        self.float_context
-                            .store(true, std::sync::atomic::Ordering::Relaxed);
-                    }
-                    if !pending && *WIDE_ADD && !self.fast
-                        && matches!(&self.root,Atom::Binary(_,op,rhs) if matches!(op.as_str(),"+"|"-") && matches!(**rhs,Atom::Literal(Value::Number(Number::Int(_)))))
-                    {
-                        if let Value::Number(Number::Float(x))=v {
-                            if x.abs()>9_007_199_254_740_992. && (-4_611_686_018_427_387_904.0..4_611_686_018_427_387_904.0).contains(&*x) {
-                                return Some(Value::Number(Number::Int(*x as i128)));
-                            }
-                        }
-                    }
-                    if *PURE {return Some(v.clone());}
+                if num && !*PURE {
                     match v {
                         Value::String(s) => {
                             let n = Number::coerce(s);
@@ -713,12 +673,9 @@ impl Expr {
                                 *v = n.into()
                             }
                         }
-                        // Multiplication checks the high half of a 64-bit
-                        // integer before its fast multiply. Division always
-                        // inspects the integer representation. XS prints an
-                        // exponent beyond the 15-digit decimal threshold.
-                        Value::Number(n @ Number::Float(_)) if n.float().abs()<1e15 && (pending||
-                           matches!(&self.root,Atom::Binary(_,op,_) if op=="/" || (op=="*" && n.float().abs()>=2147483648.))) => {
+                        // Coercion depends on this operand only. Never let
+                        // a previous record change an expression's type.
+                        Value::Number(n @ Number::Float(_)) if n.float().abs() < 1e15 => {
                             if let Some(i) = n.integral() {
                                 *n = if n.float().is_sign_negative() && i == 0 {
                                     Number::NegativeZero
@@ -734,26 +691,6 @@ impl Expr {
             },
             false,
         )?;
-        if !self.fast
-            && (!*PURE || *crate::value::JSON_XS)
-            && matches!(v, Value::Number(Number::Float(_)))
-        {
-            if let Atom::Binary(a, op, b) = &self.root {
-                if matches!(op.as_str(), "+" | "-" | "*")
-                    && matches!(&**b, Atom::Literal(Value::Number(Number::Int(_))))
-                {
-                    if let Atom::Field(k, create) = &**a {
-                        let name = if *create { self.resolution(k) } else { k };
-                        if let Some(Value::Number(Number::Int(i))) = path(row, name) {
-                            let n = *i as f64;
-                            self.float_context
-                                .store(true, std::sync::atomic::Ordering::Relaxed);
-                            *path_mut(row, name)? = n.into();
-                        }
-                    }
-                }
-            }
-        }
         if let Some(name) = self.dest() {
             *path_mut(row, name)? = self.stored(&v);
         }
