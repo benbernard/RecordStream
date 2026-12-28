@@ -35,7 +35,9 @@ pub fn root() -> io::Result<PathBuf> {
 
 pub fn perl() -> io::Result<Command> {
     let mut cmd = Command::new("perl");
-    cmd.arg(root()?.join("perl/recs"));
+    // Request the canonical serializer used by the Perl test harness.
+    cmd.env("HARNESS_ACTIVE", "1")
+        .arg(root()?.join("perl/recs"));
     Ok(cmd)
 }
 

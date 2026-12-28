@@ -7,8 +7,8 @@ use std::{hint::black_box, time::Instant};
 #[target_feature(enable = "avx2,popcnt")]
 unsafe fn newline_avx2(bytes: &[u8]) -> usize {
     let mut count = 0;
-    let mut blocks = bytes.chunks_exact(32);
-    for block in &mut blocks {
+    let (blocks, tail) = bytes.as_chunks::<32>();
+    for block in blocks {
         let hits: usize;
         // Each load is exactly one complete 32-byte block. The tail is scalar.
         std::arch::asm!(
@@ -23,7 +23,7 @@ unsafe fn newline_avx2(bytes: &[u8]) -> usize {
         );
         count += hits;
     }
-    count + blocks.remainder().iter().filter(|&&x| x == 10).count()
+    count + tail.iter().filter(|&&x| x == 10).count()
 }
 
 fn bench(label: &str, bytes: usize, mut run: impl FnMut() -> usize) -> usize {
@@ -150,11 +150,11 @@ fn main() {
 #[target_feature(enable = "avx2")]
 unsafe fn clean<const ASM: bool>(input: &[u8]) -> bool {
     use std::arch::x86_64::*;
-    let mut blocks = input.chunks_exact(32);
+    let (blocks, tail) = input.as_chunks::<32>();
     let quote = _mm256_set1_epi8(34);
     let slash = _mm256_set1_epi8(92);
     let limit = _mm256_set1_epi8(31);
-    for b in &mut blocks {
+    for b in blocks {
         let mask: i32;
         // The source always contains 32 readable bytes. A byte is special
         // iff it equals quote, equals backslash or is <= 31 unsigned.
@@ -183,10 +183,7 @@ unsafe fn clean<const ASM: bool>(input: &[u8]) -> bool {
             return false;
         }
     }
-    blocks
-        .remainder()
-        .iter()
-        .all(|&x| x > 31 && x != 34 && x != 92)
+    tail.iter().all(|&x| x > 31 && x != 34 && x != 92)
 }
 
 #[cfg(target_arch = "x86_64")]

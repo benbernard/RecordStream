@@ -7,6 +7,7 @@
 # Environment variables:
 #   INSTALL_DIR — custom install directory (default: /usr/local/bin or ~/.local/bin)
 #   VERSION     — specific version to install (default: latest)
+#   NATIVE_RUN  — opt into a successful fast-recs Actions run ID (requires gh)
 
 set -euo pipefail
 
@@ -105,11 +106,49 @@ get_latest_version() {
 
 # ── Main ─────────────────────────────────────────────────────────
 
+install_native() {
+  [[ "$NATIVE_RUN" =~ ^[0-9]+$ ]] || { echo "Expected an Actions run ID" >&2; exit 1; }
+  command -v gh >/dev/null || { echo "Native artifacts require gh" >&2; exit 1; }
+  # Do not install code from a pull request workflow or an unrelated branch.
+  local metadata
+  metadata=$(gh run view "$NATIVE_RUN" --repo "$REPO" \
+    --json workflowName,headBranch,event,conclusion \
+    --jq '[.workflowName,.headBranch,.event,.conclusion] | join("/")')
+  [[ "$metadata" == "Native recs/fast-recs/push/success" ]] || {
+    echo "Expected a successful Native recs push on fast-recs" >&2
+    exit 1
+  }
+  mkdir -p "$TARGET_DIR"
+  STAGE=$(mktemp -d "$TARGET_DIR/.recs-install.XXXXXXXX")
+  trap 'rm -rf "$STAGE"' EXIT
+  gh run download "$NATIVE_RUN" --repo "$REPO" -n "recs-$PLATFORM" -D "$STAGE"
+  tar -xzf "$STAGE/recs-$PLATFORM.tar.gz" -C "$STAGE"
+  chmod +x "$STAGE/recs" "$STAGE/recs-runtime/bin/recs"
+  "$STAGE/recs" --version
+  "$STAGE/recs" --ts --version
+  # Keep each runtime paired with its executable. An existing installation
+  # keeps working until the symlink is replaced.
+  local dest="$TARGET_DIR/.recs-native-$NATIVE_RUN-$PLATFORM"
+  if [[ ! -e "$dest" ]]; then
+    rm "$STAGE/recs-$PLATFORM.tar.gz"
+    mv "$STAGE" "$dest"
+    trap - EXIT
+  fi
+  ln -s "$(basename "$dest")/recs" "$dest/.link-$$"
+  mv -f "$dest/.link-$$" "$TARGET_DIR/recs"
+  echo "Installed native recs from run $NATIVE_RUN in $TARGET_DIR"
+}
+
 main() {
   echo "Installing recs..."
 
   detect_platform
   determine_install_dir
+
+  if [[ -n "${NATIVE_RUN:-}" ]]; then
+    install_native
+    return
+  fi
 
   VERSION_TAG=$(get_latest_version)
   VERSION_NUM="${VERSION_TAG#v}"

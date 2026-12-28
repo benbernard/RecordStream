@@ -1,0 +1,56 @@
+name: Native recs
+on:
+  push:
+    branches: [fast-recs]
+  pull_request:
+    paths: ['native/**', '.github/workflows/native.yml', 'install.sh']
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event_name == 'push' || github.head_ref != 'fast-recs'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, platform: linux-x64 }
+          - { runner: ubuntu-24.04-arm, platform: linux-arm64 }
+          - { runner: macos-15, platform: darwin-arm64 }
+          - { runner: macos-15-intel, platform: darwin-x64 }
+          - { runner: windows-2025, platform: windows-x64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build both executables
+        run: |
+          bun install --frozen-lockfile --ignore-scripts
+          bun run build
+          cargo build --release --locked --manifest-path native/Cargo.toml
+      - name: Unit tests
+        run: cargo test --release --locked --manifest-path native/Cargo.toml
+      - name: Differential suite and short benchmark
+        if: matrix.platform == 'linux-x64'
+        run: |
+          python native/diff.py --report differences.json
+          python native/bench/run.py --sizes empty,ten,short --cases grep,xform,eval,sort,collate,fromcsv --runs 3
+      - uses: actions/upload-artifact@v4
+        if: matrix.platform == 'linux-x64' && always()
+        with:
+          name: native-checks
+          path: |
+            differences.json
+            measurements.csv
+      - name: Package compatibility runtime
+        run: python native/package.py recs-${{ matrix.platform }}.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: recs-${{ matrix.platform }}
+          path: recs-${{ matrix.platform }}.tar.gz
+          if-no-files-found: error
+          compression-level: 0

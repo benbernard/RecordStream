@@ -199,6 +199,10 @@ def main():
         tmp = Path(directory)
         (tmp/"recs").mkdir()
         (tmp/"recs/last-update-check").write_text(str(int(time.time()*1000)))
+        # The checkout includes Module::Pluggable and all mandatory Perl
+        # dependencies. Optional XS modules, if present, remain available.
+        local_lib = str(Path("perl/fatlib").resolve())
+        os.environ["PERL5LIB"] = os.pathsep.join(filter(None, [local_lib, os.getenv("PERL5LIB")]))
         os.environ.update(HARNESS_ACTIVE="1", PERL_HASH_SEED="0", PERL_PERTURB_KEYS="0",
                           COLUMNS="100", LINES="30", LC_ALL="C", TZ="UTC", PAGER="cat",
                           XDG_CONFIG_HOME=directory, RECS_RUNTIME=str(Path.cwd()))
