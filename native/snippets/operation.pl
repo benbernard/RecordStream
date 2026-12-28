@@ -57,3 +57,43 @@ sub READLINE {
     return @lines;
 }
 package main;
+
+# A user's own Perl operation may pass Perl references and callbacks for
+# custom options. Built-in command flags are always parsed by Rust.
+package App::RecordStream::Operation;
+sub parse_options {
+    my ($self,$argv,$spec,$cfg)=@_;
+    require Getopt::Long;
+    my $parser=Getopt::Long::Parser->new(config=>['no_ignore_case',@{$cfg||[]}]);
+    $self->{WANTS_HELP}=1 unless $parser->getoptionsfromarray($argv,%$spec);
+}
+sub get_wants_help { $_[0]{WANTS_HELP} }
+
+package App::RecordStream::OptionalRequire;
+our $PRINT_WARNING=1;
+my @missing;
+sub _load {
+    my ($caller,$module,@options)=@_;
+    return 0 unless defined($module) && $module=~/^\w+(?:::\w+)*$/;
+    my $path=$module;
+    $path=~s!::!/!g;
+    my $loaded=eval {require "$path.pm";1};
+    if (!$loaded && $module eq 'JSON::MaybeXS') {
+        # Like a fatpacked script, provide the core decoder on minimal Perl.
+        @JSON::MaybeXS::ISA=('JSON::PP');
+        $INC{"JSON/MaybeXS.pm"}=__FILE__;
+        $loaded=1;
+    }
+    if ($loaded){
+        my $ok=eval "package $caller; \$module->import(\@options); 1";
+        return 1 if $ok;
+    }
+    push @missing,$module;
+    warn "$0 requires missing module $module\n" if $PRINT_WARNING;
+    return 0;
+}
+sub optional_use { _load(scalar caller,@_) }
+sub import {shift; _load(scalar caller,@_) if @_}
+sub require_done {die "Please install missing modules above to use this script\n" if @missing}
+package main;
+$INC{"App/RecordStream/OptionalRequire.pm"}=__FILE__;

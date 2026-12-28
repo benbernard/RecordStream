@@ -66,6 +66,12 @@ def main():
             expected=text.split('<<'+marker+';\n')[1].split('\n'+marker+'\n')[0]+'\n'
             expected=expected.replace('\\$r','$r').replace('$test_file','tests/files/testFile')
             check('Operation/chain',marker,['chain',*args],expected=expected)
+        # The upstream TODO compares an unserializable blessed DNS object.
+        # Perl CLI emits null, while the TS assertions check the DNS fields.
+        text=(ROOT/(BASE+"Operation/fromtcpdump.t")).read_text()
+        packets=[json.loads(s) for s in text.split("<<SOLUTION;\n")[1].split("\nSOLUTION")[0].splitlines()]
+        for row in packets:row["dns"]=None
+        check("Operation/fromtcpdump","Net::DNS::Packet serialization (CLI)",["fromtcpdump","tests/files/test-capture1.pcap"],records=packets)
         source='recs-fatpack'
         check(source,'fatpacked version reports fatpacked',['--version'],patterns=[('fatpacked',True)])
         check(source,'CSV json matches',['fromcsv'],'foo,bar,baz\n',records=[{'0':'foo','1':'bar','2':'baz'}])

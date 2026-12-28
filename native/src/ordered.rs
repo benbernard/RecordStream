@@ -835,3 +835,9 @@ pub fn parse(args: &[String]) -> Option<Operation> {
         _ => crate::text::parse(cmd, opts),
     }
 }
+
+#[test]
+fn typescript_duration() {
+    assert_eq!(duration("3d 2h"), Some(266400));
+    assert_eq!(duration("1 day 2 hours 30 minutes"), Some(95400));
+}

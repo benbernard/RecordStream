@@ -125,3 +125,49 @@ fn mock_cursor() {
         b"{\"foo\":\"bar\",\"zip\":2}\n{\"car\":8,\"zap\":\"blah\"}\n"
     );
 }
+
+#[test]
+fn typescript_mongo_plans() {
+    use mongodb::bson::doc;
+    let mut n = 0;
+    for item in include_str!("../tests/ts.jsonl").lines() {
+        let test: serde_json::Value = serde_json::from_str(item).unwrap();
+        for case in test["runs"].as_array().unwrap() {
+            let args: Vec<String> = serde_json::from_value(case["args"].clone()).unwrap();
+            if args[0] != "frommongo" {
+                continue;
+            }
+            n += 1;
+            let q = Query::parse(&args[1..]);
+            if case.get("error").is_some() {
+                assert!(q.is_none());
+                continue;
+            }
+            let q = q.unwrap();
+            if let Some(expected) = case.get("records") {
+                let mut out = vec![];
+                assert_eq!(q.filter, doc! {});
+                write_rows(
+                    [
+                        Ok(doc! {"name":"Alice","age":30}),
+                        Ok(doc! {"name":"Bob","age":25}),
+                    ],
+                    &mut out,
+                )
+                .unwrap();
+                let rows: Vec<serde_json::Value> = String::from_utf8(out)
+                    .unwrap()
+                    .lines()
+                    .map(|line| serde_json::from_str(line).unwrap())
+                    .collect();
+                assert_eq!(&rows, expected.as_array().unwrap());
+            } else {
+                assert_eq!(q.filter, doc! {"active":true});
+                assert_eq!(q.uri, args[2]);
+                assert_eq!(q.database, args[4]);
+                assert_eq!(q.collection, args[6]);
+            }
+        }
+    }
+    assert_eq!(n, 4);
+}

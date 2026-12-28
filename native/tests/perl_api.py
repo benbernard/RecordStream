@@ -17,7 +17,7 @@ def tap(exe,work,env,source):
     # of modules from the checkout. Test::More is part of core Perl.
     p=(ROOT/source).read_text()
     p=re.sub(r"^use (?:FindBin|lib |RecsSDK).*","",p,flags=re.M)
-    p=p.replace("use Test::More 'no_plan';","use Test::More;")
+    p=re.sub(r"use Test::More (?:qw\(no_plan\)|'no_plan');","use Test::More;",p)
     if "done_testing" not in p:p+="\ndone_testing();"
     code='my $success=eval q!'+p.replace('!','\\!')+'\n1;!; die $@ unless $success; ""'
     proc=sp.run([exe,"eval",code],cwd=work,env=env,input=b"{}\n",capture_output=True,timeout=20)
@@ -27,7 +27,7 @@ def tap(exe,work,env,source):
     if (proc.returncode or not plan or len(tests)!=int(plan[1]) or "not ok" in output
             or proc.stderr.count(b"recs-snippet=perl")!=1 or b"recs-backend=rust" not in proc.stderr):
         raise AssertionError((source,proc.stderr[:1300],output[-320:]))
-    return [dict(source=source,case=f"{num} {name}",command="eval",error="") for num,name in tests]
+    return [dict(source=source,case=f"{num} "+re.sub(r"Random[0-9]+","Random<N>",name),command="eval",error="") for num,name in tests]
 
 
 def main():
@@ -42,7 +42,7 @@ def main():
         shutil.copy2(opts.binary,exe)
         env=dict(HOME=tmp,PATH=tmp,LC_ALL="C",RECS_TRACE_BACKEND="1",
                  RECS_SNIPPET_PERL=shutil.which("perl"),RECS_NO_ENGINES="1")
-        for source in ["tests/snippets/perl_sdk/test_sdk.t",PERL+"Record.t",PERL+"KeySpec.t",PERL+"KeyGroups.t"]:
+        for source in ["tests/snippets/perl_sdk/test_sdk.t",PERL+"Record.t",PERL+"KeySpec.t",PERL+"KeyGroups.t",PERL+"Operation.t",PERL+"OptionalRequire.t"]:
             items=tap(exe,work,env,source)
             print(source,len(items),"passed")
             results.extend(items)

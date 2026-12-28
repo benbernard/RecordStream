@@ -190,7 +190,7 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
                 out.flush()?;
                 return Ok(code);
             }
-            if let Some(plan) = database::Database::parse(&args) {
+            if let Some(plan) = database::Database::parse(&args, ts) {
                 let code = plan.run(&args, &mut out)?;
                 out.flush()?;
                 return Ok(code);
