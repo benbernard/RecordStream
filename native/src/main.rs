@@ -5,11 +5,15 @@ mod database;
 mod delimited;
 mod expr;
 mod flat;
+mod generate;
+mod graph;
 mod help;
 mod json;
 mod logs;
 mod ordered;
+mod pcap;
 mod pivot;
+mod processes;
 mod sort;
 mod stream;
 mod text;
@@ -143,6 +147,24 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
             return Ok(code);
         }
         if !fast {
+            let direct = match command {
+                "generate" => match generate::Generator::parse(flags) {
+                    Some(plan) => Some(plan.run(&mut out)?),
+                    None => None,
+                },
+                "tognuplot" | "togdgraph" => match graph::Graph::parse(command, flags) {
+                    Some(plan) => Some(plan.run(&mut out)?),
+                    None => None,
+                },
+                "frommongo" => compat::mongo(flags)?,
+                "fromtcpdump" => pcap::run(flags, &mut out)?,
+                "fromps" => processes::run(flags, &mut out)?,
+                _ => None,
+            };
+            if let Some(code) = direct {
+                out.flush()?;
+                return Ok(code);
+            }
             if let Some(plan) = xml::Xml::parse(&args) {
                 let code = plan.run(&mut out)?;
                 out.flush()?;

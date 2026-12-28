@@ -1,0 +1,185 @@
+//! Offline classic pcap records, Ethernet link type. Length checks happen
+//! before interpreting each header. Do not allocate from an unbounded caplen.
+use crate::expr::Row;
+use serde_json::{json, Value};
+use std::{
+    fs::File,
+    io::{self, BufReader, Read, Write},
+    net::Ipv4Addr,
+};
+
+fn hex(b: &[u8]) -> String {
+    use std::fmt::Write;
+    let mut result = String::with_capacity(b.len() * 2);
+    for x in b {
+        write!(result, "{x:02x}").unwrap();
+    }
+    result
+}
+fn be(s: &[u8], i: usize) -> u16 {
+    u16::from_be_bytes([s[i], s[i + 1]])
+}
+fn flags(bits: u8, names: &[&str]) -> Row {
+    names
+        .iter()
+        .enumerate()
+        .filter(|(n, _)| bits & (1 << n) != 0)
+        .map(|(_, s)| (s.to_string(), 1.into()))
+        .collect()
+}
+fn octets(bytes: &[u8]) -> String {
+    bytes.iter().map(|&b| char::from(b)).collect()
+}
+fn packet(bytes: &[u8], keep: bool) -> Option<Row> {
+    let mut row = Row::new();
+    let mut payload = bytes.get(14..)?;
+    let mut kind = "ethernet";
+    row.insert(
+        "ethernet".into(),
+        json!({"dest_mac":hex(&bytes[..6]),"src_mac":hex(&bytes[6..12])}),
+    );
+    match be(bytes, 12) {
+        0x0800 => {
+            let ip = payload;
+            ip.get(..20)?;
+            let hlen = ip[0] & 15;
+            let offset = usize::from(hlen) * 4;
+            if offset < 20 || ip[0] >> 4 != 4 {
+                return None;
+            }
+            let options = ip.get(20..offset)?;
+            let addr = |i| Ipv4Addr::from(<[u8; 4]>::try_from(&ip[i..i + 4]).unwrap()).to_string();
+            row.insert(
+                "ip".into(),
+                json!({"ver":4,"hlen":hlen,"tos":ip[1],"len":be(ip,2),"id":be(ip,4),
+                "flags":flags(ip[6]>>5,&["more_fragments","dont_fragment","congestion"]),
+                "foffset":be(ip,6)&0x1fff,"ttl":ip[8],"proto":ip[9],"cksum":be(ip,10),
+                "src_ip":addr(12),"dest_ip":addr(16),"options":octets(options)}),
+            );
+            kind = "ip";
+            payload = ip.get(offset..usize::from(be(ip, 2)).min(ip.len()))?;
+            if matches!(ip[9], 6 | 17) {
+                let transport = payload;
+                transport.get(..8)?;
+                let src = be(transport, 0);
+                let dst = be(transport, 2);
+                if ip[9] == 17 {
+                    kind = "udp";
+                    row.insert(kind.into(),json!({"src_port":src,"dest_port":dst,"len":be(transport,4),"cksum":be(transport,6)}));
+                    payload = &transport[8..];
+                } else {
+                    kind = "tcp";
+                    transport.get(..20)?;
+                    let h = transport[12] >> 4;
+                    let end = usize::from(h) * 4;
+                    let options = transport.get(20..end)?;
+                    row.insert(kind.into(),json!({"src_port":src,"dest_port":dst,
+                       "seqnum":u32::from_be_bytes(transport[4..8].try_into().ok()?),
+                       "acknum":u32::from_be_bytes(transport[8..12].try_into().ok()?),
+                       "hlen":h,"reserved":transport[12]&15,"winsize":be(transport,14),
+                       "cksum":be(transport,16),"urg":be(transport,18),"options":octets(options),
+                       "flags":flags(transport[13],&["FIN","SYN","RST","PSH","ACK","URG","ECE","CWR"])}));
+                    payload = &transport[end..];
+                }
+                // Perl JSON::MaybeXS emits null for a blessed DNS::Packet.
+                if src == 53 || dst == 53 {
+                    row.insert("dns".into(), Value::Null);
+                }
+            }
+        }
+        0x0806 => {
+            let a = payload.get(..28)?;
+            let opcode = match be(a, 6) {
+                1 => "ARP_REQUEST",
+                2 => "ARP_REPLY",
+                3 => "RARP_REQUEST",
+                4 => "RARP_REPLY",
+                _ => return None,
+            };
+            kind = "arp";
+            row.insert(kind.into(),json!({"htype":be(a,0),"proto":be(a,2),"hlen":a[4],"plen":a[5],"opcode":opcode,
+               "sha":hex(&a[8..14]),"spa":hex(&a[14..18]),"tha":hex(&a[18..24]),"tpa":hex(&a[24..28])}));
+        }
+        _ => {}
+    }
+    row.insert("type".into(), kind.into());
+    if keep {
+        row.insert("data".into(), octets(payload).into());
+    }
+    Some(row)
+}
+pub fn run(args: &[String], out: &mut impl Write) -> io::Result<Option<i32>> {
+    let mut keep = false;
+    let mut files = vec![];
+    for a in args {
+        if a == "--data" {
+            keep = true;
+            continue;
+        }
+        if a.starts_with('-') {
+            return Ok(None);
+        }
+        let Ok(mut f) = File::open(a) else {
+            return Ok(None);
+        };
+        let mut head = [0; 24];
+        if f.read_exact(&mut head).is_err() {
+            return Ok(None);
+        }
+        let (order, nanos): (fn([u8; 4]) -> u32, bool) = match &head[..4] {
+            [0xd4, 0xc3, 0xb2, 0xa1] => (u32::from_le_bytes, false),
+            [0xa1, 0xb2, 0xc3, 0xd4] => (u32::from_be_bytes, false),
+            [0x4d, 0x3c, 0xb2, 0xa1] => (u32::from_le_bytes, true),
+            [0xa1, 0xb2, 0x3c, 0x4d] => (u32::from_be_bytes, true),
+            _ => return Ok(None),
+        };
+        if order(head[20..24].try_into().unwrap()) != 1 {
+            return Ok(None);
+        }
+        files.push((a, f, order, nanos));
+    }
+    if files.is_empty() {
+        return Ok(None);
+    }
+    for (name, file, order, nanos) in files {
+        let mut r = BufReader::new(file);
+        let mut head = [0; 16];
+        let mut data = vec![];
+        while r.read_exact(&mut head).is_ok() {
+            let num = |i| order(head[i..i + 4].try_into().unwrap());
+            let cap = num(8);
+            if cap > 16 * 1024 * 1024 {
+                return Err(io::Error::other("pcap record exceeds 16 MiB"));
+            }
+            data.resize(cap as usize, 0);
+            if r.read_exact(&mut data).is_err() {
+                break;
+            }
+            let mut row =
+                packet(&data, keep).ok_or_else(|| io::Error::other("invalid pcap record"))?;
+            row.insert("file".into(), name.clone().into());
+            row.insert("caplen".into(), cap.into());
+            row.insert("length".into(), num(12).into());
+            if num(0) != 0 {
+                row.insert(
+                    "timestamp".into(),
+                    format!("{}.{}", num(0), num(4) / if nanos { 1000 } else { 1 }).into(),
+                );
+            }
+            serde_json::to_writer(&mut *out, &row)?;
+            out.write_all(b"\n")?;
+        }
+    }
+    Ok(Some(0))
+}
+#[test]
+fn short_captures() {
+    let bytes = include_bytes!("../../perl/tests/files/test-capture1.pcap");
+    for n in 0..42 {
+        assert!(packet(&bytes[40..40 + n], false).is_none());
+    }
+    assert_eq!(
+        packet(&bytes[40..124], false).unwrap()["udp"]["dest_port"],
+        53
+    );
+}

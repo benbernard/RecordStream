@@ -1,0 +1,140 @@
+//! Stream one query cursor. Use the official driver for authentication,
+//! server selection and BSON. URI or query text never goes into diagnostics.
+use mongodb::{
+    bson::{Bson, Document},
+    options::{ClientOptions, Credential},
+    sync::Client,
+};
+use std::io::{self, Write};
+
+pub struct Query {
+    uri: String,
+    user: Option<String>,
+    password: Option<String>,
+    database: String,
+    collection: String,
+    filter: Document,
+}
+impl Query {
+    pub fn parse(args: &[String]) -> Option<Self> {
+        let (mut host, mut user, mut password, mut db, mut collection, mut filter) =
+            (None, None, None, None, None, None);
+        let mut it = args.iter();
+        while let Some(a) = it.next() {
+            let (k, v) = if let Some(pair) = a.split_once('=') {
+                pair
+            } else {
+                (a.as_str(), it.next()?.as_str())
+            };
+            match k {
+                "--host" => host = Some(v),
+                "--user" => user = Some(v.into()),
+                "--pass" | "--password" => password = Some(v.into()),
+                "--name" | "--dbname" => db = Some(v.into()),
+                "--collection" => collection = Some(v.into()),
+                "--query" => filter = Some(parse_query(v)?),
+                _ => return None,
+            }
+        }
+        let host = host?;
+        let uri = if host.contains("://") {
+            host.to_owned()
+        } else {
+            format!("mongodb://{host}")
+        };
+        Some(Self {
+            uri,
+            user,
+            password,
+            database: db?,
+            collection: collection?,
+            filter: filter?,
+        })
+    }
+    pub fn run(self, out: &mut impl Write) -> io::Result<i32> {
+        let mut opts = ClientOptions::parse(&self.uri)
+            .run()
+            .map_err(|_| io::Error::other("invalid MongoDB URI"))?;
+        if self.user.is_some() || self.password.is_some() {
+            let cred = opts.credential.get_or_insert_with(Credential::default);
+            if self.user.is_some() {
+                cred.username = self.user;
+            }
+            if self.password.is_some() {
+                cred.password = self.password;
+            }
+        }
+        let client =
+            Client::with_options(opts).map_err(|_| io::Error::other("invalid MongoDB options"))?;
+        let coll = client
+            .database(&self.database)
+            .collection::<Document>(&self.collection);
+        let cursor = coll
+            .find(self.filter)
+            .run()
+            .map_err(|_| io::Error::other("MongoDB query failed"))?;
+        write_rows(cursor, out)?;
+        Ok(0)
+    }
+}
+fn parse_query(s: &str) -> Option<Document> {
+    let data: serde_json::Value = json5::from_str(s).ok()?;
+    mongodb::bson::to_document(&data).ok()
+}
+fn write_rows(
+    rows: impl IntoIterator<Item = mongodb::error::Result<Document>>,
+    out: &mut impl Write,
+) -> io::Result<()> {
+    for row in rows {
+        let doc = row.map_err(|_| io::Error::other("MongoDB cursor failed"))?;
+        let mut value = Bson::Document(doc).into_relaxed_extjson();
+        value.sort_all_objects();
+        serde_json::to_writer(&mut *out, &value)?;
+        out.write_all(b"\n")?;
+    }
+    Ok(())
+}
+
+#[test]
+fn mock_cursor() {
+    use mongodb::bson::doc;
+    let args = [
+        "--host",
+        "localhost",
+        "--name",
+        "my_db",
+        "--collection",
+        "zip",
+        "--query",
+        "{x:'abc',}",
+    ]
+    .map(str::to_owned);
+    let q = Query::parse(&args).unwrap();
+    assert_eq!(q.filter, doc! {"x":"abc"});
+    let mut out = vec![];
+    write_rows(
+        [
+            Ok(doc! {"zip":2,"foo":"bar"}),
+            Ok(doc! {"car":8,"zap":"blah"}),
+        ],
+        &mut out,
+    )
+    .unwrap();
+    assert_eq!(
+        out,
+        b"{\"foo\":\"bar\",\"zip\":2}\n{\"car\":8,\"zap\":\"blah\"}\n"
+    );
+}
+
+// Exit 64 is reserved for unsupported options, before connecting to a server.
+fn main() {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let Some(query) = Query::parse(&args) else {
+        std::process::exit(64)
+    };
+    let mut output = io::BufWriter::new(io::stdout().lock());
+    if let Err(e) = query.run(&mut output).and_then(|_| output.flush()) {
+        eprintln!("recs: {e}");
+        std::process::exit(1);
+    }
+}

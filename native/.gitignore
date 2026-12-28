@@ -1,3 +1,4 @@
 /target/
 __pycache__/
 /bench/parsers/target/
+/mongo/target/

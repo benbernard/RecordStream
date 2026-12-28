@@ -34,6 +34,9 @@ pub fn root() -> io::Result<PathBuf> {
 }
 
 pub fn perl() -> io::Result<Command> {
+    if env::var_os("RECS_TRACE_BACKEND").is_some() {
+        eprintln!("recs-backend=perl");
+    }
     let mut cmd = Command::new("perl");
     // Request the canonical serializer used by the Perl test harness.
     cmd.env("HARNESS_ACTIVE", "1")
@@ -95,6 +98,9 @@ pub fn text(args: &[String]) -> io::Result<Command> {
 }
 
 pub fn ts() -> io::Result<Command> {
+    if env::var_os("RECS_TRACE_BACKEND").is_some() {
+        eprintln!("recs-backend=ts");
+    }
     let root = root()?;
     let mut cmd = Command::new(root.join(if cfg!(windows) {
         "bin/recs.exe"
@@ -130,4 +136,27 @@ pub fn replay(args: &[String], mut input: impl Read) -> io::Result<i32> {
         }
     }
     Ok(status.code().unwrap_or(1))
+}
+
+// Build the BSON driver separately to keep its dependency features isolated.
+pub fn mongo(flags: &[String]) -> io::Result<Option<i32>> {
+    let name = if cfg!(windows) {
+        "recs-mongo.exe"
+    } else {
+        "recs-mongo"
+    };
+    let mut path = root()?.join("bin").join(name);
+    if !path.is_file() {
+        path = env::current_exe()?.with_file_name(name);
+        if !path.is_file() {
+            return Ok(None);
+        }
+    }
+    if env::var_os("RECS_TRACE_BACKEND").is_some() {
+        eprintln!("recs-backend=mongo");
+    }
+    match Command::new(path).args(flags).status()?.code() {
+        Some(64) => Ok(None),
+        code => Ok(Some(code.unwrap_or(1))),
+    }
 }

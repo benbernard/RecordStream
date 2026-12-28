@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import sqlite3
 import subprocess as sp
 import tempfile
 import time
@@ -26,11 +27,34 @@ class Case:
     data: bytes = b""
     reference: str = "perl"
     expected: tuple | None = None
+    backend: str = "rust"
+    artifact: Path | None = None
 
 
 def invoke(cmd, case):
+    if case.artifact:
+        case.artifact.unlink(missing_ok=True)
     result = sp.run(cmd + case.args, input=case.data, capture_output=True, timeout=25)
+    data = result.stdout
+    if case.artifact:
+        if not case.artifact.exists():
+            assert cmd == TS, case.name
+            data += b"missing output"
+        elif case.args[0] == "todb":
+            with sqlite3.connect(case.artifact) as db:
+                data += repr(db.execute("select * from sample order by id").fetchall()).encode()
+        else:
+            data += case.artifact.read_bytes()
+            assert cmd == TS or b"PNG" in data, case.name
+    if case.name == "Linux process projection":
+        # Compare a stable parent process, not the changing set of live children.
+        data = b"".join(line for line in data.splitlines(True) if json.loads(line).get("pid") == os.getpid())
+        assert data or cmd == TS, case.name
     message = result.stderr.lower()
+    if cmd == NATIVE:
+        marks = re.findall(rb"^recs-backend=(perl|ts|mongo)\n", message, re.M)
+        case.backend = marks[-1].decode() if marks else "rust"
+        message = re.sub(rb"^recs-backend=(perl|ts|mongo)\n", b"", message, flags=re.M)
     category = "silent"
     if message:
         category = "diagnostic"
@@ -42,7 +66,7 @@ def invoke(cmd, case):
             if re.search(pattern, message):
                 category = label
                 break
-    return result.stdout, category, result.returncode
+    return data, category, result.returncode
 
 
 def help_cases():
@@ -103,6 +127,8 @@ def data_cases(tmp):
                    b'{"x":1}\n{"x":3}\n{"x":5}\n')
     # Command documentation examples and both suites' operation fixtures.
     for cmd in [
+        "tognuplot --dump-to-screen --key value --lines",
+        "tognuplot --dump-to-screen --key id,value --bargraph",
         "grep 1", "grep 0", "grep '{{value}} > 0'", "grep -e '{{id}} == 1'",
         "grep '{{team}} eq \"a\"'", "grep '{{missing}} == 0'", "grep '$line % 2'",
         "eval '{{value}} * 2'", "eval '{{value}} > 1'", "eval '$r->{team}'",
@@ -148,9 +174,16 @@ def data_cases(tmp):
         ("tocsv -k x,y", '{"x":"hello world","y":"a,b"}\n{}\n'),
     ]:
         yield Case(cmd + " " + str(len(text)), shlex.split(cmd), text.encode())
+    yield Case("generate passthrough", ["generate","--passthrough","--keychain","parent",'"echo {}"'], b'{"a":1}\n')
     for label, blob in [
         ("empty", b""), ("missing", b"{}\n"), ("eof", b'{"x":4}'),
         ("raw utf8", '{"x":"🐈é字"}\n'.encode()), ("escaped", b'{"x":"\\u00e9\\n"}\n'),
+        ("duplicate key", b'{"x":1,"x":2}\n'),
+        ("duplicate nested", b'{"x":1,"nested":{"a":2,"a":3}}\n'),
+        ("past JS integer", b'{"x":9007199254740993}\n'),
+        ("past u64", b'{"x":18446744073709551616}\n'),
+        ("decimal integer", b'{"x":1.0}\n'),
+        ("scientific", b'{"x":10e10}\n'),
         ("huge", b'{"x":123456789012345678901234567890}\n'),
         ("float", b'{"x":1.000000000001e-25}\n'), ("malformed", b'{"x":1}\n{bad}\n'),
         ("deep", b'{"x":' + b"["*180 + b"1" + b"]"*180 + b"}\n"),
@@ -168,7 +201,16 @@ def data_cases(tmp):
 
 
 def driver_cases(tmp):
-    # Local files and synthetic text only. No live database or feed is needed.
+    # Local files, a loopback test fixture and synthetic text only.
+    yield Case("Linux process projection", ["fromps", "-k", "pid,ppid"])
+    yield Case("offline packet capture", ["fromtcpdump", "perl/tests/files/test-capture1.pcap"])
+    data = b'{"a":1,"value":5}\n{"a":2,"value":4}\n'
+    png = tmp / "graph.png"
+    yield Case("GD line graph", ["togdgraph","--type","line","--key","a,value","--png-file",str(png),
+                                 "--dump-use-spec"], data, artifact=png)
+    db = tmp / "write.sqlite"
+    yield Case("SQLite write", ["todb","--table","sample","-k","a=INTEGER,value=INTEGER",
+                                "--dbfile",str(db)], data, artifact=db)
     log = b'127.0.0.1 - - [07/Feb/2011:10:59:59 +0900] "GET /index HTTP/1.1" 200 128'
     yield Case("Apache common", ["fromapache"], log+b"\n")
     yield Case("Apache combined", ["fromapache", "--fast"], log+b' "-" "sample"\n')
@@ -184,6 +226,36 @@ def driver_cases(tmp):
         yield Case("Atom "+" ".join(flags), ["fromatomfeed",*flags,"file:perl/tests/files/testFeed1"])
     for flags in [["--table","recs"],["--sql","select * from recs where foo > 5"]]:
         yield Case("SQLite "+" ".join(flags), ["fromdb", *flags, "--dbfile","perl/tests/files/sqliteDB"])
+
+
+def mongo_case():
+    from bson.int64 import Int64
+    from mockupdb import MockupDB
+
+    # Match the original Perl suite's cursor while exercising real CLI option
+    # parsing, the wire protocol and cursor serialization on both drivers.
+    server = MockupDB()
+    server.run()
+    queries = []
+    def respond(request):
+        name = request.command_name.lower()
+        if name in ("ismaster", "hello"):
+            return request.ok(ismaster=True, maxBsonObjectSize=16777216, maxMessageSizeBytes=48000000,
+                              minWireVersion=0, maxWireVersion=17)
+        if name == "find":
+            queries.append((request.doc["find"], dict(request.doc["filter"])))
+            return request.ok(cursor={"id":Int64(0), "ns":"test.zip",
+                                      "firstBatch":[{"zip":2,"foo":"bar"},{"car":8,"zap":"blah"}]})
+        return request.ok()
+    server.autoresponds(respond)
+    try:
+        case = Case("MongoDB cursor", ["frommongo","--host",server.uri+"/?serverSelectionTimeoutMS=5000",
+                                       "--name","test","--collection","zip","--query","{x:'abc',}"])
+        result = check(case)
+        assert queries == [("zip", {"x":"abc"})] * 2 and case.backend == "mongo", (queries, case.backend)
+        return result
+    finally:
+        server.stop()
 
 
 def unicode_cases(tmp):
@@ -286,7 +358,7 @@ def check(case):
         print("FAIL", case.name, "expected", str(expected[0][:125]), expected[1:],
               "got", str(native[0][:125]), native[1:], flush=True)
     differences = [k for k, a, b in zip(["stdout", "stderr", "exit"], perl, ts) if a != b]
-    result = (case.name, expected == native, differences, reason)
+    result = (case.name, expected == native, differences, reason, case.backend, case.args[0])
     if case.reference == "utf8":
         result += ({k: [v[0].decode("utf-8", "backslashreplace"), *v[1:]]
                     for k, v in zip(["perl", "ts", "native"], (perl, ts, native))},)
@@ -307,7 +379,7 @@ def main():
         # dependencies. Optional XS modules, if present, remain available.
         local_lib = str(Path("perl/fatlib").resolve())
         os.environ["PERL5LIB"] = os.pathsep.join(filter(None, [local_lib, os.getenv("PERL5LIB")]))
-        os.environ.update(HARNESS_ACTIVE="1", PERL_HASH_SEED="0", PERL_PERTURB_KEYS="0",
+        os.environ.update(RECS_TRACE_BACKEND="1", HARNESS_ACTIVE="1", PERL_HASH_SEED="0", PERL_PERTURB_KEYS="0",
                           COLUMNS="100", LINES="30", LC_ALL="C", TZ="UTC", PAGER="cat",
                           XDG_CONFIG_HOME=directory, RECS_RUNTIME=str(Path.cwd()))
         global HAVE_XS
@@ -324,6 +396,8 @@ def main():
             cases.extend(unicode_cases(tmp))
         with ThreadPoolExecutor(opts.jobs) as pool:
             results = list(pool.map(check, cases))
+        if opts.group == "drivers":
+            results.append(mongo_case())
         if opts.report:
             Path(opts.report).write_text(json.dumps(results, indent=2)+"\n")
         passed = sum(r[1] for r in results)

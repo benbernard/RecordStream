@@ -356,7 +356,7 @@ impl Plan {
         f: &mut File,
         out: &mut impl Write,
         emitted: &mut bool,
-    ) -> io::Result<()> {
+    ) -> io::Result<bool> {
         use std::{
             io::{Seek, SeekFrom},
             os::unix::fs::FileExt,
@@ -365,7 +365,7 @@ impl Plan {
         const OVERLAP: usize = 4096;
         let metadata = f.metadata()?;
         if !metadata.is_file() || metadata.len() < 2 * STRIDE as u64 {
-            return Ok(());
+            return Ok(false);
         }
         let mut base = f.stream_position()?;
         let mut prefix = [0; 3];
@@ -401,26 +401,28 @@ impl Plan {
             }
         }
         f.seek(SeekFrom::Start(base))?;
-        Ok(())
+        Ok(true)
     }
 
     pub fn run(&self, args: &[String], out: &mut impl Write) -> io::Result<i32> {
         let mut emitted = false;
         #[cfg(unix)]
-        let source = {
+        let (source, checked_bom) = {
             use std::os::fd::AsFd;
             let mut f = if let Some(name) = &self.file {
                 File::open(name)?
             } else {
                 File::from(io::stdin().as_fd().try_clone_to_owned()?)
             };
-            if matches!(
+            let checked = if matches!(
                 self.actions[0],
                 Action::Grep(..) | Action::Eval(..) | Action::Xform(..) | Action::Input { .. }
             ) {
-                self.parallel_file(&mut f, out, &mut emitted)?;
-            }
-            f
+                self.parallel_file(&mut f, out, &mut emitted)?
+            } else {
+                false
+            };
+            (f, checked)
         };
         #[cfg(not(unix))]
         let source: Box<dyn Read + Send> = if let Some(name) = &self.file {
@@ -429,7 +431,9 @@ impl Plan {
             Box::new(io::stdin())
         };
         let mut reader = BufReader::with_capacity(4 * 1024 * 1024, source);
-        if !emitted && reader.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
+        #[cfg(not(unix))]
+        let checked_bom = false;
+        if !checked_bom && reader.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
             reader.consume(3);
         }
         if matches!(self.actions[0], Action::Array) {
