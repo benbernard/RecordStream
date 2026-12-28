@@ -10,12 +10,16 @@ mode = init['mode']
 code = init['code']
 expression = mode in ('grep', 'eval', 'assert')
 try:
-    program = compile(code, '<snippet>', 'eval' if expression else 'exec')
-except SyntaxError:
-    if mode != 'eval':
-        raise
-    expression = False
-    program = compile(code, '<snippet>', 'exec')
+    try:
+        program = compile(code, '<snippet>', 'eval' if expression else 'exec')
+    except SyntaxError:
+        if mode != 'eval':
+            raise
+        expression = False
+        program = compile(code, '<snippet>', 'exec')
+except SyntaxError as error:
+    print(json.dumps({"error": "SyntaxError: " + str(error)}), flush=True)
+    sys.exit(0)
 
 
 class BoundFields:
@@ -55,8 +59,12 @@ for line in sys.stdin:
     env = dict(r=record,record=record,Record=Record,emit=emit,__F=BoundFields(),
                filename=q['filename'],line_num=q['line'],json=json,re=re,math=math)
     log = io.StringIO()
-    with contextlib.redirect_stdout(log):
-        result = eval(program, {'__builtins__': __builtins__}, env)
+    try:
+        with contextlib.redirect_stdout(log):
+            result = eval(program, {'__builtins__': __builtins__}, env)
+    except Exception as error:
+        print(json.dumps({"error": type(error).__name__ + ": " + str(error)}), flush=True)
+        continue
     if mode=='eval' and isinstance(result,dict):
         for k,v in result.items():
             record[k] = v

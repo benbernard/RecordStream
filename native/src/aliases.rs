@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 pub type Map = BTreeMap<String, Vec<String>>;
-fn directory() -> io::Result<PathBuf> {
+pub fn directory() -> io::Result<PathBuf> {
     let root = env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| {

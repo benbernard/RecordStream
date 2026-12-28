@@ -49,7 +49,11 @@ sub compile_snippet {
         $src="package $pkg; $src";
     }
     my $fn=eval $src;
-    die $@ if $@;
+    if ($@) {
+        die $@ unless $sdk;
+        print $codec->encode({error=>"Compilation error: $@"}),"\n";
+        exit 0;
+    }
     return $fn;
 }
 my $suffix=$mode eq 'join'?'$d':($mode eq 'xform'||$mode eq 'annotate'||($sdk && $mode eq 'eval'))?'$r':'';
@@ -91,14 +95,20 @@ while(defined(my $msg=<STDIN>)){
     $paths=$q->{paths} if exists $q->{paths};
     my $r=$sdk ? RecsSDK->new($q->{r}) : App::RecordStream::Record->new($q->{r});
     @inputs=();@outputs=();$suppress=0;
-    my ($result,$printed)= (undef,'');
+    my ($result,$printed,$failure)= (undef,'',undef);
     {
         local *STDOUT;
         open STDOUT,'>',\$printed or die $!;
         binmode STDOUT,':utf8';
         $result=eval { $functions->{$q->{phase}}->($r,$q->{filename},$q->{before},$q->{after},$q->{line},$q->{other},$q->{a},$q->{b}) };
-        if ($@) { my $error=$@; die $error unless $mode eq 'aggregate'; $result={__exception=>$error} }
+        if ($@) {
+            my $error=$@;
+            if ($sdk) { $failure="Runtime error in $mode snippet: $error" }
+            elsif ($mode eq 'aggregate') { $result={__exception=>$error} }
+            else { die $error }
+        }
     }
+    if(defined $failure){print $codec->encode({error=>$failure}),"\n";next}
     utf8::decode($printed);
     my $truth=$result ? 1 : 0;
     if($mode eq 'eval' && !$sdk){$result=defined($result)?"$result":""}

@@ -28,6 +28,7 @@ mod sort;
 mod stream;
 mod text;
 mod ts_help;
+mod update;
 mod value;
 mod xml;
 
@@ -55,6 +56,9 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
     let ts = args.first().is_some_and(|s| s == "--ts");
     if ts {
         args.remove(0);
+        if let Some(status) = update::compatibility(&mut args) {
+            return Ok(status);
+        }
         if args.first().is_some_and(|s| s == "alias") {
             return aliases::run(&args[1..]);
         }
@@ -299,6 +303,8 @@ fn upstream_api() {
     let method = q["method"].as_str().unwrap();
     let value = match method {
         "docToHelpText" | "loadAllDocs" | "loadDocForCommand" => ts_help::api(method, &q["params"]),
+        "sdkSession" => snippets::test_session(&q["params"]),
+        name if name.starts_with("update.") => update::api(&name[7..], &q["params"]),
         _ => aliases::api(method, &q["params"]),
     };
     println!("RECS_TEST_RESULT={}", json!(value));

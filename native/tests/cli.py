@@ -49,6 +49,20 @@ def main():
         for source in sorted((ROOT/"tests/snippets").glob("*.test.ts")):
             text=re.sub(r'from "\.\./\.\./src/[^"]+"','from "../../adapter.ts"',source.read_text())
             (d/"tests/snippets"/source.name).write_text(text)
+        # Preserve the SDK suites' request/response assertions. The test
+        # executable uses the same persistent evaluator as the CLI.
+        for lang in ("python","perl"):
+            name_sdk=f"tests/snippets/{lang}_sdk/{lang}_sdk.test.ts"
+            text=(ROOT/name_sdk).read_text()
+            header='import {describe, test, expect} from "bun:test";\nimport {unit} from "../../../units.ts";\n'
+            if lang=="python":
+                fn='async function runSession(messages){return {responses:unit("sdkSession","python",messages),stderr:""}}\n'
+                body=text[text.index("function ofType"):]
+            else:
+                fn='async function runPerl(mode,code,records){return unit("sdkSession","perl",[{type:"init",mode,code},...records.map(data=>({type:"record",data})),{type:"done"}])}\n'
+                body=text[text.index('describe("Perl runner'):]
+            (d/name_sdk).parent.mkdir()
+            (d/name_sdk).write_text(header+fn+body)
         env=dict(HOME=tmp, PATH=tmp, TZ="UTC", RECS_NO_ENGINES="1", NO_COLOR="1",RECS_BINARY=str(d/"bin/recs"))
         for lang in ["node","perl","python3"]:
             if exe:=shutil.which(lang):
@@ -59,7 +73,9 @@ def main():
         aliases="tests/aliases.test.ts"
         text=(ROOT/aliases).read_text().replace('../src/aliases.ts','../units.ts').replace('["bun", RECS_BIN, ...args]','[process.env.RECS_BINARY!, "--ts", ...args]')
         (d/aliases).write_text(text)
-        cli=run([name,aliases])
+        updater="tests/updater.test.ts"
+        (d/updater).write_text((ROOT/updater).read_text().replace("../src/updater.ts","../units.ts"))
+        cli=run([name,aliases,updater])
         env.update(RECS_TRACE_BACKEND="1")
         capture=packets.stage(ROOT,d)
         clump="tests/clumpers/clumpers.test.ts"

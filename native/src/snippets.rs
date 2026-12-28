@@ -372,7 +372,9 @@ impl Evaluator {
                 ),
             );
         }
-        vm.exchange(&setup)?;
+        if let Some(error) = vm.exchange(&setup)?.get("error") {
+            return Err(io::Error::other(error.text()));
+        }
         Ok(vm)
     }
     fn exchange(&mut self, msg: &Row) -> io::Result<Row> {
@@ -427,7 +429,11 @@ impl Evaluator {
         }
         context.insert("phase".into(), phase.into());
         context.insert("r".into(), row.clone().into());
-        self.exchange(&context)
+        let reply = self.exchange(&context)?;
+        if let Some(error) = reply.get("error") {
+            return Err(io::Error::other(error.text()));
+        }
+        Ok(reply)
     }
     pub fn join(code: String, js: bool) -> io::Result<Self> {
         Self::new(&Options {
@@ -918,4 +924,59 @@ pub fn script(args: &[String]) -> io::Result<i32> {
         }
     }
     Ok(0)
+}
+
+// Adapt the legacy SDK tests' public init / record / done messages to the
+// persistent evaluator. CLI callers stop on errors. Protocol callers can
+// keep the same session alive and submit more records after a bad record.
+#[cfg(test)]
+pub fn test_session(params: &serde_json::Value) -> serde_json::Value {
+    use serde_json::json;
+    let language = Language::parse(params[0].as_str().unwrap()).unwrap();
+    let messages = params[1].as_array().unwrap();
+    let mode = messages[0]["mode"].as_str().unwrap();
+    if !matches!(mode, "grep" | "xform" | "eval" | "generate") {
+        return json!([{"type":"error","message":format!("Invalid mode: {mode}")}]);
+    }
+    let mut vm = match Evaluator::new(&Options {
+        language,
+        mode: mode.into(),
+        code: messages[0]["code"].as_str().unwrap().into(),
+        ..Default::default()
+    }) {
+        Ok(machine) => machine,
+        Err(err) => return json!([{"type":"error","message":err.to_string()}]),
+    };
+    let mut responses = vec![];
+    let convert = |v: Value| serde_json::from_str::<serde_json::Value>(&v.to_string()).unwrap();
+    for (i, msg) in messages.iter().skip(1).enumerate() {
+        if msg["type"] == "done" {
+            break;
+        }
+        let row = crate::json::driver(msg["data"].to_string().as_bytes()).unwrap();
+        let context = Row::from([
+            ("line".into(), (i + 1).into()),
+            ("filename".into(), "NONE".into()),
+        ]);
+        match vm.eval("code", &row, context) {
+            Ok(mut answer) => match mode {
+                "grep" => responses
+                    .push(json!({"type":"filter","passed":answer.get("truth").is_some_and(truth)})),
+                "eval" => responses
+                    .push(json!({"type":"result","data":convert(answer.remove("r").unwrap())})),
+                _ => {
+                    let mut items = objects(answer.remove("output"));
+                    if !answer.get("suppress").is_some_and(truth) {
+                        items.extend(objects(answer.remove("value")));
+                    }
+                    for obj in items {
+                        responses.push(json!({"type":"emit","data":convert(obj.into())}))
+                    }
+                }
+            },
+            Err(e) => responses.push(json!({"type":"error","message":e.to_string()})),
+        }
+        responses.push(json!({"type":"record_done"}));
+    }
+    json!(responses)
 }

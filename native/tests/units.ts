@@ -27,3 +27,13 @@ export const formatCommandList=()=>{
   if(p.exitCode || p.stderr.toString()!=="recs-backend=rust\n")throw Error("native help failed");
   return p.stdout.toString();
 };
+export const compareVersions=unit.bind(null,"update.compareVersions");
+export const getCurrentVersion=unit.bind(null,"update.getCurrentVersion");
+export const getConfigDir=unit.bind(null,"update.getConfigDir");
+export const getLastCheckTime=unit.bind(null,"update.getLastCheckTime");
+export const setLastCheckTime=unit.bind(null,"update.setLastCheckTime");
+export const getAvailableUpdate=unit.bind(null,"update.getAvailableUpdate");
+export const setAvailableUpdate=unit.bind(null,"update.setAvailableUpdate");
+export const clearAvailableUpdate=unit.bind(null,"update.clearAvailableUpdate");
+export const shouldCheck=unit.bind(null,"update.shouldCheck");
+export const printUpdateNotice=unit.bind(null,"update.printUpdateNotice");
