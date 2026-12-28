@@ -28,8 +28,7 @@ def main():
     catalog = {}
     for width in ("80", "100"):
         os.environ["COLUMNS"] = width
-        cases = [c for c in help_cases() if c.reference == "perl"
-                 and c.args[0] not in ("-l", "--list-commands", "--version")]
+        cases = [c for c in help_cases() if c.reference == "perl"]
         with ThreadPoolExecutor(6) as pool:
             catalog[width] = {"\t".join(c.args): data for c, data in zip(cases, pool.map(render, cases))}
         print(width, len(catalog[width]), flush=True)

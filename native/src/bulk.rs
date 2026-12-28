@@ -158,6 +158,8 @@ struct Table {
     widths: Vec<usize>,
     lines: BufWriter<SpooledTempFile>,
     header: bool,
+    separator: Option<String>,
+    clear: bool,
 }
 impl Table {
     fn push(&mut self, row: &Row) -> io::Result<bool> {
@@ -176,7 +178,14 @@ impl Table {
 
     fn finish(mut self, out: &mut impl Write) -> io::Result<()> {
         let empty = self.lines.stream_position()? == 0;
-        if self.header {
+        if let Some(delim) = &self.separator {
+            if self.header {
+                if !empty {
+                    out.write_all(self.names.join(delim).as_bytes())?;
+                }
+                writeln!(out)?;
+            }
+        } else if self.header {
             if empty {
                 return out.write_all(b"\n\n");
             }
@@ -201,21 +210,36 @@ impl Table {
         let mut buf = BufReader::with_capacity(128 * 1024, self.lines.into_inner()?);
         let mut storage = Vec::new();
         let mut i = 0;
+        let mut last = vec![String::new(); self.names.len()];
         while !buf.fill_buf()?.is_empty() {
             let mut size = [0; 8];
             buf.read_exact(&mut size)?;
             storage.resize(u64::from_le_bytes(size) as usize, 0);
             buf.read_exact(&mut storage)?;
-            let value = std::str::from_utf8(&storage).map_err(io::Error::other)?;
-            if i != 0 {
-                out.write_all(b"   ")?;
+            let mut value = std::str::from_utf8(&storage).map_err(io::Error::other)?;
+            if self.clear {
+                if value == last[i] {
+                    value = "";
+                } else {
+                    last[i] = value.to_owned();
+                    for cell in &mut last[i + 1..] {
+                        cell.clear();
+                    }
+                }
             }
-            write!(
-                out,
-                "{value}{:pad$}",
-                "",
-                pad = self.widths[i] - value.width()
-            )?;
+            if i != 0 {
+                out.write_all(self.separator.as_deref().unwrap_or("   ").as_bytes())?;
+            }
+            if self.separator.is_some() {
+                out.write_all(value.as_bytes())?;
+            } else {
+                write!(
+                    out,
+                    "{value}{:pad$}",
+                    "",
+                    pad = self.widths[i] - value.width()
+                )?;
+            }
             i += 1;
             if i == self.names.len() {
                 writeln!(out)?;
@@ -279,11 +303,17 @@ impl Bulk {
             "totable" => {
                 let mut names = vec![];
                 let mut header = true;
+                let mut clear = false;
+                let mut spreadsheet = false;
+                let mut delim = "\t".to_string();
                 let mut it = opts.iter();
                 while let Some(flag) = it.next() {
                     match flag.as_str() {
                         "-k" | "--key" | "-f" | "--field" => names.extend(keys(it.next()?)?),
                         "-n" | "--no-header" => header = false,
+                        "-s" | "--spreadsheet" => spreadsheet = true,
+                        "-d" | "--delim" => delim = it.next()?.clone(),
+                        "--clear" => clear = true,
                         _ => return None,
                     }
                 }
@@ -300,6 +330,8 @@ impl Bulk {
                     names,
                     lines: BufWriter::with_capacity(128 * 1024, spooled_tempfile(MEMORY)),
                     header,
+                    separator: spreadsheet.then_some(delim),
+                    clear,
                 })
             }
             _ => return None,

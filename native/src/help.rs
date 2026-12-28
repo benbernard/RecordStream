@@ -9,11 +9,12 @@ use std::{
 
 pub fn show(args: &[String]) -> io::Result<Option<i32>> {
     let command = args[0].as_str();
-    if !(matches!(command, "help" | "examples" | "story" | "--help" | "-h")
-        || args.get(1).is_some_and(|s| {
-            s.starts_with("--help") || s.starts_with("--show-") || s.starts_with("--list")
-        }))
-        || args.iter().any(|s| s.contains('\t'))
+    if !(matches!(
+        command,
+        "help" | "examples" | "story" | "--help" | "-h" | "--version" | "-l" | "--list-commands"
+    ) || args.get(1).is_some_and(|s| {
+        s.starts_with("--help") || s.starts_with("--show-") || s.starts_with("--list")
+    })) || args.iter().any(|s| s.contains('\t'))
         || env::var_os("RECS_SITELIB").is_some()
     {
         return Ok(None);

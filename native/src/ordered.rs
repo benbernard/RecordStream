@@ -326,7 +326,7 @@ fn annotate(args: &[String]) -> Option<Operation> {
         return None;
     }
     fields.sort();
-    let expr = Expr::parse(code, false)?;
+    let expr = Expr::ordered(code)?;
     let dest = expr.dest()?.to_owned();
     let mut cache: HashMap<String, Value> = HashMap::new();
     Some(records(move |mut row, out| {
@@ -338,7 +338,8 @@ fn annotate(args: &[String]) -> Option<Operation> {
         if let Some(v) = cache.get(&group) {
             row.insert(dest.clone(), v.clone());
         } else {
-            let v = expr.run(&mut row)?;
+            // Perl's annotation executor only runs for previously unseen keys.
+            let v = expr.run_at(&mut row, cache.len() as u64 + 1)?;
             cache.insert(group, v);
         }
         json(out, &row)
@@ -411,6 +412,93 @@ fn decollate(args: &[String]) -> Option<Operation> {
     }))
 }
 
+// Context selection must be serial, including overlaps. Perl queues a
+// forced trailing row again when it is in the next match's leading context.
+fn ordered_snippet(cmd: &str, opts: &[String]) -> Option<Operation> {
+    use std::collections::VecDeque;
+    let (mut after, mut before, mut context) = (0usize, 0usize, 0usize);
+    let mut invert = false;
+    let mut code = None;
+    let mut diagnostic = String::new();
+    let mut it = opts.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "-e" if code.is_none() => code = Some(it.next()?),
+            "-v" if cmd == "grep" => invert = true,
+            "-d" | "--diagnostic" if cmd == "assert" => diagnostic = it.next()?.clone(),
+            s if cmd == "grep"
+                && (s.starts_with("-A") || s.starts_with("-B") || s.starts_with("-C")) =>
+            {
+                let count = if s.len() == 2 {
+                    it.next()?.as_str()
+                } else {
+                    &s[2..]
+                };
+                let n = count.parse().ok()?;
+                match s.as_bytes()[1] {
+                    b'A' => after = n,
+                    b'B' => before = n,
+                    _ => context = n,
+                }
+            }
+            s if !s.starts_with('-') && code.is_none() => code = Some(a),
+            _ => return None,
+        }
+    }
+    if context > 0 {
+        after = context;
+        before = context;
+    }
+    let code = code?.clone();
+    let expr = Expr::ordered(&code)?;
+    let cmd = cmd.to_owned();
+    let mut previous = VecDeque::new();
+    let mut forced = 0;
+    let mut seen = false;
+    let mut number = 0;
+    Some(Box::new(move |line, out| {
+        let Some(data) = line else {
+            return Some(Flow::Exit(i32::from(cmd == "grep" && !seen)));
+        };
+        number += 1;
+        let mut row = decode(data, false)?;
+        let result = expr.run_at(&mut row, number)?;
+        match cmd.as_str() {
+            "grep" if truth(&result) == invert => {
+                if forced > 0 {
+                    json(out, &row)?;
+                    forced -= 1;
+                }
+                if before > 0 {
+                    if previous.len() == before {
+                        previous.pop_front();
+                    }
+                    previous.push_back(row);
+                }
+                Some(Flow::Next)
+            }
+            "grep" => {
+                for r in previous.drain(..) {
+                    json(out, &r)?;
+                }
+                seen = true;
+                forced = after;
+                json(out, &row)
+            }
+            "eval" => {
+                out.extend_from_slice(scalar(&result)?.as_bytes());
+                out.push(10);
+                Some(Flow::Next)
+            }
+            "assert" if !truth(&result) => {
+                eprintln!("Assertion failed! {diagnostic}\nExpression: « {code} »\nFilename: -\nLine: {number}");
+                Some(Flow::Exit(255))
+            }
+            _ => json(out, &row),
+        }
+    }))
+}
+
 pub fn parse(args: &[String]) -> Option<Operation> {
     let cmd = args[0].as_str();
     let opts = &args[1..];
@@ -425,15 +513,7 @@ pub fn parse(args: &[String]) -> Option<Operation> {
         "annotate" => annotate(opts),
         "stream2table" => pivot(opts),
         "decollate" => decollate(opts),
-        "assert" if opts.len() == 1 => {
-            let expr = Expr::parse(&opts[0], false)?;
-            Some(records(move |mut row, out| {
-                if !truth(&expr.run(&mut row)?) {
-                    return None;
-                }
-                json(out, &row)
-            }))
-        }
+        "grep" | "xform" | "eval" | "assert" => ordered_snippet(cmd, opts),
         "fromcsv" | "fromsplit" | "tocsv" => crate::delimited::parse(cmd, &options(opts)),
         _ => crate::text::parse(cmd, opts),
     }

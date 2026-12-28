@@ -13,7 +13,7 @@ use tempfile::tempfile;
 #[derive(PartialOrd, Ord, PartialEq, Eq)]
 enum Key {
     Number(i64),
-    Text(String),
+    Bytes(Vec<u8>),
 }
 type Entry = (Key, u64, Vec<u8>);
 
@@ -41,8 +41,15 @@ impl PartialOrd for Head {
 const RUN_BYTES: usize = 64 * 1024 * 1024;
 const FAN_IN: usize = 32;
 
+struct Field {
+    name: String,
+    numeric: bool,
+    descending: bool,
+    all: bool,
+}
+
 pub struct Sort {
-    field: String,
+    fields: Vec<Field>,
     numeric: bool,
     reverse: bool,
     records: Vec<Entry>,
@@ -56,26 +63,39 @@ impl Sort {
     pub fn parse(args: &[String]) -> Option<Self> {
         let mut it = args.iter();
         let mut reverse = false;
-        let mut spec = None;
+        let mut fields = vec![];
         while let Some(arg) = it.next() {
             match arg.as_str() {
                 "-r" | "--reverse" => reverse = true,
-                "--key" | "-k" if spec.is_none() => spec = Some(it.next()?),
+                "--key" | "-k" => {
+                    for spec in it.next()?.split(',') {
+                        let (name, kind) = spec.split_once('=').unwrap_or((spec, ""));
+                        if !key(name) {
+                            return None;
+                        }
+                        let descending = kind.starts_with('-');
+                        let kind = kind.strip_prefix(['+', '-']).unwrap_or(kind);
+                        let all = kind.ends_with('*');
+                        let numeric = match kind.strip_suffix('*').unwrap_or(kind) {
+                            "n" | "num" | "nat" | "natural" | "numeric" => true,
+                            "" | "l" | "lex" | "lexical" => false,
+                            _ => return None,
+                        };
+                        fields.push(Field {
+                            name: name.into(),
+                            numeric,
+                            descending,
+                            all,
+                        });
+                    }
+                }
                 _ => return None,
             }
         }
-        let spec = spec?;
-        let (field, kind) = spec.split_once('=').unwrap_or((spec, "lex"));
-        if !key(field) {
-            return None;
-        }
-        let numeric = match kind {
-            "n" | "num" | "numeric" => true,
-            "l" | "lex" | "lexical" => false,
-            _ => return None,
-        };
+        let first = fields.first()?;
+        let numeric = fields.len() == 1 && first.numeric && !first.descending && !first.all;
         Some(Self {
-            field: field.to_owned(),
+            fields,
             numeric,
             reverse,
             records: vec![],
@@ -88,39 +108,67 @@ impl Sort {
 
     pub fn push_line(&mut self, line: &[u8]) -> io::Result<bool> {
         if let Some(flat) = crate::flat::Flat::parse(line) {
-            let Some(v) = flat.get(&self.field) else {
+            let Some(k) = self.make_key(|name| flat.get(name)) else {
                 return Ok(false);
             };
             let mut encoded = Vec::with_capacity(line.len() + 1);
             flat.write(&mut encoded, None);
-            return self.insert(&v, encoded);
+            return self.insert(k, encoded);
         }
         let Some(row) = crate::json::decode(line, false) else {
             return Ok(false);
         };
         self.push(&row)
     }
+
+    // Lexicographically comparable composite keys. Escape NUL and use a
+    // smaller terminator so a prefix sorts before any longer field. Flip
+    // the sign bit for signed integers and invert descending components.
+    fn make_key(&self, get: impl Fn(&str) -> Option<serde_json::Value>) -> Option<Key> {
+        if self.numeric {
+            return Some(Key::Number(get(&self.fields[0].name)?.as_i64()?));
+        }
+        let mut bytes = vec![];
+        for field in &self.fields {
+            let v = get(&field.name)?;
+            let start = bytes.len();
+            let all = field.all && v == "ALL";
+            if field.all {
+                bytes.push(u8::from(all));
+            }
+            if !all {
+                if field.numeric {
+                    bytes.extend_from_slice(&((v.as_i64()? as u64) ^ (1 << 63)).to_be_bytes());
+                } else {
+                    for b in scalar(&v).filter(|_| !v.is_null())?.bytes() {
+                        bytes.push(b);
+                        if b == 0 {
+                            bytes.push(255);
+                        }
+                    }
+                    bytes.extend_from_slice(&[0, 0]);
+                }
+            }
+            if field.descending {
+                for b in &mut bytes[start..] {
+                    *b = !*b;
+                }
+            }
+        }
+        Some(Key::Bytes(bytes))
+    }
     fn push(&mut self, row: &Row) -> io::Result<bool> {
-        let Some(v) = row.get(&self.field) else {
+        let Some(k) = self.make_key(|name| row.get(name).cloned()) else {
             return Ok(false);
         };
         let mut line = sonic_rs::to_vec(row).map_err(io::Error::other)?;
         line.push(10);
-        self.insert(v, line)
+        self.insert(k, line)
     }
-    fn insert(&mut self, v: &serde_json::Value, line: Vec<u8>) -> io::Result<bool> {
-        let k = if self.numeric {
-            let Some(n) = v.as_i64() else {
-                return Ok(false);
-            };
-            Key::Number(n)
-        } else {
-            let Some(s) = scalar(v).filter(|_| !v.is_null()) else {
-                return Ok(false);
-            };
-            self.bytes += s.len();
-            Key::Text(s)
-        };
+    fn insert(&mut self, k: Key, line: Vec<u8>) -> io::Result<bool> {
+        if let Key::Bytes(bytes) = &k {
+            self.bytes += bytes.capacity();
+        }
         self.bytes += std::mem::size_of::<Entry>() + line.capacity();
         self.records.push((k, self.seq, line));
         self.seq += 1;
@@ -211,9 +259,9 @@ fn write_entry(w: &mut impl Write, (k, seq, line): &Entry) -> io::Result<()> {
     w.write_all(&seq.to_le_bytes())?;
     match k {
         Key::Number(n) => w.write_all(&n.to_le_bytes())?,
-        Key::Text(s) => {
+        Key::Bytes(s) => {
             w.write_all(&(s.len() as u64).to_le_bytes())?;
-            w.write_all(s.as_bytes())?;
+            w.write_all(s)?;
         }
     }
     w.write_all(&(line.len() as u64).to_le_bytes())?;
@@ -233,7 +281,7 @@ fn read_entry(r: &mut impl io::BufRead, numeric: bool) -> io::Result<Option<Entr
     } else {
         let mut s = vec![0; u64::from_le_bytes(buf) as usize];
         r.read_exact(&mut s)?;
-        Key::Text(String::from_utf8(s).map_err(io::Error::other)?)
+        Key::Bytes(s)
     };
     r.read_exact(&mut buf)?;
     let mut line = vec![0; u64::from_le_bytes(buf) as usize];
@@ -243,7 +291,7 @@ fn read_entry(r: &mut impl io::BufRead, numeric: bool) -> io::Result<Option<Entr
 
 #[test]
 fn external_matches_memory() {
-    for spec in ["x", "x=n"] {
+    for spec in ["x", "x=n", "x=-n,n", "x=lex,n=-num"] {
         for reverse in [true, false] {
             let mut args = vec!["-k".into(), spec.into()];
             if reverse {

@@ -33,6 +33,9 @@ fn field(s: &str, fast: bool) -> Option<&str> {
 
 impl Atom {
     fn parse(s: &str, fast: bool) -> Option<Self> {
+        if !fast && s == "$line" {
+            return Some(Self::Field(s.into()));
+        }
         if let Some(arg) = s.strip_prefix("length(").and_then(|s| s.strip_suffix(')')) {
             return Some(Self::Length(field(arg.trim(), fast)?.into()));
         }
@@ -75,6 +78,8 @@ pub struct Expr {
 fn split_atom(s: &str, fast: bool) -> Option<(Atom, &str)> {
     let end = if let Some(q @ ('\'' | '"')) = s.chars().next() {
         s[1..].find(q)? + 2
+    } else if s.starts_with("$line") {
+        5
     } else if s.starts_with("length(") {
         s.find(')')? + 1
     } else if s.starts_with("{{") {
@@ -94,21 +99,40 @@ fn split_atom(s: &str, fast: bool) -> Option<(Atom, &str)> {
 
 impl Expr {
     pub fn parse(s: &str, fast: bool) -> Option<Self> {
+        Self::parse_mode(s, fast, false)
+    }
+
+    pub fn ordered(s: &str) -> Option<Self> {
+        Self::parse_mode(s, false, true)
+    }
+
+    fn parse_mode(s: &str, fast: bool, line: bool) -> Option<Self> {
+        if !line && s.contains("$line") {
+            return None;
+        }
         let s = s.trim();
         let s = s.strip_suffix(';').unwrap_or(s).trim_end();
         let (mut left, mut rest) = split_atom(s, fast)?;
         let mut dest = None;
         if rest.starts_with('=') && !rest.starts_with("==") {
             let Atom::Field(name) = left else { return None };
+            if name == "$line" {
+                return None;
+            }
             dest = Some(name);
             (left, rest) = split_atom(rest[1..].trim_start(), fast)?;
         }
         let binary = if rest.is_empty() {
             None
         } else {
-            let op = ["==", "!=", ">=", "<=", "eq", "ne", ">", "<", "+", "-", "*"]
-                .into_iter()
-                .find(|op| rest.starts_with(op))?;
+            let op = [
+                "==", "!=", ">=", "<=", "eq", "ne", ">", "<", "+", "-", "*", "%",
+            ]
+            .into_iter()
+            .find(|op| rest.starts_with(op))?;
+            if op == "%" && fast {
+                return None;
+            }
             let right = Atom::parse(rest[op.len()..].trim_start(), fast)?;
             // A false comparison is a dual-valued scalar in Perl.
             if dest.is_some() && !fast && !matches!(op, "+" | "-" | "*") {
@@ -147,6 +171,7 @@ impl Expr {
                         "+" => x.checked_add(y)?.into(),
                         "-" => x.checked_sub(y)?.into(),
                         "*" => x.checked_mul(y)?.into(),
+                        "%" if y > 0 => x.checked_rem_euclid(y)?.into(),
                         "==" => flag(x == y),
                         "!=" => flag(x != y),
                         "<" => flag(x < y),
@@ -162,7 +187,17 @@ impl Expr {
     }
 
     pub fn run(&self, row: &mut Row) -> Option<Value> {
-        let v = self.evaluate(|k| row.get(k).cloned())?;
+        self.run_at(row, 0)
+    }
+
+    pub fn run_at(&self, row: &mut Row, line: u64) -> Option<Value> {
+        let v = self.evaluate(|k| {
+            if k == "$line" && line > 0 {
+                Some(line.into())
+            } else {
+                row.get(k).cloned()
+            }
+        })?;
         if let Some(name) = &self.dest {
             row.insert(name.clone(), v.clone());
         }
