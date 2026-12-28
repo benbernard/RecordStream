@@ -67,6 +67,12 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
         return Ok(0);
     }
     let flags = &args[1..];
+    if (command == "help" && flags == ["--sqlite"])
+        || (matches!(command, "todb" | "fromdb") && flags == ["--help-sqlite"])
+    {
+        print!("{}", include_str!("../sqlite.txt"));
+        return Ok(0);
+    }
     if command == "--help-fast"
         || (command == "help" && flags == ["--fast"])
         || (matches!(command, "grep" | "eval" | "xform") && flags == ["--help-fast"])

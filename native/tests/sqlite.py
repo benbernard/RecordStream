@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""Exercise the SQLite shorthand with only the native executable installed."""
+import json
+from pathlib import Path
+import shutil
+import sqlite3
+import subprocess
+from tempfile import TemporaryDirectory
+
+
+def main():
+    with TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        exe = work/'recs'
+        shutil.copy2('native/target/release/recs',exe)
+        def call(*args,rows=(),error=False):
+            p = subprocess.run([exe,*args],cwd=work,env={'PATH':tmp,'HOME':tmp,'RECS_TRACE_BACKEND':'1'},
+                               input=''.join(json.dumps(v,ensure_ascii=False)+'\n' for v in rows).encode(),
+                               capture_output=True,timeout=10)
+            assert p.stderr.startswith(b'recs-backend=rust\n')
+            if error:
+                assert p.returncode!=0 and b'sqlite error:' in p.stderr,(args,p.stderr)
+                return p.stderr
+            assert p.returncode==0 and p.stderr==b'recs-backend=rust\n',(args,p.stderr)
+            return [json.loads(line) for line in p.stdout.splitlines()]
+        sample={'id':7,'名':'Zoë 🌙','a/b':'001','n':3.25,'tags':['a',1,False],'child':{'x':1},'active':True,'empty':None}
+        call('todb','sample.sqlite',rows=[sample])
+        assert call('fromdb','sample.sqlite')==[sample]
+        text="a'b"+'é'*1024
+        call('todb','sample.sqlite','other table',rows=[{'key"':text},{'extra':3}])
+        assert call('fromdb','sample.sqlite','other table')==[{'key"':text,'extra':None},{'key"':None,'extra':3}]
+        call('todb','--sqlite','sample.sqlite','--table','other table',rows=[{'a':1}])
+        assert call('fromdb','--sqlite','sample.sqlite','--table','other table')[-1]=={'a':1,'key"':None,'extra':None}
+        call('todb','--sqlite','nodot','--table','select',rows=[{'x':'001'},{'x':3}])
+        assert call('fromdb','--sqlite','nodot','--table','select')==[{'x':'001'},{'x':3}]
+        call('todb','sample.sqlite','--drop',rows=[{'z':1}])
+        assert call('fromdb','sample.sqlite')==[{'z':1}]
+        call('todb','missing/out.db',rows=[sample],error=True)
+        assert not (work/'missing').exists()
+        invalid=work/'data.sqlite3'
+        invalid.write_bytes(b'this is not a database')
+        call('todb',invalid,rows=[sample],error=True)
+        assert invalid.read_bytes()==b'this is not a database'
+        call('fromdb','missing.db',error=True)
+        assert not (work/'missing.db').exists()
+        call('todb','empty.db',rows=[{}],error=True)
+        call('todb','--dbfile','legacy.sqlite',rows=[{'s':text},{'s':None,'t':1}])
+        assert call('fromdb','--dbfile','legacy.sqlite','--table','recs')==[{'id':1,'s':text[:255]},{'id':2,'s':''}]
+        with sqlite3.connect(work/'required.db') as db:
+            db.execute('CREATE TABLE recs (id INTEGER PRIMARY KEY, field TEXT NOT NULL)')
+        call('todb','required.db',rows=[{'id':1,'field':'ok'},{'id':2}],error=True)
+        assert call('fromdb','required.db')==[] # rollback the first insert too
+        call('todb','sample.sqlite','--drop',rows=[{'n':1.25}])
+        assert call('fromdb','sample.sqlite','--sql','select n * 2 as val from recs')==[{'val':2.5}]
+    print('12 SQLite creation, round-trip and error checks passed')
+
+
+if __name__=='__main__':
+    main()

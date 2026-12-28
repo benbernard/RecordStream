@@ -568,6 +568,13 @@ def main():
         decoder = sp.check_output(["perl","-MJSON::MaybeXS","-e","print JSON::MaybeXS::JSON()"]).decode()
         os.environ["RECS_JSON_BACKEND"] = {"JSON::PP":"PP", "JSON::XS":"JSONXS",
                                            "Cpanel::JSON::XS":"XS"}[decoder]
+        # Perl 5.38 and 5.40 have different addition fast paths for NVs
+        # larger than 2**53. Detect the behavior of this Perl executable.
+        legacy = sp.check_output(PERL+["eval","{{x}} + 1"],input=b'{"x":1e+18}\n')
+        if legacy.strip()==b"1000000000000000001":
+            os.environ["RECS_PERL_NV_ADD"]="wide"
+        else:
+            os.environ.pop("RECS_PERL_NV_ADD",None)
         print("Perl reference decoder", decoder, flush=True)
         cases = []
         if opts.group in ("all","help"):

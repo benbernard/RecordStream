@@ -1,24 +1,77 @@
-//! SQLite operations. Parse and validate the connection options before opening the database.
-use crate::value::{Row, Value};
-use crate::{
-    expr::{key, scalar},
-    json::driver,
+//! DBI-compatible options and SQLite support. The shorthand has a separate
+//! schema policy so it never changes the meaning of existing --dbfile calls.
+use crate::value::{Number, Row, Value};
+use crate::{expr::scalar, json::driver};
+use rusqlite::{
+    params_from_iter,
+    types::{Value as SqlValue, ValueRef},
+    Connection,
 };
-use rusqlite::{params_from_iter, types::ValueRef, Connection};
 use std::io::{self, BufRead, Write};
 
+#[cfg(feature = "server-db")]
+mod server;
+
+#[derive(Default)]
 pub struct Database {
     path: String,
     sql: Option<String>,
     table: String,
     fields: Vec<(String, String)>,
     drop_table: bool,
+    driver: String,
+    host: String,
+    port: Option<u16>,
+    database: String,
+    user: String,
+    password: String,
+    easy: bool,
+    debug: bool,
+    filename: Option<String>,
 }
-
 fn quote(s: &str) -> String {
     format!("\"{}\"", s.replace('"', "\"\""))
 }
-
+fn bytes(s: &[u8]) -> Value {
+    match std::str::from_utf8(s) {
+        Ok(s) => s.into(),
+        Err(_) => s.iter().copied().map(char::from).collect::<String>().into(),
+    }
+}
+fn fields(list: &str) -> Option<Vec<(String, String)>> {
+    // A DECIMAL precision may contain a comma.
+    let mut depth = 0i32;
+    let mut start = 0;
+    let mut pairs = vec![];
+    for (i, c) in list
+        .char_indices()
+        .chain(std::iter::once((list.len(), ',')))
+    {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            ',' if depth == 0 => {
+                let spec = &list[start..i];
+                start = i + 1;
+                let (k, t) = spec.split_once('=').unwrap_or((spec, ""));
+                if k.is_empty()
+                    || k.contains('\0')
+                    || !t
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || " _(),".contains(c))
+                {
+                    return None;
+                }
+                pairs.push((k.into(), t.into()));
+            }
+            _ => {}
+        }
+        if !(0..=1).contains(&depth) {
+            return None;
+        }
+    }
+    (depth == 0).then_some(pairs)
+}
 impl Database {
     pub fn parse(args: &[String]) -> Option<Self> {
         let insert = match args[0].as_str() {
@@ -26,181 +79,404 @@ impl Database {
             "todb" => true,
             _ => return None,
         };
-        let mut table = None;
-        let mut sql = None;
-        let mut fields = vec![];
-        let mut drop_table = false;
-        let mut path = None;
-
-        let mut it = args[1..].iter();
+        let mut d = Self {
+            path: "testDb".into(),
+            table: "recs".into(),
+            driver: "sqlite".into(),
+            ..Default::default()
+        };
+        let mut has_table = false;
+        let mut has_path = false;
+        let mut it = args[1..].iter().map(String::as_str);
         while let Some(a) = it.next() {
-            match a.as_str() {
-                "--dbfile" => path = Some(it.next()?.clone()),
-                "--type" if it.next()? == "sqlite" => {}
-                "--sql" if !insert => sql = Some(it.next()?.clone()),
-                "--table" => table = Some(it.next()?.clone()),
-                "--drop" if insert => drop_table = true,
+            let (k, v) = if a.starts_with("--") {
+                a.split_once('=').map_or((a, None), |(k, v)| (k, Some(v)))
+            } else {
+                (a, None)
+            };
+            let mut next = || v.or_else(|| it.next());
+            match k {
+                "--sqlite" | "--dbfile" => {
+                    d.path = next()?.into();
+                    d.easy = k == "--sqlite";
+                    has_path = true
+                }
+                "--type" => d.driver = next()?.into(),
+                "--sql" if !insert => d.sql = Some(next()?.into()),
+                "--table" => {
+                    d.table = next()?.into();
+                    has_table = true
+                }
+                "--drop" if insert => d.drop_table = true,
+                "--debug" if insert => d.debug = true,
+                "--db" | "--dbname" => d.database = next()?.into(),
+                "--host" => d.host = next()?.into(),
+                "--port" => d.port = Some(next()?.parse().ok()?),
+                "--user" => d.user = next()?.into(),
+                "--password" => d.password = next()?.into(),
+                "--filename-key" | "--fk" if !insert => d.filename = Some(next()?.into()),
                 "-k" | "--key" | "-f" | "--fields" if insert => {
-                    for field in it.next()?.split(',') {
-                        let (name, kind) = field.split_once('=').unwrap_or((field, ""));
-                        if !key(name)
-                            || !matches!(
-                                kind.to_ascii_uppercase().as_str(),
-                                "" | "TEXT"
-                                    | "REAL"
-                                    | "INTEGER"
-                                    | "BLOB"
-                                    | "NUMERIC"
-                                    | "VARCHAR(255)"
-                            )
-                        {
-                            return None;
+                    for (name, t) in fields(next()?)? {
+                        if let Some((_, kind)) = d.fields.iter_mut().find(|(n, _)| *n == name) {
+                            *kind = t
+                        } else {
+                            d.fields.push((name, t))
                         }
-                        fields.push((name.into(), kind.into()));
                     }
+                }
+                path if !path.starts_with('-')
+                    && !has_path
+                    && [".db", ".sqlite", ".sqlite3"]
+                        .iter()
+                        .any(|s| path.ends_with(s)) =>
+                {
+                    d.path = path.into();
+                    d.easy = true;
+                    has_path = true
+                }
+                table if !table.starts_with('-') && d.easy && !has_table => {
+                    d.table = table.into();
+                    has_table = true
                 }
                 _ => return None,
             }
         }
-        if !insert && sql.is_none() && table.is_none() {
-            return None;
-        }
-        let table = table.unwrap_or_else(|| "recs".into());
-        if !insert && !key(&table) {
-            return None;
-        }
-        if !insert && sql.is_none() {
-            sql = Some(format!("SELECT * FROM {}", quote(&table)));
-        }
-        if sql
-            .as_ref()
-            .is_some_and(|q| !q.trim_start().to_ascii_lowercase().starts_with("select "))
+        if !matches!(d.driver.as_str(), "pg" | "mysql" | "sqlite")
+            || d.table.contains('\0')
+            || d.table.is_empty()
+            || d.path.is_empty()
         {
             return None;
         }
-        Some(Self {
-            path: path.unwrap_or_else(|| "testDb".into()),
-            table,
-            fields,
-            drop_table,
-            sql,
-        })
-    }
-
-    pub fn run(self, _args: &[String], out: &mut impl Write) -> io::Result<i32> {
-        let result = if let Some(sql) = &self.sql {
-            self.select(sql, out)
-        } else {
-            let mut input = io::stdin().lock();
-            if input.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
-                input.consume(3);
+        if d.driver != "sqlite" && has_path {
+            return None;
+        }
+        if !insert && d.sql.is_none() {
+            if !has_table && !d.easy {
+                return None;
             }
-            self.insert(&mut input)
+            let table = d
+                .table
+                .split('.')
+                .map(|s| d.identifier(s))
+                .collect::<Vec<_>>()
+                .join(".");
+            d.sql = Some(format!("SELECT * FROM {table}"));
+        }
+        Some(d)
+    }
+    fn identifier(&self, s: &str) -> String {
+        if self.driver == "mysql" {
+            format!("`{}`", s.replace('`', "``"))
+        } else {
+            quote(s)
+        }
+    }
+    fn infer(&mut self, row: &Row) {
+        if self.fields.is_empty() {
+            self.fields
+                .extend(row.keys().map(|k| (k.clone(), String::new())))
+        }
+    }
+    fn values(&self, row: &Row) -> io::Result<Vec<String>> {
+        self.fields
+            .iter()
+            .map(|(k, t)| {
+                let value = scalar(crate::expr::lookup(row, k).unwrap_or(&Value::Null))
+                    .ok_or_else(|| io::Error::other("invalid field"))?;
+                Ok(if t.is_empty() {
+                    value.chars().take(255).collect()
+                } else {
+                    value
+                })
+            })
+            .collect()
+    }
+    fn emit(&self, mut row: Row, out: &mut impl Write) -> io::Result<()> {
+        if let Some(k) = &self.filename {
+            row.insert(k.clone(), "NONE".into());
+        }
+        crate::value::write_row(out, &row)?;
+        writeln!(out)
+    }
+    fn trace(&self, out: &mut impl Write, sql: &str) -> io::Result<()> {
+        if self.debug {
+            if !self.password.is_empty() && sql.contains(&self.password) {
+                writeln!(out, "Running: [redacted]")?
+            } else {
+                writeln!(out, "Running: {sql}")?
+            }
+        }
+        Ok(())
+    }
+    fn trace_insert(
+        &self,
+        out: &mut impl Write,
+        prefix: &str,
+        values: &[String],
+    ) -> io::Result<()> {
+        if self.debug {
+            let shown = values
+                .iter()
+                .zip(&self.fields)
+                .map(|(v, (name, _))| {
+                    if matches!(
+                        name.to_ascii_lowercase().as_str(),
+                        "password" | "pass" | "passwd" | "token" | "secret"
+                    ) {
+                        return "'[redacted]'".to_owned();
+                    }
+                    if self.driver == "mysql" {
+                        format!("'{}'", v.replace('\\', "\\\\").replace('\'', "\\'"))
+                    } else {
+                        format!("'{}'", v.replace('\'', "''"))
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(",");
+            self.trace(out, &format!("{prefix} ({shown})"))?;
+        }
+        Ok(())
+    }
+    fn create_sql(&self) -> String {
+        let id = match self.driver.as_str() {
+            "pg" => "GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY",
+            "mysql" => "PRIMARY KEY AUTO_INCREMENT",
+            _ => "PRIMARY KEY AUTOINCREMENT",
+        };
+        let cols = self
+            .fields
+            .iter()
+            .map(|(k, t)| {
+                let kind = if t.is_empty() { "VARCHAR(255)" } else { t };
+                format!(" {} {kind}", self.identifier(k))
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        format!(
+            "CREATE TABLE {} ( id INTEGER {id}, {cols} )",
+            self.identifier(&self.table)
+        )
+    }
+    fn insert_sql(&self) -> (String, String) {
+        let names = self
+            .fields
+            .iter()
+            .map(|(k, _)| self.identifier(k))
+            .collect::<Vec<_>>()
+            .join(",");
+        let params = (1..=self.fields.len())
+            .map(|i| {
+                if self.driver == "pg" {
+                    format!("${i}")
+                } else {
+                    "?".into()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        let prefix = format!(
+            "INSERT INTO {} ({names}) VALUES",
+            self.identifier(&self.table)
+        );
+        let sql = format!("{prefix} ({params})");
+        (prefix, sql)
+    }
+    pub fn run(self, _args: &[String], out: &mut impl Write) -> io::Result<i32> {
+        let mut input = io::stdin().lock();
+        if self.sql.is_none() && input.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
+            input.consume(3)
+        }
+        let name = self.driver.clone();
+        let result = if name != "sqlite" {
+            #[cfg(feature = "server-db")]
+            {
+                self.server(&mut input, out)
+            }
+            #[cfg(not(feature = "server-db"))]
+            {
+                Err(io::Error::other("server drivers disabled at build time"))
+            }
+        } else if let Some(sql) = &self.sql {
+            self.select(sql, out)
+        } else if self.easy {
+            self.create_file(&mut input, out)
+        } else {
+            self.insert(&mut input, out)
         };
         if let Err(e) = result {
-            eprintln!("SQLite error: {e}");
+            if e.kind() == io::ErrorKind::BrokenPipe {
+                return Err(e);
+            }
+            eprintln!("{name} error: {e}");
             return Ok(255);
         }
         Ok(0)
     }
     fn select(&self, sql: &str, out: &mut impl Write) -> io::Result<()> {
-        let db = Connection::open(&self.path).map_err(io::Error::other)?;
-        let mut q = db.prepare(sql).map_err(io::Error::other)?;
-        if !q.readonly() {
-            return Err(io::Error::other("expected a read-only query"));
+        let db = if self.easy {
+            Connection::open_with_flags(&self.path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        } else {
+            Connection::open(&self.path)
         }
-        let cols = q.column_names().map(|k| k.to_string()).collect::<Vec<_>>();
+        .map_err(io::Error::other)?;
+        let mut q = db.prepare(sql).map_err(io::Error::other)?;
+        let cols = q
+            .columns()
+            .map(|k| (k.name().to_owned(), k.decl_type() == Some("RECS_JSON TEXT")))
+            .collect::<Vec<_>>();
         let mut rows = q.query([]).map_err(io::Error::other)?;
         while let Some(row) = rows.next().map_err(io::Error::other)? {
             let mut values = Row::new();
-            for (n, k) in cols.iter().enumerate() {
+            for (n, (k, json)) in cols.iter().enumerate() {
                 let v = match row.get_ref(n).map_err(io::Error::other)? {
                     ValueRef::Null => Value::Null,
                     ValueRef::Integer(i) => i.into(),
                     ValueRef::Real(x) => x.into(),
-                    ValueRef::Text(bytes) | ValueRef::Blob(bytes) => {
-                        match std::str::from_utf8(bytes) {
-                            Ok(s) => s.into(),
-                            Err(_) => bytes
-                                .iter()
-                                .copied()
-                                .map(char::from)
-                                .collect::<String>()
-                                .into(),
-                        }
+                    ValueRef::Text(data) if *json => {
+                        let wrapped = [b"{\"v\":".as_slice(), data, b"}"].concat();
+                        driver(&wrapped)
+                            .and_then(|mut m| m.remove("v"))
+                            .unwrap_or_else(|| bytes(data))
                     }
+                    ValueRef::Text(data) | ValueRef::Blob(data) => bytes(data),
                 };
                 values.insert(k.clone(), v);
             }
-            crate::value::write_row(out, &values)?;
-            out.write_all(b"\n")?;
+            self.emit(values, out)?;
         }
-
         Ok(())
     }
-    fn insert(mut self, input: &mut dyn BufRead) -> io::Result<()> {
-        let mut connection = Connection::open(&self.path).map_err(io::Error::other)?;
-        let db = connection.transaction().map_err(io::Error::other)?;
-        let table = quote(&self.table);
+    fn insert(mut self, input: &mut dyn BufRead, out: &mut impl Write) -> io::Result<()> {
+        let mut db = Connection::open(&self.path).map_err(io::Error::other)?;
+        let tx = db.transaction().map_err(io::Error::other)?;
         if self.drop_table {
-            db.execute(&format!("DROP TABLE IF EXISTS {table}"), [])
+            let drop = format!("DROP TABLE {}", quote(&self.table));
+            self.trace(out, &drop)?;
+            tx.execute(&format!("DROP TABLE IF EXISTS {}", quote(&self.table)), [])
                 .map_err(io::Error::other)?;
         }
         let mut insert = None;
         for line in input.split(10) {
-            let line = line?;
             let row =
-                driver(&line).ok_or_else(|| io::Error::other("invalid JSON row for SQLite"))?;
+                driver(&line?).ok_or_else(|| io::Error::other("invalid JSON row for SQLite"))?;
             if insert.is_none() {
-                if self.fields.is_empty() {
-                    self.fields
-                        .extend(row.keys().map(|k| (k.clone(), String::new())));
-                }
-                let mut create = format!(
-                    "CREATE TABLE IF NOT EXISTS {table} (id INTEGER PRIMARY KEY AUTOINCREMENT"
-                );
-                for (k, kind) in &self.fields {
-                    let kind = if kind.is_empty() {
-                        "VARCHAR(255)"
-                    } else {
-                        kind
-                    };
-                    create.push_str(&format!(", {} {kind}", quote(k)));
-                }
-                create.push(')');
-                db.execute(&create, []).map_err(io::Error::other)?;
-                let names = self
-                    .fields
-                    .iter()
-                    .map(|(k, _)| quote(k))
-                    .collect::<Vec<_>>()
-                    .join(",");
-                let params = vec!["?"; self.fields.len()].join(",");
-                insert = Some(
-                    db.prepare(&format!("INSERT INTO {table} ({names}) VALUES ({params})"))
-                        .map_err(io::Error::other)?,
-                );
+                self.infer(&row);
+                let create = self.create_sql();
+                self.trace(out, &create)?;
+                tx.execute(
+                    &create.replacen("CREATE TABLE", "CREATE TABLE IF NOT EXISTS", 1),
+                    [],
+                )
+                .map_err(io::Error::other)?;
+                let (prefix, sql) = self.insert_sql();
+                insert = Some((prefix, tx.prepare(&sql).map_err(io::Error::other)?));
             }
-            let values = self
-                .fields
-                .iter()
-                .map(|(k, kind)| {
-                    let value = scalar(crate::expr::lookup(&row, k).unwrap_or(&Value::Null))
-                        .ok_or_else(|| io::Error::other("SQLite requires scalar values"))?;
-                    Ok(if kind.is_empty() {
-                        value.chars().take(255).collect()
+            let (prefix, stmt) = insert.as_mut().unwrap();
+            let values = self.values(&row)?;
+            self.trace_insert(out, prefix, &values)?;
+            stmt.execute(params_from_iter(values))
+                .map_err(io::Error::other)?;
+        }
+        drop(insert);
+        tx.commit().map_err(io::Error::other)
+    }
+
+    // The path shorthand preserves the caller's id and never adds a
+    // synthetic key. SQLite's no-affinity columns keep numbers and strings
+    // distinct. Mark structured values so fromdb can decode them losslessly.
+    fn create_file(mut self, input: &mut dyn BufRead, out: &mut impl Write) -> io::Result<()> {
+        let mut db = Connection::open(&self.path).map_err(io::Error::other)?;
+        let tx = db.transaction().map_err(io::Error::other)?;
+        let table = quote(&self.table);
+        if self.drop_table {
+            tx.execute(&format!("DROP TABLE IF EXISTS {table}"), [])
+                .map_err(io::Error::other)?;
+        }
+        let introspect = "SELECT name,type FROM pragma_table_info(?) ORDER BY cid";
+        let mut known = tx
+            .prepare(introspect)
+            .map_err(io::Error::other)?
+            .query_map([&self.table], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })
+            .map_err(io::Error::other)?
+            .collect::<Result<std::collections::BTreeMap<_, _>, _>>()
+            .map_err(io::Error::other)?;
+        let infer = self.fields.is_empty();
+        let mut stmt = None;
+        for line in input.split(10) {
+            let row =
+                driver(&line?).ok_or_else(|| io::Error::other("invalid JSON row for SQLite"))?;
+            if infer {
+                for (k, v) in &row {
+                    if !self.fields.iter().any(|(name, _)| name == k) {
+                        let kind = known.get(k).cloned().unwrap_or_else(|| match v {
+                            Value::Bool(_) | Value::Array(_) | Value::Object(_) => {
+                                "RECS_JSON TEXT".into()
+                            }
+                            _ => String::new(),
+                        });
+                        self.fields.push((k.clone(), kind));
+                        stmt = None;
+                    }
+                }
+            }
+            if stmt.is_none() {
+                if self.fields.is_empty() && known.is_empty() {
+                    return Err(io::Error::other(
+                        "cannot infer columns from an empty object, specify -k",
+                    ));
+                }
+                for (k, t) in &self.fields {
+                    if known.contains_key(k) {
+                        continue;
+                    }
+                    if k.is_empty() || k.contains('\0') {
+                        return Err(io::Error::other("invalid SQLite column name"));
+                    }
+                    let col = quote(k);
+                    let sql = if known.is_empty() {
+                        format!("CREATE TABLE {table} ({col} {t})")
                     } else {
-                        value
-                    })
-                })
-                .collect::<io::Result<Vec<String>>>()?;
-            insert
-                .as_mut()
+                        format!("ALTER TABLE {table} ADD COLUMN {col} {t}")
+                    };
+                    self.trace(out, &sql)?;
+                    tx.execute(&sql, []).map_err(io::Error::other)?;
+                    known.insert(k.clone(), t.clone());
+                }
+                let sql = if self.fields.is_empty() {
+                    format!("INSERT INTO {table} DEFAULT VALUES")
+                } else {
+                    self.insert_sql().1
+                };
+                self.trace(out, &sql)?;
+                stmt = Some(tx.prepare(&sql).map_err(io::Error::other)?);
+            }
+            let values = self.fields.iter().map(|(k, _)| {
+                let cell = if infer {
+                    row.get(k)
+                } else {
+                    crate::expr::lookup(&row, k)
+                };
+                match cell.unwrap_or(&Value::Null) {
+                    Value::Null => SqlValue::Null,
+                    v if known[k] == "RECS_JSON TEXT" => SqlValue::Text(v.to_string()),
+                    Value::Number(Number::Int(i)) => i64::try_from(*i)
+                        .map(SqlValue::Integer)
+                        .unwrap_or_else(|_| SqlValue::Text(i.to_string())),
+                    Value::Number(n) => SqlValue::Real(n.float()),
+                    Value::String(s) => SqlValue::Text(s.clone()),
+                    Value::Bool(b) => SqlValue::Integer(i64::from(*b)),
+                    v => SqlValue::Text(v.to_string()),
+                }
+            });
+            stmt.as_mut()
                 .unwrap()
                 .execute(params_from_iter(values))
                 .map_err(io::Error::other)?;
         }
-        drop(insert);
-        db.commit().map_err(io::Error::other)
+        drop(stmt);
+        tx.commit().map_err(io::Error::other)
     }
 }

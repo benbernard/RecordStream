@@ -38,6 +38,7 @@ jobs:
       - name: Differential suite and short benchmark
         if: matrix.platform == 'linux-x64'
         run: |
+          python native/tests/sqlite.py
           python native/tests/standalone.py --report standalone.json
           python native/diff.py --report differences.json
           python native/bench/run.py --sizes empty,ten,short --cases grep,xform,eval,sort,collate,fromcsv --runs 3 --require-native
@@ -45,10 +46,11 @@ jobs:
         if: matrix.platform == 'linux-x64'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install --no-install-recommends -y libdbd-sqlite3-perl libtie-ixhash-perl libxml-twig-perl liblist-moreutils-perl libwww-perl libtext-csv-xs-perl libcpanel-json-xs-perl libnet-pcap-perl libnetpacket-perl libnet-dns-perl libproc-processtable-perl libgd-graph-perl libmongodb-perl python3-mockupdb
+          sudo apt-get install --no-install-recommends -y libdbd-sqlite3-perl libdbd-pg-perl libdbd-mysql-perl libtie-ixhash-perl libxml-twig-perl liblist-moreutils-perl libwww-perl libtext-csv-xs-perl libcpanel-json-xs-perl libnet-pcap-perl libnetpacket-perl libnet-dns-perl libproc-processtable-perl libgd-graph-perl libmongodb-perl python3-mockupdb
           python native/log_drivers.py "$RUNNER_TEMP/perl"
           export PERL5LIB="$RUNNER_TEMP/perl"
           bash native/check-options.sh
+          python native/tests/servers.py --report servers.json
           python native/tests/mixed.py --report mixed.json
           /usr/bin/python3 native/diff.py --group drivers --report drivers.json
           python native/coverage.py differences.json drivers.json > coverage.md
@@ -65,6 +67,7 @@ jobs:
             measurements.csv
             standalone.json
             mixed.json
+            servers.json
       - name: Package standalone binary
         run: python native/package.py recs-${{ matrix.platform }}.tar.gz
       - uses: actions/upload-artifact@v4

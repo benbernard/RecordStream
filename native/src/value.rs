@@ -335,6 +335,19 @@ impl Number {
         }
     }
     pub fn math(self, other: Self, op: &str) -> Option<Self> {
+        // Older Perl addition can use the integer representation of a large
+        // integral NV when there is still a sign bit and an overflow bit.
+        static WIDE: LazyLock<bool> =
+            LazyLock::new(|| std::env::var("RECS_PERL_NV_ADD").as_deref() == Ok("wide"));
+        if matches!(op, "+" | "-") && matches!(self, Self::Float(_)) && *WIDE {
+            let x = self.float();
+            if x.abs() > 9_007_199_254_740_992.
+                && (-4_611_686_018_427_387_904.0..4_611_686_018_427_387_904.0).contains(&x)
+                && matches!(other, Self::Int(_))
+            {
+                return Self::Int(x as i128).math(other, op);
+            }
+        }
         let (a, b) = (self.float(), other.float());
         if let (Self::Int(x), Self::Int(y)) = (self, other) {
             let n = match op {

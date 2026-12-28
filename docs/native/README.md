@@ -5,6 +5,8 @@ single Rust executable. Neither the Perl nor the TypeScript recs CLI is
 bundled or invoked. There is no input replay. The reference implementations
 are required for the differential tests.
 
+* [Database commands](databases.md) include SQLite creation with
+  `recs todb sales.db`, PostgreSQL and MySQL.
 * [Command examples and three-way differences](coverage.md) cover 44 Perl
   command names. The examples demonstrate specific invocations. Full option
   coverage and the mapping from the original test suites remain in progress.
@@ -170,7 +172,7 @@ JSON encoders locally. Each variant passed all 277 data cases.
 ## Remaining work
 
 The full Perl and TS suite port, option audit, TS-specific operations,
-PostgreSQL and MySQL, simpler SQLite creation, final benchmarks and an
+final benchmarks and an
 independent review are still open. The command inventory is not a promise
 that every valid invocation works. Unimplemented options now fail locally.
 Custom site modules, interactive tools, uncommon graph settings and
