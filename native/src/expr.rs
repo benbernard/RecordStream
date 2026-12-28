@@ -41,8 +41,11 @@ fn valid_path(path: &str) -> bool {
         && parts.all(|p| {
             key(p)
                 || p.strip_prefix('#').is_some_and(|n| {
-                    n.bytes().all(|c| c.is_ascii_digit())
-                        && n.parse::<u32>().is_ok_and(|i| i <= 1_000_000)
+                    if n.bytes().all(|c| c.is_ascii_digit()) {
+                        n.parse::<u32>().is_ok_and(|i| i <= 1_000_000)
+                    } else {
+                        key(n.strip_prefix('-').unwrap_or(n))
+                    }
                 })
         })
 }
@@ -342,6 +345,10 @@ pub fn path_mut<'a>(row: &'a mut Row, k: &str) -> Option<&'a mut Value> {
     let mut v = row.entry(parts.next()?.into_owned()).or_default();
     for part in parts {
         if let Some(i) = part.strip_prefix('#') {
+            if !i.bytes().all(|c| c.is_ascii_digit()) && v.as_object().is_some() {
+                v = v.as_object_mut()?.entry(part.into_owned()).or_default();
+                continue;
+            }
             let i = i.parse::<usize>().ok().filter(|i| *i <= 1_000_000)?;
             if v.is_null() {
                 *v = Value::Array(vec![])

@@ -190,3 +190,32 @@ stderr. The test covers ten closed-reader cases. Three further cases place
 invalid UTF-8 after 600,000 valid lines. File arguments, redirects and pipes
 all preserve the complete prefix and return status 2. Reproduce on Linux
 with `python3 native/tests/pipes.py`.
+
+## Nested selectors and process portability
+
+**Medium severity, fixed.** A second generator crosses nine nested and
+array paths with nine container shapes, including a missing container,
+a scalar, sparse arrays and objects. It also runs twelve key groups through
+three commands. All 117 comparisons passed under each decoder. Run
+`python3 native/diff.py --group keys`. The CSV reference-address check
+requires precisely two hash and two array cells and preserves the rest of
+the output. The probes caught decimal grouping keys turning into strings,
+a stale match for malformed array selectors, missing lookahead in patterns
+and a missing root path in reference groups. Key group patterns use PCRE2.
+
+**Reproducible Perl error retained.** With `{"a":[1,2],"k":1}` as input,
+`tocsv -k '!.*!f!s'` prints the header `a/#index,a/#index,k` and exits
+255. The array walker in KeyGroups.pm appends the literal `#index`. This
+is consistent across runs. TS prints `a/#0,a/#1,k` and `1,2,1`, status
+0. Default native dispatch reproduces the Perl header and status. Native
+`--ts` expands the numeric indices. For portable scripts specify the
+individual selectors with `-k 'a/#0,a/#1,k'`. A future change to Perl
+should interpolate the actual array index and release the two fixes together.
+
+**Medium severity, platform limit.** Linux fromps uses the proc filesystem.
+The macOS and Windows builds now query native process tables through
+sysinfo. A live unit test projects the running test's PID, parent PID and
+source label, without logging any process arguments or environment data.
+The portable reader omits Linux-specific counters, inaccessible fields
+and fields the platform API does not provide. It cannot promise identical
+units or state names for every version of Proc::ProcessTable.

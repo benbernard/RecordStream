@@ -55,6 +55,7 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
         return snippets::script(&args[usize::from(args[0] == "--")..]);
     }
     let ts = args.first().is_some_and(|s| s == "--ts");
+    let _ = groups::TYPESCRIPT.set(ts);
     if ts {
         args.remove(0);
         if let Some(status) = update::compatibility(&mut args) {
@@ -295,6 +296,7 @@ fn main() {
         Err(e)
             if e.to_string()
                 .starts_with("Can't use an undefined value as an ARRAY reference")
+                || e.to_string().starts_with("Cannot select non-numeric index")
                 || e.to_string().starts_with("Illegal division by zero") =>
         {
             eprintln!("{e}");

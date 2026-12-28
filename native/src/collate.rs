@@ -1075,7 +1075,7 @@ impl Bucket {
                                 "".into()
                             } else if *PURE
                                 && capacity.is_none()
-                                && matches!(value, Value::Number(_) | Value::Literal(_))
+                                && matches!(value, Value::Number(Number::Int(_)))
                             {
                                 value.text().into()
                             } else {
@@ -1249,6 +1249,7 @@ impl Aggregate {
                 match level {
                     Level::Keys(spec) => {
                         for name in crate::groups::expand(&spec, row)?.into_iter().rev() {
+                            crate::groups::check_index(&name, row)?;
                             self.levels.push(Level::Key {
                                 source: Input::Key(name.clone()),
                                 name,

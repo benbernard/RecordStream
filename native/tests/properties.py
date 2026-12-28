@@ -142,3 +142,58 @@ def cases(tmp, Case, seed):
             yield Case(
                 f"prefix {args[0]} {bad!r}", args, records(rows[:7]) + bad + b"\n"
             )
+
+
+def keys(Case):
+    """Cross path selectors with incompatible containers and sparse inputs."""
+    nested = records(
+        [
+            dict(
+                a={"b": 1, "b2": 3}, c=[{"k": 7}, 4], host="b", month=2, tag=True, v=1.5
+            ),
+            dict(
+                a={"b": 2, "b2": 4},
+                c=[{"k": 8}, 5],
+                host="a",
+                month=2,
+                tag=False,
+                v=1.7,
+            ),
+        ]
+    )
+    for spec in [
+        "!.*!s",
+        "!.*!s!d=2",
+        "!.*!s!d=3",
+        "!.*!s!rr",
+        "!.*!f!s",
+        "!^a/!f!s",
+        "!^c/!f!s",
+        "@hos,@mon",
+        "a/b,c/#0/k",
+        "!^a!f!s!d=2",
+        "!^h!s",
+        "!^(?=h)!s",
+    ]:
+        for cmd in ("tocsv", "totable", "collate"):
+            args = [cmd, "-k", spec]
+            if cmd == "collate":
+                args.extend(["-a", "count"])
+            yield Case(f"key group {cmd} {spec}", args, nested)
+    for spec in (
+        "a/b",
+        "a/#0",
+        "a/#0/b",
+        "a/0",
+        "a/#1",
+        "a/#-1",
+        "a/#42",
+        "a/c/d",
+        "a/b/c",
+    ):
+        for value in (None, True, 1, 1.5, "x", {}, [], [{"b": 1}], {"b": 1}):
+            yield Case(
+                f"key {spec} in {value!r}",
+                ["xform", "{{dest}} = {{" + spec + "}}"],
+                records([dict(a=value)]),
+            )

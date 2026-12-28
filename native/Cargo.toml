@@ -70,5 +70,9 @@ optional = true
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
 
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+sysinfo = { version = "0.40.5", default-features = false, features = ["system", "user"] }
+
 [dev-dependencies]
+sysinfo = { version = "0.40.5", default-features = false, features = ["system", "user"] }
 sha2 = "0.10.9"

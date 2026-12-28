@@ -1,8 +1,19 @@
 //! Expand key groups only when their binding record becomes available.
 use crate::expr::fuzzy;
 use crate::value::{Row, Value};
-use regex::Regex;
-use std::io;
+use std::{io, sync::OnceLock};
+// Set once at dispatch, before any workers bind a pattern to the first row.
+pub static TYPESCRIPT: OnceLock<bool> = OnceLock::new();
+
+pub fn check_index(name: &str, row: &Row) -> io::Result<()> {
+    if name.split_once("/#index").is_some_and(|(before, after)| {
+        (after.is_empty() || after.starts_with('/'))
+            && matches!(crate::expr::lookup(row, before), Some(Value::Array(_)))
+    }) {
+        return Err(io::Error::other("Cannot select non-numeric index: #index"));
+    }
+    Ok(())
+}
 
 /// Return the normalized form used by both the CLI and the Perl snippet API.
 pub fn parse(spec: &str) -> io::Result<Row> {
@@ -54,7 +65,13 @@ pub fn expand(spec: &str, row: &Row) -> io::Result<Vec<String>> {
             continue;
         }
         let parsed = parse(key)?;
-        let pattern = Regex::new(parsed["REGEX"].as_str().unwrap()).map_err(io::Error::other)?;
+        let pattern = pcre2::bytes::RegexBuilder::new()
+            .utf(true)
+            .ucp(true)
+            .build(parsed["REGEX"].as_str().unwrap())
+            .map_err(io::Error::other)?;
+        let matches = |name: &str| pattern.is_match(name.as_bytes()).map_err(io::Error::other);
+        let ts = TYPESCRIPT.get().copied().unwrap_or_default();
         let flags = parsed["OPTIONS"].as_object().unwrap();
         let depth = flags
             .get("depth")
@@ -66,11 +83,16 @@ pub fn expand(spec: &str, row: &Row) -> io::Result<Vec<String>> {
         let full = flags.contains_key("full_match");
         let sort = flags.contains_key("sort");
         let offset = result.len();
+        // The Perl walk starts at depth one with the record itself.
+        if !ts && refs && (full || depth <= 1) && matches("")? {
+            eprintln!("Use of uninitialized value in key group");
+            result.push(String::new());
+        }
         let mut stack: Vec<_> = row.iter().rev().map(|(k, v)| (k.clone(), 1, v)).collect();
         while let Some((name, level, value)) = stack.pop() {
             if (full || level + 1 >= depth)
                 && (refs || !matches!(value, Value::Object(_) | Value::Array(_) | Value::Bool(_)))
-                && pattern.is_match(&name)
+                && matches(&name)?
             {
                 result.push(name.clone());
             }
@@ -81,13 +103,19 @@ pub fn expand(spec: &str, row: &Row) -> io::Result<Vec<String>> {
                             .rev()
                             .map(|(k, v)| (format!("{name}/{k}"), level + 1, v)),
                     ),
-                    Value::Array(items) => stack.extend(
-                        items
-                            .iter()
-                            .enumerate()
-                            .rev()
-                            .map(|(i, v)| (format!("{name}/#{i}"), level + 1, v)),
-                    ),
+                    Value::Array(items) => {
+                        stack.extend(items.iter().enumerate().rev().map(|(i, v)| {
+                            // Perl's KeyGroups.pm appends the literal "#index".
+                            // Reading it subsequently fails. Preserve the CLI
+                            // error and CSV header, but use real indices in TS mode.
+                            let path = if ts {
+                                format!("{name}/#{i}")
+                            } else {
+                                format!("{name}/#index")
+                            };
+                            (path, level + 1, v)
+                        }))
+                    }
                     _ => {}
                 }
             }

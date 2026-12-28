@@ -251,6 +251,13 @@ fn output(args: &[String]) -> Option<Operation> {
             out.push(10);
             header = false;
         }
+        if let Err(e) = fields
+            .iter()
+            .try_for_each(|k| crate::groups::check_index(k, &row))
+        {
+            eprintln!("{e}");
+            return Some(Flow::Exit(255));
+        }
         for (i, k) in fields.iter().enumerate() {
             if i > 0 {
                 out.extend_from_slice(&delim)

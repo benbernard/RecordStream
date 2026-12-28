@@ -34,6 +34,7 @@ impl Table {
                 crate::groups::expand(pattern, row)?
             };
             for name in new_names {
+                crate::groups::check_index(&name, row)?;
                 if !self.names.contains(&name) {
                     self.names.push(name);
                     self.widths.push(0)

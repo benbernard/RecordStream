@@ -558,6 +558,14 @@ def check(case):
                 return (re.sub(rb'^\{"n":[0-9]+,', b'{"n":ADDRESS,', result[0]), *result[1:])
             expected, native = mask(perl), mask(native)
             reason = "Perl reference address in n varies between processes"
+    if case.name == "key group tocsv !.*!s!rr":
+        def reference_cells(result):
+            cells, count = re.subn(rb"(HASH|ARRAY)\(0x[0-9a-f]+\)",rb"\1(address)",result[0])
+            assert count == 4
+            assert cells.count(b"HASH(address)") == cells.count(b"ARRAY(address)") == 2
+            return cells, *result[1:]
+        expected, native = reference_cells(perl), reference_cells(native)
+        reason = "CSV reference cells contain process-specific addresses"
     if case.name == "grammar top-level array":
         def hide_address(result):
             data, count = re.subn(rb'ARRAY\(0x[0-9a-f]+\)',b"ARRAY(address)",result[0])
@@ -585,7 +593,7 @@ def check(case):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--group", choices=["help","data","unicode","drivers","properties","all"], default="all")
+    parser.add_argument("--group", choices=["help","data","unicode","drivers","properties","keys","all"], default="all")
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--seed", type=int, default=786129)
     parser.add_argument("--report")
@@ -640,6 +648,11 @@ def main():
             from tests.properties import cases as properties
             for case in properties(tmp, Case, opts.seed):
                 case.group = "properties"
+                cases.append(case)
+        if opts.group in ("all", "keys", "data"):
+            from tests.properties import keys as key_cases
+            for case in key_cases(Case):
+                case.group = "keys"
                 cases.append(case)
         with ThreadPoolExecutor(opts.jobs) as pool:
             results = list(pool.map(check, cases))

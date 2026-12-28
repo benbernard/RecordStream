@@ -20,7 +20,7 @@ are required for the differential tests.
   These are medians of three runs at `b04208a` with
   `grep '{{value}} > 49'`. Each native run required an explicit Rust
   trace with no snippet interpreter. The rest of the matrix is running.
-* Local checks passed 833 comparisons with JSON::PP and 494 data cases
+* Local checks passed 950 comparisons with JSON::PP and 611 data cases
   with each XS decoder. Those totals include 9 intentional arithmetic
   differences with PP, 27 with Cpanel::JSON::XS and 17 with JSON::XS. 42 optional driver cases passed.
   The [isolated mixed-input checks](../../native/tests/mixed.py) passed
@@ -196,7 +196,7 @@ python3 native/coverage.py differences.json drivers.json > coverage.md
 The [ledger](coverage.md#case-ledger) records each comparison, including
 Unicode fixes, TS extensions, driver differences and changing Perl
 reference addresses. The generated scalar cases ran against all three
-JSON encoders locally. Each variant passed all 494 data cases.
+JSON encoders locally. Each variant passed all 611 data cases.
 
 ## Remaining work
 
@@ -205,7 +205,7 @@ examples, five sources and five transforms. These are design ideas only.
 
 Final benchmarks and independent review are still open. The command inventory is not a promise
 that every valid invocation works. Unimplemented options now fail locally.
-Custom site modules, interactive tools, uncommon graph settings and
-non-Linux process tables need further work. Perl's hash order can choose
+Custom site modules, interactive tools and uncommon graph settings need
+further work. Portable process tables omit fields unavailable on the host. Perl's hash order can choose
 any of several tied modes or order unmatched join keys differently.
 The native implementation makes a deterministic choice in those cases.

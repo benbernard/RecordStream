@@ -1,5 +1,38 @@
 //! Process table projections. Avoid reading cmdline, environ and other
 //! potentially large fields unless the selected projection includes them.
+struct Projection<'a> {
+    keys: Vec<&'a str>,
+    convert: bool,
+    filename: Option<&'a String>,
+}
+
+fn projection<'a>(args: &'a [String], defaults: &'static str) -> Option<Projection<'a>> {
+    let mut keys = vec![];
+    let mut convert = true;
+    let mut filename = None;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--no-uid-convert" {
+            convert = false;
+            continue;
+        }
+        let s = it.next()?;
+        match a.as_str() {
+            "-k" | "--key" | "-f" | "--field" => keys.extend(s.split(',')),
+            "--fk" | "--filename-key" => filename = Some(s),
+            _ => return None,
+        }
+    }
+    if keys.is_empty() {
+        keys.extend(defaults.split_whitespace())
+    }
+    Some(Projection {
+        keys,
+        convert,
+        filename,
+    })
+}
+
 #[cfg(target_os = "linux")]
 mod linux {
     use serde_json::{Map, Value};
@@ -186,25 +219,14 @@ mod linux {
         }
     }
     pub fn run(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<Option<i32>> {
-        let mut keys = vec![];
-        let mut convert = true;
-        let mut filename = None;
-        let mut it = args.iter();
-        while let Some(a) = it.next() {
-            if a == "--no-uid-convert" {
-                convert = false;
-                continue;
-            }
-            let Some(s) = it.next() else { return Ok(None) };
-            match a.as_str() {
-                "-k" | "--key" | "-f" | "--field" => keys.extend(s.split(',')),
-                "--fk" | "--filename-key" => filename = Some(s),
-                _ => return Ok(None),
-            }
-        }
-        if keys.is_empty() {
-            keys.extend(FIELDS.split_whitespace())
-        }
+        let Some(super::Projection {
+            keys,
+            convert,
+            filename,
+        }) = super::projection(args, FIELDS)
+        else {
+            return Ok(None);
+        };
         let users = fs::read_to_string("/etc/passwd")
             .unwrap_or_default()
             .lines()
@@ -308,9 +330,7 @@ mod linux {
 }
 #[cfg(target_os = "linux")]
 pub use linux::run;
+#[cfg(any(not(target_os = "linux"), test))]
+mod portable;
 #[cfg(not(target_os = "linux"))]
-pub fn run(_: &[String], _: &mut impl std::io::Write, _: bool) -> std::io::Result<Option<i32>> {
-    Err(std::io::Error::other(
-        "fromps requires a Linux proc filesystem",
-    ))
-}
+pub use portable::run;

@@ -231,7 +231,7 @@ pub fn invalid(line: &[u8], fast: bool) -> i32 {
     let pp = *PURE && !*crate::value::JSON_XS;
     let text = std::str::from_utf8(line).unwrap().trim_end();
     match serde_json::from_str::<serde_json::Value>(text) {
-        Ok(serde_json::Value::Object(_)) => eprintln!("duplicate keys are not allowed"),
+        Ok(serde_json::Value::Object(_)) => eprintln!("invalid field path or duplicate record key"),
         Ok(_) => eprintln!("JSON text must be an object or array"),
         Err(error) => {
             let reason = error.to_string();
