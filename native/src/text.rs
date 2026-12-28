@@ -389,7 +389,7 @@ fn pretty(args: &[String]) -> Option<Operation> {
     while let Some(a) = it.next() {
         match a.as_str() {
             "-1" | "--one" => limit = 1,
-            "-n" => limit = it.next()?.parse().ok()?,
+            "-n" | "--n" => limit = it.next()?.parse().ok()?,
             "--keys" | "--key" | "-k" => fields.extend(keys(it.next()?)?),
             "--nonested" => fmt.nested = false,
             "--aligned" => align = true,

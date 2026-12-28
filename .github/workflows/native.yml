@@ -40,6 +40,7 @@ jobs:
         run: |
           python native/tests/sqlite.py
           python native/tests/standalone.py --report standalone.json
+          python native/tests/ts.py --report ts-replay.json
           python native/diff.py --report differences.json
           python native/bench/run.py --sizes empty,ten,short --cases grep,xform,eval,sort,collate,fromcsv --runs 3 --require-native
       - name: Exercise local file and database drivers
@@ -66,6 +67,7 @@ jobs:
             xs.json
             measurements.csv
             standalone.json
+            ts-replay.json
             mixed.json
             servers.json
       - name: Package standalone binary

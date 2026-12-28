@@ -34,7 +34,7 @@ pub enum Stage {
     Ordered(Operation),
     Bulk(Box<Bulk>),
     Script(Box<Runner>),
-    Program(Vec<String>, File),
+    Program(Vec<String>, File, bool),
 }
 impl Stage {
     fn parse(args: &[String]) -> Option<Self> {
@@ -64,7 +64,7 @@ impl Stage {
             }
             Self::Bulk(b) => b.push(line, out),
             Self::Script(r) => r.push(decode(line, false).ok_or_else(invalid)?, out),
-            Self::Program(_, f) => {
+            Self::Program(_, f, _) => {
                 f.write_all(line)?;
                 writeln!(f)
             }
@@ -78,7 +78,7 @@ impl Stage {
             }
             Self::Bulk(b) => return b.finish(out),
             Self::Script(mut r) => r.finish(&mut buf)?,
-            Self::Program(cmd, mut f) => {
+            Self::Program(cmd, mut f, ts) => {
                 f.rewind()?;
                 let mut child = Command::new(&cmd[0])
                     .args(&cmd[1..])
@@ -86,7 +86,7 @@ impl Stage {
                     .stdout(Stdio::piped())
                     .spawn()?;
                 io::copy(&mut child.stdout.take().unwrap(), out)?;
-                if !child.wait()?.success() {
+                if !child.wait()?.success() && !ts {
                     return Err(io::Error::other("pipeline command failed"));
                 }
             }
@@ -94,15 +94,26 @@ impl Stage {
         out.write_all(&buf)
     }
 }
+pub enum Destination {
+    Key(String),
+    Template(String),
+}
 pub struct Factory {
     args: Vec<String>,
     line_key: Option<String>,
     record_output: bool,
+    destination: Option<Destination>,
+    initialized: RefCell<std::collections::HashSet<String>>,
+    output: RefCell<linked_hash_map::LinkedHashMap<String, io::BufWriter<File>>>,
     first: RefCell<Option<Stage>>,
     scope: Cell<u64>,
 }
 impl Factory {
-    pub fn new(args: &[String], line_key: Option<String>) -> Option<Self> {
+    pub fn new(
+        args: &[String],
+        line_key: Option<String>,
+        destination: Option<Destination>,
+    ) -> Option<Self> {
         let args = normal(args)?;
         let stage = Stage::parse(&args)?;
         let record_output = !matches!(
@@ -114,6 +125,9 @@ impl Factory {
             args,
             line_key,
             record_output,
+            destination,
+            initialized: Default::default(),
+            output: Default::default(),
             first: RefCell::new(Some(stage)),
             scope: Cell::new(0),
         })
@@ -131,6 +145,51 @@ impl Factory {
             .ok_or_else(invalid)
     }
     fn forward(&self, data: &[u8], keys: &Row, out: &mut impl Write) -> io::Result<()> {
+        let target = match &self.destination {
+            None => None,
+            Some(Destination::Key(key)) => {
+                lookup(keys, key).filter(|v| !v.is_null()).map(Value::text)
+            }
+            Some(Destination::Template(template)) => {
+                let mut path = template.clone();
+                for (key, value) in keys {
+                    path = path.replace(&format!("{{{{{key}}}}}"), &value.text());
+                }
+                Some(path)
+            }
+        };
+        let Some(name) = target.filter(|n| !n.is_empty()) else {
+            return self.write_records(data, keys, out);
+        };
+        let mut files = self.output.borrow_mut();
+        if !files.contains_key(&name) {
+            if files.len() >= 32 {
+                files.pop_front().unwrap().1.flush()?;
+            }
+            let first = self.initialized.borrow_mut().insert(name.clone());
+            if let Some(parent) = std::path::Path::new(&name)
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+            {
+                std::fs::create_dir_all(parent)?;
+            }
+            let file = File::options()
+                .create(true)
+                .write(true)
+                .append(!first)
+                .truncate(first)
+                .open(&name)?;
+            files.insert(name.clone(), io::BufWriter::new(file));
+        }
+        self.write_records(data, keys, files.get_refresh(&name).unwrap())
+    }
+    pub fn flush(&self) -> io::Result<()> {
+        for (_, file) in self.output.borrow_mut().iter_mut() {
+            file.flush()?;
+        }
+        Ok(())
+    }
+    fn write_records(&self, data: &[u8], keys: &Row, out: &mut impl Write) -> io::Result<()> {
         if keys.is_empty() || !self.record_output {
             return out.write_all(data);
         }
@@ -204,7 +263,10 @@ fn pump(stages: &mut [Stage], stream: impl Read, out: &mut impl Write) -> io::Re
     }
     Ok(())
 }
-pub fn chain(args: &[String], out: &mut impl Write) -> io::Result<i32> {
+pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32> {
+    if ts && args.is_empty() {
+        return Ok(0);
+    }
     let dry = args.first().is_some_and(|s| s == "-n" || s == "--n");
     let show = dry || args.first().is_some_and(|s| s == "--show-chain");
     let args = &args[usize::from(show)..];
@@ -219,8 +281,12 @@ pub fn chain(args: &[String], out: &mut impl Write) -> io::Result<i32> {
         let Some(name) = stage.first() else {
             return Err(invalid());
         };
-        let recs = name.starts_with("recs-");
-        if i == 0 && !recs {
+        let recs = name.starts_with("recs-")
+            || ts
+                && include_str!("../options.tsv")
+                    .lines()
+                    .any(|s| s.split('\t').next() == Some(name));
+        if i == 0 && !recs && !ts {
             return Err(io::Error::other(
                 "First chained command must be standard recs command not shell command!",
             ));
@@ -247,10 +313,22 @@ pub fn chain(args: &[String], out: &mut impl Write) -> io::Result<i32> {
             continue;
         }
         if !recs {
-            stages.push(Stage::Program(stage.to_vec(), tempfile::tempfile()?));
+            stages.push(Stage::Program(stage.to_vec(), tempfile::tempfile()?, ts));
             continue;
         }
         let mut cmd = normal(stage).ok_or_else(invalid)?;
+        if ts
+            && !name.starts_with("recs-")
+            && matches!(
+                name.as_str(),
+                "xform" | "eval" | "annotate" | "grep" | "assert" | "substream" | "join"
+            )
+            && !stage
+                .iter()
+                .any(|s| s == "--lang" || s == "-l" || s.starts_with("--lang="))
+        {
+            cmd.splice(1..1, ["--lang".to_string(), "js".to_string()]);
+        }
         if i == 0 {
             while cmd.len() > 1
                 && cmd

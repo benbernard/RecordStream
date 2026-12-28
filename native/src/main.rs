@@ -43,7 +43,8 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
     {
         args.insert(0, name.into());
     }
-    if args.first().is_some_and(|s| s == "--ts") {
+    let ts = args.first().is_some_and(|s| s == "--ts");
+    if ts {
         args.remove(0);
         if let Some(code) = help::typescript(&args)? {
             return Ok(code);
@@ -51,11 +52,18 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
         if args.first().is_some_and(|s| {
             matches!(
                 s.as_str(),
-                "eval" | "grep" | "xform" | "assert" | "annotate" | "generate"
+                "eval"
+                    | "grep"
+                    | "xform"
+                    | "assert"
+                    | "annotate"
+                    | "generate"
+                    | "substream"
+                    | "join"
             )
         }) && !args
             .iter()
-            .any(|s| s == "--lang" || s.starts_with("--lang=") || s == "-l")
+            .any(|s| s == "--lang" || s.starts_with("--lang=") || s == "-l" || s == "--shell")
         {
             args.splice(1..1, ["--lang".to_owned(), "js".to_owned()]);
         }
@@ -118,7 +126,7 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
                 "fromxls" | "expandjson" | "parsedate" => {
                     Some(extensions::run(command, flags, &mut out)?)
                 }
-                "chain" => Some(pipeline::chain(flags, &mut out)?),
+                "chain" => Some(pipeline::chain(flags, &mut out, ts)?),
                 "fromcsv" | "fromsplit" => files::delimited(&args, &mut out)?,
                 "eval" | "grep" | "xform" => files::run(&args, &mut out)?,
                 "generate" => match generate::Generator::parse(flags) {
@@ -199,6 +207,14 @@ fn main() {
     let status = match args.and_then(run) {
         Ok(n) => n,
         Err(e) if e.kind() == io::ErrorKind::BrokenPipe => 141,
+        Err(e)
+            if e.to_string()
+                .starts_with("Can't use an undefined value as an ARRAY reference")
+                || e.to_string().starts_with("Illegal division by zero") =>
+        {
+            eprintln!("{e}");
+            255
+        }
         Err(e) => {
             eprintln!("recs: {e}");
             1

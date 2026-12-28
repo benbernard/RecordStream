@@ -28,6 +28,7 @@ sub slot {
 sub compile_snippet {
     my ($code,$suffix,$scope)=@_;
     my $src='sub { my ($r,$filename,$B,$A,$line,$i)=@_; my $d=$r; '.
+            ($mode eq "aggregate" ? 'local ($a,$b)=@_[6,7];' : "").
             $init->{imports}."\n".$code."\n;".$suffix."\n}";
     if($scope){
         my $pkg="main::RecsGroup$scope";
@@ -62,7 +63,8 @@ while(defined(my $msg=<STDIN>)){
         local *STDOUT;
         open STDOUT,'>',\$printed or die $!;
         binmode STDOUT,':utf8';
-        $result=$functions->{$q->{phase}}->($r,$q->{filename},$q->{before},$q->{after},$q->{line},$q->{other});
+        $result=eval { $functions->{$q->{phase}}->($r,$q->{filename},$q->{before},$q->{after},$q->{line},$q->{other},$q->{a},$q->{b}) };
+        if ($@) { my $error=$@; die $error unless $mode eq 'aggregate'; $result={__exception=>$error} }
     }
     utf8::decode($printed);
     my $truth=$result ? 1 : 0;

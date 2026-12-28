@@ -1,8 +1,10 @@
 //! Nested clumpers. The insertion order of one level and recency of another
 //! are independent, including when evicting a parent with active children.
 use crate::expr::{lookup, path_mut, Expr};
+use crate::snippets::Evaluator;
 use crate::value::{write_row, Number, Row, Value, PURE};
 use linked_hash_map::LinkedHashMap;
+use std::cell::RefCell;
 use std::{
     cmp::Ordering,
     collections::VecDeque,
@@ -12,10 +14,19 @@ use std::{
 enum Input {
     Key(String),
     Expression(Box<Expr>),
+    Snippet(Box<RefCell<Evaluator>>),
     Record,
     Empty,
 }
 impl Input {
+    fn snippet(s: &str) -> Option<Self> {
+        if let Some(expr) = Expr::parse(s, false) {
+            return Some(Self::Expression(Box::new(expr)));
+        }
+        Some(Self::Snippet(Box::new(RefCell::new(
+            Evaluator::aggregate("", s, "").ok()?,
+        ))))
+    }
     fn parse(s: &str, dl: bool) -> Option<Self> {
         let s = s.trim();
         if !dl {
@@ -32,7 +43,7 @@ impl Input {
             }
         }
         if let Some(code) = s.strip_prefix("<<").and_then(|s| s.strip_suffix(">>")) {
-            return Some(Self::Expression(Box::new(Expr::parse(code, false)?)));
+            return Self::snippet(code);
         }
         if let Some(code) = s
             .strip_prefix("sub")
@@ -41,16 +52,22 @@ impl Input {
         {
             let access = regex::Regex::new(r#"(?:shift|\$_\[0\])->\{['"]?([\w/]+)['"]?\}"#).ok()?;
             let text = access.replace_all(code, "{{$1}}");
-            return Some(Self::Expression(Box::new(Expr::parse(&text, false)?)));
+            return Self::snippet(&text);
         }
         if s.contains("{{") {
-            return Some(Self::Expression(Box::new(Expr::parse(s, false)?)));
+            return Self::snippet(s);
         }
         Some(Self::Key(unquote(s).into()))
     }
-    fn get<'a>(&self, row: &'a Row) -> std::borrow::Cow<'a, Value> {
+    fn get<'a>(&self, row: &'a Row) -> io::Result<std::borrow::Cow<'a, Value>> {
         use std::borrow::Cow::*;
-        match self {
+        Ok(match self {
+            Input::Snippet(vm) => {
+                Owned(
+                    vm.borrow_mut()
+                        .apply("code", row, &Value::Null, &Value::Null)?,
+                )
+            }
             Input::Key(k) => Borrowed(lookup(row, k).unwrap_or(&Value::Null)),
             Input::Expression(e) => {
                 e.bind(row);
@@ -58,7 +75,7 @@ impl Input {
             }
             Input::Record => Owned(row.clone().into()),
             Input::Empty => Borrowed(&Value::Null),
-        }
+        })
     }
 }
 fn unquote(s: &str) -> &str {
@@ -138,6 +155,8 @@ enum Op {
     ToKeys,
     Percentile,
     Percentiles,
+    Uni,
+    Biv,
     Mean,
     Variance,
     Stddev,
@@ -154,6 +173,7 @@ struct Function {
     y: Input,
     param: String,
     reduce: Option<Box<[Expr; 2]>>,
+    script: Option<Box<RefCell<Evaluator>>>,
 }
 fn fold_expr(code: &str) -> Option<Expr> {
     Expr::parse(
@@ -165,13 +185,29 @@ fn fold_expr(code: &str) -> Option<Expr> {
 }
 impl Function {
     fn fold(name: &str, map: &str, combine: &str, end: &str, inject: bool) -> Option<Self> {
+        let op = if inject { Op::Inject } else { Op::Reduce };
+        if let (Some(map), Some(combine), Some(end)) =
+            (fold_expr(map), fold_expr(combine), fold_expr(end))
+        {
+            return Some(Self {
+                name: name.into(),
+                op,
+                x: Input::Expression(Box::new(map)),
+                y: Input::Empty,
+                param: String::new(),
+                reduce: Some(Box::new([combine, end])),
+                script: None,
+            });
+        }
+        let vm = Evaluator::aggregate(map, combine, end).ok()?;
         Some(Self {
             name: name.into(),
-            op: if inject { Op::Inject } else { Op::Reduce },
-            x: Input::Expression(Box::new(fold_expr(map)?)),
+            op,
+            x: Input::Empty,
             y: Input::Empty,
             param: String::new(),
-            reduce: Some(Box::new([fold_expr(combine)?, fold_expr(end)?])),
+            reduce: None,
+            script: Some(Box::new(RefCell::new(vm))),
         })
     }
     fn parse(spec: &str, dl: bool) -> Option<Self> {
@@ -188,9 +224,38 @@ impl Function {
             )
         };
         let (op, args) = call(s, dl)?;
+        if dl
+            && matches!(
+                op,
+                "ii_agg"
+                    | "ii_aggregator"
+                    | "inject_into_agg"
+                    | "inject_into_aggregator"
+                    | "mr_agg"
+                    | "mr_aggregator"
+                    | "map_reduce_agg"
+                    | "map_reduce_aggregator"
+            )
+        {
+            fn snippet(s: &str) -> Option<&str> {
+                s.trim().strip_prefix("<<")?.strip_suffix(">>")
+            }
+            if !(2..=3).contains(&args.len()) {
+                return None;
+            }
+            return Self::fold(
+                &name,
+                snippet(args[0])?,
+                snippet(args[1])?,
+                snippet(args.get(2).copied().unwrap_or("<<$a>>"))?,
+                op.starts_with('i'),
+            );
+        }
         let kind = match op {
             "count" | "ct" => Count,
             "sum" => Sum,
+            "ord2uni" | "ord2univariate" => Uni,
+            "ord2biv" | "ord2bivariate" => Biv,
             "avg" | "average" => Mean,
             "var" | "variance" => Variance,
             "stddev" => Stddev,
@@ -230,7 +295,7 @@ impl Function {
                 param = unquote(args[0]).into();
                 Input::parse(args[1], dl)?
             }
-            Correlation | Covariance | Regression | ToKeys if args.len() == 2 => {
+            Biv | Correlation | Covariance | Regression | ToKeys if args.len() == 2 => {
                 y = Input::parse(args[1], dl)?;
                 Input::parse(args[0], dl)?
             }
@@ -244,6 +309,7 @@ impl Function {
             y,
             param,
             reduce: None,
+            script: None,
         })
     }
 }
@@ -254,6 +320,7 @@ struct Cell {
     values: Vec<Value>,
     counts: Row,
     sums: [f64; 5],
+    observations: u64,
 }
 fn arithmetic(v: &Value) -> Number {
     let n = v.num();
@@ -275,12 +342,28 @@ fn exact(x: f64) -> Value {
         .into()
 }
 impl Cell {
-    fn update(&mut self, f: &Function, row: &Row, n: u64) {
+    fn update(&mut self, f: &Function, row: &Row, n: u64) -> io::Result<()> {
         use Op::*;
         if f.op == Count {
-            return;
+            return Ok(());
         }
-        let x = f.x.get(row);
+        if let Some(vm) = &f.script {
+            let mut vm = vm.borrow_mut();
+            if n == 1 {
+                self.value = vm.apply("pre", row, &Value::Null, &Value::Null)?;
+                if f.op == Reduce {
+                    return Ok(());
+                }
+            }
+            let mapped = if f.op == Reduce {
+                vm.apply("pre", row, &Value::Null, &Value::Null)?
+            } else {
+                Value::Null
+            };
+            self.value = vm.apply("code", row, &self.value, &mapped)?;
+            return Ok(());
+        }
+        let x = f.x.get(row)?;
         match f.op {
             Sum if !x.is_null() => {
                 self.value = if self.value.is_null() {
@@ -297,7 +380,7 @@ impl Cell {
             Min | Max | MaxRow | MinRow => {
                 let record = matches!(f.op, MaxRow | MinRow);
                 if !record && x.is_null() {
-                    return;
+                    return Ok(());
                 }
                 let cmp = self.value.num().cmp_numeric(x.num());
                 let better = if matches!(f.op, Max | MaxRow) {
@@ -326,17 +409,37 @@ impl Cell {
             }
             Unique | UniqueConcat | Histogram | Distinct | Mode => {
                 if x.is_null() && !matches!(f.op, Unique | UniqueConcat | Distinct) {
-                    return;
+                    return Ok(());
                 }
                 let slot = self.counts.entry(x.text()).or_insert_with(|| 0.into());
                 *slot = slot.num().math(Number::Int(1), "+").unwrap().into();
             }
             ToKeys => {
-                self.counts.insert(x.text(), f.y.get(row).into_owned());
+                self.counts.insert(x.text(), f.y.get(row)?.into_owned());
+            }
+            Uni | Biv => {
+                let y = f.y.get(row)?;
+                if x.is_null() || (f.op == Biv && y.is_null()) {
+                    return Ok(());
+                }
+                self.observations += 1;
+                let x = x.num().float();
+                let y = y.num().float();
+                let values = if f.op == Uni {
+                    [x, x * x, x * x * x, x * x * x * x, 0.]
+                } else {
+                    [x, y, x * x, y * y, x * y]
+                };
+                for (s, v) in self.sums.iter_mut().zip(values) {
+                    *s += v;
+                }
             }
             Mean | Variance | Stddev | Covariance | Correlation | Regression => {
+                if x.is_null() {
+                    eprintln!("Use of uninitialized value $x in multiplication (*)");
+                }
                 let x = x.num().float();
-                let y = f.y.get(row).num().float();
+                let y = f.y.get(row)?.num().float();
                 for (s, v) in self.sums.iter_mut().zip([x, y, x * x, y * y, x * y]) {
                     *s += v;
                 }
@@ -345,7 +448,7 @@ impl Cell {
                 if n == 1 {
                     self.value = x.clone().into_owned();
                     if f.op == Reduce {
-                        return;
+                        return Ok(());
                     }
                 }
                 let mut input = row.clone();
@@ -357,6 +460,7 @@ impl Cell {
             }
             _ => {}
         }
+        Ok(())
     }
     fn result(&mut self, f: &Function, n: u64) -> io::Result<Value> {
         use Op::*;
@@ -377,6 +481,11 @@ impl Cell {
             return Err(io::Error::other(
                 "Can't use an undefined value as an ARRAY reference",
             ));
+        }
+        if let Some(vm) = &f.script {
+            return vm
+                .borrow_mut()
+                .apply("post", &Row::new(), &self.value, &Value::Null);
         }
         Ok(match f.op {
             Count if n > 0 => n.into(),
@@ -431,6 +540,51 @@ impl Cell {
                             .collect(),
                     )
                 }
+            }
+            Uni | Biv if self.observations == 0 => Value::Null,
+            Uni => {
+                let n = self.observations as f64;
+                let [x, xx, xxx, xxxx, _] = self.sums;
+                let mean = x / n;
+                let variance = xx / n - mean * mean;
+                let stddev = variance.sqrt();
+                let mut stats = Row::from([
+                    ("count".into(), self.observations.into()),
+                    ("mean".into(), mean.into()),
+                    ("variance".into(), variance.into()),
+                    ("stddev".into(), stddev.into()),
+                ]);
+                if variance > 0. {
+                    let m3 = xxx / n - 3. * mean * (xx / n) + 2. * mean * mean * mean;
+                    let m4 = xxxx / n - 4. * mean * (xxx / n) + 6. * mean * mean * (xx / n)
+                        - 3. * mean * mean * mean * mean;
+                    stats.insert("skewness".into(), (m3 / (stddev * stddev * stddev)).into());
+                    stats.insert("kurtosis".into(), (m4 / (variance * variance)).into());
+                }
+                stats.into()
+            }
+            Biv => {
+                let n = self.observations as f64;
+                let [x, y, xx, yy, xy] = self.sums;
+                let sx = xx * n - x * x;
+                let sy = yy * n - y * y;
+                let sxy = xy * n - x * y;
+                let corr = if sx * sy > 0. {
+                    (sxy / (sx * sy).sqrt()).into()
+                } else {
+                    Value::Null
+                };
+                let mut stats = Row::from([
+                    ("count".into(), self.observations.into()),
+                    ("covariance".into(), (xy / n - (x / n) * (y / n)).into()),
+                    ("correlation".into(), corr),
+                ]);
+                if sx != 0. {
+                    let b = sxy / sx;
+                    stats.insert("beta".into(), b.into());
+                    stats.insert("alpha".into(), ((y - b * x) / n).into());
+                }
+                stats.into()
             }
             Mean | Variance | Stddev | Covariance | Correlation | Regression => {
                 let [x, y, xx, yy, xy] = self.sums;
@@ -580,7 +734,7 @@ impl Bucket {
                 self.state.resize_with(plan.functions.len(), Cell::default)
             }
             for (f, state) in plan.functions.iter().zip(&mut self.state) {
-                state.update(f, row, self.count)
+                state.update(f, row, self.count)?
             }
             if plan.incremental {
                 self.emit(plan, out)?
@@ -611,7 +765,7 @@ impl Bucket {
                 capacity,
                 cube,
             } => {
-                let key = source.get(row);
+                let key = source.get(row)?;
                 let mut add = |value: &Value| -> io::Result<()> {
                     let k = value.text();
                     if !self.groups.contains_key(&k) {
@@ -688,6 +842,7 @@ impl Aggregate {
         let mut i = 0;
         let mut clump = vec![];
         let mut line_key = None;
+        let mut destination = None;
         while i < opts.len() {
             let flag = opts[i].as_str();
             if flag == "--" {
@@ -696,6 +851,19 @@ impl Aggregate {
             }
             if !flag.starts_with('-') {
                 break;
+            }
+            if matches!(
+                flag,
+                "--output-file-key" | "-o" | "--output-file-eval" | "-O"
+            ) {
+                let value = opts.get(i + 1)?.clone();
+                destination = Some(if matches!(flag, "--output-file-key" | "-o") {
+                    crate::pipeline::Destination::Key(value)
+                } else {
+                    crate::pipeline::Destination::Template(value)
+                });
+                i += 2;
+                continue;
             }
             if matches!(flag, "-L" | "--line-key") {
                 line_key = Some(opts.get(i + 1)?.clone());
@@ -710,7 +878,11 @@ impl Aggregate {
             }
         }
         let mut a = Self::parse(&clump)?;
-        a.plan.subcommand = Some(crate::pipeline::Factory::new(&opts[i..], line_key)?);
+        a.plan.subcommand = Some(crate::pipeline::Factory::new(
+            &opts[i..],
+            line_key,
+            destination,
+        )?);
         Some(a)
     }
 
@@ -745,6 +917,7 @@ impl Aggregate {
                     it.next()?,
                     matches!(opt, "-C" | "--dlclumper"),
                 )?),
+                "--perfect" => a.size = None,
                 "--cube" => a.cube = true,
                 "--size" | "--sz" | "-n" => a.size = Some(it.next()?.parse().ok()?),
                 "--adjacent" | "-1" => a.size = Some(1),
@@ -782,6 +955,10 @@ impl Aggregate {
     }
     pub fn finish(self, out: &mut impl Write) -> io::Result<()> {
         self.root
-            .finish(&self.plan, if self.bound { &self.levels } else { &[] }, out)
+            .finish(&self.plan, if self.bound { &self.levels } else { &[] }, out)?;
+        if let Some(factory) = self.plan.subcommand {
+            factory.flush()?;
+        }
+        Ok(())
     }
 }

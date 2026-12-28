@@ -9,20 +9,26 @@ use std::{
     process::{Command, Stdio},
 };
 
+enum Program {
+    Expression(Expr),
+    Template(String, regex::Regex),
+}
 pub struct Generator {
-    expr: Expr,
+    expr: Program,
     key: String,
     passthrough: bool,
 }
 impl Generator {
     pub fn parse(args: &[String]) -> Option<Self> {
         let (mut dest, mut passthrough, mut expression) = ("_chain", false, None);
+        let mut shell = false;
         let mut it = args.iter();
         while let Some(a) = it.next() {
             match a.as_str() {
+                "--shell" => shell = true,
                 "--passthrough" => passthrough = true,
                 "--keychain" => dest = it.next()?,
-                "-e" if expression.is_none() => expression = it.next(),
+                "-e" | "--expr" if expression.is_none() => expression = it.next(),
                 s if !s.starts_with('-') && expression.is_none() => expression = Some(a),
                 _ => return None,
             }
@@ -30,7 +36,14 @@ impl Generator {
         if !key(dest) {
             return None;
         }
-        let expr = Expr::parse(expression?, false)?;
+        let expr = if shell {
+            Program::Template(
+                expression?.to_owned(),
+                regex::Regex::new(r"\{\{(.*?)\}\}").ok()?,
+            )
+        } else {
+            Program::Expression(Expr::parse(expression?, false)?)
+        };
         Some(Self {
             expr,
             key: dest.into(),
@@ -58,13 +71,25 @@ impl Generator {
                 crate::value::write_row(out, &row)?;
                 out.write_all(b"\n")?;
             }
-            let cmd = self
-                .expr
-                .run(&mut row)
-                .as_ref()
-                .and_then(scalar)
-                .ok_or_else(|| io::Error::other("invalid generator command"))?;
-            let code = generate(&cmd, &self.key, &row, out)?;
+            let (cmd, shell) = match &self.expr {
+                Program::Expression(expr) => (
+                    expr.run(&mut row)
+                        .as_ref()
+                        .and_then(scalar)
+                        .ok_or_else(|| io::Error::other("invalid generator command"))?,
+                    false,
+                ),
+                Program::Template(text, re) => (
+                    re.replace_all(text, |m: &regex::Captures| {
+                        crate::expr::lookup(&row, &format!("@{}", &m[1]))
+                            .map(|v| v.text())
+                            .unwrap_or_default()
+                    })
+                    .into_owned(),
+                    true,
+                ),
+            };
+            let code = run_shell(&cmd, &self.key, &row, out, shell)?;
             if code != 0 {
                 return Ok(code);
             }
@@ -79,6 +104,15 @@ pub fn generate(
     row: &crate::value::Row,
     out: &mut impl Write,
 ) -> io::Result<i32> {
+    run_shell(cmd, key, row, out, false)
+}
+fn run_shell(
+    cmd: &str,
+    key: &str,
+    row: &crate::value::Row,
+    out: &mut impl Write,
+    template: bool,
+) -> io::Result<i32> {
     #[cfg(unix)]
     let mut shell = {
         let mut s = Command::new("/bin/sh");
@@ -91,6 +125,43 @@ pub fn generate(
         s.args(["/D", "/C"]);
         s
     };
+    if template {
+        // A nonzero shell status discards its entire response. Spool large
+        // responses to disk so this stays bounded without launching twice.
+        use std::io::{Seek, SeekFrom};
+        let mut output = tempfile::tempfile()?;
+        let status = shell
+            .arg(cmd)
+            .stdin(Stdio::null())
+            .stdout(output.try_clone()?)
+            .status()?;
+        if !status.success() {
+            eprintln!(
+                "generate: shell command exited with status {}",
+                status.code().unwrap_or(1)
+            );
+            return Ok(0);
+        }
+        output.seek(SeekFrom::Start(0))?;
+        for line in BufReader::new(output).split(b'\n') {
+            let line = line?;
+            if line.iter().all(u8::is_ascii_whitespace) {
+                continue;
+            }
+            if let Some(mut generated) = driver(&line) {
+                *crate::expr::path_mut(&mut generated, key)
+                    .ok_or_else(|| io::Error::other("invalid chain key"))? = row.clone().into();
+                crate::value::write_row(out, &generated)?;
+                writeln!(out)?;
+            } else {
+                eprintln!(
+                    "generate: failed to parse JSON from shell output: {}",
+                    String::from_utf8_lossy(&line)
+                );
+            }
+        }
+        return Ok(0);
+    }
     let mut child = shell
         .arg(cmd)
         .stdin(Stdio::null())

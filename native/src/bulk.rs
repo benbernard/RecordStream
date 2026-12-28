@@ -135,7 +135,7 @@ impl Table {
 }
 
 enum Kind {
-    Group(Aggregate),
+    Group(Box<Aggregate>),
     Table(Table),
     Sort(crate::sort::Sort),
 }
@@ -162,8 +162,8 @@ impl Bulk {
         }
         let kind = match cmd {
             "sort" => Kind::Sort(crate::sort::Sort::parse(opts)?),
-            "collate" => Kind::Group(Aggregate::parse(opts)?),
-            "multiplex" => Kind::Group(Aggregate::multiplex(opts)?),
+            "collate" => Kind::Group(Box::new(Aggregate::parse(opts)?)),
+            "multiplex" => Kind::Group(Box::new(Aggregate::multiplex(opts)?)),
             "totable" => {
                 let mut patterns = vec![];
                 let mut header = true;

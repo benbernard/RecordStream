@@ -252,18 +252,27 @@ fn duration(s: &str) -> Option<i64> {
     if let Ok(x) = s.parse::<i64>() {
         return Some(x);
     }
-    let split = s.find(|c: char| !c.is_ascii_digit())?;
-    let n = s[..split].parse::<i64>().ok()?;
-    n.checked_mul(
-        match s[split..].trim().to_ascii_lowercase().trim_end_matches('s') {
+    let mut rest = s.trim();
+    let mut total = 0_i64;
+    while !rest.is_empty() {
+        let split = rest.find(|c: char| !c.is_ascii_digit())?;
+        let n = rest[..split].parse::<i64>().ok()?;
+        rest = rest[split..].trim_start();
+        let unit = rest
+            .find(|c: char| !c.is_ascii_alphabetic())
+            .unwrap_or(rest.len());
+        let scale = match rest[..unit].to_ascii_lowercase().trim_end_matches('s') {
             "" | "second" | "sec" => 1,
             "m" | "min" | "minute" => 60,
             "h" | "hr" | "hour" => 3600,
             "d" | "day" => 86400,
             "w" | "week" => 604800,
             _ => return None,
-        },
-    )
+        };
+        total = total.checked_add(n.checked_mul(scale)?)?;
+        rest = rest[unit..].trim_start();
+    }
+    Some(total)
 }
 pub fn timestamp(text: &str) -> Option<i64> {
     use chrono::{DateTime, NaiveDate, NaiveDateTime};
@@ -276,7 +285,13 @@ pub fn timestamp(text: &str) -> Option<i64> {
         .trim()
         .trim_end_matches(" UTC")
         .trim_end_matches(" GMT");
+    static ORDINAL: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"(\d)(?:st|nd|rd|th)\b").unwrap());
+    let fixed = ORDINAL.replace_all(raw, "$1");
+    let raw = fixed.as_ref();
     for fmt in [
+        "%B %d, %Y %H:%M:%S",
+        "%B %d %Y %H:%M:%S",
         "%Y %b %d %H:%M:%S",
         "%Y-%m-%d %H:%M:%S",
         "%Y-%m-%dT%H:%M:%S",
@@ -330,33 +345,60 @@ fn normalize(args: &[String]) -> Option<Operation> {
 }
 
 fn substream(args: &[String]) -> Option<Operation> {
+    enum Predicate {
+        Native(Box<Expr>),
+        Script(Box<crate::snippets::Evaluator>),
+    }
+    impl Predicate {
+        fn test(&mut self, row: &mut Row, line: u64) -> Option<bool> {
+            match self {
+                Self::Native(e) => Some(truth(&e.run_at(row, line)?)),
+                Self::Script(vm) => vm.matches(row, line),
+            }
+        }
+    }
     let mut begin = None;
     let mut end = None;
+    let js = args.windows(2).any(|p| {
+        p[0] == "--lang" && matches!(p[1].as_str(), "js" | "javascript" | "ts" | "typescript")
+    });
     let mut it = args.iter();
     while let Some(flag) = it.next() {
-        let expr = Expr::parse(it.next()?, false)?;
+        let code = it.next()?;
+        if flag == "--lang" {
+            continue;
+        }
+        let predicate = if let Some(e) = Expr::parse(code, false).filter(|_| !js) {
+            Predicate::Native(Box::new(e))
+        } else {
+            Predicate::Script(Box::new(
+                crate::snippets::Evaluator::predicate(code.clone(), js).ok()?,
+            ))
+        };
         match flag.as_str() {
-            "--begin" | "-b" => begin = Some(expr),
-            "--end" | "-e" => end = Some(expr),
+            "--begin" | "-b" => begin = Some(predicate),
+            "--end" | "-e" => end = Some(predicate),
             _ => return None,
         }
     }
+    let mut line_no = 0;
     let mut active = false;
     Some(Box::new(move |line, out| {
         let Some(line) = line else {
             return Some(Flow::Exit(i32::from(!active)));
         };
         let mut row = decode(line, false)?;
+        line_no += 1;
         if !active {
-            active = match &begin {
+            active = match &mut begin {
                 None => true,
-                Some(expr) => truth(&expr.run(&mut row)?),
+                Some(expr) => expr.test(&mut row, line_no)?,
             };
         }
         if active {
             json(out, &row)?;
-            if let Some(expr) = &end {
-                if truth(&expr.run(&mut row)?) {
+            if let Some(expr) = &mut end {
+                if expr.test(&mut row, line_no)? {
                     return Some(Flow::Exit(0));
                 }
             }
@@ -429,14 +471,22 @@ fn decollate(args: &[String]) -> Option<Operation> {
         Hash(String, String, Option<String>),
     }
     let mut steps = vec![];
+    let mut only = false;
     let mut it = args.iter();
     while let Some(flag) = it.next() {
-        if !matches!(flag.as_str(), "-d" | "--deaggregator" | "--dldeaggregator") {
+        if flag == "--only" {
+            only = true;
+            continue;
+        }
+        if !matches!(
+            flag.as_str(),
+            "-d" | "-D" | "--deaggregator" | "--dldeaggregator"
+        ) {
             return None;
         }
         let specs = it.next()?;
         for s in specs.split(':') {
-            let dl = flag == "--dldeaggregator";
+            let dl = matches!(flag.as_str(), "--dldeaggregator" | "-D") && s.contains('(');
             let (name, args) = crate::collate::call(s, dl)?;
             let args = args
                 .iter()
@@ -471,17 +521,17 @@ fn decollate(args: &[String]) -> Option<Operation> {
             })
         }
     }
-    fn apply(steps: &[Step], row: &Row, out: &mut Vec<u8>) -> Option<Flow> {
+    fn apply(steps: &[Step], row: &Row, out: &mut Vec<u8>, only: bool) -> Option<Flow> {
         let Some((op, rest)) = steps.split_first() else {
             return json(out, row);
         };
         let mut emit = |k: &String, v: Value, more: Option<(&String, &Value)>| -> Option<()> {
-            let mut child = row.clone();
+            let mut child = if only { Row::new() } else { row.clone() };
             child.insert(k.clone(), v);
             if let Some((key, value)) = more {
                 child.insert(key.clone(), value.clone());
             }
-            apply(rest, &child, out)?;
+            apply(rest, &child, out, false)?;
             Some(())
         };
         match op {
@@ -512,7 +562,7 @@ fn decollate(args: &[String]) -> Option<Operation> {
         }
         Some(Flow::Next)
     }
-    Some(records(move |row, out| apply(&steps, &row, out)))
+    Some(records(move |row, out| apply(&steps, &row, out, only)))
 }
 
 // The DB file is Perl's left-hand side. Within a key, matches retain DB
@@ -523,8 +573,15 @@ fn join(args: &[String]) -> Option<Operation> {
     let mut fields = vec![];
     let mut it = args.iter();
     let mut operation = None;
+    let mut js = false;
     while let Some(arg) = it.next() {
         match arg.as_str() {
+            "--lang" => {
+                js = matches!(
+                    it.next()?.as_str(),
+                    "js" | "javascript" | "ts" | "typescript"
+                )
+            }
             "--outer" => {
                 left = true;
                 right = true;
@@ -544,7 +601,7 @@ fn join(args: &[String]) -> Option<Operation> {
     let input = input.split(',').map(str::to_owned).collect::<Vec<_>>();
     let db = db.split(',').map(str::to_owned).collect::<Vec<_>>();
     let mut program = if let Some(code) = operation {
-        Some(crate::snippets::Evaluator::join(code).ok()?)
+        Some(crate::snippets::Evaluator::join(code, js).ok()?)
     } else {
         None
     };
@@ -561,6 +618,7 @@ fn join(args: &[String]) -> Option<Operation> {
         )
     }
     let mut lookup: HashMap<String, Vec<Row>> = HashMap::new();
+    let mut insertion_order = vec![];
     for (i, line) in BufReader::new(std::fs::File::open(path).ok()?)
         .split(10)
         .enumerate()
@@ -572,7 +630,11 @@ fn join(args: &[String]) -> Option<Operation> {
             &line
         };
         let row = decode(bytes, false)?;
-        lookup.entry(group(&row, &db)?).or_default().push(row);
+        let k = group(&row, &db)?;
+        if js && !lookup.contains_key(&k) {
+            insertion_order.push(k.clone());
+        }
+        lookup.entry(k).or_default().push(row);
     }
     let mut seen = std::collections::HashSet::new();
     Some(Box::new(move |line, out| {
@@ -582,6 +644,10 @@ fn join(args: &[String]) -> Option<Operation> {
             if let Some(matches) = lookup.get_mut(&k) {
                 for item in matches {
                     if accumulate {
+                        if let Some(vm) = &mut program {
+                            *item = vm.merge(item, &row).ok()?;
+                            continue;
+                        }
                         for (name, value) in &row {
                             item.entry(name.clone()).or_insert_with(|| value.clone());
                         }
@@ -596,11 +662,19 @@ fn join(args: &[String]) -> Option<Operation> {
                         json(out, &merged)?;
                     }
                 }
-                if left && !accumulate {
+                if js || (left && !accumulate) {
                     seen.insert(k);
                 }
             } else if right {
                 json(out, &row)?;
+            }
+        } else if js {
+            for k in &insertion_order {
+                if (accumulate && seen.contains(k)) || (left && !seen.contains(k)) {
+                    for item in &lookup[k] {
+                        json(out, item)?;
+                    }
+                }
             }
         } else if left {
             let mut remaining: Vec<_> = lookup

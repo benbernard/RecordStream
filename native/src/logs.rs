@@ -8,6 +8,7 @@ use regex::Regex;
 pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
     let mut strict = false;
     let mut verbose = false;
+    let mut woothee = false;
     let ftp = cmd == "fromxferlog";
     let mut formats = Vec::new();
     let re = match cmd {
@@ -16,6 +17,10 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
             let mut it = args.iter().peekable();
             while let Some(opt) = it.next() {
                 let (flag, value) = opt.split_once('=').unwrap_or((opt, ""));
+                if flag == "--woothee" {
+                    woothee = true;
+                    continue;
+                }
                 if flag == "--verbose" {
                     verbose = true;
                     continue;
@@ -57,6 +62,7 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
         _ => return None,
     };
     let re = Regex::new(re).ok()?;
+    let parser = woothee.then(woothee::parser::Parser::new);
     Some(Box::new(move |data, out| {
         let Some(line) = data else {
             return Some(Flow::Next);
@@ -128,6 +134,22 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
             for (k, v) in [("method", method), ("path", path), ("proto", proto)] {
                 row.insert(k.into(), v.into());
             }
+        }
+        if let Some(parser) = &parser {
+            let ua = row
+                .get("agent")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            let info = parser.parse(ua).unwrap_or_default();
+            let fields = Row::from([
+                ("name".into(), info.name.into()),
+                ("category".into(), info.category.into()),
+                ("os".into(), info.os.into()),
+                ("os_version".into(), info.os_version.as_ref().into()),
+                ("vendor".into(), info.vendor.into()),
+                ("version".into(), info.version.into()),
+            ]);
+            row.insert("woothee".into(), fields.into());
         }
         json(out, &row)
     }))

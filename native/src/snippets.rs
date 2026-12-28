@@ -138,8 +138,8 @@ impl Options {
                 "--filename-key" | "--fk" => o.filename = Some(val()?.into()),
                 "--pre-snippet" | "--pre" => o.pre = val()?.into(),
                 "--post-snippet" | "--post" => o.post = val()?.into(),
-                "-A" | "--after" => o.after = val()?.parse().ok()?,
-                "-B" | "--before" => o.before = val()?.parse().ok()?,
+                "-A" | "--after" | "--after-context" => o.after = val()?.parse().ok()?,
+                "-B" | "--before" | "--before-context" => o.before = val()?.parse().ok()?,
                 "-C" | "--context" => {
                     o.before = val()?.parse().ok()?;
                     o.after = o.before;
@@ -264,12 +264,67 @@ impl Evaluator {
         context.insert("r".into(), row.clone().into());
         self.exchange(&context)
     }
-    pub fn join(code: String) -> io::Result<Self> {
+    pub fn join(code: String, js: bool) -> io::Result<Self> {
         Self::new(&Options {
             mode: "join".into(),
+            language: if js {
+                Language::Javascript
+            } else {
+                Language::Perl
+            },
             code,
             ..Default::default()
         })
+    }
+    pub fn aggregate(map: &str, combine: &str, end: &str) -> io::Result<Self> {
+        Self::new(&Options {
+            mode: "aggregate".into(),
+            pre: map.into(),
+            code: combine.into(),
+            post: end.into(),
+            ..Default::default()
+        })
+    }
+    pub fn apply(&mut self, phase: &str, row: &Row, a: &Value, b: &Value) -> io::Result<Value> {
+        let mut msg = self.eval(
+            phase,
+            row,
+            Row::from([("a".into(), a.clone()), ("b".into(), b.clone())]),
+        )?;
+        let v = msg.remove("value").unwrap_or_default();
+        if let Some(err) = v
+            .as_object()
+            .and_then(|o| o.get("__exception"))
+            .and_then(Value::as_str)
+        {
+            return Err(io::Error::other(err.to_owned()));
+        }
+        Ok(v)
+    }
+    pub fn predicate(code: String, js: bool) -> io::Result<Self> {
+        Self::new(&Options {
+            mode: "grep".into(),
+            language: if js {
+                Language::Javascript
+            } else {
+                Language::Perl
+            },
+            code,
+            ..Default::default()
+        })
+    }
+    pub fn matches(&mut self, row: &Row, line: u64) -> Option<bool> {
+        let msg = self
+            .eval(
+                "code",
+                row,
+                Row::from([
+                    ("line".into(), line.into()),
+                    ("filename".into(), "-".into()),
+                ]),
+            )
+            .ok()?;
+        Some(msg.get("truth").is_some_and(truth))
     }
     pub fn merge(&mut self, db: &Row, input: &Row) -> io::Result<Row> {
         let mut msg = self.eval(
@@ -363,7 +418,8 @@ impl Runner {
             self.evaluate(&Row::new(), "-", "post", out)?;
             self.drain(true, out)?;
         }
-        if self.scope > 0 && self.options.language == Language::Perl {
+        if self.scope > 0 && matches!(self.options.language, Language::Perl | Language::Javascript)
+        {
             self.vm
                 .borrow_mut()
                 .exchange(&Row::from([("release".into(), self.scope.into())]))?;
@@ -518,6 +574,17 @@ impl Runner {
                         row,
                         out,
                     );
+                }
+                "generate" => {
+                    if o.pass {
+                        emit(out, row, filename, &o.filename)?;
+                    }
+                    for mut generated in objects(value) {
+                        *crate::expr::path_mut(&mut generated, &o.key)
+                            .ok_or_else(|| io::Error::other("invalid chain key"))? =
+                            row.clone().into();
+                        emit(out, &generated, filename, &o.filename)?;
+                    }
                 }
                 _ => {
                     if !result.get("suppress").is_some_and(truth) {

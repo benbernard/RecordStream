@@ -28,6 +28,7 @@ crc32fast = "1.5.6"
 calamine = { version = "0.41.0", features = ["dates"] }
 chrono-tz = "0.10.4"
 ryu-js = "1.0.4"
+woothee = "0.13.0"
 
 [features]
 default = ["server-db"]

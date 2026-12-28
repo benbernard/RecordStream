@@ -263,30 +263,41 @@ return (${lastExpr})`;
 
 // native/snippets/worker.ts
 import { createInterface } from "node:readline";
-import { writeSync } from "node:fs";
-var send = (data) => {
-  const raw = Buffer.from(JSON.stringify(data) + `
-`);
-  for (let pos = 0;pos < raw.length; )
-    pos += writeSync(1, raw, pos);
-};
+import { once } from "node:events";
+var write = process.stdout.write.bind(process.stdout);
+async function send(data) {
+  if (!write(JSON.stringify(data) + `
+`))
+    await once(process.stdout, "drain");
+}
 async function main() {
   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
-  let fn, mode = "", paths = [];
-  const state = {};
+  const methods = new Map;
+  let paths = [];
+  const states = new Map;
   for await (const text of lines) {
     const q = JSON.parse(text);
-    if (!fn) {
-      mode = q.mode;
-      const code = mode === "xform" || mode === "annotate" ? q.code + `
-;return r;` : autoReturn(q.code);
-      fn = new Function("r", "$line", "$filename", "state", "__F", "push_input", "push_output", "$B", "$A", code);
-      send({});
+    if (!methods.size) {
+      for (const phase of ["pre", "code", "post"]) {
+        const code = phase !== "code" ? q[phase] : q.mode === "xform" || q.mode === "annotate" ? q.code + `
+;return r;` : q.mode === "join" ? q.code + `
+;return d;` : autoReturn(q.code);
+        methods.set(phase, new Function("r", "$line", "$filename", "state", "__F", "push_input", "push_output", "B", "A", "filename", "d", "i", "Record", code));
+      }
+      await send({});
       continue;
     }
+    if (q.release) {
+      states.delete(q.release);
+      await send({});
+      continue;
+    }
+    const scope = q.scope ?? 0;
+    if (!states.has(scope))
+      states.set(scope, {});
     paths = q.paths ?? paths;
     const r = new Record(q.r), output = [], input = [];
-    let suppress = 0;
+    let suppress = 0, printed = "";
     const access = (i, put, v) => {
       let o = r.dataRef();
       const parts = paths[Number(i)];
@@ -297,10 +308,12 @@ async function main() {
           continue;
         }
         if (j === parts.length - 1) {
-          o[k] = v;
+          Object.defineProperty(o, k, { value: v, writable: true, enumerable: true, configurable: true });
           return true;
         }
-        o = o[k] ??= Array.isArray(parts[j + 1]) ? [] : {};
+        if (!Object.hasOwn(o, k) || o[k] == null || typeof o[k] !== "object")
+          Object.defineProperty(o, k, { value: Array.isArray(parts[j + 1]) ? [] : {}, writable: true, enumerable: true, configurable: true });
+        o = o[k];
       }
       return o;
     };
@@ -308,14 +321,23 @@ async function main() {
       get: (_, i) => access(i, false),
       set: (_, i, v) => access(i, true, v)
     });
-    const value = fn(r, q.line, q.filename, state, accessor, (...a) => input.push(...a), (...a) => {
+    const asRecords = (rows) => rows?.map((v) => new Record(v)) ?? [];
+    process.stdout.write = (chunk) => {
+      printed += String(chunk);
+      return true;
+    };
+    const value = methods.get(q.phase)(r, q.line, q.filename, states.get(scope), accessor, (...a) => {
+      suppress = 1;
+      input.push(...a);
+    }, (...a) => {
       suppress = 1;
       output.push(...a);
-    }, q.before, q.after);
-    send({ r, value, truth: Number(!!value), output, input, suppress });
+    }, asRecords(q.before), asRecords(q.after), q.filename, r.dataRef(), q.other, Record);
+    process.stdout.write = write;
+    await send({ r, value, truth: Number(!!value), output, input, suppress, printed });
   }
 }
 main().catch((e) => {
   console.error(e.message);
-  process.exitCode = 1;
+  process.exit(1);
 });

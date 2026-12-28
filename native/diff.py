@@ -333,6 +333,8 @@ def driver_cases(tmp):
         if not flags or flags == ["--fast"]:
             yield Case("Apache shifted fields " + mode, ["fromapache",*flags],
                        b"vhost "+apache+b"\n"+apache.replace(b"bob",b"bob smith")+b"\n")
+    for browser in ["DoCoMo/2.0 P03B(c500;TB;W24H16)", "Mozilla/5.0 (Windows NT 6.1; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/47.0.2526.111 Safari/537.36"]:
+        yield Case("Woothee " + browser[:6], ["fromapache","--woothee"], apache+b' "-" "'+browser.encode()+b'"\n')
     yield Case("Apache combined trailer", ["fromapache"], apache+b' "-" "sample" trailing\n')
     yield Case("Apache verbose malformed", ["fromapache","--verbose"], b"invalid\n")
     yield Case("invalid xferlog", ["fromxferlog"], b"invalid\n")
