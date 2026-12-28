@@ -374,9 +374,7 @@ fn annotate(args: &[String]) -> Option<Operation> {
     fields.sort();
     let expr = Expr::ordered(code)?;
     let dest = expr.dest()?.to_owned();
-    if dest.contains('/') {
-        return None;
-    }
+
     let mut cache: HashMap<String, Value> = HashMap::new();
     Some(records(move |mut row, out| {
         let group = fields
@@ -385,7 +383,7 @@ fn annotate(args: &[String]) -> Option<Operation> {
             .collect::<Option<Vec<_>>>()?
             .join("\x1e");
         if let Some(v) = cache.get(&group) {
-            row.insert(dest.clone(), v.clone());
+            *crate::expr::path_mut(&mut row, &dest)? = v.clone();
         } else {
             // Perl's annotation executor only runs for previously unseen keys.
             let v = expr.run_at(&mut row, cache.len() as u64 + 1)?;
@@ -523,7 +521,9 @@ fn decollate(args: &[String]) -> Option<Operation> {
 fn join(args: &[String]) -> Option<Operation> {
     let (mut left, mut right, mut accumulate) = (false, false, false);
     let mut fields = vec![];
-    for arg in args {
+    let mut it = args.iter();
+    let mut operation = None;
+    while let Some(arg) = it.next() {
         match arg.as_str() {
             "--outer" => {
                 left = true;
@@ -532,6 +532,7 @@ fn join(args: &[String]) -> Option<Operation> {
             "--left" => left = true,
             "--right" => right = true,
             "--inner" => {}
+            "--operation" => operation = Some(it.next()?.clone()),
             "--accumulate-right" => accumulate = true,
             s if !s.starts_with('-') => fields.push(s),
             _ => return None,
@@ -540,8 +541,13 @@ fn join(args: &[String]) -> Option<Operation> {
     let [input, db, path] = fields.as_slice() else {
         return None;
     };
-    let input = keys(input)?;
-    let db = keys(db)?;
+    let input = input.split(',').map(str::to_owned).collect::<Vec<_>>();
+    let db = db.split(',').map(str::to_owned).collect::<Vec<_>>();
+    let mut program = if let Some(code) = operation {
+        Some(crate::snippets::Evaluator::join(code).ok()?)
+    } else {
+        None
+    };
     if !std::path::Path::new(path).is_file() {
         return None;
     }
@@ -549,7 +555,7 @@ fn join(args: &[String]) -> Option<Operation> {
         Some(
             fields
                 .iter()
-                .map(|k| scalar(row.get(k).unwrap_or(&Value::Null)))
+                .map(|k| scalar(crate::expr::lookup(row, k).unwrap_or(&Value::Null)))
                 .collect::<Option<Vec<_>>>()?
                 .join("\x1e"),
         )
@@ -580,6 +586,11 @@ fn join(args: &[String]) -> Option<Operation> {
                             item.entry(name.clone()).or_insert_with(|| value.clone());
                         }
                     } else {
+                        if let Some(vm) = &mut program {
+                            let r = vm.merge(item, &row).ok()?;
+                            json(out, &r)?;
+                            continue;
+                        }
                         let mut merged = row.clone();
                         merged.extend(item.clone());
                         json(out, &merged)?;

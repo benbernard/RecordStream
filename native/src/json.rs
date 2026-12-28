@@ -69,7 +69,13 @@ impl<'a> Parser<'a> {
                 return Some(raw.into());
             }
         }
-        Some(raw.parse::<f64>().ok()?.into())
+        let value = raw.parse::<f64>().ok()?;
+        if float && *PURE && value.fract() == 0. {
+            if let Some(n) = Number::integer(value as i128) {
+                return Some(n.into());
+            }
+        }
+        Some(value.into())
     }
     fn digits(&mut self) -> Option<()> {
         let len = self.rest.bytes().take_while(u8::is_ascii_digit).count();

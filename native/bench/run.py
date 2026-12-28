@@ -113,6 +113,8 @@ def command(name, impl, db):
 def trace(stderr, commands):
     marks = re.findall(rb"^recs-backend=(rust|perl|ts|mongo)\n", stderr, re.M)
     stderr = re.sub(rb"^recs-backend=(rust|perl|ts|mongo)\n", b"", stderr, flags=re.M)
+    snippets = sorted(set(s.decode() for s in re.findall(rb"^recs-snippet=(perl|python3|node)\n", stderr, re.M)))
+    stderr = re.sub(rb"^recs-snippet=(perl|python3|node)\n", b"", stderr, flags=re.M)
     if commands[0][0] == BINS["rust"][0]:
         if marks.count(b"rust") != len(commands):
             raise RuntimeError(f"missing Rust dispatch trace for {commands}")
@@ -120,6 +122,8 @@ def trace(stderr, commands):
         engine = "handoff-" + "+".join(bridges) if bridges else "rust"
     else:
         engine = "perl" if commands[0][0] == BINS["perl"][0] else "ts"
+    if snippets:
+        engine += "+snippet-" + "+".join(snippets)
     return engine, stderr
 
 

@@ -1,0 +1,57 @@
+# Loaded in the same interpreter as RecsSDK.pm, without the recs CLI.
+package main;
+use JSON::PP;
+use Scalar::Util qw(reftype);
+use utf8;
+no strict;
+no warnings;
+binmode STDIN, ':raw';
+binmode STDOUT, ':raw';
+$|=1;
+my $codec=JSON::PP->new->utf8->canonical->allow_blessed->convert_blessed;
+my $init=$codec->decode(scalar <STDIN>);
+my $mode=$init->{mode};
+my $sdk=$init->{sdk};
+my (@inputs,@outputs,$suppress,$paths);
+sub push_input {push @inputs,@_;return}
+sub push_output {$suppress=1;push @outputs,@_;return}
+sub push_record {push_output(@_)}
+sub slot {
+    my ($node,$index)=@_;
+    my $ref=\$node;
+    for my $part (@{$paths->[$index]}) {
+        if(ref($part)) { $ref=\($$ref->[$part->[0]]) }
+        else { $ref=\($$ref->{$part}) }
+    }
+    return $ref;
+}
+sub compile_snippet {
+    my ($code,$suffix)=@_;
+    my $src='sub { my ($r,$filename,$B,$A,$line,$i)=@_; my $d=$r; '.
+            $init->{imports}."\n".$code."\n;".$suffix."\n}";
+    my $fn=eval $src;
+    die $@ if $@;
+    return $fn;
+}
+my $suffix=$mode eq 'join'?'$d':($mode eq 'xform'||$mode eq 'annotate'||($sdk && $mode ne 'grep'))?'$r':'';
+my %fn=map {$_=>compile_snippet($init->{$_},$_ eq 'code'?$suffix:'')} qw(pre code post);
+print "{}\n";
+while(defined(my $msg=<STDIN>)){
+    my $q=$codec->decode($msg);
+    $paths=$q->{paths} if exists $q->{paths};
+    my $r=RecsSDK->new($q->{r});
+    @inputs=();@outputs=();$suppress=0;
+    my ($result,$printed)= (undef,'');
+    {
+        local *STDOUT;
+        open STDOUT,'>',\$printed or die $!;
+        binmode STDOUT,':utf8';
+        $result=$fn{$q->{phase}}->($r,$q->{filename},$q->{before},$q->{after},$q->{line},$q->{other});
+    }
+    utf8::decode($printed);
+    my $truth=$result ? 1 : 0;
+    if($mode eq 'eval' && !$sdk){$result=defined($result)?"$result":""}
+    if($mode eq 'grep'||$mode eq 'assert'){$result=undef}
+    print $codec->encode({r=>$r,value=>$result,truth=>$truth,output=>\@outputs,input=>\@inputs,
+                         suppress=>$suppress,printed=>$printed}),"\n";
+}

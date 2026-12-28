@@ -1,0 +1,584 @@
+//! Start a single evaluator for a user program at plan creation. The child
+//! never receives filenames to open, command options to parse, or stdin.
+//! Rust owns the record stream, ordering, grouping and output serialization.
+use crate::expr::{fuzzy, truth};
+use crate::value::{write_row, Row, Value};
+use regex::Regex;
+use std::{
+    collections::{HashMap, VecDeque},
+    env,
+    fs::File,
+    io::{self, BufRead, BufReader, Read, Write},
+    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+};
+
+#[derive(Default, PartialEq, Clone, Copy)]
+enum Language {
+    #[default]
+    Perl,
+    PerlSdk,
+    Python,
+    Javascript,
+}
+impl Language {
+    fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "perl" | "pl" => Self::PerlSdk,
+            "python" | "py" => Self::Python,
+            "javascript" | "js" | "typescript" | "ts" => Self::Javascript,
+            _ => return None,
+        })
+    }
+    fn interpreter(self) -> Command {
+        let (name, program) = match self {
+            Self::Perl | Self::PerlSdk => (
+                "perl",
+                concat!(
+                    include_str!("../../src/snippets/perl/RecsSDK.pm"),
+                    "\n",
+                    include_str!("../snippets/worker.pl")
+                ),
+            ),
+            Self::Python => (
+                "python3",
+                concat!(
+                    include_str!("../../src/snippets/python/recs_sdk.py"),
+                    "\n",
+                    include_str!("../snippets/worker.py")
+                ),
+            ),
+            Self::Javascript => ("node", include_str!("../snippets/worker.js")),
+        };
+        if env::var_os("RECS_TRACE_BACKEND").is_some() {
+            eprintln!("recs-snippet={name}");
+        }
+        let mut cmd = Command::new(
+            env::var_os(format!("RECS_SNIPPET_{}", name.to_uppercase()))
+                .unwrap_or_else(|| name.into()),
+        );
+        match self {
+            Self::Python => cmd.args(["-u", "-c"]),
+            Self::Javascript => cmd.args(["--input-type=module", "-e"]),
+            _ => cmd.arg("-e"),
+        };
+        cmd.arg(program);
+        cmd
+    }
+}
+#[derive(Default)]
+struct Options {
+    mode: String,
+    language: Language,
+    code: String,
+    pre: String,
+    post: String,
+    imports: String,
+    files: Vec<String>,
+    filename: Option<String>,
+    group: Vec<String>,
+    key: String,
+    diagnostic: String,
+    before: usize,
+    after: usize,
+    pass: bool,
+    invert: bool,
+    chomp: bool,
+    verbose: bool,
+}
+impl Options {
+    fn parse(args: &[String]) -> Option<Self> {
+        let mut o = Options {
+            mode: args[0].clone(),
+            key: "_chain".into(),
+            ..Default::default()
+        };
+        let mut opts = args[1..].iter().map(String::as_str);
+        let mut code = vec![];
+        let mut rest = vec![];
+        while let Some(arg) = opts.next() {
+            let (flag, inline) = if arg.starts_with("--") {
+                arg.split_once('=')
+                    .map(|(a, b)| (a, Some(b)))
+                    .unwrap_or((arg, None))
+            } else if arg.len() > 2
+                && ["-M", "-m", "-A", "-B", "-C", "-e", "-E"]
+                    .iter()
+                    .any(|p| arg.starts_with(p))
+            {
+                (&arg[..2], Some(&arg[2..]))
+            } else {
+                (arg, None)
+            };
+            let mut val = || inline.or_else(|| opts.next());
+            match flag {
+                "--lang" | "-l" => o.language = Language::parse(val()?)?,
+                "-e" | "--expr" => code.push(val()?.to_string()),
+                "-E" | "--snippet-file" => code.push(std::fs::read_to_string(val()?).ok()?),
+                "-M" | "-m" => {
+                    let module = val()?;
+                    let (name, imports) = module
+                        .split_once('=')
+                        .map_or((module, None), |(n, v)| (n, Some(v)));
+                    if !name
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | ':'))
+                    {
+                        return None;
+                    }
+                    let spec = match imports {
+                        Some(v) => format!(
+                            " (split(/,/, '{}', 0))",
+                            v.replace('\\', "\\\\").replace('\'', "\\'")
+                        ),
+                        None if flag == "-m" => " ()".into(),
+                        None => String::new(),
+                    };
+                    o.imports.push_str(&format!("use {name}{spec};\n"));
+                }
+                "--filename-key" | "--fk" => o.filename = Some(val()?.into()),
+                "--pre-snippet" | "--pre" => o.pre = val()?.into(),
+                "--post-snippet" | "--post" => o.post = val()?.into(),
+                "-A" | "--after" => o.after = val()?.parse().ok()?,
+                "-B" | "--before" => o.before = val()?.parse().ok()?,
+                "-C" | "--context" => {
+                    o.before = val()?.parse().ok()?;
+                    o.after = o.before;
+                }
+                "-k" | "--keys" | "--key" if o.mode == "annotate" => o.group.push(val()?.into()),
+                "-v" if o.mode == "grep" => o.invert = true,
+                "-v" | "--verbose" if o.mode == "assert" => o.verbose = true,
+                "-d" | "--diagnostic" if o.mode == "assert" => o.diagnostic = val()?.into(),
+                "-c" | "--chomp" if o.mode == "eval" => o.chomp = true,
+                "--keychain" if o.mode == "generate" => o.key = val()?.into(),
+                "--passthrough" if o.mode == "generate" => o.pass = true,
+                "--" => {
+                    rest.extend(opts.map(str::to_owned));
+                    break;
+                }
+                s if !s.starts_with('-') || s == "-" => rest.push(arg.into()),
+                _ => return None,
+            }
+        }
+        if code.is_empty() {
+            if rest.is_empty() {
+                return None;
+            }
+            code.push(rest.remove(0));
+        }
+        if o.mode == "annotate" && o.group.is_empty() {
+            return None;
+        }
+        o.code = code.join(";\n");
+        o.files = rest;
+        Some(o)
+    }
+}
+
+pub struct Evaluator {
+    child: Child,
+    input: Option<ChildStdin>,
+    output: BufReader<ChildStdout>,
+    keys: Vec<String>,
+    bound: bool,
+    language: Language,
+}
+impl Drop for Evaluator {
+    fn drop(&mut self) {
+        self.input.take();
+        let _ = self.child.wait();
+    }
+}
+impl Evaluator {
+    fn new(o: &Options) -> io::Result<Self> {
+        let mut child = o
+            .language
+            .interpreter()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let mut vm = Self {
+            input: child.stdin.take(),
+            output: BufReader::new(child.stdout.take().unwrap()),
+            child,
+            keys: vec![],
+            bound: false,
+            language: o.language,
+        };
+        let spec = Regex::new(r"\{\{(.*?)\}\}").unwrap();
+        let mut setup = Row::from([
+            ("mode".into(), o.mode.clone().into()),
+            ("imports".into(), o.imports.clone().into()),
+            ("sdk".into(), (o.language != Language::Perl).into()),
+        ]);
+        for (name, code) in [("code", &o.code), ("pre", &o.pre), ("post", &o.post)] {
+            let rewritten = spec.replace_all(code, |m: &regex::Captures| {
+                let i = vm.keys.len();
+                vm.keys.push(m[1].to_owned());
+                match o.language {
+                    Language::Perl | Language::PerlSdk => format!("${{slot($r,{i})}}"),
+                    _ => format!("__F[{i}]"),
+                }
+            });
+            setup.insert(name.into(), rewritten.into_owned().into());
+        }
+        vm.exchange(&setup)?;
+        Ok(vm)
+    }
+    fn exchange(&mut self, msg: &Row) -> io::Result<Row> {
+        let input = self.input.as_mut().unwrap();
+        let mut buffer = Vec::new();
+        write_row(&mut buffer, msg)?;
+        buffer.push(10);
+        input.write_all(&buffer)?;
+        buffer.clear();
+        if self.output.read_until(10, &mut buffer)? == 0 {
+            return Err(io::Error::other("snippet interpreter exited"));
+        }
+        crate::json::decode(&buffer, false)
+            .ok_or_else(|| io::Error::other("invalid snippet response"))
+    }
+    fn eval(&mut self, phase: &str, row: &Row, mut context: Row) -> io::Result<Row> {
+        if !self.bound {
+            let mut paths = vec![];
+            for name in &self.keys {
+                let k = if matches!(self.language, Language::Perl | Language::Javascript) {
+                    fuzzy(row, name)
+                } else {
+                    name.clone()
+                };
+                let mut parts = vec![];
+                for part in k.split('/') {
+                    parts.push(
+                        match part.strip_prefix('#').and_then(|v| v.parse::<usize>().ok()) {
+                            Some(i) => Value::Array(vec![i.into()]),
+                            None => part.into(),
+                        },
+                    );
+                }
+                paths.push(Value::Array(parts));
+            }
+            context.insert("paths".into(), Value::Array(paths));
+            self.bound = phase == "code";
+        }
+        context.insert("phase".into(), phase.into());
+        context.insert("r".into(), row.clone().into());
+        self.exchange(&context)
+    }
+    pub fn join(code: String) -> io::Result<Self> {
+        Self::new(&Options {
+            mode: "join".into(),
+            code,
+            ..Default::default()
+        })
+    }
+    pub fn merge(&mut self, db: &Row, input: &Row) -> io::Result<Row> {
+        let mut msg = self.eval(
+            "code",
+            db,
+            Row::from([("other".into(), input.clone().into())]),
+        )?;
+        let Some(Value::Object(result)) = msg.remove("value") else {
+            return Err(io::Error::other("join operation returned no record"));
+        };
+        Ok(result)
+    }
+}
+fn emit(out: &mut impl Write, row: &Row, filename: &str, field: &Option<String>) -> io::Result<()> {
+    if let Some(k) = field {
+        let mut annotated = row.clone();
+        annotated.insert(k.clone(), filename.into());
+        write_row(out, &annotated)?
+    } else {
+        write_row(out, row)?
+    }
+    writeln!(out)
+}
+fn objects(value: Option<Value>) -> Vec<Row> {
+    match value {
+        Some(Value::Object(r)) => vec![r],
+        Some(Value::Array(list)) => list
+            .into_iter()
+            .filter_map(|v| {
+                if let Value::Object(r) = v {
+                    Some(r)
+                } else {
+                    None
+                }
+            })
+            .collect(),
+        _ => vec![],
+    }
+}
+struct Runner {
+    options: Options,
+    vm: Evaluator,
+    before: VecDeque<Row>,
+    pending: VecDeque<(Row, String)>,
+    line: u64,
+    cache: HashMap<Vec<String>, Row>,
+    seen: bool,
+    forced: usize,
+}
+impl Runner {
+    fn evaluate(
+        &mut self,
+        row: &Row,
+        filename: &str,
+        phase: &str,
+        out: &mut impl Write,
+    ) -> io::Result<i32> {
+        let o = &self.options;
+        if phase == "code" {
+            self.line += 1;
+        }
+        let mut group = vec![];
+        if o.mode == "annotate" {
+            for spec in &o.group {
+                for key in crate::groups::expand(spec, row)? {
+                    group.push(
+                        crate::expr::lookup(row, &key)
+                            .map(Value::text)
+                            .unwrap_or_default(),
+                    );
+                }
+            }
+            if let Some(changes) = self.cache.get(&group) {
+                let mut result = row.clone();
+                result.extend(changes.clone());
+                emit(out, &result, filename, &o.filename)?;
+                return Ok(0);
+            }
+        }
+        let mut context = Row::from([
+            ("filename".into(), filename.into()),
+            ("line".into(), self.line.into()),
+        ]);
+        if o.mode == "xform" {
+            context.insert(
+                "before".into(),
+                Value::Array(self.before.iter().cloned().map(Value::Object).collect()),
+            );
+            context.insert(
+                "after".into(),
+                Value::Array(
+                    self.pending
+                        .iter()
+                        .take(o.after)
+                        .map(|(r, _)| Value::Object(r.clone()))
+                        .collect(),
+                ),
+            );
+        }
+        let mut result = self.vm.eval(phase, row, context)?;
+        let passed = result.get("truth").is_some_and(truth);
+        let mutated = result
+            .remove("r")
+            .and_then(|v| {
+                if let Value::Object(r) = v {
+                    Some(r)
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_else(|| row.clone());
+        if let Some(Value::String(text)) = result.remove("printed") {
+            out.write_all(text.as_bytes())?
+        }
+        let value = result.remove("value");
+        if phase == "code" {
+            match o.mode.as_str() {
+                "grep" => {
+                    if passed != o.invert {
+                        self.seen = true;
+                        self.forced = o.after;
+                        for r in self.before.drain(..) {
+                            emit(out, &r, filename, &o.filename)?
+                        }
+                        emit(
+                            out,
+                            if o.language == Language::Perl {
+                                &mutated
+                            } else {
+                                row
+                            },
+                            filename,
+                            &o.filename,
+                        )?;
+                    } else {
+                        if o.before != 0 {
+                            self.before.push_back(row.clone());
+                            if self.before.len() > o.before {
+                                self.before.pop_front();
+                            }
+                        }
+                        if self.forced > 0 {
+                            self.forced -= 1;
+                            emit(out, row, filename, &o.filename)?;
+                        }
+                    }
+                }
+                "eval" => {
+                    let text = if matches!(o.language, Language::Python | Language::PerlSdk) {
+                        Value::Object(mutated).to_string()
+                    } else {
+                        value.unwrap_or_default().text()
+                    };
+                    writeln!(
+                        out,
+                        "{}",
+                        if o.chomp {
+                            text.strip_suffix('\n').unwrap_or(&text)
+                        } else {
+                            &text
+                        }
+                    )?;
+                }
+                "assert" => {
+                    if !passed {
+                        eprintln!("Assertion failed! {}\nExpression: « {} »\nFilename: {filename}\nLine: {}",o.diagnostic,o.code,self.line);
+                        if o.verbose {
+                            eprintln!("Record: $r = {}", Value::Object(mutated));
+                        }
+                        return Ok(255);
+                    }
+                    emit(out, &mutated, filename, &o.filename)?;
+                }
+                "annotate" => {
+                    self.cache.insert(
+                        group,
+                        mutated
+                            .iter()
+                            .filter(|(k, v)| row.get(*k) != Some(*v))
+                            .map(|(k, v)| (k.clone(), v.clone()))
+                            .collect(),
+                    );
+                    emit(out, &mutated, filename, &o.filename)?;
+                }
+                "generate" if o.language == Language::Perl => {
+                    if o.pass {
+                        emit(out, row, filename, &o.filename)?
+                    }
+                    return crate::generate::generate(
+                        &value.unwrap_or_default().text(),
+                        &o.key,
+                        row,
+                        out,
+                    );
+                }
+                _ => {
+                    if !result.get("suppress").is_some_and(truth) {
+                        for r in objects(value) {
+                            emit(out, &r, filename, &o.filename)?
+                        }
+                    }
+                }
+            }
+        }
+        for r in objects(result.remove("output")) {
+            emit(out, &r, filename, &o.filename)?
+        }
+        for r in objects(result.remove("input")).into_iter().rev() {
+            self.pending.push_front((r, filename.into()));
+        }
+        Ok(0)
+    }
+    fn drain(&mut self, finish: bool, out: &mut impl Write) -> io::Result<i32> {
+        let after = if self.options.mode == "xform" && !finish {
+            self.options.after
+        } else {
+            0
+        };
+        while self.pending.len() > after {
+            let (row, file) = self.pending.pop_front().unwrap();
+            let code = self.evaluate(&row, &file, "code", out)?;
+            if code != 0 {
+                return Ok(code);
+            }
+            if self.options.mode == "xform" && self.options.before > 0 {
+                self.before.push_front(row);
+                self.before.truncate(self.options.before);
+            }
+        }
+        Ok(0)
+    }
+    fn run(mut self, out: &mut impl Write) -> io::Result<i32> {
+        if !self.options.pre.is_empty() {
+            self.evaluate(&Row::new(), "-", "pre", out)?;
+            self.drain(false, out)?;
+        }
+        if self.options.files.is_empty() {
+            self.options.files.push("-".to_owned())
+        }
+        for name in std::mem::take(&mut self.options.files) {
+            let source: Box<dyn Read> = if name == "-" {
+                Box::new(io::stdin())
+            } else {
+                match File::open(&name) {
+                    Ok(f) => Box::new(f),
+                    Err(e) => {
+                        eprintln!("Can't open {name}: {e}");
+                        continue;
+                    }
+                }
+            };
+            let mut input = BufReader::new(source);
+            let mut line = Vec::new();
+            if input.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
+                input.consume(3)
+            }
+            loop {
+                line.clear();
+                if input.read_until(10, &mut line)? == 0 {
+                    break;
+                }
+                let Some(row) = crate::json::decode(&line, false) else {
+                    return Ok(crate::json::invalid(&line, false));
+                };
+                self.pending.push_back((row, name.clone()));
+                let code = self.drain(false, out)?;
+                if code != 0 {
+                    return Ok(code);
+                }
+            }
+        }
+        let code = self.drain(true, out)?;
+        if code != 0 {
+            return Ok(code);
+        }
+        if !self.options.post.is_empty() {
+            self.evaluate(&Row::new(), "-", "post", out)?;
+            self.drain(true, out)?;
+        }
+        Ok(i32::from(self.options.mode == "grep" && !self.seen))
+    }
+}
+pub fn run(args: &[String], out: &mut impl Write) -> io::Result<Option<i32>> {
+    let Some(options) = Options::parse(args) else {
+        return Ok(None);
+    };
+    let vm = match Evaluator::new(&options) {
+        Ok(vm) => vm,
+        Err(e) => {
+            eprintln!("recs: {e}");
+            return Ok(Some(255));
+        }
+    };
+    let runner = Runner {
+        options,
+        vm,
+        before: VecDeque::new(),
+        pending: VecDeque::new(),
+        line: 0,
+        cache: HashMap::new(),
+        seen: false,
+        forced: 0,
+    };
+    match runner.run(out) {
+        Ok(code) => Ok(Some(code)),
+        Err(e) if e.kind() == io::ErrorKind::Other => {
+            eprintln!("recs: {e}");
+            Ok(Some(255))
+        }
+        Err(e) => Err(e),
+    }
+}

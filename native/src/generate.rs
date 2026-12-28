@@ -64,56 +64,66 @@ impl Generator {
                 .as_ref()
                 .and_then(scalar)
                 .ok_or_else(|| io::Error::other("invalid generator command"))?;
-            #[cfg(unix)]
-            let mut shell = {
-                let mut s = Command::new("/bin/sh");
-                s.arg("-c");
-                s
-            };
-            #[cfg(not(unix))]
-            let mut shell = {
-                let mut s = Command::new("cmd");
-                s.args(["/D", "/C"]);
-                s
-            };
-            let mut child = shell
-                .arg(cmd)
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .spawn()?;
-            let result = (|| -> io::Result<i32> {
-                let mut pipe = BufReader::new(child.stdout.take().unwrap());
-                let mut data = vec![];
-                let mut first = true;
-                loop {
-                    data.clear();
-                    if pipe.read_until(10, &mut data)? == 0 {
-                        break;
-                    }
-                    if first && data.starts_with(b"\xef\xbb\xbf") {
-                        data.drain(..3);
-                    }
-                    first = false;
-                    let Some(mut generated) = driver(&data) else {
-                        out.flush()?;
-                        eprintln!("malformed JSON from generator");
-                        return Ok(29);
-                    };
-                    generated.insert(self.key.clone(), row.clone().into());
-                    crate::value::write_row(out, &generated)?;
-                    out.write_all(b"\n")?;
-                }
-                Ok(0)
-            })();
-            if !matches!(result, Ok(0)) {
-                let _ = child.kill();
-            }
-            child.wait()?;
-            let code = result?;
+            let code = generate(&cmd, &self.key, &row, out)?;
             if code != 0 {
                 return Ok(code);
             }
         }
         Ok(0)
     }
+}
+
+pub fn generate(
+    cmd: &str,
+    key: &str,
+    row: &crate::value::Row,
+    out: &mut impl Write,
+) -> io::Result<i32> {
+    #[cfg(unix)]
+    let mut shell = {
+        let mut s = Command::new("/bin/sh");
+        s.arg("-c");
+        s
+    };
+    #[cfg(not(unix))]
+    let mut shell = {
+        let mut s = Command::new("cmd");
+        s.args(["/D", "/C"]);
+        s
+    };
+    let mut child = shell
+        .arg(cmd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let result = (|| -> io::Result<i32> {
+        let mut pipe = BufReader::new(child.stdout.take().unwrap());
+        let mut data = vec![];
+        let mut first = true;
+        loop {
+            data.clear();
+            if pipe.read_until(10, &mut data)? == 0 {
+                break;
+            }
+            if first && data.starts_with(b"\xef\xbb\xbf") {
+                data.drain(..3);
+            }
+            first = false;
+            let Some(mut generated) = driver(&data) else {
+                out.flush()?;
+                eprintln!("malformed JSON from generator");
+                return Ok(29);
+            };
+            generated.insert(key.to_owned(), row.clone().into());
+            crate::value::write_row(out, &generated)?;
+            out.write_all(b"\n")?;
+        }
+        Ok(0)
+    })();
+    if !matches!(result, Ok(0)) {
+        let _ = child.kill();
+    }
+    child.wait()?;
+    let code = result?;
+    Ok(code)
 }

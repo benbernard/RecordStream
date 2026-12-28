@@ -53,7 +53,7 @@ def report(paths):
     def stats(name, subset):
         counts = Counter(r[4] for r in subset)
         return (name, len(subset), sum(bool(r[2]) for r in subset),
-                sum(bool(r[8]) for r in subset), counts["rust"]+counts["mongo"], counts["perl"], counts["ts"])
+                sum(bool(r[8]) for r in subset), sum(n for k,n in counts.items() if k.startswith("rust") or k=="mongo"), counts["perl"], counts["ts"])
     table(["Group","Passed","TS differs from Perl","New CLI differs from Perl","Rust","Perl backend","TS backend"],
           [stats(k,v) for k,v in groups.items()] + [stats("Total",rows)])
     print("The backend column comes from an opt-in diagnostic at the runtime dispatch boundary. "
@@ -74,7 +74,7 @@ def report(paths):
     print("The TS and new CLI columns name the comparisons that differed from Perl. "
           "A dash means the results agreed. Perl is the reference except where noted. "
           "An address marks a changing Perl reference value, checked twice before masking. "
-          "The default backend for an unrecognized Perl snippet is Perl itself.\n")
+          "A rust+snippet row uses a persistent interpreter for user code only.\n")
     for name, subset in groups.items():
         print("### " + name.capitalize() + "\n")
         table(["Case","TS vs Perl","New CLI vs Perl","Backend","Reference exception or note"],

@@ -29,6 +29,10 @@ pub struct Expr {
     resolved: std::sync::OnceLock<Vec<(String, String)>>,
     root: Atom,
     pub fast: bool,
+    // Perl caches floating context on the other operand of a binary
+    // operation. Once a constant has acquired it, a subsequent integral NV
+    // retains its decimal flag when the source record is serialized.
+    float_context: std::sync::atomic::AtomicBool,
 }
 struct Parser<'a> {
     s: &'a str,
@@ -468,7 +472,11 @@ impl Atom {
                 if matches!(op.as_str(), "+" | "-" | "*" | "/" | "%") {
                     return Some(numeric(&x).math(numeric(&y), op)?.into());
                 }
-                let cmp = if num {
+                let same_reference = matches!((&**a,&**b),(Self::Field(k,_),Self::Field(j,_)) if k==j)
+                    && matches!(x, Value::Array(_) | Value::Object(_));
+                let cmp = if same_reference {
+                    Some(Ordering::Equal)
+                } else if num {
                     x.num().cmp_numeric(y.num())
                 } else {
                     Some(x.text().cmp(&y.text()))
@@ -524,6 +532,7 @@ impl Expr {
             fast,
             fuzzy_dest,
             resolved: Default::default(),
+            float_context: Default::default(),
         })
     }
     pub fn dest(&self) -> Option<&str> {
@@ -613,8 +622,19 @@ impl Expr {
     pub fn run(&self, row: &mut Row) -> Option<Value> {
         self.run_at(row, 0)
     }
+    pub fn floating_pending(&self) -> bool {
+        !self.fast
+            && !*PURE
+            && matches!(&self.root,Atom::Binary(a,op,b)
+           if matches!((&**a,&**b),(Atom::Field(..),Atom::Literal(Value::Number(Number::Int(_))))) &&
+           matches!(op.as_str(), "+"|"-"|"*"|">"|"<"|">="|"<="|"=="|"!="))
+            && !self
+                .float_context
+                .load(std::sync::atomic::Ordering::Relaxed)
+    }
     pub fn run_at(&self, row: &mut Row, line: u64) -> Option<Value> {
         self.bind(row);
+        let pending = self.floating_pending();
         let v = self.root.eval(
             &mut |k, create, num| {
                 let k = if create { self.resolution(k) } else { k };
@@ -632,6 +652,13 @@ impl Expr {
                 }
                 let v = path_mut(row, k)?;
                 if num && !*PURE {
+                    if pending
+                        && matches!(v.num(), Number::Float(_))
+                        && (v.num().integral().is_none() || !matches!(v, Value::Number(_)))
+                    {
+                        self.float_context
+                            .store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
                     match v {
                         Value::String(s) => {
                             let n = Number::coerce(s);
@@ -639,7 +666,12 @@ impl Expr {
                                 *v = n.into()
                             }
                         }
-                        Value::Number(n @ Number::Float(_)) => {
+                        // Multiplication checks the high half of a 64-bit
+                        // integer before its fast multiply. Division always
+                        // inspects the integer representation. XS prints an
+                        // exponent beyond the 15-digit decimal threshold.
+                        Value::Number(n @ Number::Float(_)) if n.float().abs()<1e15 && (pending||
+                           matches!(&self.root,Atom::Binary(_,op,_) if op=="/" || (op=="*" && n.float().abs()>=2147483648.))) => {
                             if let Some(i) = n.integral() {
                                 *n = if n.float().is_sign_negative() && i == 0 {
                                     Number::NegativeZero
@@ -655,6 +687,23 @@ impl Expr {
             },
             false,
         )?;
+        if !self.fast && !*PURE && matches!(v, Value::Number(Number::Float(_))) {
+            if let Atom::Binary(a, op, b) = &self.root {
+                if matches!(op.as_str(), "+" | "-" | "*")
+                    && matches!(&**b, Atom::Literal(Value::Number(Number::Int(_))))
+                {
+                    if let Atom::Field(k, create) = &**a {
+                        let name = if *create { self.resolution(k) } else { k };
+                        if let Some(Value::Number(Number::Int(i))) = path(row, name) {
+                            let n = *i as f64;
+                            self.float_context
+                                .store(true, std::sync::atomic::Ordering::Relaxed);
+                            *path_mut(row, name)? = n.into();
+                        }
+                    }
+                }
+            }
+        }
         if let Some(name) = self.dest() {
             *path_mut(row, name)? = self.stored(&v);
         }

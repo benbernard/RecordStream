@@ -233,7 +233,7 @@ pub fn decimal(x: f64, json: bool) -> String {
                 for _ in n..split {
                     s.push('0');
                 }
-                if json && !*PURE {
+                if json && !*PURE && x.fract() == 0. {
                     s.push_str(".0");
                 }
             }
@@ -258,7 +258,9 @@ impl Number {
         match self {
             Self::Int(n) => Some(n),
             Self::NegativeZero => Some(0),
-            Self::Float(x) if x.fract() == 0. => Self::integer(x as i128).map(|_| x as i128),
+            Self::Float(x) if x.fract() == 0. && x.abs() < 9_007_199_254_740_992. => {
+                Some(x as i128)
+            }
             _ => None,
         }
     }

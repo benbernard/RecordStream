@@ -68,6 +68,10 @@ def invoke(cmd, case):
         marks = re.findall(rb"^recs-backend=(rust|perl|ts|mongo)\n", message, re.M)
         assert marks, f"missing engine trace for {case.name}"
         case.backend = marks[-1].decode()
+        snippets = re.findall(rb"^recs-snippet=(perl|python3|node)\n", message, re.M)
+        if snippets:
+            case.backend += "+snippet-" + snippets[-1].decode()
+            message = re.sub(rb"^recs-snippet=(perl|python3|node)\n", b"", message, flags=re.M)
         message = re.sub(rb"^recs-backend=(rust|perl|ts|mongo)\n", b"", message, flags=re.M)
     category = "silent"
     if message:
@@ -129,6 +133,9 @@ def help_cases():
 
 
 def data_cases(tmp):
+    from tests.generated_values import cases
+    for args, data in cases():
+        yield Case("generated " + " ".join(args), args, data)
     db = tmp / "lookup.jsonl"
     db.write_text('{"team":"a","label":"A"}\n{"team":"a","label":"B"}\n')
     data = b'{"id":2,"team":"a","value":5}\n{"id":1,"team":"b","value":0}\n{"id":3,"team":"a","value":2}\n'

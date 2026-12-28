@@ -40,7 +40,7 @@ jobs:
       - name: Differential suite and short benchmark
         if: matrix.platform == 'linux-x64'
         run: |
-          python native/tests/standalone.py collate decollate delta topn totable toptable normalizetime fromcsv fromsplit fromre frommultire fromjsonarray fromdb fromxml fromapache fromatomfeed fromkv fromxferlog eval grep sort assert tocsv tojsonarray tohtml toprettyprint stream2table substream flatten --report standalone.json
+          python native/tests/standalone.py xform annotate generate join collate decollate delta topn totable toptable normalizetime fromcsv fromsplit fromre frommultire fromjsonarray fromdb fromxml fromapache fromatomfeed fromkv fromxferlog eval grep sort assert tocsv tojsonarray tohtml toprettyprint stream2table substream flatten --report standalone.json
           python native/diff.py --report differences.json
           python native/bench/run.py --sizes empty,ten,short --cases grep,xform,eval,sort,collate,fromcsv --runs 3 --require-native
       - name: Exercise local file and database drivers

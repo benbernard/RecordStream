@@ -611,6 +611,11 @@ impl Bucket {
                         if let Some(slot) = path_mut(&mut keys, name) {
                             *slot = if value.is_null() {
                                 "".into()
+                            } else if *PURE
+                                && capacity.is_none()
+                                && matches!(value, Value::Number(_))
+                            {
+                                value.text().into()
                             } else {
                                 value.clone()
                             };

@@ -1,0 +1,64 @@
+# Executed after the original Python record SDK, in one process per snippet.
+import contextlib
+import io
+import json
+import math
+import sys
+
+init = json.loads(sys.stdin.readline())
+mode = init['mode']
+code = init['code']
+expression = mode in ('grep', 'eval', 'assert')
+try:
+    program = compile(code, '<snippet>', 'eval' if expression else 'exec')
+except SyntaxError:
+    if mode != 'eval':
+        raise
+    expression = False
+    program = compile(code, '<snippet>', 'exec')
+
+
+class BoundFields:
+    def __getitem__(self, index):
+        current = record.data_ref()
+        for part in paths[index]:
+            if isinstance(part, list):
+                current = current[part[0]]
+            else:
+                current = current.get(part)
+        return current
+
+    def __setitem__(self, index, value):
+        current = record.data_ref()
+        for i, part in enumerate(paths[index]):
+            if isinstance(part, list):
+                part = part[0]
+                if len(current) <= part:
+                    current.extend([None] * (1 + part - len(current)))
+            if i + 1 == len(paths[index]):
+                current[part] = value
+                break
+            if part not in current if isinstance(current, dict) else current[part] is None:
+                current[part] = [] if isinstance(paths[index][i+1], list) else {}
+            current = current[part]
+
+
+print('{}', flush=True)
+for line in sys.stdin:
+    q = json.loads(line)
+    if 'paths' in q:
+        paths = q['paths']
+    record = Record(q['r'])
+    outputs = []
+    def emit(r):
+        outputs.append(r.to_dict() if isinstance(r, Record) else r)
+    env = dict(r=record,record=record,Record=Record,emit=emit,__F=BoundFields(),
+               filename=q['filename'],line_num=q['line'],json=json,re=re,math=math)
+    log = io.StringIO()
+    with contextlib.redirect_stdout(log):
+        result = eval(program, {'__builtins__': __builtins__}, env)
+    if mode=='eval' and isinstance(result,dict):
+        for k,v in result.items():
+            record[k] = v
+    print(json.dumps(dict(r=record.to_dict(), truth=int(bool(result)), output=outputs,
+                          input=[], suppress=1, printed=log.getvalue())),flush=True)

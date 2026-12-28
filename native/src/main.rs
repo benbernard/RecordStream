@@ -17,6 +17,7 @@ mod ordered;
 mod pcap;
 mod pivot;
 mod processes;
+mod snippets;
 mod sort;
 mod stream;
 mod text;
@@ -135,12 +136,7 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
             && matches!(
                 flags.first().map(String::as_str),
                 Some("expandjson" | "fromxls" | "parsedate" | "tochart")
-            ))
-            || (snippets
-                && flags
-                    .iter()
-                    .take_while(|s| s.as_str() != "--")
-                    .any(|s| s == "--lang" || s == "-l" || s.starts_with("--lang="))))
+            )))
     {
         return compat::exec(compat::ts()?, &args);
     }
@@ -150,6 +146,18 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
             && !env::var_os("HOME").is_some_and(|d| Path::new(&d).join(".recs/site").is_dir()))
     {
         let mut out = io::BufWriter::with_capacity(128 * 1024, io::stdout().lock());
+        if !fast
+            && snippets
+            && flags
+                .iter()
+                .take_while(|a| a.as_str() != "--")
+                .any(|s| s == "--lang" || s == "-l" || s.starts_with("--lang="))
+        {
+            if let Some(code) = snippets::run(&args, &mut out)? {
+                out.flush()?;
+                return Ok(code);
+            }
+        }
         if let Some(plan) = stream::Plan::parse(&args, fast) {
             let code = plan.run(&args, &mut out)?;
             out.flush()?;
@@ -195,6 +203,12 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
                 let code = ordered::run(op, &args, &mut out)?;
                 out.flush()?;
                 return Ok(code);
+            }
+            if snippets {
+                if let Some(code) = snippets::run(&args, &mut out)? {
+                    out.flush()?;
+                    return Ok(code);
+                }
             }
             if let Some(plan) = bulk::Bulk::parse(&args) {
                 let code = plan.run(&args, &mut out)?;

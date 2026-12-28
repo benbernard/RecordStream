@@ -16,7 +16,15 @@ ROOT = Path(__file__).resolve().parents[2]
 def records(s):
     # Test::More::is_deeply compares scalar values as strings. Keep the
     # byte-for-byte comparisons, including number types, in diff.py.
-    return [json.loads(line, parse_int=str, parse_float=str)
+    def perl_scalars(v):
+        if isinstance(v, bool):
+            return "1" if v else ""
+        if isinstance(v, list):
+            return list(map(perl_scalars,v))
+        if isinstance(v, dict):
+            return {k:perl_scalars(x) for k,x in v.items()}
+        return v
+    return [perl_scalars(json.loads(line, parse_int=str, parse_float=str))
             for line in s.splitlines() if line.strip()]
 
 
@@ -81,6 +89,10 @@ def main():
         shutil.copytree(ROOT/'perl/tests/files', work/'tests/files')
         env = dict(PATH=str(work), HOME=tmp, COLUMNS='100', LINES='30',
                    RECS_TRACE_BACKEND='1', RECS_NO_ENGINES='1', LC_ALL='C')
+        for language in ("perl", "python3", "node"):
+            path=shutil.which(language)
+            if path:
+                env["RECS_SNIPPET_"+language.upper()]=path
         for case in cases:
             if opts.commands and case['args'][0] not in opts.commands:
                 continue
