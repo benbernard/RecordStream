@@ -143,7 +143,7 @@ quarter fractions, numeric strings and booleans. The generator varies
 predicates, context switches and operands, projects nested values, composes
 pipelines, exercises key grouping and clumpers, and reads expressions from
 files. It also places a malformed line between valid rows and checks the
-valid prefix, diagnostic class and final status. The 92 cases passed
+valid prefix, diagnostic class and final status. The 96 cases passed
 against JSON::PP, JSON::XS and Cpanel::JSON::XS under the rules below.
 
 **High severity, fixed.** Buffered processing could discard valid output
@@ -236,3 +236,32 @@ option in the export picker works without clipboard support. Pressing
 `v` explicitly starts the executable named by `EDITOR` or defaults to
 `vim`, as in TS. It receives a private, disposable copy of the records.
 This exits Explorer. It does not replace the original input.
+
+## Randomized annotation checks
+
+**Medium severity, fixed.** Additional seeds 7 and 20261228 exposed a
+difference between `annotate` and `xform`. Feed
+`{"g":"a","v":12.0}` to `annotate -k g '{{n}} = {{v}} + 1'`. Perl XS
+prints `{"g":"a","n":13,"v":12.0}` because fetching from the tied hash
+returns a copy. TS emits `{"g":"a","v":12,"n":13}`. Native used to
+change the input type on a cache miss. It now follows Perl on both new
+and repeated keys, including numeric strings and missing operands. Four
+new cases also exercise nested, dynamic and abbreviated grouping keys.
+
+With seeds 125104 and 5510115 the optional numeric operand `maybe` could
+be a whole decimal after a fraction. The same history-dependent Perl
+behavior described above then affected `maybe`. The arithmetic oracle now
+applies the same rule to that operand in predicate and addition cases.
+It still checks the identical untouched value in `v` and `info/x`.
+All five additional seeds passed 96 of 96 comparisons each with
+Cpanel::JSON::XS. Depending on the seed, seven to nine of those 96
+require the documented arithmetic rule. These exploratory reruns overlap
+the main suite and do not increase its reported case count. To repeat
+them after installing the XS drivers, run
+
+```sh
+for seed in 7 4009 125104 5510115 20261228
+do
+    python3 native/diff.py --group properties --seed "$seed"
+done
+```

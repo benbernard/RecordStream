@@ -1,3 +1,3 @@
-records 4857000 bytes 10001349834
-status 1 seconds 15.785 CPU 10.684 peak KiB 19685324
-Out of memory
+engine ts records 120967168 bytes 10000257729
+stopped at resident memory guard 16 GiB
+status -9 seconds 8.783 CPU 8.776 peak KiB 16779192

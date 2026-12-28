@@ -674,6 +674,23 @@ impl Expr {
             Some(v)
         }
     }
+    // Perl annotate reads through a tied hash. FETCH returns a copy, so a
+    // numeric read must not change the source field's JSON type or spelling.
+    // Only an explicit STORE changes the row and is replayed on cache hits.
+    pub fn annotation(&self, row: &Row, line: u64) -> Option<Value> {
+        self.bind(row);
+        let value = self.root.eval(
+            &mut |k, create, _| {
+                let k = if create { self.resolution(k) } else { k };
+                if k == "$line" {
+                    return Some(line.into());
+                }
+                Some(path(row, k).cloned().unwrap_or_default())
+            },
+            Context::Scalar,
+        )?;
+        Some(self.stored(&value))
+    }
     pub fn run(&self, row: &mut Row) -> Option<Value> {
         self.run_at(row, 0)
     }

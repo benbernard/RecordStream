@@ -1,6 +1,6 @@
 # Native recs
 
-**Draft, compatibility work in progress.** The release build produces a
+**Draft implementation.** The release build produces a
 single Rust executable. Neither the Perl nor the TypeScript recs CLI is
 bundled or invoked. There is no input replay. The reference implementations
 are required for the differential tests.
@@ -11,18 +11,13 @@ are required for the differential tests.
   command names. The [option ledger](results/options.csv) lists the engine,
   reference status, native status and test method for 638 flag spellings.
   [Review notes](review.md) distinguish live comparisons from plan tests.
-* [Parser research](parsing.md) and [earlier benchmarks](performance.md)
-  describe the prototype. Its 0.606 s filter used wide integer-only data.
-  The [mixed JSONL filter](results/mixed-filter.csv) measured **10.059 s**
-  on 39,571,456 records (3.93 million records/s, engine Rust).
-  The TS CLI took 85.177 s and Perl took 317.267 s. The same filter took
-  1.048 s, 8.317 s and 32.435 s respectively on 3,960,832 records.
-  These are medians of three runs at `b04208a` with
-  `grep '{{value}} > 49'`. Each native run required an explicit Rust
-  trace with no snippet interpreter. The rest of the matrix is running.
-* Local checks passed 950 comparisons with JSON::PP and 611 data cases
+* [Parser research](parsing.md) compares Rust and handwritten SIMD.
+  [Performance and reproduction](performance.md) tracks small invocations,
+  the 1 GB and 10 GB corpora, memory use and the separate integer control.
+* Local checks passed 954 comparisons with JSON::PP and 615 data cases
   with each XS decoder. Those totals include 9 intentional arithmetic
-  differences with PP, 27 with Cpanel::JSON::XS and 17 with JSON::XS. 42 optional driver cases passed.
+  differences with PP, 27 with Cpanel::JSON::XS and 17 with JSON::XS.
+  All 42 optional driver cases passed.
   The [isolated mixed-input checks](../../native/tests/mixed.py) passed
   38/38 with no executables on PATH, including no snippet interpreter.
   The [isolated install](results/isolated.json) passed 54/54 checks
@@ -30,6 +25,44 @@ are required for the differential tests.
   TS aliases, help, version and Explorer sessions. The suites overlap.
   The [original test mapping](tests.md) reports
   2,564 checks across 75 Perl files and 1,898 TS cases in 100 files.
+
+## What passed
+
+Of the 996 main and driver comparisons, **856 matched Perl** on stdout,
+diagnostic category and exit status. The other **140** passed a specific
+exception check. They include 66 TS extensions, 26 help differences,
+30 Unicode and packet encoding cases, nine arithmetic cases, five
+decoder differences and four checks involving changing addresses.
+[The case ledger](coverage.md#case-ledger) marks each one. TS differed
+from Perl in 817 of the 996 cases, including all 301 help cases.
+
+The Rust engine ran all 996 comparisons. Of those, 981 needed no snippet
+interpreter and 15 evaluated user code in an interpreter. All 638 audited
+flag spellings use Rust for command processing. Four have plan checks
+only, covering Oracle and MongoDB credentials. See [option test
+methods](review.md#command-line-and-option-audit) for how much each
+probe establishes. [The original suites](tests.md) include grouped
+Perl assertions, TypeScript adapters and 56 static UI checks.
+They are separate from the three-way CLI comparisons.
+
+## Measured performance
+
+The [full comparison](results/tables.md) covers 15 operations and
+[224 measured rows](results/measurements.csv). Rust completed the
+10 GB mixed filter in **10.054 seconds** at **3,936,036 records/s**.
+That is 31.6× the throughput of Perl XS and 8.5× that of the
+compiled TS command on this corpus.
+
+| Engine | Bare launch | 1 GB mixed grep | 10 GB mixed grep |
+|---|---:|---:|---:|
+| perl | 44.957 ms | 32.435 s (122,116/s) | 317.267 s (124,726/s) |
+| ts | 100.885 ms | 8.317 s (476,237/s) | 85.177 s (464,580/s) |
+| rust | 1.976 ms | 0.949 s (4,172,969/s) | 10.054 s (3,936,036/s) |
+
+This measures `grep '{{value}} > 49'` at `5d6e809`. All native matrix
+invocations ran in Rust. One TS CSV attempt exceeded a 16 GiB memory guard.
+See [interpreter startup and throughput](performance.md#snippet-overhead)
+for expressions that launch a persistent evaluator.
 
 ## Build and run
 
@@ -206,15 +239,17 @@ python3 native/coverage.py differences.json drivers.json > coverage.md
 The [ledger](coverage.md#case-ledger) records each comparison, including
 Unicode fixes, TS extensions, driver differences and changing Perl
 reference addresses. The generated scalar cases ran against all three
-JSON encoders locally. Each variant passed all 611 data cases.
+JSON encoders locally. Each variant passed all 615 data cases.
 
 ## Remaining work
 
 [Proposed commands](suggestions.md) cover five sinks with synchronization
 examples, five sources and five transforms. These are design ideas only.
 
-Final benchmarks and independent review are still open. The command inventory is not a promise
-that every valid invocation works. Unimplemented options now fail locally.
-Custom site module APIs and uncommon graph settings have partial test coverage. Portable process tables omit fields unavailable on the host. Perl's hash order can choose
+Independent review is pending. The tests sample flag combinations.
+Unknown invocations fail locally. Custom site module APIs and uncommon
+graph settings have partial test coverage. Live Oracle, MongoDB authentication
+and remote database TLS are unverified. Portable process tables omit fields
+unavailable on the host. Perl's hash order can choose
 any of several tied modes or order unmatched join keys differently.
 The native implementation makes a deterministic choice in those cases.

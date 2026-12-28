@@ -432,18 +432,28 @@ fn annotate(args: &[String]) -> Option<Operation> {
 
     let mut cache: HashMap<String, Value> = HashMap::new();
     Some(records(move |mut row, out| {
-        let group = fields
+        let mut keys = Vec::new();
+        for field in &mut fields {
+            if let Some(abbreviation) = field.strip_prefix('@') {
+                *field = crate::expr::fuzzy(&row, abbreviation);
+            }
+            keys.extend(crate::groups::expand(field, &row).ok()?);
+        }
+        keys.sort();
+        let group = keys
             .iter()
-            .map(|k| scalar(row.get(k).unwrap_or(&Value::Null)))
+            .map(|k| {
+                crate::groups::check_index(k, &row).ok()?;
+                scalar(crate::expr::path_mut(&mut row, k)?)
+            })
             .collect::<Option<Vec<_>>>()?
             .join("\x1e");
-        if let Some(v) = cache.get(&group) {
-            *crate::expr::path_mut(&mut row, expr.dest()?)? = v.clone();
-        } else {
-            // Perl's annotation executor only runs for previously unseen keys.
-            let v = expr.run_at(&mut row, cache.len() as u64 + 1)?;
-            cache.insert(group, v);
-        }
+        let line = cache.len() as u64 + 1;
+        let change = match cache.entry(group) {
+            std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+            std::collections::hash_map::Entry::Vacant(e) => e.insert(expr.annotation(&row, line)?),
+        };
+        *crate::expr::path_mut(&mut row, expr.dest()?)? = change.clone();
         json(out, &row)
     }))
 }

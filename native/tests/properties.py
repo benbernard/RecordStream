@@ -86,6 +86,23 @@ def cases(tmp, Case, seed):
         source.write_text(code + "\n")
         flags = ["-k", "g"] if cmd == "annotate" else []
         yield Case("code file " + cmd, [cmd, *flags, "-E", str(source)], data)
+    # The Perl annotation recorder returns a copy of the source scalar.
+    # Reading an operand must leave the original field untouched, even when
+    # the key is new. A key lookup, in contrast, can create a missing field.
+    for group in ["g", "nested/id", "!^g!", "@nest"]:
+        nested = group != "@nest"
+        objects = [
+            {"g": "a", "nested": {"id": 1} if nested else "x", "v": 12.0},
+            {"g": "b", "nested": {"id": 2} if nested else "y", "v": "13"},
+            {"g": "a", "nested": {"id": 1} if nested else "x", "v": 14.0},
+            {"v": 0.5},
+            {"g": "c"},
+        ]
+        yield Case(
+            f"annotate read-only operand {group}",
+            ["annotate", "-k", group, "{{answer}} = {{v}} + 1"],
+            records(objects),
+        )
     for n, bad in enumerate(
         [
             b"",

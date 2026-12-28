@@ -59,6 +59,8 @@ def generated(case,perl):
         if case.name in ("predicate v >", "numeric v", "code file grep", "code file xform",
                          "records chain recs-grep {{v}}>0 | recs-sort -k id=n"):
             token=rb'("v":-?[0-9]+)\.0(?=[,}])'
+        elif case.name in ("predicate maybe >", "numeric maybe"):
+            token=rb'("maybe":-?[0-9]+)\.0(?=[,}])'
         elif case.name in ("predicate info/x >", "numeric info/x"):
             token=rb'("x":-?[0-9]+)\.0(?=[,}])'
         else:

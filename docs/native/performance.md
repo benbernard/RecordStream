@@ -1,93 +1,153 @@
 # Native recs performance
 
-> **Work in progress.** The 0.606 s result below was for wide, integer-only
-> JSON records. At `0e770d5`, even a single decimal could send a whole stream
-> through Perl. That result does not predict performance on mixed records.
-> The comparison and coverage figures below describe the earlier prototype.
-> Native option coverage, standalone tests and new measurements are in progress.
+The [full comparison](results/tables.md) covers 15 operations and
+[224 measured rows](results/measurements.csv). Rust completed the
+10 GB mixed filter in **10.054 seconds** at **3,936,036 records/s**.
+That is 31.6× the throughput of Perl XS and 8.5× that of the
+compiled TS command on this corpus.
 
-[Startup and throughput tables](results/tables.md) · [All measurements](results/measurements.csv) · [Parser research](parsing.md)
+| Engine | Bare launch | 1 GB mixed grep | 10 GB mixed grep |
+|---|---:|---:|---:|
+| perl | 44.957 ms | 32.435 s (122,116/s) | 317.267 s (124,726/s) |
+| ts | 100.885 ms | 8.317 s (476,237/s) | 85.177 s (464,580/s) |
+| rust | 1.976 ms | 0.949 s (4,172,969/s) | 10.054 s (3,936,036/s) |
 
-On a six-core CPU set, the median empty `grep 1` was 1.025 ms. Filtering
-4,780,000 wide JSONL records took 0.606 s native, 8.58 s in the compiled
-TypeScript CLI and 35.19 s in Perl. These are mostly cached reads with
-output discarded. The native cold-cache time was 2.94 s. Forcing the 5 GB
-of selected output to storage after a cold read brought it to 7.63 s.
-Short, nested, highly escaped or high-cardinality records stress different
-parts of the implementation.
+The filter is `grep '{{value}} > 49'`. The 10 GB file contains
+39,571,456 rows, with floating-point numbers, nested objects, arrays,
+non-ASCII strings, missing fields and numeric strings. Peak Rust RSS was
+29,004 KiB. A separate 10 GB integer control has only
+4,780,000 rows with long repeated strings. That took
+0.554 seconds in Rust. The previous 0.606 s result used that wide
+layout and an older executable that could hand off a complete stream on
+the first decimal. Do not extrapolate it to short mixed records.
 
-The [dispatch probe](results/dispatch.csv) separately measures a bare launch,
-`--help`, `--version` and `-l` after the shortcut for static metadata.
-One warmup precedes 21 measured launches including output to temporary files.
-The bare invocation took 0.962 ms in Rust, 44.27 ms in Perl and 100.76 ms in
-TS. Both Perl and Rust return 2 and print usage on stderr. TypeScript returns
-0 and prints a command list on stdout. Version and list requests took 1.04
-and 1.05 ms in Rust.
+The gap depends on the operation. The 1 GB mixed sort took 9.034 s in
+Rust, 15.781 s in TS and 409.693 s in Perl. Peak RSS was 81.5 MiB,
+5,352.0 MiB and 8,761.9 MiB respectively. For 10 GB grouped by team
+with count, sum and max, the times were 37.499 s in Rust, 54.599 s in TS
+and 584.318 s in Perl. On the 1 GB input, 1.232 s for the in-process
+chain compares with 5.659 s for the OS pipe. Those trials read the same
+rows, but the pipe also writes and re-parses each matching row.
+
+The [dispatch probe](results/dispatch.csv) times bare invocations, help,
+version and command listing, with one warmup and 21 launches per cell.
+For a bare invocation Perl and Rust print usage to stderr and return 2.
+TS returns 0 and writes to stdout. The 15-command matrix also times
+empty, one-record and ten-record inputs, including real work and exit.
 
 ## Reproduce
 
-Run at the repository root on a quiet Linux host. The full suite needs Rust,
-Bun, Python 3, Perl with Cpanel::JSON::XS and Text::CSV_XS, GNU coreutils,
-taskset and enough free space for a 10 GB input and 5 GB output. Set the
-CPU list to physical cores on the machine. The TS 10 GB CSV probe uses
-a separate resident-memory guard. Lower `CSV_GIB` when RAM is limited.
-The measurements below used 26 GiB for that probe.
+On Linux, build from a clean checkout with Rust, a C toolchain, Bun, Node,
+Python 3, Perl, Cpanel::JSON::XS, Text::CSV_XS and taskset. Allow at least
+25 GB of scratch storage for the generated data and room for temporary
+runs. Use an empty output directory.
 
 ```sh
-bash native/bench/all.sh 2,3,4,5,6,7 .cache/measurements
+bash native/bench/all.sh 0,1,2,3,4,5,6,7 .cache/measurements
 ```
 
-For a quick sample after building the release binaries, run
-`python3 native/bench/run.py --cpus 2,3,4,5,6,7 --sizes empty,one,ten,short --cases grep,xform,eval,fromcsv`.
-The script accepts a subset of cases, engines, sizes and a trial count.
-The parser-only study has a separate build and run command in
-[parsing.md](parsing.md).
+The command builds the binaries, generates the files, checks engine
+traces, runs the trials, validates the matrix and writes `tables.md`.
+The scripts delete their generated input files. The command list and
+TS argument adaptations are at the [end of the tables](results/tables.md#command-lines).
+Adjust the CPU assignments in [lanes.sh](../../native/bench/lanes.sh)
+for a different topology. The heavy matrix runs outside CI. To run a
+short sample after building both executables use
 
-## What was measured
+```sh
+python3 native/bench/run.py --cpus 0,1,2,3,4,5,6,7 --sizes empty,one,ten,short --cases grep,xform,eval,sort,collate,fromcsv --require-native
+```
 
-* Collected 2026-12-28 on AMD Ryzen 7 5800X, 8 physical cores, 16 logical
-  CPUs, 62.7 GiB RAM, Linux 7.0.0-43-generic x86-64, powersave governor,
-  boost enabled. The main suite restricted all processes to CPUs 2–7.
-  The assembly probes used one CPU. The single-worker control uses
-  `RAYON_NUM_THREADS=1`. No machine-wide cache flush or frequency changes.
-* Perl 5.40.1 runs the repository's fatpacked recs with Cpanel::JSON::XS
-  4.40 and Text::CSV_XS 1.61. `HARNESS_ACTIVE=1` requests deterministic
-  JSON as in Perl's tests. The TS baseline is the compiled Bun executable
-  with update checks suppressed. Rust release builds use the checked-in
-  Cargo lockfile. Baselines were collected before optimizing the hot paths.
-  Native end-to-end measurements cover commit `e4acd7b`, and the separate
-  storage experiment used the earlier parallel-read build. These measurements
-  are tied to those implementations, including their dispatch choices.
-* A Python driver times the whole child process with a monotonic clock.
-  Empty, one-row and ten-row inputs use a warmup and 11 measured launches.
-  File workloads use three measured passes. The CSV records the median wall
-  time, population standard deviation, median user plus system CPU, largest
-  wait4 peak RSS in KiB and input records per median second. Pipe CPU is
-  summed and peak RSS is the larger child high-water mark. A fork can inherit
-  the parent's high-water floor, visible around 18 MiB for native startup.
-  Independent GNU time runs from a shell measured 4,620 KiB for empty grep,
-  4,712 KiB for xform and 5,124 KiB for sort on that build.
-* The generator repeats a deterministic 1,000-row block with 16 groups,
-  100 numeric values and an ASCII payload of 24 or 2,048 bytes. Sizes are
-  decimal and rounded up to a block. The 10 GB JSON file is 10,000,534,360
-  bytes. Grep selects half of the input. Sort orders numeric values. Collate
-  groups by team and computes count, sum and maximum. Join has a 16-row
-  lookup. Multiplex runs a single global count. The array test has 31,000
-  elements. The tables include actual command lines and every measured size.
-* Generated inputs are removed after each group. Array and whole-dataset
-  baselines have smaller test sizes to keep the working set bounded. The
-  10 GB subset covers JSONL, CSV and split text. TypeScript loads CSV into
-  one JS string and materializes rows. The [10 GB TS test](results/ts-csv.txt)
-  exited 1 with an out-of-memory diagnostic at 19,685,324 KiB, below the
-  guard. Its missing table cell has no throughput value. CPU time, wall
-  time and RSS for the failed attempt are recorded separately.
-* The storage test issues `POSIX_FADV_DONTNEED` only on its own clean file,
-  checks residency via mincore, and measures wall time, CPU and time through
-  fsync. A warmup read sometimes left only 43% resident for the read-only
-  control. Check [the individual trials](results/storage.csv) before comparing
-  runs. In particular the first 10 GB identity and CSV passes crossed cache transitions,
-  with standard deviations of 1.19 and 1.18 s across three trials. No claim of sustained
-  disk bandwidth follows from the fastest cached rate.
+## Machine and method
+
+* AMD Ryzen 7 5800X, eight physical cores, sixteen hardware threads,
+  62.7 GiB RAM, Linux 7.0.0-43-generic x86-64, powersave governor, boost
+  enabled. Measurements collected on 2026-12-28. No machine-wide frequency
+  or cache settings were changed.
+* The Perl baseline uses Perl 5.40.1 with the fatpacked CLI, Cpanel::JSON::XS
+  4.40 and Text::CSV_XS 1.61. HARNESS_ACTIVE requests the same deterministic
+  JSON as in the Perl tests. TS runs the compiled Bun CLI with its updater
+  suppressed. Rust uses the locked release build at `5d6e809`. Later commits
+  add pipe, key group and process-table fixes. This is a measured snapshot.
+* The large Perl trials ran in seven pinned lanes sharing the same input.
+  Six use one physical core each. One uses two for the OS pipe and also
+  runs sort and the JSON array case. CPU and memory contention may affect
+  the Perl numbers. TS and native run one case at a time on CPUs 0–7.
+  The integer control runs one engine at a time. The original Perl and TS
+  throughput trials were reused for the second native measurement, on the
+  same machine with the same commands, generator and record counts.
+* Python times complete processes using the monotonic clock and wait4.
+  Input comes from a generated local file redirected to stdin. Output
+  goes to the null device, except for the explicit OS pipe. Files are
+  typically cached. These trials do not include a durable output write.
+  Startup uses a warmup and eleven measured runs per cell. Throughput
+  uses three. The CSV includes median wall time, population standard
+  deviation, median user plus system time, maximum reported RSS in KiB
+  and input rows per median second. For pipes, CPU is the sum and RSS is
+  the larger individual high-water mark. Forked processes can inherit
+  the Python launcher's RSS floor, particularly on small inputs.
+* Each invocation enables backend tracing. For legacy programs the engine
+  label comes from launching the Perl or TS executable directly. Each
+  native process must emit its Rust dispatch marker, including both ends
+  of a pipe. The main matrix rejects an interpreter marker or a missing
+  trace. Snippet timings below record the specific evaluator.
+* The generator uses seed 7 and repeats a block of 4,096 mixed records
+  to the first complete block over the decimal byte target. Some values
+  are quoted decimal strings or integers. Optional fields vary between
+  rows. CSV and split use id, team, value and text. The integer control
+  repeats 1,000 flat records with a 2,048-character payload. The array
+  trial uses one 64 MB JSON array. It tests array decoding separately from
+  the large JSONL streams.
+* The 1 GB tests include sort, join, multiplex, both pipelines and table
+  output. The 10 GB comparison covers the seven operations listed in
+  [run.py](../../native/bench/run.py) as STREAM. There is no 10 GB sort,
+  join, pivot, multiplex, chain or table timing. TS fromcsv reads the
+  whole input. Its [separate 10 GB trial](results/ts-csv.txt) exceeded
+  the 16 GiB memory guard after 8.783 s. It produced no usable throughput
+  measurement. The other 224 engine/size/command combinations completed.
+* The release binary with all database clients is
+  31,032,016 bytes. See [database costs](results/database.csv)
+  for 51 interleaved startup trials with and without server drivers,
+  and [driver reproduction instructions](databases.md#reproduce-the-checks).
+
+## Snippet overhead
+
+[The six-mode test](results/snippets.csv) verifies the selected records
+before timing. With 100,000 short integer inputs and 50,000 matches the
+explicit fast predicate took 5.866 ms, the equivalent
+automatically recognized Perl expression 6.121 ms,
+a Perl block 7753.305 ms, JS
+1512.788 ms, Python 1670.168 ms and the Perl
+SDK 7728.524 ms. Those medians include process launch, the
+persistent interpreter where needed, per-record communication and output.
+One-record timings in the table separate much of the launch cost. Simple
+comparisons do not need a new syntax to stay in Rust.
+
+## Arithmetic and parser experiments
+
+[Seven interleaved trials](results/arithmetic.csv) on the same 1 GB input
+compared the earlier history-dependent implementation at `dca4182` to
+`332208b`. Median time fell from 1.163 to 1.077 s for grep, 1.601 to
+1.528 s for xform and 1.190 to 0.940 s for eval. The run-to-run spread is
+large enough that the small differences should not be read as guaranteed
+speedups. The experiment found no evidence of a slowdown. See
+[the arithmetic harness](../../native/bench/arithmetic.py) to repeat this
+comparison with two locally built executables.
+
+Separately, the original regression was reproduced on two development
+fixtures of 709,430 rows each. Both contained floating-point values,
+arrays and nested objects. One also had non-ASCII names. With
+`grep '{{value}} > 990'` all six executions (two files, each as an
+argument, redirected input and a pipe) traced only the Rust engine and
+produced the same 7,205 lines byte for byte as Perl XS. These were
+correctness checks on a separate machine, excluded from the timed tables.
+
+The [parser study](parsing.md) includes a wider set of input shapes.
+The following probes and [cold storage trials](results/storage.csv) are
+historical component measurements from the earlier six-core build.
+The cold trial used a private test file and checked page residency with
+mincore after POSIX_FADV_DONTNEED. Its 10 GB integer control took 2.94 s
+for a cold read and 7.63 s including synchronization of the 5 GB output.
 
 ## Rust and assembly
 
@@ -109,13 +169,3 @@ flat records in input order took 37.39 ms versus 38.28 ms with sorted keys,
 about 2.4% for deterministic output in this four-key case. The measured
 single-worker warm grep took 1.90 s against 0.73 s with six CPUs. Cold
 storage narrowed the gap to 3.32 versus 2.94 s.
-
-## Snippets
-
-[Measured invocations](results/snippets.csv) include engine startup and verify
-every selected value before timing. For one record, explicit fast mode took
-0.986 ms and the equivalent automatically recognized Perl expression 0.970 ms.
-Wrapping the predicate in a Perl block took 51.04 ms. JS took 104.44 ms,
-the Python SDK 132.77 ms and the Perl SDK 119.93 ms. At 1,000 records the
-same six paths took 1.18, 1.18, 51.92, 105.52, 149.90 and 171.82 ms
-respectively. These timings include the TS host for explicit SDK languages.
