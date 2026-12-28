@@ -12,11 +12,14 @@ are required for the differential tests.
   coverage and the mapping from the original test suites remain in progress.
 * [Parser research](parsing.md) and [earlier benchmarks](performance.md)
   describe the prototype. Its 0.606 s filter used wide integer-only data.
-  The new 10 GB filter measured **10.059 s** on 39,571,456 mixed records
-  (3.93 million records/s, engine Rust). Perl took 317.267 s.
-  These are medians of three trials at `b04208a` with
-  `grep '{{value}} > 49'`. The full comparison is still running.
-* Local checks passed 718 comparisons with JSON::PP and 382 data cases
+  The [mixed JSONL filter](results/mixed-filter.csv) measured **10.059 s**
+  on 39,571,456 records (3.93 million records/s, engine Rust).
+  The TS CLI took 85.177 s and Perl took 317.267 s. The same filter took
+  1.048 s, 8.317 s and 32.435 s respectively on 3,960,832 records.
+  These are medians of three runs at `b04208a` with
+  `grep '{{value}} > 49'`. Each native run required an explicit Rust
+  trace with no snippet interpreter. The rest of the matrix is running.
+* Local checks passed 721 comparisons with JSON::PP and 382 data cases
   with each XS decoder. Those totals include 9 and 21 intentional
   arithmetic differences respectively. 42 optional driver cases passed.
   The [isolated mixed-input checks](../../native/tests/mixed.py) passed

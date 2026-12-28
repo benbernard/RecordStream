@@ -1,0 +1,5 @@
+profile,bytes,case,engine,runs,median_ms,stdev_ms,median_cpu_ms,peak_KiB
+sqlite+mongo,22916880,empty,rust,51,1.075,0.104,0.998,17612
+all,25117904,empty,rust,51,1.103,0.16,1.022,17612
+sqlite+mongo,22916880,one,rust,51,1.106,0.095,1.021,17760
+all,25117904,one,rust,51,1.13,0.113,1.053,17760
