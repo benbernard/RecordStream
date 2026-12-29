@@ -2472,6 +2472,55 @@ Named-file regression tests also check status 25 for fatal field errors
 on Linux. The same input on a pipe can yield 255. The earlier named-file
 observation in this report used a build that returned 255 in both modes.
 
+### Forty-ninth independent review
+
+A fresh reviewer compared
+[6e7e168](https://github.com/benbernard/RecordStream/tree/6e7e16892b72d57d4e4fb71b709e197c81e03ced)
+(SHA-256 `c884eefc561bcb4d24bb9b56b74e6019059069f1c8e2b170b93e077b0c8c1b7f`,
+seed 591156350) with Perl and TypeScript. All 400 initial cases and
+75 follow-ups used Rust. Of those, 127 also used a Perl snippet worker.
+None timed out. Both programs failed on 58 probes, many intentionally
+invalid. TypeScript differed from Perl in 408 cases, or 372 after
+ignoring stderr and JSON field order. The reviewer corrected TypeScript
+chain syntax for the first batch. The shell scripts pass identical
+arguments to all three engines.
+
+**Two medium findings and no high findings.** The previous top-level
+`flatten` fix held. Using a nested operand such as `flatten -k job/res`
+could still leave a later stage reading the wrong field. In one case
+`collate` produced a single group with a null sum. Perl produced two
+groups with sums 450 and 260. The corrected build
+[1f00b84](https://github.com/benbernard/RecordStream/tree/1f00b84c1ed2c51704d8cc12d32e2d14e9ecc840)
+looks up the complete path when binding a flattened field and keeps
+the deletion step separate from the first write. All 21 cases agreed
+exactly on replay. An additional test covers overlapping selections
+such as `flatten -k p,p/a`.
+
+The other finding affected microsecond timestamps. After a numeric
+comparison Perl can have both an exact integer key and a floating-point
+JSON spelling for the same scalar. Using the 15-digit display value for
+both merged three groups and lost two join matches. Private chain frames
+now preserve both forms. Tests check all four distinct groups, both
+matches, the SQLite text columns, CSV, HTML, topn and the JSON spelling.
+Ordinary shell pipes still cross a JSON encoding boundary.
+
+Nine of the 12 numeric probes now match exactly. The two HTML cases
+agree after removing reference addresses. In the last probe, `ka/25`,
+native keeps the exact whole decimal digits of `123456789012345678.0`.
+Perl prints `1e+15` for the next key. Running that row first or alone
+changes the Perl result to `1000000000000000`, which native uses in
+both orders.
+
+Of 169 differences, **31 matched exactly, 45 were intended and 93
+remain open**. All open cases concern stderr wording, location or
+repetition. The low findings included named-file errors, surplus
+`multiplex` operands and a malformed `collate -n` argument. Their output
+and status now agree with Perl. The diagnostic for missing `delta` keys
+matches, the missing join file is named and a malformed second row
+in `totable` is reported on line two. The intended differences cover
+numeric precision and order independence, Unicode, hash order, memory
+addresses and treating filenames as literal paths.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -2488,9 +2537,9 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Reviews ten through forty-eight were replayed on `a4bb344`, `101edf1`,
+Reviews ten through forty-nine were replayed on `a4bb344`, `101edf1`,
 `72326c7`, `a592fda`, `78bd2a7`, `33aa15a`, `c30d2a6`, `a0248a8`, `14fec1b`,
-`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5`, `aedd513`, `0cfb7eb`, `34f135c`, `aa6fd4d`, `8376d97`, `732465a`, `001f91f`, `35a9749`, `f564133`, `b9e0c60`, `8c1d696`, `6e0119f`, `04cc3c6`, `3def844`, `ffc46bd` and `6e7e168` respectively.
+`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5`, `aedd513`, `0cfb7eb`, `34f135c`, `aa6fd4d`, `8376d97`, `732465a`, `001f91f`, `35a9749`, `f564133`, `b9e0c60`, `8c1d696`, `6e0119f`, `04cc3c6`, `3def844`, `ffc46bd`, `6e7e168` and `1f00b84` respectively.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -2545,6 +2594,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 46 | 21 | 36 | 48 |
 | 47 | 36 | 38 | 109 |
 | 48 | 31 | 31 | 85 |
+| 49 | 31 | 45 | 93 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes
