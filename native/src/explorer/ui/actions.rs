@@ -13,6 +13,11 @@ impl View {
             FilePath => self.open(Welcome),
             Large => match self.pending.take() {
                 Some(Pending::Add(_)) => self.manager(Inputs),
+                Some(Pending::Draft { form, .. }) => {
+                    self.open(Edit);
+                    self.form = *form;
+                    self.schedule_preview();
+                }
                 Some(Pending::Edit(action))
                     if matches!(text(&action["type"]), "SWITCH_INPUT" | "REMOVE_INPUT") =>
                 {
@@ -118,6 +123,12 @@ impl View {
         );
         self.open(Main);
         match pending {
+            Some(Pending::Draft { form, pipe }) => {
+                self.approve_size(stamp);
+                self.open(Edit);
+                self.form = *form;
+                return self.commit(pipe);
+            }
             Some(Pending::Edit(action)) => return self.apply_edit(action, Some(stamp)),
             Some(Pending::Add(name)) => self.add_input(&name)?,
             Some(Pending::Rerun) => {

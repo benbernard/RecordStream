@@ -420,7 +420,12 @@ impl Plan {
                 }
                 Ok(())
             }
-            data::Scan::Sample(meta) => worker.send(Event::Sample(self.tag(step, meta, token))),
+            data::Scan::Sample(mut meta) => {
+                if let Some(extra) = bar {
+                    meta["chartExtra"] = extra.into();
+                }
+                worker.send(Event::Sample(self.tag(step, meta, token)))
+            }
             data::Scan::Progress { percent, rows } => {
                 let unit = if rendered { "lines" } else { "records" };
                 worker.send(Event::Progress(format!(

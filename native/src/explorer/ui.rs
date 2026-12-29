@@ -150,6 +150,7 @@ impl Approval {
 enum Pending {
     Add(String),
     Edit(V),
+    Draft { form: Box<Form>, pipe: bool },
     Rerun,
 }
 

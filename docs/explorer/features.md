@@ -136,7 +136,7 @@ Use the ID when old sessions have duplicate names. Only one native Explorer can 
 
 Files larger than 100 MiB prompt for a cache policy. The prompt shows a stronger warning from 1 GiB. The estimate uses complete lines in the first 128 KiB. Multiline records and variable line lengths can affect the estimate. An expanding stage can require considerably more disk than its input.
 
-If an input grows while you work, Explorer checks its size again before switching back to it, applying an edit or rerunning the pipeline. The notice shows the end of a long path. Press `[` to see the beginning. Press Esc to keep the current pipeline, history and cached results.
+If an input grows while you work, Explorer checks its size again before switching back to it, applying an edit or rerunning the pipeline. The notice shows the end of a long path. Press `[` to see the beginning. Press Esc to keep the current pipeline, history and cached results. If you were editing a stage, Esc returns to your draft at the same cursor position.
 
 | Policy | Results retained after exit |
 |---|---|

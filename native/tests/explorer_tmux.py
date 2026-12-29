@@ -2850,6 +2850,8 @@ class Explorer(unittest.TestCase):
         self.keys("A", "sort", "Enter", "-k city", "Enter")
         self.see("edit", "Large file", "events.jsonl")
         self.keys("Escape")
+        self.see("returned-draft", "Edit: sort", "-k city")
+        self.keys("C-c")
         self.see("unchanged", "2/2", "Paris", "undo 0", absent=("sort",))
         self.assertEqual(self.tokens(), before)
         self.keys("r", "Enter")
@@ -3084,6 +3086,67 @@ class Explorer(unittest.TestCase):
         self.see("after", "cat.*5L cached", "5 lines")
         self.assertEqual(raw, (self.sessions / saved["sessionId"] / "cache" /
                                self.tokens()[self.active()["pipeline"]["cursorStageId"]]).read_bytes())
+
+
+    def test_remember_draft_at_size_prompt(self):
+        self.start("-p", "!head -n 2 | sort -k city", "events.jsonl")
+        self.see("original", "sort.*2 cached", "Paris", "東京")
+        original = self.active()
+        with (self.d / "events.jsonl").open("ab") as f:
+            f.truncate(101 * 1024**2)
+        self.keys("e", "C-u", "-k price=-s", "Left", "Enter")
+        self.see("confirm", "Large file", "101.0 MiB")
+        self.keys("Escape")
+        self.see("draft", "Edit: sort", r"price=-▏s")
+        self.assertEqual(self.active()["pipeline"], original["pipeline"])
+        self.keys("C-d", "n")
+        self.see("corrected", "price=-n")
+        self.keys("Enter", "Enter")
+        self.see("accepted", "sort.*2 cached", "price=-n", "undo 1", "Paris", "東京")
+        with (self.d / "events.jsonl").open("ab") as f:
+            f.truncate(103 * 1024**2)
+        self.keys("a", "sort -k city|")
+        self.see("pipe-prompt", "Large file", "103.0 MiB")
+        self.keys("C-c")
+        self.see("piped-draft", "Edit: sort", r"-k city▏")
+        self.keys("|", "Enter")
+        self.see("next", "Add Stage", "recs ")
+        self.keys("totable", "Enter", "Enter")
+        self.see("done", "4/4", "totable.*4L cached", "undo 3", "Paris")
+
+
+    def test_draft_size_prompt_resets_preview_permission(self):
+        program = self.d / "once"
+        program.write_text('#!/bin/sh\necho "$1" >> started\nhead -n 2\n')
+        program.chmod(0o700)
+        self.start("events.jsonl")
+        self.see("original", "3 records")
+        self.keys("a", "!once 'typed once'", "C-e")
+        self.see("sample", "Output preview · 2 rows", "Paris")
+        self.assertEqual((self.d / "started").read_text(), "typed once\n")
+        with (self.d / "events.jsonl").open("ab") as f:
+            f.truncate(101 * 1024**2)
+        self.keys("Enter")
+        self.see("large", "Large file", "events.jsonl")
+        self.keys("Escape")
+        self.see("preserved", "Edit: !once", "'typed once'", "Ctrl\\+E to run a sample")
+        self.assertEqual((self.d / "started").read_text(), "typed once\n")
+        self.keys("Enter", "Enter")
+        self.see("result", "once.*2 cached", "Paris", "東京")
+        self.assertEqual((self.d / "started").read_text(), "typed once\n" * 2)
+
+
+    def test_chart_label_outside_page(self):
+        rows = [dict(station="大阪駅構内", changes=5)]
+        rows.extend(dict(station=f"S{i:03}", changes=i % 8 + 1) for i in range(1, 410))
+        (self.d / "counts.ndjson").write_text(jsonlines(rows))
+        self.start("-p", "tochart -k changes --label-key station --no-color --width 34", "counts.ndjson")
+        first = self.see("top", "大阪駅構内  █", "S001  █", "410 lines")
+        bar = next(line.index("█") for line in first.splitlines() if "S001" in line)
+        self.assertEqual(bar, next(line.index("█") + 5 for line in first.splitlines() if "大阪駅構内" in line))
+        self.keys("Tab", "End")
+        last = self.see("bottom", "S409  █", "410/410", absent=("大阪駅構内",))
+        self.assertEqual(bar, next(line.index("█") for line in last.splitlines() if "S409" in line))
 
 
 if __name__ == "__main__":

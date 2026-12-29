@@ -4,6 +4,13 @@ import os, re, shutil, tempfile, subprocess, argparse, json
 from pathlib import Path
 from cli import ROOT,rust_tests
 
+def release_binary():
+    """Use Cargo's build result, including when CARGO_TARGET_DIR is set."""
+    command = ["cargo", "build", "--locked", "--release", "--bin", "recs",
+               "--manifest-path", str(ROOT / "native/Cargo.toml"), "--message-format=json"]
+    artifacts = subprocess.check_output(command, text=True).splitlines()
+    return next(Path(obj["executable"]) for obj in map(json.loads, artifacts) if obj.get("executable"))
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--units",type=Path)
@@ -19,9 +26,14 @@ def main():
         sdk=(ROOT/"native/snippets/worker.js").read_text().split("async function main()")[0]
         (d/"sdk.js").write_text(sdk+"\nexport {Record};\n")
         env=dict(HOME=tmp,PATH=tmp,NO_COLOR="1",TZ="UTC",RUN_SLOW="1",RECS_UNITS=str(d/"units"))
-        binary=opts.binary or ROOT/"native/target/release/recs"
-        if opts.binary or binary.is_file():
+        # A caller supplying an older test executable must explicitly select
+        # its companion CLI. Never silently pick up an unrelated local build.
+        binary=opts.binary
+        if not binary and not opts.units:
+            binary=release_binary()
+        if binary:
             env["RECS_EXPLORER_BINARY"]=str(binary.resolve(strict=True))
+        print("Explorer snippet runner", env.get("RECS_EXPLORER_BINARY", "in-process (--units only)"), flush=True)
         # Keep Perl off this isolated PATH. Only explicitly supplied user
         # expressions in the upstream examples need a snippet runtime.
         for lang in ("node","python3"):

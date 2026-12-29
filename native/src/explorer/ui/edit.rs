@@ -41,7 +41,7 @@ impl View {
             self.position() + 1 + usize::from(self.form.place == Place::After)
         }
     }
-    fn schedule_preview(&mut self) {
+    pub(super) fn schedule_preview(&mut self) {
         self.auxiliary = None;
         self.form.waiting_for = None;
         self.form.sample = None;
@@ -125,8 +125,21 @@ impl View {
             })
             .collect()
     }
-    fn commit(&mut self, pipe: bool) -> io::Result<()> {
+    pub(super) fn commit(&mut self, pipe: bool) -> io::Result<()> {
         let mut cfgs = self.draft_configs()?;
+        if Self::needs_choice(self.input()) {
+            // Keep the exact text and Vim cursor, including quotes. A
+            // previous sample approval never transfers to a changed file.
+            let mut form = std::mem::take(&mut self.form);
+            form.opt_in = false;
+            form.sample = None;
+            self.pending = Some(Pending::Draft {
+                form: Box::new(form),
+                pipe,
+            });
+            self.open(Large);
+            return Ok(());
+        }
         let cfg = cfgs.remove(0);
         let cursor = self.s["cursorStageId"].clone();
         let mut action = match self.form.place {
@@ -137,7 +150,7 @@ impl View {
             _ => json!({"type":"ADD_STAGE","config":cfg,"afterStageId":cursor}),
         };
         action["following"] = V::Array(cfgs);
-        self.edit(action)?;
+        self.apply_edit(action, None)?;
         if self.modal == Edit {
             self.open(Main);
         }
@@ -261,6 +274,7 @@ impl View {
             if input == "|" && flags["paste"] != true && command::ends_pipe(&self.form.query) {
                 self.form.query.pop();
                 self.form.query = self.form.query.trim_end().to_owned();
+                self.form.vim["cursorOffset"] = self.form.query.chars().count().into();
                 return self.commit(true);
             }
             self.schedule_preview();
