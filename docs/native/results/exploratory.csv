@@ -12862,3 +12862,132 @@ id,command,at_review,replay,classification,reason
 22/s/11,fromcsv,out+rc,out+rc,intended,malformed UTF-8 rejected with status 2
 22/s/12,SH,out+err,out+err,intended,malformed UTF-8 rejected with status 2
 22/s/15,SH,out,out,open bug,read pipe-like filenames literally for safety instead of executing them as Perl two-argument open does
+23/a/2,xform,out+err,out+err,intended,all records survive with valid UTF-8 in place of raw Latin-1 or doubled bytes
+23/a/3,xform,out+rc,out+err,intended,all records survive with valid UTF-8 in place of raw Latin-1 or doubled bytes
+23/a/5,xform,out+rc+err,match,fixed,matches on replay
+23/a/6,xform,out+rc+err,match,fixed,matches on replay
+23/a/7,xform,out+err,out+err,intended,all records survive with valid UTF-8 in place of raw Latin-1 or doubled bytes
+23/a/8,xform,out+err,out+err,intended,all records survive with valid UTF-8 in place of raw Latin-1 or doubled bytes
+23/a/23,xform,out,out,intended,decode UTF-8 received from a subprocess instead of double encoding it
+23/a/24,xform,out,out,intended,decode UTF-8 received from a subprocess instead of double encoding it
+23/a/26,xform,out+err,out+err,intended,all records survive with valid UTF-8 in place of raw Latin-1 or doubled bytes
+23/a/27,xform,out,out,intended,Unicode text handling
+23/a/36,collate,out+rc+err,out+rc+err,open bug,unbalanced nested snippet syntax is rejected where Perl timed out
+23/a/37,collate,out+rc+err,match,fixed,matches on replay
+23/a/39,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/a/42,collate,out+rc+err,out+rc+err,open bug,unbalanced nested snippet syntax is rejected where Perl timed out
+23/a/43,collate,out+rc+err,match,fixed,matches on replay
+23/a/46,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/a/48,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/a/53,chain,out+err,out+err,open bug,--show-chain output is not fed to the reading stage
+23/a/58,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/b/1,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/b/4,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/b/5,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/b/29,eval,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/b/39,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/b/42,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/b/45,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/b/54,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/b/82,xform,out,out,intended,"equivalent numbers, different .0 suffix after Perl numeric coercion, with warning locations omitted where present"
+23/b/111,xform,out,out,intended,"equivalent numbers, different .0 suffix after Perl numeric coercion, with warning locations omitted where present"
+23/b/119,xform,out,out,intended,"equivalent numbers, different .0 suffix after Perl numeric coercion, with warning locations omitted where present"
+23/c/9,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/c/13,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/c/14,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/c/16,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/c/28,fromsplit,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/c/36,fromre,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/c/53,fromjsonarray,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/c/54,fromjsonarray,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/c/55,fromjsonarray,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/c/57,fromjsonarray,err,err,intended,write UTF-8 without a Perl wide character warning
+23/c/64,fromxml,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/c/70,fromapache,err,errtext,open bug,"both rejected Apache lines are reported, without the Perl source location"
+23/c/71,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/c/73,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/c/74,xform,out,out,intended,Unicode text handling
+23/c/75,xform,out,out,intended,memory address in output
+23/c/76,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/c/77,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/c/78,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/c/79,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/c/82,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/c/83,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/c/90,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/c/92,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/c/96,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/c/102,fromsplit,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/c/103,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/c/104,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/c/106,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/c/116,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/c/120,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/c/123,fromcsv,err,err,open bug,CSV header parsing omits the warning about an incomplete hexadecimal escape
+23/d/1,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/d/2,collate,out,out,intended,"equivalent numbers, different .0 suffix after Perl numeric coercion, with warning locations omitted where present"
+23/d/4,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/d/5,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/d/8,collate,out,out,intended,"equivalent numbers, different .0 suffix after Perl numeric coercion, with warning locations omitted where present"
+23/d/9,collate,out,out,intended,"equivalent numbers, different .0 suffix after Perl numeric coercion, with warning locations omitted where present"
+23/d/10,collate,out,out,intended,"equivalent numbers, different .0 suffix after Perl numeric coercion, with warning locations omitted where present"
+23/d/11,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/d/12,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/d/16,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/d/19,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/d/20,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/d/21,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/d/24,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/d/27,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/d/28,topn,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/d/29,topn,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/d/30,decollate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/d/32,decollate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/d/34,multiplex,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/d/35,multiplex,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/e/6,join,out,out,intended,outer join produces the same records in a different hash iteration order
+23/e/7,tocsv,out,out,intended,memory address in output
+23/e/10,totable,out,out,intended,"table padding uses display widths instead of UTF-8 bytes, warning text also differs where present"
+23/e/13,tohtml,out,out,intended,memory address in output
+23/e/16,toprettyprint,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/e/17,toptable,out,out,intended,"table padding uses display widths instead of UTF-8 bytes, warning text also differs where present"
+23/e/21,stream2table,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/e/23,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/e/26,normalizetime,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/e/27,generate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/f/2,xform,out+rc+err,match,fixed,matches on replay
+23/f/8,xform,out+rc+err,match,fixed,matches on replay
+23/f/9,xform,out+rc+err,match,fixed,matches on replay
+23/f/10,xform,out+rc+err,match,fixed,matches on replay
+23/f/17,xform,out,out,intended,Unicode text handling
+23/f/18,collate,out+rc+err,match,fixed,matches on replay
+23/f/19,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/f/20,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/f/22,collate,out,match,fixed,matches on replay
+23/f/23,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/f/25,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/f/28,collate,out+rc+err,out+rc+err,open bug,"incremental for_field: Perl stops, native continues"
+23/f/38,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/f/39,assert,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/f/43,togdgraph,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/f/49,xform,out,out,intended,"equivalent numbers, different .0 suffix after Perl numeric coercion, with warning locations omitted where present"
+23/f/60,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+23/g/1,collate,out,match,fixed,matches on replay
+23/g/2,collate,out,match,fixed,matches on replay
+23/g/3,collate,out,match,fixed,matches on replay
+23/g/4,collate,out,match,fixed,matches on replay
+23/g/7,collate,out,match,fixed,matches on replay
+23/s/1,xform,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+23/s/2,xform,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+23/s/3,sort,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+23/s/4,tocsv,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+23/s/5,collate,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+23/s/6,topn,rc+err,rc+err,intended,malformed UTF-8 rejected with status 2
+23/s/7,grep,rc+err,rc+err,intended,malformed UTF-8 rejected with status 2
+23/s/8,fromcsv,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+23/s/9,fromkv,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+23/s/10,xform,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+23/s/11,fromsplit,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+23/s/12,tojsonarray,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+23/s/14,xform,out+rc,out+rc,intended,malformed UTF-8 rejected with status 2
+23/s/18,xform,out,out,open bug,invalid usage: other text or status

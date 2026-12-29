@@ -1124,6 +1124,50 @@ The reviewer reran a set with the required environment and discarded
 the first attempt. This round did not cover remote services, large
 inputs, performance or other platforms.
 
+### Twenty-third independent review
+
+A fresh reviewer tested
+[3d49b0c](https://github.com/benbernard/RecordStream/tree/3d49b0c29bfe6b8631efe37e9bdd382b00b28612)
+(SHA-256 `ad763fa71cdecda6ff5c42f54d87f0c293378897bc6248af0a85b5a26e32f059`)
+with 400 initial probes and 78 follow-ups, seed 403553814. Of 129
+differences from Perl, 57 affected output, status or files. The other
+72 affected stderr only, including 71 wording differences. TypeScript
+differed from Perl on 428 cases. The review found **three medium issues**
+in 16 probes, 15 low-severity cases and 27 intended differences. It
+found no high issue.
+
+| Finding | Cases | Change |
+|---|---:|---|
+| A field aggregate returning a whole record could add synthetic keys or overwrite a real `__field1` value. | 6 | Pass the field names separately. Read the selected values from the original row and return the original keys unmodified. |
+| Unicode stopped incremental, prefix and indirect calls to UTF-8 JSON decoders. | 7 | Check the JSON object's UTF-8 flag at the decoder boundary, including method references. Keep character encoders and buffered reads separate. |
+| Field factories treated `snip` as a Perl function in the wrong package. | 3 | Resolve explicit snippet arguments before running map/reduce, inject and result transformations. |
+
+Replay on [d14984a](https://github.com/benbernard/RecordStream/tree/d14984a5b4173aa3c9166504c470d53b779378a5)
+matched 15 of the 16 medium cases on every compared dimension.
+The remaining dynamic decoder returned all three records with the
+decoded value equal to the original string. Perl emitted one invalid
+Latin-1 byte and double-encoded another string. The tests cover keys
+named `__field1` and `__field2`, a field pair, a conditional factory and
+a closure using the selected name. They check prefix byte counts and
+reading a document supplied in two pieces.
+
+In 70 of the 76 open rows, only diagnostic text differed. For example,
+`fromapache --verbose` now identifies both rejected requests and omits
+the Perl source location. Two invalid nested snippets timed out in
+Perl and were rejected by Rust. Four further differences concern
+`chain --show-chain` with a shell stage, a missing warning about a
+hexadecimal escape in a CSV header, an unknown option and
+`collate --incremental` with a field factory. In the last case Perl
+fails after one result and Rust continues to emit cumulative results.
+The ledger records that status and output difference as an open bug.
+
+The reviewer also exercised the SQLite write and read path and
+`multiplex` without `--`. The documented form with `--` failed in both
+implementations on the supplied inputs. Twelve generated parser and
+snippet cases produced no output or files in either implementation.
+The review excluded other platforms, performance, large inputs and
+remote databases.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -1140,9 +1184,9 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Reviews ten through twenty-two were replayed on `a4bb344`, `101edf1`,
+Reviews ten through twenty-three were replayed on `a4bb344`, `101edf1`,
 `72326c7`, `a592fda`, `78bd2a7`, `33aa15a`, `c30d2a6`, `a0248a8`, `14fec1b`,
-`6d80a3b`, `742fed3`, `e393de4` and `3d49b0c` respectively.
+`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c` and `d14984a` respectively.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -1171,6 +1215,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 20 | 45 | 91 | 73 |
 | 21 | 31 | 82 | 76 |
 | 22 | 6 | 75 | 122 |
+| 23 | 15 | 38 | 76 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes
