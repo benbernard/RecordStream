@@ -532,10 +532,25 @@ fn annotate(args: &[String]) -> Option<Operation> {
     let expr = Expr::ordered(code)?;
     expr.dest()?;
 
+    let escaped: Vec<_> = fields
+        .iter()
+        .filter(|k| !k.starts_with(['!', '@']) && k.contains(r"\/"))
+        .map(|k| (k.clone(), k.replace(r"\/", "/")))
+        .collect();
     let mut cache: HashMap<String, Vec<(String, Value)>> = HashMap::new();
     let mut line = 0;
     Some(records(move |mut row, out| {
         let keys = groups.select(&fields, &mut row).ok()?;
+        // Perl probes the literal before joining its path components.
+        // A missing escaped leaf appears as null even when the regrouped
+        // selector reads a different nested field for the cache key.
+        for (literal, joined) in &escaped {
+            if keys.contains(joined)
+                && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default()
+            {
+                crate::expr::path_mut(&mut row, literal)?;
+            }
+        }
         let mut reference = false;
         let group = keys
             .iter()

@@ -656,7 +656,14 @@ impl Atom {
                         });
                         return None;
                     }
-                    return Some(numeric(&x).math(rhs, op)?.into());
+                    // Division is floating point for zero. Integer
+                    // normalization would erase the sign of -0.0.
+                    let lhs = if op == "/" && x.num().float() == 0. {
+                        x.num()
+                    } else {
+                        numeric(&x)
+                    };
+                    return Some(lhs.math(rhs, op)?.into());
                 }
                 // Cpanel::JSON::XS overloads eq/ne for booleans. An
                 // empty string or "false" can compare equal to false.

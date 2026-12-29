@@ -401,6 +401,14 @@ def cases(Case, tmp):
         ["topn", "-n", "1", "-k", r"a\/b"],
     ]):
         yield case(args, slashes, f"review eight escaped group {n}")
+    yield case(["annotate", "-k", r"a\/b", "{{z}}=$line"], slashes + '{"a":{"b":1}}\n',
+               "review eight escaped annotation")
+    yield case(["collate", "--dlk", r"k=n/a\/b", "-a", "ct"], slashes, "review eight invalid dlkey")
+    yield case(["xform", "{{w}}={{v}}/3"], '{"v":-0.0}\n{"v":0.0}\n', "review eight division sign")
+    for op in ("max", "min"):
+        yield case(["collate", "-k", "g", "-a", op + ",v"],
+                   '{"g":0}\n{"g":0,"v":"9"}\n{"g":1,"v":"9"}\n{"g":1,"v":"9"}\n',
+                   "review eight first defined " + op)
     for child in [["recs-sort", "-k", "a"], ["recs-xform", "{{b}}=1"],
                   ["recs-assert", "exists $r->{a}"], ["recs-grep", "1"]]:
         yield case(["multiplex", "-k", "a", *child, "absent-input"], pair,

@@ -841,7 +841,10 @@ impl Cell {
                 if !record && x.is_null() {
                     return Ok(());
                 }
-                if n > 1 && (record || !self.value.is_null()) {
+                // Undef inputs do not participate in extrema. The first
+                // defined sample keeps its string type until compared.
+                let compared = n > 1 && (record || !self.value.is_null());
+                if compared {
                     self.value.warn_numeric("numeric comparison");
                     x.warn_numeric("numeric comparison");
                 }
@@ -861,7 +864,7 @@ impl Cell {
                         self.chosen = row.clone().into()
                     }
                 }
-                if n > 1 {
+                if compared {
                     promote(&mut self.value)
                 }
             }
@@ -1480,6 +1483,7 @@ impl Aggregate {
                     let (name, code) = it.next()?.split_once('=')?;
                     if !js
                         && (unquoted_key(code)
+                            || (code.contains(r"\/") && !code.contains(['(', '{', '"', '\'']))
                             || (code.trim_start().starts_with('"') && code.contains("{{")))
                     {
                         return None;
