@@ -145,7 +145,13 @@ pub fn delimited(args: &[String], out: &mut impl Write) -> io::Result<Option<i32
                 };
                 options.push(arg.clone());
             }
-            _ if s == "-" || !s.starts_with('-') => files.push(s.clone()),
+            _ if s == "-" || !s.starts_with('-') => {
+                files.push(s.clone());
+                if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+                    files.extend(it.cloned());
+                    break;
+                }
+            }
             _ => return Ok(None),
         }
     }

@@ -86,9 +86,6 @@ def cases(Case):
     yield case(["eval", "{{a.c}}"], '{"abc":5,"b":7}\n', "snippet pattern")
     yield case(["tocsv", "-k", "@^a"], '{"abc":5,"b":7}\n', "CSV pattern")
     yield case(["collate", "-k", "a/#-1", "-a", "count"], '{"a":[5]}\n', "invalid array index")
-    log = '127.0.0.1 - - [01/Jan/2024:10:20:30 +0000] "GET / HTTP/1.1" 200 42 "a\\"b" "UA"\n'
-    for flag, formats in (("--fast", "[qw(combined)]"), ("--strict", "['combined','common']")):
-        yield case(["fromapache", flag, formats], log, "Apache " + flag)
     yield case(["fromjsonarray"], '[1,"k",null,{"x":1}]', "mixed array entries")
     yield case(["decollate", "-d", "unarray,l,x:unhash,x,k"], '{"l":[1]}\n', "nested error")
     yield case(["sort", "-k", "a=n,b=n"], '{"a":2}\n{"a":1}\n{"a":1,"b":3}\n', "lazy comparator")

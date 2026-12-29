@@ -346,6 +346,11 @@ def driver_cases(tmp):
         if not flags or flags == ["--fast"]:
             yield Case("Apache shifted fields " + mode, ["fromapache",*flags],
                        b"vhost "+apache+b"\n"+apache.replace(b"bob",b"bob smith")+b"\n")
+    log = '127.0.0.1 - - [01/Jan/2024:10:20:30 +0000] "GET / HTTP/1.1" 200 42 "a\\"b" "UA"\n'
+    for flag, formats in (("--fast", "[qw(combined)]"), ("--strict", "['combined','common']")):
+        yield Case("Apache format list " + flag, ["fromapache", flag, formats], log.encode())
+    for table in ("totable", "tohtml"):
+        yield case([table, "-k", "h/a,x"], '{"x":1}\n{"x":2,"h":{"a":1}}\n', table + " late nested key")
     for browser in ["DoCoMo/2.0 P03B(c500;TB;W24H16)", "Mozilla/5.0 (Windows NT 6.1; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/47.0.2526.111 Safari/537.36"]:
         yield Case("Woothee " + browser[:6], ["fromapache","--woothee"], apache+b' "-" "'+browser.encode()+b'"\n')
     yield Case("Apache combined trailer", ["fromapache"], apache+b' "-" "sample" trailing\n')

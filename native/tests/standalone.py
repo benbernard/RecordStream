@@ -39,6 +39,17 @@ def run(case, exe, work, env):
         if rejected.returncode != 255 or rejected.stdout or b'Script not named recs-*: --' not in rejected.stderr:
             return "multiplex accepted a delimiter that perl/recs rejects"
         args.remove("--")
+    if case["source"].endswith("/FilenameKey.t"):
+        # This operation fixture places a global option after filenames.
+        # The public Perl CLI stops parsing options at its first operand.
+        assert args[-2:] == ["--filename-key", "fn"]
+        literal = subprocess.run([exe, *args], cwd=work, env=env, input=case["input"].encode(),
+                                 capture_output=True, timeout=10)
+        if not literal.stderr.removeprefix(b"recs-backend=rust\n") or b'"fn":' in literal.stdout:
+            return "late filename option was not treated as input"
+        if literal.returncode != (0 if args[0] == "xform" else 2):
+            return f"unexpected missing-file exit {literal.returncode}"
+        args = [args[0], *args[-2:], *args[1:-2]]
     cmd = [exe, *args]
     try:
         p = subprocess.run(cmd, cwd=work, env=env, input=case['input'].encode(),

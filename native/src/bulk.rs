@@ -34,7 +34,7 @@ impl Table {
             let new_names = if pattern == "!.!returnrefs!sort" {
                 row.keys().filter(|k| !k.is_empty()).cloned().collect()
             } else {
-                crate::groups::expand(pattern, row)?
+                crate::groups::available(pattern, row)?
             };
             for name in new_names {
                 crate::groups::check_index(&name, row)?;
@@ -193,7 +193,10 @@ impl Bulk {
                     patterns.push("!.!returnrefs!sort".into())
                 }
                 let mut names = vec![];
-                if patterns.iter().all(|spec| !spec.contains(['!', '@'])) {
+                if patterns
+                    .iter()
+                    .all(|spec| !spec.contains(['!', '@', '/', '#']))
+                {
                     for k in patterns.iter().flat_map(|s| s.split(',')) {
                         if !names.iter().any(|n| n == k) {
                             names.push(k.to_owned());
