@@ -1170,7 +1170,7 @@ impl Evaluator {
         line: u64,
         filename: &str,
         out: &mut Vec<u8>,
-        tied: Option<u64>,
+        root_id: Option<u64>,
     ) -> Option<bool> {
         let mut context = Row::from([
             ("line".into(), line.into()),
@@ -1178,7 +1178,7 @@ impl Evaluator {
         ]);
         // A tied hash records individual nested writes. Replacing its
         // parent from a snapshot would cache unrelated fields as well.
-        if let Some(id) = tied {
+        if let Some(id) = root_id {
             context.insert("root_id".into(), id.into());
         }
         let mut msg = self.eval("code", row, context).ok()?;
@@ -1430,6 +1430,11 @@ pub(crate) fn tie_fields(row: &Row, group: u64) {
     })
 }
 
+pub(crate) fn tied_field(id: u64) -> bool {
+    // Bit 51 identifies a nested tied hash in a Perl reply. Fully
+    // native annotations keep their own map of recorded paths.
+    id & (1 << 51) != 0 || TIED_FIELDS.with_borrow(|fields| fields.contains_key(&id))
+}
 pub(crate) fn sync_assignment(row: &mut Row, dest: &str) {
     if let Some((prefix, leaf)) = dest.rsplit_once('/') {
         if let Some(Value::Shared(id, _)) = crate::expr::lookup(row, prefix) {

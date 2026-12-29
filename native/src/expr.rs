@@ -795,6 +795,9 @@ impl Expr {
             if let Some(key) = dest.as_ref().filter(|_| fuzzy_dest) {
                 keys.push(key.clone());
             }
+            for key in &keys {
+                register_nested_key(key);
+            }
             keys.sort_unstable();
             keys.dedup();
         }

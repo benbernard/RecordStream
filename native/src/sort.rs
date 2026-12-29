@@ -97,6 +97,7 @@ impl Sort {
                                 false
                             }
                         };
+                        crate::expr::register_nested_key(name);
                         fields.push(Field {
                             name: name.into(),
                             numeric,
@@ -219,13 +220,11 @@ impl Sort {
             let name = name.as_deref().unwrap_or(&field.name);
             crate::expr::bind_chain_key(field.name.trim_start_matches('@'), name);
             crate::groups::container_exists(&row, name)?;
-            if id.is_some_and(crate::value::Value::is_annotation)
-                && !name.contains('/')
-                && !row.contains_key(name)
-            {
+            if crate::groups::missing_tied(&row, name, id) {
                 eprintln!("Use of uninitialized value in comparison");
                 continue;
             }
+            let create = id.filter(|_| name.contains('/') && lookup(&row, name).is_none());
             let Some(v) = path_mut(&mut row, name) else {
                 continue;
             };
@@ -233,6 +232,11 @@ impl Sort {
                 eprintln!("Use of uninitialized value in comparison");
             } else if field.numeric && !(field.all && v.as_str() == Some("ALL")) {
                 v.warn_numeric("numeric comparison");
+            }
+            if let Some(tag) = create {
+                // Taking the sort key's reference can create its parents.
+                // A later stage may still own this record in Perl.
+                crate::snippets::ChainPerl::patch(tag, &row, std::iter::once(&name.to_owned()))?;
             }
         }
         self.push(&row, id)
@@ -401,10 +405,7 @@ impl Sort {
                                     .or_else(|| crate::expr::chain_alias(&field.name));
                                 let name = key.as_deref().unwrap_or(&field.name);
                                 crate::groups::container_exists(row, name)?;
-                                let v = if id.is_some_and(crate::value::Value::is_annotation)
-                                    && !name.contains('/')
-                                    && !row.contains_key(name)
-                                {
+                                let v = if crate::groups::missing_tied(row, name, id) {
                                     crate::value::Value::Null
                                 } else {
                                     path_mut(row, name).cloned().unwrap_or_default()

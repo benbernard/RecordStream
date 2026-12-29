@@ -1634,6 +1634,44 @@ def cases(Case, tmp):
                 'push @{$r->{l2}},"t"', "|", "recs-substream", "-b", "push @{$r->{l}},$line; {{id}}>=2"],
                '{"id":1,"g":"a","l":[1]}\n{"id":2,"g":"a","l":[2]}\n',
                "review forty four conflicting tied array writes")
+    # A native assignment between annotate and a later Perl operation
+    # must be visible through the live tied object. Select scalar fields
+    # to avoid depending on the enumeration order of JSON::XS tied hashes.
+    tied = ["recs-annotate", "-k", "id", "{{tag}}=$line", "|"]
+    mark = ["recs-xform", "{{h/b}}=$line", "|"]
+    dump = ["|", "recs-tocsv", "-k", "id,g,h/b,h/x,c/b,c/x"]
+    flattened = ["recs-flatten", "-k", "h", "|"]
+    ending = ["recs-substream", "-e", "{{seen}}=$line; {{id}}>=3", "|"]
+    for i, steps in enumerate([
+        [*tied, *mark, "recs-xform", "{{h/x}}*=2", *dump],
+        ["recs-xform", "{{c}}={{h}}", "|", *tied, *mark, "recs-xform", "{{c/x}}*=2", *dump],
+        [*tied, "recs-grep", "{{h/b}}=1", "|", "recs-xform", "{{h/x}}*=2", *dump],
+        [*tied, *mark, "recs-sort", "-k", "id=-n", "|", "recs-xform", "delete $r->{h}{x}", *dump],
+        [*tied, "recs-collate", "-k", "g", "-a", "sum,h/missing", "-a", "recs"],
+        [*tied, "recs-xform", "delete $r->{h}{x}", "|", "recs-sort", "-k", "h/x=n"],
+        [*tied, "recs-xform", "delete $r->{h}{x}", "|", "recs-totable", "-k", "id,h/x,h"],
+        [*flattened, "recs-collate", "-k", "g", "-a", "sum,h/x"],
+        [*flattened, "recs-xform", "{{q}}={{h/x}}"],
+        [*flattened, "recs-xform", "{{h/x}}=5"],
+        [*flattened, "recs-grep", "{{h/x}}>72"],
+        [*flattened, "recs-sort", "-k", "h/x=-n"],
+        [*ending, "recs-xform", '{{seen}}="before"', "|", "recs-collate", "-k", "g", "--no-bucket", "-a", "ct"],
+        [*ending, *flattened, "recs-collate", "--clumper", "window,2", "-a", "avg,h/x"],
+        ["recs-xform", "-B", "1", "{{prev}}=$B->[0]{h} if @$B", "|", *ending, "recs-delta", "-k", "id",
+         "|", "recs-xform", "push @{$r->{list}},$line"],
+    ]):
+        yield case(["chain", *steps], members, f"review forty five chained keys {i}")
+    yield case(["chain", *flattened, "recs-decollate", "-d", "unarray,h/l,item"],
+               '{"h":{"l":[4,7]}}\n', "review forty five flattened array")
+    yield case(["chain", "recs-fromcsv", "--header", "|", "recs-annotate", "-k", "g", "{{m/r}}=uc {{g}}",
+                "|", "recs-xform", "{{m/a}}={{v}}*2", "|", "recs-xform", "{{m/b}}={{v}}*3"],
+               "g,v\np,1\nq,2\np,3\n", "review forty five repeated tied fetch")
+    yield case(["multiplex", "--clumper", "window,3", "recs-delta", "-k", "id"], members,
+               "review forty five overlapping delta")
+    yield case(["multiplex", "-k", "g", "recs-collate", "-a", "ct:max,id"], members,
+               "review forty five bad child aggregator")
+    for cmd, kind in [("collate", "aggregator"), ("collate", "clumper"), ("decollate", "deaggregator")]:
+        yield case([cmd, "--show-" + kind, "no_such_name"], "", "review forty five unknown " + kind)
     yield case(["tocsv", "--nope"], pair, "review forty two csv unknown operand")
     yield case(["chain", "recs-stream2table", "--field", "kind", "|", "recs-xform", "{{x}}=$r->{a}; {{y}}={{kind}}"],
                '{"kind":"a","q":1}\n{"kind":"kinder","q":2}\n', "review forty two pivot key")

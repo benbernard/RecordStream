@@ -239,12 +239,26 @@ impl Bindings {
     }
 }
 
+// Tied FETCH returns undef without vivifying a missing leaf.
+// A new hash assigned by a snippet is not tied, even under a tied root.
+pub(crate) fn missing_tied(row: &Row, key: &str, id: Option<u64>) -> bool {
+    if let Some((parent, leaf)) = key.rsplit_once('/') {
+        let Some(Value::Shared(tag, inner)) = crate::expr::lookup(row, parent) else {
+            return false;
+        };
+        crate::snippets::tied_field(*tag)
+            && inner.as_object().is_some_and(|m| !m.contains_key(leaf))
+    } else {
+        id.is_some_and(Value::is_annotation) && !row.contains_key(key)
+    }
+}
+
 // A tied hash from annotate does not create an entry when KeyGroups
 // takes a reference to a missing leaf. Its resolved name is then undef.
 pub(crate) fn annotation_keys(row: &Row, keys: &mut [String], id: Option<u64>) {
     if id.is_some_and(crate::value::Value::is_annotation) {
         for name in keys {
-            if !name.contains('/') && !row.contains_key(name) {
+            if missing_tied(row, name, id) {
                 eprintln!("Use of uninitialized value $key in hash element");
                 name.clear();
             }

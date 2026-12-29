@@ -369,6 +369,39 @@ impl Factory {
         })?;
         self.forward(&buf, keys, out)
     }
+    // Delta edits the preceding member in place. A window that
+    // overlaps this one must receive those edits before it computes
+    // its own differences, without the multiplex output decorations.
+    pub fn delta_window(
+        &self,
+        history: &mut std::collections::VecDeque<(u64, Row)>,
+        keys: &Row,
+        out: &mut impl Write,
+    ) -> io::Result<bool> {
+        if self.args[0] != "delta" || self.line_key.is_some() {
+            return Ok(false);
+        }
+        let mut stage = self.stage()?;
+        let mut previous: Option<&mut Row> = None;
+        let mut line = vec![];
+        let mut result = vec![];
+        for (id, row) in history {
+            crate::snippets::refresh_row(row, Some(*id));
+            line.clear();
+            result.clear();
+            crate::value::write_operands(&mut line, row)?;
+            self.bindings.with(|| stage.feed(&line, &mut result))?;
+            if let Some(last) = previous {
+                let data = result.strip_suffix(b"\n").ok_or_else(invalid)?;
+                *last = crate::json::internal_input(true, || decode(data, false))
+                    .ok_or_else(invalid)?;
+                self.forward(&result, keys, out)?;
+            }
+            previous = Some(row);
+        }
+        self.finish(stage, keys, out)?;
+        Ok(true)
+    }
     pub fn finish(&self, stage: Stage, keys: &Row, out: &mut impl Write) -> io::Result<()> {
         let mut buf = spooled_tempfile(SPOOL);
         stage.close(&mut buf)?;
@@ -534,6 +567,12 @@ impl<W: Write> Write for ChainInput<'_, W> {
 }
 
 pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32> {
+    // Register static key paths while constructing every stage. Flatten
+    // can bind a colliding hyphenated name before the first later read.
+    crate::expr::in_chain(ts, || plan_chain(args, out, ts))
+}
+
+fn plan_chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32> {
     if ts && args.is_empty() {
         return Ok(0);
     }
@@ -584,7 +623,8 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
     }
     let mut perl = ChainPerl::default();
     let mut segments = std::collections::VecDeque::new();
-    let mut annotations = vec![];
+    let mut annotation_steps = vec![];
+    let mut after_annotation = false;
     for (i, stage) in args.split(|s| s == "|").enumerate() {
         let Some(name) = stage.first() else {
             if !ts && i > 0 {
@@ -659,6 +699,7 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
                 stage.to_vec()
             };
             segments.push_back(std::mem::take(&mut perl));
+            after_annotation = false;
             stages.push(Stage::Program(command, tempfile::tempfile()?, None));
             current = Rc::new(RefCell::new("-".to_owned()));
             continue;
@@ -894,8 +935,18 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
         if !ts && cmd[0] == "substream" {
             substreams.insert(stages.len(), substream);
         }
-        if !ts && cmd[0] == "annotate" && key.is_none() && matches!(stage, Stage::Ordered(_)) {
-            annotations.push((stages.len(), perl.clone(), current.clone(), cmd.clone()));
+        after_annotation |= cmd[0] == "annotate";
+        if !ts
+            && after_annotation
+            && key.is_none()
+            && matches!(stage, Stage::Ordered(_))
+            && matches!(
+                cmd[0].as_str(),
+                "annotate" | "xform" | "grep" | "assert" | "eval"
+            )
+            && crate::arguments::fast_options(&cmd[1..]).is_none()
+        {
+            annotation_steps.push((stages.len(), perl.clone(), current.clone(), cmd.clone()));
         }
         if !ts
             && matches!(
@@ -915,8 +966,10 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
     }
     // An annotation can be a simple assignment, yet a later Perl
     // stage may mutate the tied first row. Reuse the segment interpreter
-    // in that case. Fully native segments still need no interpreter.
-    for (index, segment, source, cmd) in annotations {
+    // in that case, including ordinary assignments between the two.
+    // Otherwise restoring a tied reference can undo intermediate edits.
+    // Fully native segments still need no interpreter.
+    for (index, segment, source, cmd) in annotation_steps {
         ChainPerl::within(Some(segment), || -> io::Result<()> {
             if ChainPerl::has_interpreter() {
                 if let Some(mut runner) = Runner::for_stage(&cmd)? {
@@ -987,22 +1040,20 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
         return Ok(0);
     }
     ChainPerl::running(segments, streaming, || {
-        crate::expr::in_chain(ts, || {
-            for stage in &stages {
-                if let Stage::Script(r) = stage {
-                    r.register_keys();
-                }
+        for stage in &stages {
+            if let Stage::Script(r) = stage {
+                r.register_keys();
             }
-            run_chain(
-                stages,
-                (files, source),
-                csv_source,
-                record_source,
-                out,
-                ts,
-                SharedInput::new(!ts && args.iter().any(|s| SharedInput::needed(s))),
-            )
-        })
+        }
+        run_chain(
+            stages,
+            (files, source),
+            csv_source,
+            record_source,
+            out,
+            ts,
+            SharedInput::new(!ts && args.iter().any(|s| SharedInput::needed(s))),
+        )
     })
 }
 

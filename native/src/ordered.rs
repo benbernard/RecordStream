@@ -287,6 +287,9 @@ fn transform(args: &[String]) -> Option<Operation> {
                 .map(|k| k.replace('/', r"\/"))
                 .collect();
             crate::snippets::ChainPerl::patch(tag, &row, fields.iter()).ok()?;
+            if tag & SUBSTREAM_ROW != 0 {
+                crate::snippets::revise(tag, &row);
+            }
         }
         forward(out, row, id)
     }))
@@ -554,6 +557,8 @@ pub(crate) fn substream(
     }))
 }
 
+// Private tag on a row still needed by a substream end predicate.
+const SUBSTREAM_ROW: u64 = 1 << 52;
 pub(crate) type AfterPush = Box<dyn FnMut(&mut Vec<u8>) -> Option<Flow>>;
 
 pub(crate) fn substream_stage(
@@ -653,7 +658,7 @@ pub(crate) fn substream_stage(
         if active.get() {
             seen = true;
             let track = buffered.get() && has_end;
-            let id = id.or_else(|| track.then(|| Value::new_id(false)));
+            let id = id.or_else(|| track.then(|| Value::new_id(false) | SUBSTREAM_ROW));
             if id.is_some() && crate::value::is_intermediate() {
                 forward(out, row.clone(), id)?;
             } else {
@@ -673,11 +678,16 @@ pub(crate) fn substream_stage(
             return Some(Flow::Next);
         };
         let expr = end.as_mut()?;
+        if id.is_some_and(|tag| tag & SUBSTREAM_ROW != 0) {
+            crate::snippets::refresh_row(&mut row, id);
+        }
         end_line += 1;
         let tied = id.filter(|tag| Value::is_annotation(*tag));
         let patch = tied.filter(|_| matches!(expr, Predicate::Native(_)));
         let before = (track || patch.is_some()).then(|| row.clone());
-        let result = expr.test(&mut row, end_line, &end_filename.borrow(), out, tied);
+        // Buffered consumers can retain an ordinary record, too. Use
+        // its live identity so their final snapshot includes end edits.
+        let result = expr.test(&mut row, end_line, &end_filename.borrow(), out, id);
         if let Some((tag, original)) = patch.zip(before.as_ref()) {
             let changes = row
                 .keys()
@@ -1412,7 +1422,8 @@ fn ordered_snippet(cmd: &str, opts: &[String]) -> Option<Operation> {
         if crate::json::is_internal() && crate::snippets::has_revisions() {
             crate::snippets::refresh_row(&mut row, None);
         }
-        let result = if crate::json::row_id(data).is_some_and(Value::is_annotation) {
+        let tied = crate::json::row_id(data).filter(|id| Value::is_annotation(*id));
+        let result = if tied.is_some() {
             expr.run_tied(&mut row, number)?
         } else {
             expr.run_at(&mut row, number)?
@@ -1421,6 +1432,10 @@ fn ordered_snippet(cmd: &str, opts: &[String]) -> Option<Operation> {
         {
             if let Some(dest) = expr.dest() {
                 crate::snippets::sync_assignment(&mut row, dest);
+                if let Some(tag) = tied.filter(|_| !dest.contains('/')) {
+                    crate::snippets::ChainPerl::patch(tag, &row, std::iter::once(&dest.to_owned()))
+                        .ok()?;
+                }
             }
         }
         match cmd.as_str() {
@@ -1443,7 +1458,7 @@ fn ordered_snippet(cmd: &str, opts: &[String]) -> Option<Operation> {
                 }
                 seen = true;
                 forced = after;
-                json(out, &row)
+                forward(out, row, tied)
             }
             "eval" => {
                 if chomp && !fast && result.is_null() {
@@ -1468,7 +1483,7 @@ fn ordered_snippet(cmd: &str, opts: &[String]) -> Option<Operation> {
                 }
                 Some(Flow::Exit(255))
             }
-            _ => json(out, &row),
+            _ => forward(out, row, tied),
         }
     }))
 }

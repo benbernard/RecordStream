@@ -103,6 +103,7 @@ impl Input {
     }
     pub(crate) fn parse(s: &str, dl: bool, js: bool) -> Option<Self> {
         if !dl {
+            crate::expr::register_nested_key(s);
             return Some(Self::Key(s.into()));
         }
         let s = s.trim();
@@ -2247,6 +2248,11 @@ impl Bucket {
                         ..Default::default()
                     };
                     crate::snippets::ChainPerl::refresh_window(&self.history)?;
+                    if let Some(factory) = plan.subcommand.as_ref().filter(|_| rest.is_empty()) {
+                        if factory.delta_window(&mut self.history, &self.keys, out)? {
+                            return Ok(());
+                        }
+                    }
                     for (source, r) in &mut self.history {
                         crate::snippets::refresh_row(r, Some(*source));
                         inner.push(plan, rest, *source, r, out)?
@@ -2682,7 +2688,7 @@ impl Aggregate {
                     .strip_prefix('@')
                     .map(|k| crate::expr::fuzzy(&record, k));
                 let path = name.as_deref().unwrap_or(key);
-                if source.is_some_and(Value::is_annotation) && !path.contains('/') {
+                if crate::groups::missing_tied(&record, path, source) {
                     continue;
                 }
                 if source.is_some() {

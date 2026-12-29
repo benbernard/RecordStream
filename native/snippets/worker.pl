@@ -89,6 +89,11 @@ sub record_paths {
     local $active->{$id} = 1;
     if ($aliases) {
         my $tag=$identity{$v} //= 2 * ++$next_id + 1;
+        # Native readers need to distinguish a nested tied FETCH from
+        # a lookup that creates a null in an ordinary hash.
+        if ($kind eq 'HASH' && ref(tied %$v) eq 'RecsAnnotationHash') {
+            $identity{$v}=$tag |= 1<<51;
+        }
         # A tag used as a hash key can become a dualvar. Keep the
         # protocol metadata out of the linked scalar value codec.
         push @$aliases,[0+$tag,map {"$_"} @$path];

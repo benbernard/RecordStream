@@ -373,6 +373,10 @@ pub fn registry_error(cmd: &str, flags: &[String]) -> std::io::Result<Option<i32
                     eprintln!("Extra options to multiplex operation.");
                     return Ok(Some(2));
                 }
+                // Child initialization runs before the first input row.
+                // An unknown aggregator dies inside the multiplex callback.
+                return registry_error("collate", &child[1..])
+                    .map(|result| result.map(|code| if code == 255 { 2 } else { code }));
             }
         }
     }

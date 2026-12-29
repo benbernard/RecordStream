@@ -120,5 +120,17 @@ pub fn show(args: &[String]) -> io::Result<Option<i32>> {
         io::stdout().lock().write_all(page.as_bytes())?;
         return Ok(Some(code));
     }
+    // Registry detail requests with an unknown name use stdout and
+    // exit one, just like a successful --show-* request.
+    if let [cmd, option, name] = args {
+        if matches!(
+            (cmd.as_str(), option.as_str()),
+            ("collate", "--show-aggregator" | "--show-clumper")
+                | ("decollate", "--show-deaggregator")
+        ) {
+            writeln!(io::stdout(), "Bad {}: {name}", &option[7..])?;
+            return Ok(Some(1));
+        }
+    }
     typescript(args)
 }

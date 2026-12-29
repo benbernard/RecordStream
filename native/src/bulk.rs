@@ -425,7 +425,9 @@ impl Bulk {
             Kind::Table(t) => t.push(row, id).map(|_| ()),
             Kind::Sort(s) => {
                 let mut line = vec![];
-                crate::value::write_row(&mut line, row)?;
+                // Sorting still needs nested reference tags to recognize
+                // missing keys in tied hashes, even in the final stage.
+                crate::value::write_operands(&mut line, row)?;
                 // Even the last sort must inspect class metadata before
                 // deciding whether the records can be compared.
                 if let Some(id) = id {
