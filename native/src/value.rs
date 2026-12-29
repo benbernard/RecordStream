@@ -113,6 +113,19 @@ impl Value {
             && pair.1.contains(['.', 'e', 'E']))
     }
 
+    /// XS stores an additional NV after a floating operation on an IV.
+    /// Keep the original integer for future keys and arithmetic. Only use
+    /// the NV for public JSON when its 15 digits recover the same integer.
+    pub fn cache_float(&mut self) {
+        if let Self::Number(Number::Int(i)) = *self {
+            if i.unsigned_abs() >= 1_000_000_000_000_000
+                && Number::decimal(&decimal(i as f64, true)).and_then(Number::integral) == Some(i)
+            {
+                *self = Self::Compared(i);
+            }
+        }
+    }
+
     /// Keep the Perl floating-point spelling of an exact whole result when
     /// the same decimal digits can be recovered on a subsequent JSON read.
     /// A result such as 1e18 + 1 must still be encoded as an integer.
@@ -389,6 +402,7 @@ impl Value {
                 Ok(())
             }
             Self::Compared(i) if WIRE => write!(out, "{i}\t"),
+            Self::Compared(i) if *PURE && !*JSON_XS => Number::Int(*i).write(out),
             Self::Compared(i) => Number::Float(*i as f64).write(out),
             Self::Number(n) => n.write(out),
             // PP decodes public exponent tokens as integers, but a computed

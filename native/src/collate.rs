@@ -1246,6 +1246,7 @@ struct Cell {
     sums: [f64; 5],
     integer_sum: Option<i128>,
     decimal_operand: bool,
+    quoted_extremum: bool,
     integer_squares: Option<u64>,
     overloaded_moments: Option<Box<Value>>,
     origin: [i128; 2],
@@ -1552,6 +1553,7 @@ impl Cell {
                 // uses that spelling even if the old extremum wins.
                 let floating = |v: &Value| {
                     v.wide_decimal()
+                        || matches!(v, Value::String(s) if matches!(Number::coerce(s), Number::Float(f) if f.fract() != 0.))
                         || matches!(v, Value::Number(Number::Float(f)) if f.fract() != 0. || f.abs() >= 9_007_199_254_740_992.)
                 };
                 let floating_comparison = compared
@@ -1580,25 +1582,22 @@ impl Cell {
                     // later row, just like a tie.
                     || (record && matches!(cmp, None | Some(Ordering::Equal)))
                 {
+                    self.quoted_extremum = false;
                     self.value = x.into_owned();
                     if record {
                         self.chosen = snapshot()
                     }
                 }
-                if compared {
+                // A long quoted ID does not acquire an exact IV when
+                // Perl had to compare it as a floating-point value.
+                self.quoted_extremum |= floating_comparison
+                    && matches!(&self.value,
+                    Value::String(s) if Number::coerce(s).float().abs() >= 1e15);
+                if compared && !self.quoted_extremum {
                     promote(&mut self.value);
                 }
-                if let (true, Value::Number(Number::Int(i))) = (floating_comparison, &self.value) {
-                    // The existing integer string remains the key inside
-                    // a chain. Only public JSON uses the added NV, and
-                    // only when its 15-digit form is lossless.
-                    if i.unsigned_abs() >= 1_000_000_000_000_000
-                        && Number::decimal(&crate::value::decimal(*i as f64, true))
-                            .and_then(Number::integral)
-                            == Some(*i)
-                    {
-                        self.value = Value::Compared(*i);
-                    }
+                if floating_comparison {
+                    self.value.cache_float();
                 }
             }
             Array | Concat | Percentile | Percentiles => {

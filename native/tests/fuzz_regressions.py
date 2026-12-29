@@ -1974,6 +1974,28 @@ def cases(Case, tmp):
                 "|", "recs-join", "v", "v", str(table)], mixed, "review fifty three extremum join")
     yield case(["chain", "recs-flatten", "-d", "1", "h", "|", "recs-collate", "-a", "ct"],
                stages, "review fifty three ambiguous option file operands")
+    # Numeric reads change how XS prints the source field. Check both
+    # operand orders, field-to-field expressions and division's IV shortcut.
+    big = ('{"v":3000000000000000000,"w":1.5}\n{"v":3e18,"w":2.5}\n'
+           '{"v":4,"w":0.5}\n')
+    for i, condition in enumerate(("0.5 < {{v}}", "{{v}} > 0.5", "{{w}} < {{v}}", "{{v}} > {{w}}")):
+        yield case(["grep", condition], big, f"review fifty four floating comparisons {i}")
+    for i, expression in enumerate(("1.5 * {{v}}", "{{v}} * {{w}}", "0.5 + {{v}}",
+                                    "{{v}} / 7", "{{v}} / 3", "100 / {{v}}", "int({{v}} / 7)")):
+        yield case(["xform", "{{o}} = " + expression], big, f"review fifty four floating operands {i}")
+    yield case(["chain", "recs-xform", "{{o}} = {{v}} / 7", "|", "recs-collate", "-k", "v", "-a", "ct"],
+               big, "review fifty four in-process grouping")
+    for i, reducer in enumerate((["--mr-agg", "m", "{{v}}", "$a > $b ? $a : $b", "$a"],
+                                 ["--ii-agg", "m", "0", "$a > {{v}} ? $a : {{v}}", "$a"])):
+        yield case(["collate", *reducer], '{"v":2000000000000000000}\n{"v":2.5}\n',
+                   f"review fifty four reducer {i}")
+    yield case(["collate", "-a", "max,v", "-a", "min,v"],
+               '{"v":"5000000000000000001"}\n{"v":1.5}\n{"v":"-3e2"}\n',
+               "review fifty four preserve string maximum")
+    for i, args in enumerate((["chain", "recs-collate", "-kg", "-act"],
+                              ["chain", "recs-totable", "--bogus"],
+                              ["multiplex", "-k", "g", "recs-tocsv", "--NOHEADER", "-k", "g,n"])):
+        yield case(args, stages, f"review fifty four invalid stage flag {i}")
     yield case(["tocsv", "--nope"], pair, "review forty two csv unknown operand")
     yield case(["chain", "recs-stream2table", "--field", "kind", "|", "recs-xform", "{{x}}=$r->{a}; {{y}}={{kind}}"],
                '{"kind":"a","q":1}\n{"kind":"kinder","q":2}\n', "review forty two pivot key")

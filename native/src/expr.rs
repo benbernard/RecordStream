@@ -660,7 +660,7 @@ impl Atom {
                     }
                 };
                 let defer = num
-                    && !*PURE
+                    && (!*PURE || *crate::value::JSON_XS)
                     && matches!(a.as_ref(), Self::Field(..))
                     && matches!(b.as_ref(), Self::Field(..));
                 let mut x = a.eval(
@@ -679,7 +679,10 @@ impl Atom {
                     };
                 }
                 let y = b.eval(read, operand(&x, true))?;
-                if defer && matches!(x, Value::String(_) | Value::Number(Number::Float(_))) {
+                if defer
+                    && (matches!(x, Value::String(_) | Value::Number(Number::Float(_)))
+                        || matches!(x, Value::Number(Number::Int(i)) if i.unsigned_abs() >= 1_000_000_000_000_000))
+                {
                     x = a.eval(read, operand(&y, false))?;
                 }
                 if op == "." {
@@ -695,6 +698,19 @@ impl Atom {
                         numeric(&x)
                     };
                     let result = lhs.math(rhs, op);
+                    // Division only forces an NV when the operands do
+                    // not admit Perl's exact integer division shortcut.
+                    if op == "/" && matches!(result, Some(Number::Float(_))) {
+                        for (atom, value) in [(a.as_ref(), &x), (b.as_ref(), &y)] {
+                            if let (Self::Field(k, create), Value::Number(Number::Int(i))) =
+                                (atom, value)
+                            {
+                                if i.unsigned_abs() >= 1_000_000_000_000_000 {
+                                    read(k, *create, Context::FloatingLeft)?;
+                                }
+                            }
+                        }
+                    }
                     if result.is_none() {
                         match op.as_str() {
                             "/" => crate::json::operand_error("Illegal division by zero"),
@@ -1003,6 +1019,13 @@ impl Expr {
                     }
                 }
             }
+            // A fractional operand adds an NV to a wide IV without
+            // changing its exact integer key. Both XS codecs observe it.
+            if matches!(context, Context::FractionalOperand | Context::FloatingLeft)
+                && (!*PURE || *crate::value::JSON_XS)
+            {
+                v.cache_float();
+            }
             if context.numeric() && !*PURE {
                 match v {
                     Value::String(s) => {
@@ -1018,15 +1041,6 @@ impl Expr {
                                 n.into()
                             }
                         }
-                    }
-                    // The converse of comparing a float to an integer:
-                    // a fractional operand adds an NV to a wide IV but
-                    // does not change the key's exact integer text.
-                    Value::Number(Number::Int(i))
-                        if context == Context::FractionalOperand
-                            && i.abs() >= 1_000_000_000_000_000 =>
-                    {
-                        *v = Value::Compared(*i);
                     }
                     // Coercion depends on this operand only. Never let
                     // a previous record change an expression's type.

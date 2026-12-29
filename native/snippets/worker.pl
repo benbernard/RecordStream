@@ -708,7 +708,13 @@ while(1){
         for my $k (@$path) {
             $slot=ref($$slot) eq 'ARRAY' ? \($$slot->[$k]) : \($$slot->{$k});
         }
-        $$slot=defined($$slot) ? !!$$slot : 0+'NaN';
+        if (defined($$slot) && !ref($$slot) && abs($$slot) >= 1e15) {
+            # A tagged integer has already participated in floating
+            # arithmetic. Restore its NV cache without replacing the IV.
+            my $comparison=$$slot < 0.5;
+        } else {
+            $$slot=defined($$slot) ? !!$$slot : 0+'NaN';
+        }
     }
     if($mode eq 'script' && exists $q->{script}){
         my ($printed,$error)=('','');

@@ -106,6 +106,17 @@ pub fn normalize(args: &mut Vec<String>) {
             }
             continue;
         }
+        if perl
+            && cmd == "collate"
+            && value.is_none()
+            && key
+                .strip_prefix("no-")
+                .or_else(|| key.strip_prefix("no"))
+                .is_some_and(|prefix| !prefix.is_empty() && "bucket".starts_with(prefix))
+        {
+            out.push("--no-bucket".into());
+            continue;
+        }
         let Some((alias, spec)) = resolve(cmd, key) else {
             if perl && cmd == "grep" {
                 // Getopt bundling permits an inversion switch immediately
@@ -207,6 +218,7 @@ pub fn normalize(args: &mut Vec<String>) {
                 "sort"
                     | "toprettyprint"
                     | "frommultire"
+                    | "fromkv"
                     | "decollate"
                     | "collate"
                     | "topn"
@@ -593,11 +605,12 @@ pub(crate) fn multiplex_error(flags: &[String]) -> Option<i32> {
                 }
                 extra
             }
-            "sort" | "delta" | "topn" | "xform" | "grep" | "assert" | "eval" | "annotate" => {
+            "sort" | "delta" | "topn" | "tocsv" | "xform" | "grep" | "assert" | "eval"
+            | "annotate" => {
                 let mut args = nested.to_vec();
                 args[0] = name.into();
                 normalize(&mut args);
-                if matches!(name, "sort" | "delta" | "topn") {
+                if matches!(name, "sort" | "delta" | "topn" | "tocsv") {
                     sources(&args).is_some_and(|(_, files, _)| !files.is_empty())
                 } else {
                     crate::snippets::Runner::stage_files(&args)
@@ -606,13 +619,7 @@ pub(crate) fn multiplex_error(flags: &[String]) -> Option<i32> {
             }
             _ => false,
         };
-        if has_files
-            || (nested[0] == "recs-chain" && nested.len() > 1)
-            || (nested[0] == "recs-tocsv"
-                && nested[1..]
-                    .iter()
-                    .any(|a| matches!(a.as_str(), "--header" | "--no-header")))
-        {
+        if has_files || (nested[0] == "recs-chain" && nested.len() > 1) {
             eprintln!("Extra options to multiplex operation.");
             // A nested pipeline with a separator has already tried to
             // resolve its stages before Perl reports the extra arguments.

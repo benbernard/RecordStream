@@ -822,7 +822,18 @@ fn plan_chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32
             if let Some(paths) = paths {
                 cmd.truncate(cmd.len() - paths.len());
                 if !ts
-                    && matches!(cmd[0].as_str(), "sort" | "topn" | "flatten")
+                    && matches!(
+                        cmd[0].as_str(),
+                        "sort"
+                            | "topn"
+                            | "flatten"
+                            | "collate"
+                            | "totable"
+                            | "tocsv"
+                            | "toptable"
+                            | "frommultire"
+                            | "fromkv"
+                    )
                     && cmd.last().is_some_and(|s| s == "--")
                 {
                     cmd.pop();
