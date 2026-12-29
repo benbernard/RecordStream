@@ -19,6 +19,7 @@ sub domain_callback {
     my $pkg = 'RecsDeferred' . scalar(keys %domain_callbacks);
     for my $name (split / /, $registry) {
         *{"${pkg}::$name"} = \&{"RecsPlan::$name"};
+        *{"${pkg}::_$name"} = \&{"RecsPlan::$name"} unless $name =~ /^_/;
     }
     my $fn = compile_domain_source("package $pkg; $source");
     die $@ if $@;

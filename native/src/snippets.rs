@@ -978,6 +978,10 @@ impl Evaluator {
             .and_then(|o| o.get("__exception"))
             .and_then(Value::as_str)
         {
+            if self.language == Language::Perl {
+                eprintln!("{}", err.trim_end());
+                return Err(crate::status_error(255));
+            }
             return Err(io::Error::other(err.to_owned()));
         }
         let record = match msg.remove("r") {

@@ -1300,6 +1300,21 @@ def cases(Case, tmp):
                    "".join(json.dumps({"x": v})+"\n" for v in vals), f"review twenty nine fractional variance {i}")
     yield case(["fromjsonarray", str(array_file), str(array_file), "--fk", "src"], "",
                "review twenty nine post-file switch")
+    for i, code in enumerate([
+        'my $k=7; my $g=xform(_first("a"),<<k|"$r:$k">>); $g',
+        'my $k=7; _xform(_subset_agg(<<1>>,_first(<<k|{{a}}-$k>>)),<<k|"$r:$k">>)',
+        'my $k=7; my $g=_sum(<<k|{{a}}-$k>>); $g',
+        'my $k=7; for_field(qr/^a/,<<k|_sum($f)>>)',
+    ]):
+        yield case(["collate", "-A", "r="+code], pair, f"review twenty nine registry alias {i}")
+    yield case(["toprettyprint", "--keys", "!!f"], '{"k":{"x":1,"y":[1,2]}}\n',
+               "review twenty nine pretty prefix")
+    for i, xml in enumerate([
+        '<b><![CDATA[text]]></b>', '<b> <![CDATA[ a<b ]]> </b>', '<b> <![CDATA[x]]></b>',
+        '<b><![CDATA[a]]><![CDATA[b]]></b>', '<b>x<![CDATA[a]]>y</b>',
+        '<b><q>t<![CDATA[hi]]></q></b>', '<b><![CDATA[x]]> </b>',
+    ]):
+        yield case(["fromxml", "--element", "b"], "<r>"+xml+"</r>\n", f"review twenty nine CDATA {i}")
     for i, (pattern, data) in enumerate([("(a", "a\n"), ("(a", ""), ("", "x\n0\n")]):
         yield case(["fromre", pattern], data, f"review twenty one fromre {i}")
     for i, data in enumerate(['a,""', 'a, """"', 'a,"""', 'a","', 'a""', 'a",x', 'a",x\n']):

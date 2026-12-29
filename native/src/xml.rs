@@ -14,11 +14,13 @@ struct Element {
     values: Row,
     text: String,
     direct_text: bool,
+    cdata: bool,
+    mixed_text: bool,
 }
 impl Element {
     fn finish(mut self) -> Value {
         if self.direct_text {
-            if self.values.is_empty() {
+            if self.values.is_empty() && !self.mixed_text {
                 return self.text.into();
             }
             self.values.insert("content".into(), self.text.into());
@@ -235,6 +237,8 @@ impl Xml {
                             values,
                             text: String::new(),
                             direct_text: false,
+                            cdata: false,
+                            mixed_text: false,
                         });
                     } else if !self.atom && (depth == 1 || self.nested) {
                         if let Some(k) = self.elements.iter().find(|e| values.contains_key(*e)) {
@@ -248,6 +252,7 @@ impl Xml {
                         // XML::Twig discards indentation with a line break,
                         // while spaces alone remain meaningful mixed content.
                         if !value.contains('\n') || !value.trim().is_empty() {
+                            node.mixed_text |= node.cdata;
                             node.direct_text = true;
                             node.text.push_str(&value);
                         }
@@ -255,12 +260,24 @@ impl Xml {
                 }
                 Event::CData(text) => {
                     if let Some(node) = stack.last_mut() {
+                        // XML::Twig keeps CDATA as a separate text node.
+                        // A sole text node is a scalar. Mixed text goes in
+                        // content, with indentation before CDATA omitted.
+                        if !self.atom {
+                            if !node.cdata && node.text.trim().is_empty() {
+                                node.text.clear();
+                                node.direct_text = false;
+                            }
+                            node.mixed_text |= node.direct_text;
+                            node.cdata = true;
+                        }
                         node.direct_text = true;
                         node.text.push_str(&text.xml_content(version))
                     }
                 }
                 Event::GeneralRef(r) => {
                     if let Some(node) = stack.last_mut() {
+                        node.mixed_text |= node.cdata;
                         node.direct_text = true;
                         if let Some(c) = r.resolve_char_ref().map_err(invalid)? {
                             node.text.push(c);

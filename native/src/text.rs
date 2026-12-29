@@ -490,7 +490,12 @@ fn pretty(args: &[String]) -> Option<Operation> {
         // entry must therefore appear as null inside the parent too.
         if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
             for name in &names {
-                if name.contains('/') && crate::expr::lookup(&row, name).is_none() {
+                // A regex walk can yield the literal #index marker.
+                // Perl fails on access after printing preceding leaves.
+                if name.contains('/')
+                    && crate::expr::lookup(&row, name).is_none()
+                    && crate::groups::check_index(name, &row).is_ok()
+                {
                     if let Err(error) = crate::groups::container_exists(&row, name) {
                         eprintln!("{error}");
                         return Some(Flow::Exit(255));

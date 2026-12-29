@@ -243,6 +243,11 @@ fn plan_source(program: &str) -> String {
     let mut code = String::from("package RecsPlan; use re (); sub type_scalar { $_[0] }\n");
     for op in CALLS.split_whitespace() {
         code.push_str(&format!("sub {op} {{ ['__call','{op}', map {{ ref($_) eq 'Regexp' ? ['__regexp', re::regexp_pattern($_)] : $_ }} @_] }}\n"));
+        // Executor imports every registry token with an underscore
+        // alias, including names that are not Perl keywords.
+        if !op.starts_with('_') {
+            code.push_str(&format!("sub _{op} {{ goto &{op} }}\n"));
+        }
     }
     code.push_str(program);
     code
