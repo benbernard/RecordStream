@@ -383,7 +383,15 @@ impl Graph {
             .collect();
         let yl = labels.iter().map(|s| text(s)).max().unwrap_or(0);
         let left = int("l_margin", 0) + yl * 5 + 4 + if ylabel.is_empty() { 0 } else { 17 };
-        let right = self.width as i32 - 1 - int("r_margin", 0);
+        let mut right = self.width as i32 - 1 - int("r_margin", 0);
+        // GD reserves an integer number of pixels per bar group by
+        // increasing the right margin before drawing the plot box.
+        if flag("correct_width", self.kind == "bar")
+            && !flag("x_tick_number", false)
+            && right > left
+        {
+            right -= ((right - left) as usize % (n + 1)) as i32;
+        }
         let top = int("t_margin", 0) + 4 + if title.is_empty() { 0 } else { 16 };
         let bottom =
             self.height as i32 - 13 - int("b_margin", 0) - if xlabel.is_empty() { 0 } else { 17 };

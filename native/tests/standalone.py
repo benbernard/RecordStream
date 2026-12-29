@@ -40,6 +40,14 @@ def run(case, exe, work, env):
                 or not rejected.stderr.removeprefix(b"recs-backend=rust\n")):
             return "fromdb accepted a query after the connection options"
         args = [args[0], *args[3:], *args[1:3]]
+    if args[:2] == ["collate", "-A"] and args[2].startswith("result=last("):
+        # The aggregator suite invokes the implementation directly. The
+        # CLI parses last as Perl loop control and exposes _last instead.
+        literal = subprocess.run([exe, *args], cwd=work, env=env, input=case["input"].encode(),
+                                 capture_output=True, timeout=10)
+        if literal.returncode != 1 or not literal.stdout.startswith(b"Usage: recs-collate"):
+            return "collate accepted last() as a domain language aggregator"
+        args[2] = args[2].replace("=last(", "=_last(", 1)
     if args[0] == "multiplex" and "--" in args:
         # The Perl harness calls the operation directly, bypassing the
         # outer CLI. Check both the literal CLI rejection and the actual

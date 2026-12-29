@@ -695,3 +695,5 @@ def cases(Case, tmp):
                    f"review twelve predicate filename {n}")
     yield case(["tognuplot", "--dump-to-screen", "-k", "a,b,s"], pair,
                "review twelve plot third column")
+    for expr in ["last('a')", "last(snip(<<$filename>>))", "_last('a')"]:
+        yield case(["collate", "-A", "v=" + expr], pair, "review twelve last " + expr)

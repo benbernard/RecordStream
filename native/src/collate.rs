@@ -470,7 +470,9 @@ impl Function {
         let (op, args) = call(s, dl)?;
         // A bare s in Perl source begins a substitution. A literal column
         // of that name can be supplied as 's' or via val('s').
-        if dl && !js && args.contains(&"s") {
+        // The Perl CLI also parses last(...) as a loop control statement.
+        // _last(...) is the unambiguous domain language spelling.
+        if dl && !js && (args.contains(&"s") || op == "last") {
             return None;
         }
         let op = if dl {
