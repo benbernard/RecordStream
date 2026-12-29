@@ -476,6 +476,9 @@ while(1){
         }
         next
     }
+    # join pushes its original database record after the expression.
+    # Mutating its fields is observable, replacing the local $d is not.
+    $result=$r if !$sdk && $mode eq 'join';
     my $truth=$result ? 1 : 0;
     if($mode eq 'eval' && !$sdk && defined $result){$result="$result"}
     if($mode eq 'grep'||$mode eq 'assert'){$result=undef}

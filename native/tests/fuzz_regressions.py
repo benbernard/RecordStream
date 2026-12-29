@@ -283,6 +283,9 @@ def cases(Case, tmp):
                    '{"hosts":"a, b:c","l":[1,2],"h":{"k":3}}\n', "review six DL alias " + call)
     join_db = tmp / "review-six.json"
     join_db.write_text('{"id":1,"label":"db"}\n')
+    for code in ["$d=$i", "$d->{matched}=1; return $i", "undef $d"]:
+        yield case(["join", "--inner", "--operation", code, "n", "id", str(join_db)],
+                   '{"n":1,"x":7}\n', "review eighteen join binding " + repr(code))
     for code in ["", "0"]:
         yield case(["join", "--inner", "--operation", code, "n", "id", str(join_db)],
                    '{"n":1,"x":7}\n', "review six false join operation " + repr(code))
