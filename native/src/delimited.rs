@@ -40,6 +40,7 @@ impl Csv {
         self.state = State::Start;
     }
     fn line(&mut self, text: &str) -> Option<Option<Vec<String>>> {
+        let end = if text.ends_with('\r') { "\r\n" } else { "\n" };
         let mut chars = text.strip_suffix('\r').unwrap_or(text).chars().peekable();
         while let Some(c) = chars.next() {
             if self.state == State::Quoted {
@@ -53,18 +54,56 @@ impl Csv {
                 {
                     self.value.push(chars.next()?);
                 } else if Some(c) == self.quote {
-                    self.state = State::End;
-                } else if c == self.escape && self.strict {
-                    return None;
+                    // With loose quotes, a non-delimiter immediately after
+                    // the quote keeps it inside the quoted value.
+                    if !self.strict && chars.peek().is_some_and(|&n| n != self.sep) {
+                        self.value.push(c);
+                        if matches!(chars.peek(), Some(' ' | '\t'))
+                            && chars
+                                .clone()
+                                .find(|n| !matches!(n, ' ' | '\t'))
+                                .is_none_or(|n| n == self.sep)
+                        {
+                            chars.next();
+                            while matches!(chars.peek(), Some(' ' | '\t')) {
+                                self.value.push(chars.next()?);
+                            }
+                            self.state = State::End;
+                        }
+                    } else {
+                        self.state = State::End;
+                    }
+                } else if c == self.escape {
+                    if self.strict {
+                        return None;
+                    }
+                    if let Some(next) = chars.next() {
+                        self.value.push(next);
+                    }
                 } else {
                     self.value.push(c);
                 }
+            } else if c == '\r' {
+                return None;
             } else if c == self.sep {
                 self.finish_field();
             } else if !self.strict && matches!(c, ' ' | '\t') && self.state != State::Plain {
                 continue;
             } else if self.state == State::Start && Some(c) == self.quote {
                 self.state = State::Quoted;
+            } else if c == self.escape && Some(c) != self.quote && self.state != State::End {
+                // Text::CSV_XS processes a distinct escape in plain fields,
+                // including an escaped separator or physical line break.
+                if self.state == State::Plain {
+                    if let Some(next) = chars.next() {
+                        self.value.push(next);
+                    } else {
+                        self.value.push_str(end);
+                        return Some(None);
+                    }
+                } else {
+                    self.state = State::Plain;
+                }
             } else if self.state == State::End || (self.strict && Some(c) == self.quote) {
                 return None;
             } else {
@@ -73,7 +112,7 @@ impl Csv {
             }
         }
         if self.state == State::Quoted {
-            self.value.push('\n');
+            self.value.push_str(end);
             return Some(None);
         }
         self.finish_field();
@@ -133,6 +172,21 @@ fn input(args: &[String], csv: bool) -> Option<Operation> {
     };
     Some(Box::new(move |data, out| {
         let Some(bytes) = data else {
+            if parser.state == State::Plain {
+                parser.finish_field();
+                if !header {
+                    let mut row = Row::new();
+                    for (i, v) in parser.fields.drain(..).enumerate() {
+                        let key = fields
+                            .get(i)
+                            .filter(|k| !k.is_empty() && k.as_str() != "0")
+                            .cloned()
+                            .unwrap_or_else(|| i.to_string());
+                        *crate::expr::path_mut(&mut row, &key)? = v.into();
+                    }
+                    return json(out, &row);
+                }
+            }
             return (parser.state != State::Quoted).then_some(Flow::Next);
         };
         let line = std::str::from_utf8(bytes).ok()?;

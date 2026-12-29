@@ -17,6 +17,13 @@ pub fn is_input(path: &str) -> bool {
     Path::new(path).metadata().is_ok_and(|meta| !meta.is_dir())
 }
 
+/// Output metadata uses the same field syntax as record assignments.
+pub(crate) fn set_filename(row: &mut crate::value::Row, key: &str, name: &str) -> Option<()> {
+    let resolved = key.strip_prefix('@').map(|k| crate::expr::fuzzy(row, k));
+    *crate::expr::path_mut(row, resolved.as_deref().unwrap_or(key))? = name.into();
+    Some(())
+}
+
 fn annotate(
     name: &str,
     field: &str,
@@ -37,7 +44,7 @@ fn annotate(
         let result = expr.run(&mut row)?;
         if !grep || truth(&result) != invert {
             // Perl annotates records at the output boundary, after snippets.
-            *crate::expr::path_mut(&mut row, &field)? = name.clone().into();
+            set_filename(&mut row, &field, &name)?;
             json(out, &row)?;
             emitted = true;
         }
@@ -164,7 +171,7 @@ pub fn delimited(args: &[String], out: &mut impl Write) -> io::Result<Option<i32
             if let Some(k) = &field {
                 if !buf.is_empty() {
                     let mut r = decode(buf, false)?;
-                    *crate::expr::path_mut(&mut r, k)? = filename.clone().into();
+                    set_filename(&mut r, k, &filename)?;
                     buf.clear();
                     json(buf, &r)?;
                 }
@@ -222,9 +229,8 @@ impl<W: Write> Write for Output<'_, W> {
             if piece.last() == Some(&10) {
                 let mut row = decode(&self.partial, false)
                     .ok_or_else(|| io::Error::other("invalid record output"))?;
-                *crate::expr::path_mut(&mut row, key)
-                    .ok_or_else(|| io::Error::other("invalid filename key"))? =
-                    self.name.clone().into();
+                set_filename(&mut row, key, &self.name)
+                    .ok_or_else(|| io::Error::other("invalid filename key"))?;
                 crate::value::write_row(self.dest, &row)?;
                 writeln!(self.dest)?;
                 self.partial.clear();
@@ -249,12 +255,12 @@ pub fn operations(args: &[String], out: &mut impl Write) -> io::Result<Option<i3
         || opts.iter().any(|s| s == "--records" || s == "--recs"));
     let mut sink = Output {
         dest: out,
-        name: "-".into(),
+        name: "NONE".into(),
         key: key.filter(|_| records),
         partial: vec![],
     };
     // Keep the parallel block reader for the common single-file case.
-    if paths.len() == 1 && paths[0] != "-" && is_input(&paths[0]) {
+    if sink.key.is_none() && paths.len() == 1 && paths[0] != "-" && is_input(&paths[0]) {
         if let Some(plan) = crate::bulk::Bulk::parse(&opts) {
             sink.name = paths[0].clone();
             return plan.read(File::open(&paths[0])?, &mut sink).map(Some);
@@ -287,10 +293,14 @@ pub fn operations(args: &[String], out: &mut impl Write) -> io::Result<Option<i3
                 }
             }
         };
-        sink.name = path;
         let mut input = BufReader::with_capacity(128 * 1024, stream);
         if input.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
             input.consume(3)
+        }
+        // Perl updates the name on a successful read, so a trailing
+        // empty file does not change the label on buffered output.
+        if sink.key.is_some() && !input.fill_buf()?.is_empty() {
+            sink.name = path;
         }
         loop {
             line.clear();

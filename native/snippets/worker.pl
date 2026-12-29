@@ -44,14 +44,80 @@ sub record_method {
     die $reply->{error} if defined $reply->{error};
     return $reply->{result};
 }
-my $init=$codec->decode(scalar <STDIN>);
+my $init=$codec->decode(scalar <$rpc_input>);
+# Only the worker may consume the wire protocol. User code sees the same
+# record input as the outer command, including already-buffered lines.
+tie *STDIN,'RecsInput';
 my $mode=$init->{mode};
 init_operations($init->{operations}) if $init->{operations};
 my $sdk=$init->{sdk};
 my (@inputs,@outputs,$suppress,$paths);
-sub push_input {push @inputs,@_;return}
-sub push_output {$suppress=1;push @outputs,@_;return}
+sub push_input {
+    die "Undefined subroutine push_input called\n" unless $sdk || $mode eq "xform";
+    push @inputs,@_;
+    return
+}
+sub push_output {
+    die "Undefined subroutine push_output called\n" unless $sdk || $mode eq "xform" || $mode eq "script";
+    $suppress=1;
+    push @outputs,@_;
+    return
+}
 sub push_record {push_output(@_)}
+# annotate caches writes, including assignments that leave the first value
+# unchanged. Comparing the before/after documents loses the target index of
+# an array write and would copy unrelated fields into the next record.
+{
+    package RecsAnnotationHash;
+    our @ISA=('Tie::ExtraHash');
+    sub TIEHASH { my $class=shift; bless [@_],$class }
+    sub STORE {
+        my ($self,$key,$value)=@_;
+        $self->[0]{$key}=$value;
+        $self->[1]{$self->[2].$key}=$value;
+    }
+}
+{
+    package RecsAnnotationArray;
+    our @ISA=('Tie::Array');
+    sub TIEARRAY { my $class=shift; bless [@_],$class }
+    sub FETCHSIZE {scalar @{$_[0][0]}}
+    sub STORESIZE {$#{$_[0][0]}=$_[1]-1}
+    sub FETCH {$_[0][0][$_[1]]}
+    sub CLEAR {@{$_[0][0]}=()}
+    sub POP {pop @{$_[0][0]}}
+    sub SHIFT {shift @{$_[0][0]}}
+    sub EXISTS {exists $_[0][0][$_[1]]}
+    sub DELETE {delete $_[0][0][$_[1]]}
+    sub UNSHIFT {die "UNSHIFT unsupported in annotate"}
+    sub SPLICE {die "SPLICE unsupported in annotate"}
+    sub STORE {
+        my ($self,$index,$value)=@_;
+        $self->[0][$index]=$value;
+        $self->[1]{$self->[2].'#'.$index}=$value;
+    }
+    sub PUSH {
+        my $self=shift;
+        $self->STORE($self->FETCHSIZE,$_) for @_;
+        return;
+    }
+}
+sub record_writes {
+    my ($node,$changes,$prefix)=@_;
+    if(ref($node) eq 'HASH') {
+        require Tie::Hash;
+        my %fields=map {$_=>record_writes($node->{$_},$changes,"$prefix$_/")} keys %$node;
+        tie my %h,'RecsAnnotationHash',\%fields,$changes,$prefix;
+        return \%h;
+    }
+    if(ref($node) eq 'ARRAY') {
+        require Tie::Array;
+        my @values=map {record_writes($node->[$_],$changes,"$prefix#$_/")} 0..$#$node;
+        tie my @a,'RecsAnnotationArray',\@values,$changes,$prefix;
+        return \@a;
+    }
+    return $node;
+}
 my %bound;
 sub slot {
     my ($node,$index)=@_;
@@ -139,7 +205,7 @@ print "{}\n";
 my @queue;
 while(1){
     unless(@queue) {
-        my $msg=<STDIN>;
+        my $msg=<$rpc_input>;
         last unless defined $msg;
         my $input=$codec->decode($msg);
         @queue=ref($input) eq 'ARRAY' ? @$input : ($input);
@@ -151,8 +217,6 @@ while(1){
             local *STDOUT;
             open STDOUT,'>',\$printed or die $!;
             binmode STDOUT,':utf8';
-            local *STDIN;
-            tie *STDIN,'RecsInput';
             local @ARGV=@{$q->{argv}};
             my $result=do $q->{script};
             if(!defined $result){$error=$@||($!?"Couldn't read file $q->{script}: $!\n":"")}
@@ -176,6 +240,11 @@ while(1){
     my $scope=$q->{scope}||0;
     my $functions=$scopes{$scope} //= {map {$_=>compile_snippet($init->{$_},$_ eq 'code'?$suffix:'',$scope)} qw(pre code post)};
     $paths=$q->{paths} if exists $q->{paths};
+    my $changes;
+    if($mode eq 'annotate' && !$sdk){
+        $changes={};
+        $q->{r}=record_writes($q->{r},$changes,'');
+    }
     my $r=$sdk ? RecsSDK->new($q->{r}) : App::RecordStream::Record->new($q->{r});
     # Pre/post hooks have no current input record in the original CLI.
     $r=undef if !$sdk && $mode eq 'xform' && $q->{phase} ne 'code';
@@ -204,7 +273,8 @@ while(1){
     if($mode eq 'grep'||$mode eq 'assert'){$result=undef}
     # For xform the return value is the same record. Send it just once.
     my $reply={truth=>$truth};
-    $reply->{r}=$r if $mode ne 'xform';
+    $reply->{changes}=$changes if defined $changes;
+    $reply->{r}=$r if $mode ne 'xform' && !defined $changes;
     $reply->{value}=$result if defined($result);
     $reply->{output}=\@outputs if @outputs;
     $reply->{input}=\@inputs if @inputs;

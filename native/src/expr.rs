@@ -984,7 +984,25 @@ pub fn fuzzy(row: &Row, k: &str) -> String {
                     .keys()
                     .rev()
                     .find(|k| k.to_lowercase().starts_with(&lower))
-                    .or_else(|| map.keys().rev().find(|k| k.to_lowercase().contains(&lower)));
+                    .or_else(|| {
+                        // The prefix pass is literal. Only the final,
+                        // unanchored search interpolates a Perl pattern.
+                        if part
+                            .chars()
+                            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | ' '))
+                        {
+                            return map.keys().rev().find(|k| k.to_lowercase().contains(&lower));
+                        }
+                        let re = pcre2::bytes::RegexBuilder::new()
+                            .utf(true)
+                            .ucp(true)
+                            .caseless(true)
+                            .build(part)
+                            .ok()?;
+                        map.keys()
+                            .rev()
+                            .find(|k| re.is_match(k.as_bytes()).unwrap_or(false))
+                    });
                 if let Some(name) = matching {
                     chosen = name
                 }

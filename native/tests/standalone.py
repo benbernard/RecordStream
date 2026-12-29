@@ -29,7 +29,17 @@ def records(s):
 
 
 def run(case, exe, work, env):
-    cmd = [exe, *map(str, case['args'])]
+    args = list(map(str, case['args']))
+    if args[0] == "multiplex" and "--" in args:
+        # The Perl harness calls the operation directly, bypassing the
+        # outer CLI. Check both the literal CLI rejection and the actual
+        # operation with the equivalent public command line.
+        rejected = subprocess.run([exe, *args], cwd=work, env=env,
+                                  input=case['input'].encode(), capture_output=True, timeout=10)
+        if rejected.returncode != 255 or rejected.stdout or b'Script not named recs-*: --' not in rejected.stderr:
+            return "multiplex accepted a delimiter that perl/recs rejects"
+        args.remove("--")
+    cmd = [exe, *args]
     try:
         p = subprocess.run(cmd, cwd=work, env=env, input=case['input'].encode(),
                            capture_output=True, timeout=10)

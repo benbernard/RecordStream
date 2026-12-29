@@ -129,6 +129,32 @@ fn snippet_text(s: &str) -> &str {
         .and_then(|s| s.strip_suffix(">>"))
         .unwrap_or_else(|| unquote(s))
 }
+/// A bare {{key}} has no record at domain-language compile time. Inside
+/// quotes it belongs to a deferred snippet, including fold/valuation inputs.
+fn unquoted_key(text: &str) -> bool {
+    if !text.contains("{{") || text.contains("<<") {
+        return false;
+    }
+    let mut quote = None;
+    let mut escaped = false;
+    for (i, ch) in text.char_indices() {
+        if escaped {
+            escaped = false;
+        } else if ch == '\\' {
+            escaped = true;
+        } else if quote == Some(ch) {
+            quote = None;
+        } else if quote.is_none() {
+            if matches!(ch, '\'' | '"') {
+                quote = Some(ch);
+            } else if text[i..].starts_with("{{") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn arguments(s: &str) -> Vec<&str> {
     let mut result = vec![];
     let mut start = 0;
@@ -342,7 +368,7 @@ impl Function {
             s.trim_end_matches(',')
         };
         if dl && !js {
-            if !s.contains("<<") && s.contains("{{") {
+            if unquoted_key(s) {
                 return None;
             }
             if let Some((expr, _)) = s.split_once(") #") {
@@ -1085,17 +1111,28 @@ struct Plan {
     incremental: bool,
     originals: bool,
 }
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum GroupKey {
+    Text(String),
+    Reference(u64),
+}
+
 #[derive(Default)]
 struct Bucket {
     stage: Option<Box<crate::pipeline::Stage>>,
     keys: Row,
+    conflicting_key: bool,
     count: u64,
     state: Vec<Cell>,
     history: VecDeque<Row>,
-    groups: LinkedHashMap<String, Bucket>,
+    groups: LinkedHashMap<GroupKey, Bucket>,
 }
 impl Bucket {
     fn emit(&mut self, plan: &Plan, out: &mut impl Write) -> io::Result<()> {
+        if self.conflicting_key {
+            eprintln!("Can't use string as a HASH ref in collate grouping keys");
+            return Err(crate::status_error(255));
+        }
         self.state.resize_with(plan.functions.len(), Cell::default);
         let mut result = Vec::with_capacity(plan.functions.len());
         for (f, cell) in plan.functions.iter().zip(&mut self.state) {
@@ -1180,10 +1217,27 @@ impl Bucket {
             } => {
                 let key = source.get(row)?;
                 let mut add = |value: &Value| -> io::Result<()> {
-                    let k = value.text();
+                    // Each decoded object or array is a distinct Perl
+                    // reference. The parser can reuse the same allocation
+                    // for the next record, so its address is not a group ID.
+                    let k = if matches!(value, Value::Object(_) | Value::Array(_)) {
+                        self.count += 1;
+                        GroupKey::Reference(self.count)
+                    } else {
+                        GroupKey::Text(value.text())
+                    };
                     if !self.groups.contains_key(&k) {
                         let mut keys = self.keys.clone();
+                        // A cube can put the scalar ALL where another key
+                        // expects an object. Perl diagnoses it at emission.
+                        let mut conflicting_key = self.conflicting_key;
                         if let Some(slot) = path_mut(&mut keys, name) {
+                            if *cube
+                                && matches!(slot, Value::Object(_) | Value::Array(_))
+                                && matches!(value, Value::String(s) if s=="ALL")
+                            {
+                                conflicting_key = true;
+                            }
                             *slot = if value.is_null() {
                                 "".into()
                             } else if *PURE
@@ -1194,11 +1248,14 @@ impl Bucket {
                             } else {
                                 value.clone()
                             };
+                        } else {
+                            conflicting_key = true;
                         }
                         self.groups.insert(
                             k.clone(),
                             Bucket {
                                 keys,
+                                conflicting_key,
                                 ..Default::default()
                             },
                         );
@@ -1316,7 +1373,7 @@ impl Aggregate {
                 "-k" | "--key" | "--k" => a.levels.push(Level::Keys(it.next()?.into())),
                 "-K" | "--dlkey" => {
                     let (name, code) = it.next()?.split_once('=')?;
-                    if !js && code.contains("{{") && !code.contains("<<") {
+                    if !js && unquoted_key(code) {
                         return None;
                     }
                     a.levels.push(Level::Key {

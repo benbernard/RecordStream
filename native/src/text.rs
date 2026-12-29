@@ -384,7 +384,16 @@ impl Pretty {
                 .ok()?;
                 let mut items = a
                     .iter()
-                    .map(|v| Some((scalar(v)?, v)))
+                    .map(|v| {
+                        // Perl compares references using addresses. Keep their
+                        // type ordering and preserve input order within a type.
+                        let key = match v {
+                            Value::Array(_) => "ARRAY(".to_string(),
+                            Value::Object(_) => "HASH(".to_string(),
+                            _ => scalar(v)?,
+                        };
+                        Some((key, v))
+                    })
                     .collect::<Option<Vec<_>>>()?;
                 items.sort_by(|a, b| a.0.cmp(&b.0));
                 for (i, (_, v)) in items.iter().enumerate() {

@@ -305,6 +305,10 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
     let mut indent = 1;
     let mut last_recs = true;
     if args.is_empty() {
+        // Perl leaves the input and output connected when there are no stages.
+        if !ts {
+            io::copy(&mut io::stdin().lock(), out)?;
+        }
         return Ok(0);
     }
     if show && !ts {

@@ -10,6 +10,24 @@ fn formats_list(value: &str) -> Option<Vec<String>> {
         return Some(formats);
     }
     let names = value.strip_prefix('[')?.strip_suffix(']')?.trim();
+    if let Some(words) = names.strip_prefix("qw") {
+        let words = words.trim();
+        let suffix = match words.chars().next()? {
+            '(' => ')',
+            '{' => '}',
+            '[' => ']',
+            '<' => '>',
+            c if c.is_ascii_punctuation() => c,
+            _ => return None,
+        };
+        return Some(
+            words[1..]
+                .strip_suffix(suffix)?
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect(),
+        );
+    }
     names
         .trim_end_matches(',')
         .split(',')
@@ -123,6 +141,19 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
                     text.to_string()
                 };
                 row.insert(k.to_string(), value.into());
+            }
+        }
+        if !strict {
+            // Apache::LogRegex's fast parser cuts at the first double
+            // quote even if escaped. Strict mode above honors escapes.
+            if let Some((left, right)) = row
+                .get("referer")
+                .and_then(|v| v.as_str())
+                .and_then(|s| s.split_once('"'))
+            {
+                let (referer, agent) = (left.to_string(), format!("{right}\""));
+                row.insert("referer".into(), referer.into());
+                row.insert("agent".into(), agent.into());
             }
         }
         if let Some(req) = row.get("request") {

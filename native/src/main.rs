@@ -177,6 +177,28 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
         eprintln!("Script not named recs-*: --");
         return Ok(255);
     }
+    if !ts
+        && command == "multiplex"
+        && flags
+            .iter()
+            .find(|s| s.starts_with("recs-"))
+            .is_some_and(|s| {
+                matches!(
+                    s.as_str(),
+                    "recs-fromcsv"
+                        | "recs-fromxml"
+                        | "recs-fromps"
+                        | "recs-fromjsonarray"
+                        | "recs-fromdb"
+                        | "recs-frommongo"
+                        | "recs-fromtcpdump"
+                        | "recs-fromatomfeed"
+                )
+            })
+    {
+        eprintln!("Multiplex operation must want input.");
+        return Ok(255);
+    }
     if !ts {
         if let Some(code) = arguments::registry_error(command, flags)? {
             return Ok(code);

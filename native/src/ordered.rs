@@ -47,7 +47,15 @@ pub fn resume(
         }
         bytes.clear();
         let data = (!eof).then(|| line.strip_suffix(b"\n").unwrap_or(&line));
-        let Some(flow) = op(data, &mut bytes) else {
+        // Text::CSV_XS needs a record terminator after a closing
+        // quote. Keep an unterminated physical line distinct from LF.
+        let unterminated = args[0] == "fromcsv"
+            && !eof
+            && !line.ends_with(b"\n")
+            && (line.ends_with(b"\r")
+                || (line.ends_with(b"\"")
+                    && !args.iter().any(|s| s == "--quote" || s == "--escape")));
+        let Some(flow) = (!unterminated).then(|| op(data, &mut bytes)).flatten() else {
             if matches!(
                 args[0].as_str(),
                 "fromcsv" | "fromsplit" | "fromre" | "frommultire" | "fromkv"
@@ -337,10 +345,24 @@ pub fn timestamp(text: &str) -> Option<i64> {
             return Some(t.and_utc().timestamp());
         }
     }
-    NaiveDate::parse_from_str(raw, "%Y-%m-%d")
-        .ok()?
-        .and_hms_opt(0, 0, 0)
-        .map(|d| d.and_utc().timestamp())
+    use chrono::{Datelike, Local, TimeZone};
+    if let Ok(date) = NaiveDate::parse_from_str(raw, "%Y-%m-%d") {
+        return date.and_hms_opt(0, 0, 0).map(|d| d.and_utc().timestamp());
+    }
+    // Date::Manip recognizes month/day with a period or slash. Omitting
+    // the year uses the local calendar year, even for a JSON decimal.
+    let mut fields = raw.split(['.', '/']);
+    let month = fields.next()?.parse().ok()?;
+    let day = fields.next()?.parse().ok()?;
+    let year = match fields.next() {
+        Some(s) if s.len() == 4 && fields.next().is_none() => s.parse().ok()?,
+        None => Local::now().year(),
+        _ => return None,
+    };
+    Local
+        .with_ymd_and_hms(year, month, day, 0, 0, 0)
+        .single()
+        .map(|d| d.timestamp())
 }
 fn normalize(args: &[String]) -> Option<Operation> {
     let (mut epoch, mut strict, mut field, mut threshold) = (false, false, None, None);
@@ -653,7 +675,13 @@ fn decollate(args: &[String]) -> Option<Operation> {
                 }
                 let text = value.map(Value::text).unwrap_or_default();
                 if !text.is_empty() {
-                    for part in pat.split(&text) {
+                    // Perl split with a negative limit retains the trailing
+                    // empty field, but suppresses a zero-width start match.
+                    let mut parts = pat.split(&text);
+                    if pat.find(&text).is_some_and(|m| m.range() == (0..0)) {
+                        parts.next();
+                    }
+                    for part in parts {
                         if let exit @ Flow::Exit(_) = emit(dst, part.into(), None)? {
                             return Some(exit);
                         }

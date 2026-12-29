@@ -10,6 +10,10 @@ def cases(Case):
     pair = '{"a":1,"b":2,"s":"foo"}\n{"a":3,"b":4,"s":"bar"}\n'
     for description, args in [
         ("low precedence not", ["grep", "not {{a}} == 1 and {{b}} == 2"]),
+        ("fuzzy after assignment", ["xform", "{{total}} = 1; {{tot}} = 5"]),
+        ("negative condition", ["grep", "-{{a}} < 0"]),
+        ("read input line", ["eval", "$."]),
+        ("function not", ["grep", "not({{a}} > 1) && {{a}} < 3"]),
         ("parenthesized not", ["grep", "not({{a}} == 1) || 1"]),
         ("scalar range", ["eval", "1..2"]),
         ("negative expression", ["eval", "-{{a}}"]),
@@ -28,6 +32,14 @@ def cases(Case):
         ("sort trailing slash", ["sort", "-k", "a/"]),
         ("table trailing slash", ["totable", "-k", "a/,b"]),
         ("pivot trailing slash", ["stream2table", "-f", "a/"]),
+        ("multiplex non-input command", ["multiplex", "-L", "s", "recs-fromcsv"]),
+        ("multiplex CLI delimiter", ["multiplex", "-k", "a", "--", "recs-collate", "-a", "ct"]),
+        ("quoted aggregator", ["collate", "-A", "r=ii_agg('0', '$a+{{a}}', '$a')"]),
+        ("empty chain", ["chain"]),
+        ("post-expression filename", ["grep", "{{a}} == 1", "--fk", "f"]),
+        ("fuzzy filename", ["grep", "--fk", "@s", "1"]),
+        ("replacement annotation", ["annotate", "-k", "a", "$r = {x=>1}"]),
+        ("xform-only helper", ["grep", "push_output({x=>1}); 0"]),
         ("chain first command", ["chain", "--show-chain", "-n", "grep", "1"]),
         ("clumper whitespace", ["collate", "-c", "window, 1", "-a", "count"]),
         ("literal field space", ["collate", "-a", "sum, a"]),
@@ -50,6 +62,33 @@ def cases(Case):
     yield case(["sort", "-k", "@va=n"], fuzzy, "first comparator binding")
     for cmd in ("flatten", "delta", "topn"):
         yield case([cmd, "-k", "h/x"], '{}\n{"h":{"x":1}}\n{}\n', cmd + " missing parent")
+    yield case(["collate", "--fk", "source", "-a", "count"], "", "empty filename")
+    yield case(["fromcsv"], '"a"ab"c",d\n', "loose quotes in quoted field")
+    yield case(["fromcsv", "--quote", "'", "--escape", "'"], "'a,b','c''d'\n", "custom quote and escape")
+    yield case(["collate", "-k", "a", "-a", "count"], '{"a":{}}\n{"a":[]}\n' * 32, "distinct reference keys")
+    yield case(["xform", "{{q}} = <STDIN>"], pair * 3, "read buffered stdin")
+    yield case(["normalizetime", "-n", "3", "-k", "b"], '{"b":1.5}\n{"b":"3/4/2001"}\n', "short dates")
+    yield case(["decollate", "-d", "split,s,,p"], '{"s":"ab"}\n', "split empty delimiter")
+    grouped = ('{"x":"p","l":[1,2],"h":{"q":1,"w":2}}\n'
+               '{"x":"p","l":[10,20,30],"h":{"q":5}}\n')
+    for desc, code in [
+        ("append", "push @{$r->{l}}, 9"),
+        ("index", "$r->{l}[3] = 7"),
+        ("nested", "{{h/w}}++; {{z}} = {{h/w}}"),
+        ("delete", "delete $r->{h}{q}"),
+        ("same value", "$r->{h}{q} = 1"),
+        ("shift", "shift @{$r->{l}}"),
+    ]:
+        yield case(["annotate", "-k", "x", code], grouped, "annotate " + desc)
+    yield case(["topn", "-k", "x,h/q"], grouped, "multiple nested keys")
+    for spec in ("^a", "[ab]", "a.", "c$"):
+        yield case(["collate", "-a", "array,@" + spec], '{"abc":5,"b":7}\n', "fuzzy pattern " + spec)
+    yield case(["eval", "{{a.c}}"], '{"abc":5,"b":7}\n', "snippet pattern")
+    yield case(["tocsv", "-k", "@^a"], '{"abc":5,"b":7}\n', "CSV pattern")
+    yield case(["collate", "-k", "a/#-1", "-a", "count"], '{"a":[5]}\n', "invalid array index")
+    log = '127.0.0.1 - - [01/Jan/2024:10:20:30 +0000] "GET / HTTP/1.1" 200 42 "a\\"b" "UA"\n'
+    for flag, formats in (("--fast", "[qw(combined)]"), ("--strict", "['combined','common']")):
+        yield case(["fromapache", flag, formats], log, "Apache " + flag)
     yield case(["fromjsonarray"], '[1,"k",null,{"x":1}]', "mixed array entries")
     yield case(["decollate", "-d", "unarray,l,x:unhash,x,k"], '{"l":[1]}\n', "nested error")
     yield case(["sort", "-k", "a=n,b=n"], '{"a":2}\n{"a":1}\n{"a":1,"b":3}\n', "lazy comparator")

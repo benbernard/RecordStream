@@ -203,7 +203,14 @@ impl Options {
                         && rest.is_empty()
                         && code.is_empty()) =>
                 {
-                    rest.push(arg.into())
+                    rest.push(arg.into());
+                    if o.language == Language::Perl
+                        && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default()
+                    {
+                        // Getopt::Long's require_order stops at the first positional.
+                        rest.extend(opts.map(str::to_owned));
+                        break;
+                    }
                 }
                 _ => return None,
             }
@@ -424,6 +431,7 @@ pub struct Evaluator {
     outstanding: usize,
     input: Option<ChildStdin>,
     output: BufReader<ChildStdout>,
+    active_stdin: Option<BufReader<Box<dyn Read>>>,
     stages: Vec<Option<crate::pipeline::Stage>>,
     keys: Vec<String>,
     bound: bool,
@@ -451,6 +459,7 @@ impl Evaluator {
             .spawn()?;
         let mut vm = Self {
             input: child.stdin.take(),
+            active_stdin: None,
             output: BufReader::new(child.stdout.take().unwrap()),
             child,
             outstanding: 0,
@@ -538,7 +547,14 @@ impl Evaluator {
             let Some(op) = response.get("record_method").and_then(Value::as_str) else {
                 return Ok(response);
             };
-            let result = record_method(&mut self.stages, op, &response);
+            let result = if let ("read_line", Some(source)) = (op, &mut self.active_stdin) {
+                let mut line = String::new();
+                source
+                    .read_line(&mut line)
+                    .map(|n| if n == 0 { Value::Null } else { line.into() })
+            } else {
+                record_method(&mut self.stages, op, &response)
+            };
             let reply = match result {
                 Ok(value) => Row::from([("result".to_owned(), value)]),
                 Err(e) => Row::from([("error".to_owned(), e.to_string().into())]),
@@ -729,7 +745,8 @@ impl Evaluator {
 fn emit(out: &mut impl Write, row: &Row, filename: &str, field: &Option<String>) -> io::Result<()> {
     if let Some(k) = field {
         let mut annotated = row.clone();
-        annotated.insert(k.clone(), filename.into());
+        crate::files::set_filename(&mut annotated, k, filename)
+            .ok_or_else(|| io::Error::other("invalid filename key"))?;
         write_row(out, &annotated)?
     } else {
         write_row(out, row)?
@@ -854,19 +871,40 @@ impl Runner {
             self.line += 1;
         }
         let mut group = vec![];
+        let mut annotated;
+        let mut row = row;
         if o.mode == "annotate" {
+            annotated = row.clone();
+            let mut fields = Vec::new();
             for spec in &o.group {
-                for key in crate::groups::expand(spec, row)? {
-                    group.push(
-                        crate::expr::lookup(row, &key)
-                            .map(Value::text)
-                            .unwrap_or_default(),
-                    );
-                }
+                fields.extend(crate::groups::expand(spec, &annotated)?);
             }
+            fields.sort();
+            for k in fields {
+                let value = if o.typescript {
+                    crate::expr::lookup(&annotated, &k)
+                        .map(Value::text)
+                        .unwrap_or_default()
+                } else {
+                    crate::groups::check_index(&k, &annotated)?;
+                    crate::expr::path_mut(&mut annotated, &k)
+                        .ok_or_else(|| io::Error::other("invalid annotation key"))?
+                        .text()
+                };
+                group.push(value);
+            }
+            row = &annotated;
             if let Some(changes) = self.cache.get(&group) {
                 let mut result = row.clone();
-                result.extend(changes.clone());
+                if o.language == Language::Perl && !o.typescript {
+                    for (key, value) in changes {
+                        *crate::expr::path_mut(&mut result, key)
+                            .ok_or_else(|| io::Error::other("invalid annotation path"))? =
+                            value.clone();
+                    }
+                } else {
+                    result.extend(changes.clone());
+                }
                 emit(out, &result, filename, &o.filename)?;
                 return Ok(0);
             }
@@ -982,15 +1020,21 @@ impl Runner {
                     emit(out, &mutated, filename, &o.filename)?;
                 }
                 "annotate" => {
-                    self.cache.insert(
-                        group,
+                    let changes = if let Some(Value::Object(fields)) = result.remove("changes") {
+                        fields
+                    } else {
                         mutated
                             .iter()
                             .filter(|(k, v)| row.get(*k) != Some(*v))
                             .map(|(k, v)| (k.clone(), v.clone()))
-                            .collect(),
-                    );
-                    emit(out, &mutated, filename, &o.filename)?;
+                            .collect()
+                    };
+                    self.cache.insert(group, changes);
+                    if o.language == Language::Perl && !o.typescript {
+                        emit_perl(out, value.unwrap_or_default(), filename, &o.filename)?;
+                    } else {
+                        emit(out, &mutated, filename, &o.filename)?;
+                    }
                 }
                 "generate" if o.language == Language::Perl => {
                     if o.pass {
@@ -1085,6 +1129,9 @@ impl Runner {
             && o.post.is_empty()
             && ![
                 "push_input",
+                "STDIN",
+                "readline",
+                "<>",
                 "eval",
                 "require",
                 "use ",
@@ -1143,7 +1190,16 @@ impl Runner {
                         self.options.mode == "xform",
                     )?;
                 }
-                let code = self.drain(false, out)?;
+                // A Perl snippet can read more lines. Give its callbacks the
+                // active reader, not a second reader past the buffered bytes.
+                let code = if name == "-" && self.options.language == Language::Perl {
+                    self.vm.borrow_mut().active_stdin = Some(input);
+                    let status = self.drain(false, out);
+                    input = self.vm.borrow_mut().active_stdin.take().unwrap();
+                    status?
+                } else {
+                    self.drain(false, out)?
+                };
                 if code != 0 {
                     return Ok(code);
                 }
