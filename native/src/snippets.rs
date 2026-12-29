@@ -1024,6 +1024,11 @@ impl Evaluator {
     }
     fn eval(&self, phase: &str, row: &Row, mut context: Row) -> io::Result<Row> {
         context.insert("scope".into(), self.scope.into());
+        // Even in the last operation, a valuation can return an object
+        // whose operators still have to run before it reaches JSON.
+        if self.language == Language::Perl && RUNNING.with_borrow(|v| !v.is_empty()) {
+            context.insert("preserve_refs".into(), true.into());
+        }
         self.vm.borrow_mut().eval(phase, row, context)
     }
     pub fn join(code: String, js: bool, keys: Vec<Value>) -> io::Result<Self> {
@@ -1285,7 +1290,8 @@ impl ChainPerl {
             ("b".into(), b.clone()),
         ]))?;
         if let Some(error) = result.get("error") {
-            return Err(io::Error::other(error.text()));
+            eprint!("{}", error.text());
+            return Err(crate::status_error(255));
         }
         Ok(result.remove("value").unwrap_or_default())
     }

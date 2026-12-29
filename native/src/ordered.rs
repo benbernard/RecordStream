@@ -499,6 +499,9 @@ pub(crate) fn substream(
 }
 
 fn annotate(args: &[String]) -> Option<Operation> {
+    if crate::snippets::ChainPerl::has_interpreter() {
+        return None;
+    }
     let (code, opts) = args.split_last()?;
     let opts = match opts {
         [flags @ .., flag] if flag == "-e" => flags,

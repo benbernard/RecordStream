@@ -217,7 +217,24 @@ fn strict_apache(text: &str, formats: &mut [Layout]) -> std::io::Result<Option<R
     for layout in formats {
         let custom;
         let tokens = if let Some(sep) = &layout.separator {
-            let mut parts: Vec<_> = sep.split(text).collect();
+            // Perl split inserts the separator's captured subexpressions.
+            let mut parts = Vec::new();
+            let mut start = 0;
+            for captures in sep.captures_iter(text) {
+                let m = captures.get(0).unwrap();
+                if m.range() == (0..0) {
+                    continue;
+                }
+                parts.push(&text[start..m.start()]);
+                parts.extend(
+                    captures
+                        .iter()
+                        .skip(1)
+                        .map(|part| part.map_or("", |m| m.as_str())),
+                );
+                start = m.end();
+            }
+            parts.push(&text[start..]);
             while parts.last() == Some(&"") {
                 parts.pop();
             }
@@ -349,12 +366,21 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
                         }));
                     };
                     formats = parsed;
-                } else if !matches!(value, "" | "0" | "1") {
-                    return None;
                 }
+                // A scalar selects the default layouts using Perl truth.
+                // Array references above instead supply ordered layouts.
+                let enabled = if value.starts_with('[') || value.is_empty() {
+                    true
+                } else if let Some(q @ ('\'' | '"')) = value.chars().next() {
+                    !matches!(value[1..].strip_suffix(q)?, "" | "0")
+                } else if value == "undef" {
+                    false
+                } else {
+                    value.parse::<f64>().ok()? != 0.
+                };
                 match flag {
-                    "--fast" => fast = value != "0",
-                    "--strict" => strict = value != "0",
+                    "--fast" => fast = enabled,
+                    "--strict" => strict = enabled,
                     _ => return None,
                 }
             }

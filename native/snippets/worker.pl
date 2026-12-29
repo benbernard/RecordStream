@@ -78,8 +78,30 @@ $|=1;
 # RecordStream's bundled PP and JSON::XS stringify Perl comparison
 # results. Keep explicit JSON::PP::Boolean objects as JSON booleans.
 {
-    package RecsWirePP;
+    package RecsObjectJSON;
     our @ISA = ('JSON::PP');
+    sub object_to_json {
+        my ($self,$v)=@_;
+        # Cpanel::JSON::XS prefers TO_JSON, then an explicit string
+        # overload. Only a returned string scalar qualifies. In particular
+        # Math::BigInt can return either a string or an integer here.
+        if (Scalar::Util::blessed($v) && ref($v) ne 'JSON::PP::Boolean' &&
+            ($ENV{RECS_JSON_BACKEND}||'') !~ /^(?:PP|JSONXS)$/ &&
+            !UNIVERSAL::can($v,'TO_JSON')) {
+            require overload;
+            if (my $method=overload::Method($v,'""')) {
+                require B;
+                my $str=$method->($v,undef,'');
+                return 'null' unless B::svref_2object(\$str)->FLAGS & B::SVf_POK();
+                return $self->SUPER::value_to_json($str);
+            }
+        }
+        return $self->SUPER::object_to_json($v);
+    }
+}
+{
+    package RecsWirePP;
+    our @ISA = ('RecsObjectJSON');
     sub value_to_json {
         my ($self, $v)=@_;
         if (defined(&builtin::is_bool) && builtin::is_bool($v)) {
@@ -91,7 +113,7 @@ $|=1;
 }
 my $codec = do { ($ENV{RECS_JSON_BACKEND}||'') =~ /^(PP|JSONXS|XS37)$/ }
     ? RecsWirePP->new
-    : eval { require Cpanel::JSON::XS; Cpanel::JSON::XS->new } || JSON::PP->new;
+    : eval { require Cpanel::JSON::XS; Cpanel::JSON::XS->new } || RecsObjectJSON->new;
 $codec->utf8->allow_blessed->convert_blessed;
 # Keep the protocol off fd 1. A localized Perl scalar handle cannot
 # capture system(), a piped child, or syswrite(), and a child that prints
@@ -188,19 +210,9 @@ my $init=$codec->decode(read_request());
             $held{$id}=$v;
             return qq{"$id"\t};
         }
-        # Cpanel::JSON::XS accepts the string result of bstr but
-        # encodes a numeric scalar returned by bstr as null. This also
-        # depends on the active big-number backend. Inspect the result,
-        # without requiring XS in a standalone snippet installation.
-        if (!$carry && ref($v) =~ /^Math::Big(?:Int|Float)$/ &&
-            ($ENV{RECS_JSON_BACKEND}||'') !~ /^(?:PP|JSONXS)$/) {
-            my $str=$v->bstr;
-            return 'null' unless B::svref_2object(\$str)->FLAGS & B::SVf_POK();
-            return $self->SUPER::value_to_json($str);
-        }
         return $self->SUPER::object_to_json($v);
     }
-    our @ISA = ('JSON::PP');
+    our @ISA = ('RecsObjectJSON');
     sub value_to_json {
         my ($self,$v)=@_;
         if (defined(&builtin::is_bool) && builtin::is_bool($v) && !$self->isa('RecsWirePP')) {
@@ -687,7 +699,17 @@ while(1){
     if (my $op=$q->{operand}) {
         my ($a,$b)=@{$q}{qw(a b)};
         my $value=eval {
-            if ($op eq 'add') { $a+$b }
+            use warnings 'numeric';
+            if ($op eq 'moments') {
+                # Ord2Univariate maps a sample to [x, x*x] even for avg.
+                my $sq=$b*$b;
+                $a ? [$a->[0]+$b,$a->[1]+$sq] : [$b,$sq]
+            }
+            elsif ($op eq 'variance' || $op eq 'stddev') {
+                my $var=$a->[1]/$b - ($a->[0]/$b)**2;
+                $op eq 'stddev' ? sqrt($var) : $var
+            }
+            elsif ($op eq 'add') { $a+$b }
             elsif ($op eq 'subtract') { $a-$b }
             elsif ($op eq 'divide') { $a/$b }
             elsif ($op eq 'truth') { $a ? 1 : 0 }
@@ -696,7 +718,7 @@ while(1){
             else { $a }
         };
         my $error=$@;
-        local $RecsStageJSON::carry=$op =~ /^(?:add|subtract|divide)$/;
+        local $RecsStageJSON::carry=$op =~ /^(?:add|subtract|divide|moments|variance|stddev)$/;
         send_result($error ? {error=>$error} : {value=>$value});
         next;
     }

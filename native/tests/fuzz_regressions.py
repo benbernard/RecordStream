@@ -1354,6 +1354,19 @@ def cases(Case, tmp):
         yield case(["chain", *steps], '{"s":"aa","n":8,"g":"x"}\n{"s":"bb","n":2,"g":"y"}\n{"s":"cc","n":6,"g":"x"}\n',
                    f"review thirty three live references {i}")
     for i, steps in enumerate([
+        ["recs-xform", "-MTime::Piece", "{{t}}=gmtime({{n}}*86400)"],
+        ["recs-xform", "-Mversion", '{{b}}=version->parse("2.3.4")', "|", "recs-tojsonarray"],
+        ["recs-xform", "--pre-snippet", 'package Temp; use overload q("")=>sub{$_[0][0]."C"},fallback=>1;',
+         '{{b}}=bless [{{n}}],"Temp"', "|", "recs-collate", "-k", "b", "-a", "ct"],
+        ["recs-xform", "-MTime::Piece", "{{b}}=gmtime({{n}}*86400)", "|", "recs-collate", "-a", "var,b"],
+        ["recs-xform", "-MMath::BigInt", "{{b}}=Math::BigInt->new({{n}})", "|", "recs-annotate", "-k", "n", "{{c}}={{b}}*3;"],
+        ["recs-xform", "-MMath::BigInt", "{{b}}=Math::BigInt->new({{n}})", "|", "recs-collate", "--dla", "t=sum(snip(<<{{b}}*2>>))"],
+        ["recs-xform", "-MMath::BigInt", "{{b}}=Math::BigInt->new({{n}})", "|", "recs-collate", "-a", "v=var,b",
+         "|", "recs-eval", 'ref({{v}})." ".{{v}}'],
+    ]):
+        yield case(["chain", *steps], '{"n":4}\n{"n":-2}\n{"n":4}\n',
+                   f"review thirty five overloaded values {i}")
+    for i, steps in enumerate([
         ["recs-xform", "{{p}}=qr/a,b/", "|", "recs-tocsv"],
         ["recs-xform", "{{p}}=qr/z/", "|", "recs-totable"],
         ["recs-xform", "{{p}}=qr/i/", "|", "recs-tojsonarray"],
@@ -1561,6 +1574,12 @@ def cases(Case, tmp):
         yield case(["fromapache", "--strict", '[[qr/;/,[qw(rhost logname user datetime request status bytes vhost)],sub{1}]]'],
                    'a;-;amy;[11/Mar/2026:08:15:02 +0000];"GET /x HTTP/1.1";200;5;web\n',
                    "review thirty four qr Apache separator")
+        yield case(["fromapache", "--fast", '"combined"'],
+                   '1.1.1.1 - u [10/Oct/2000:13:55:36 -0700] "GET /k HTTP/1.0" 200 5 "r" "UA x"\n',
+                   "review thirty five scalar Apache option")
+        yield case(["fromapache", "--strict", '[[qr/(;)/,[qw(rhost logname user datetime request status bytes)],sub{1}]]'],
+                   'a;-;amy;[11/Mar/2026:08:15:02 +0000];"GET /x HTTP/1.1";200;5\n',
+                   "review thirty five captured Apache separator")
         for i, spec in enumerate(['[["a","b"]]', '[[qw(referer agent userid usertrack)],"combined","common"]']):
             yield case(["fromapache", "--fast", spec],
                        '1.1.1.1 - u [10/Oct/2000:13:55:36 -0700] "GET /k HTTP/1.0" 200 5 "r" "UA x" "uid" "trk"\n'

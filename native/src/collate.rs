@@ -31,7 +31,10 @@ impl Input {
     }
 
     fn snippet(s: &str, js: bool) -> Option<Self> {
-        if let Some(expr) = (!js).then(|| Expr::parse(s, false)).flatten() {
+        if let Some(expr) = (!js && !crate::snippets::ChainPerl::has_interpreter())
+            .then(|| Expr::parse(s, false))
+            .flatten()
+        {
             return Some(Self::Expression(Box::new(expr)));
         }
         Some(Self::Snippet(Box::new(RefCell::new(
@@ -1215,7 +1218,7 @@ struct Cell {
     counts: Row,
     sums: [f64; 5],
     integer_sum: Option<i128>,
-    overloaded_sum: Option<Box<Value>>,
+    overloaded_moments: Option<Box<Value>>,
     origin: [i128; 2],
     observations: u64,
     nested: Option<Box<Cell>>,
@@ -1538,16 +1541,28 @@ impl Cell {
                     *s += v;
                 }
             }
-            Mean if matches!(x.as_ref(), Value::PerlRef(_)) || self.overloaded_sum.is_some() => {
-                let sum = if n == 1 {
-                    x.into_owned()
-                } else {
-                    let prior = self.overloaded_sum.take().map(|s| *s).unwrap_or_else(|| {
-                        (self.sums[0] + self.origin[0] as f64 * (n - 1) as f64).into()
+            Mean | Variance | Stddev
+                if matches!(x.as_ref(), Value::PerlRef(_)) || self.overloaded_moments.is_some() =>
+            {
+                // A chain can mix ordinary samples with Perl objects. Undo
+                // the origin shift once when entering overloaded arithmetic.
+                let prior = self
+                    .overloaded_moments
+                    .take()
+                    .map(|s| *s)
+                    .unwrap_or_else(|| {
+                        if n == 1 {
+                            return Value::Null;
+                        }
+                        let offset = self.origin[0] as f64;
+                        let count = (n - 1) as f64;
+                        let sum = self.sums[0] + offset * count;
+                        let squares = self.sums[2] + offset * (2. * self.sums[0] + offset * count);
+                        Value::Array(vec![exact(sum), exact(squares)])
                     });
-                    crate::snippets::ChainPerl::operand("add", &prior, &x)?
-                };
-                self.overloaded_sum = Some(Box::new(sum));
+                self.overloaded_moments = Some(Box::new(crate::snippets::ChainPerl::operand(
+                    "moments", &prior, &x,
+                )?));
             }
             Mean | Variance | Stddev | Covariance | Correlation | Regression => {
                 x.warn_numeric("multiplication (*)");
@@ -1787,11 +1802,18 @@ impl Cell {
                 }
                 stats.into()
             }
-            Mean if self.overloaded_sum.is_some() => crate::snippets::ChainPerl::operand(
-                "divide",
-                self.overloaded_sum.as_deref().unwrap(),
-                &n.into(),
-            )?,
+            Mean | Variance | Stddev if self.overloaded_moments.is_some() => {
+                let moments = self.overloaded_moments.as_deref().unwrap();
+                let Value::Array(values) = moments else {
+                    return Err(expression_error());
+                };
+                let (op, argument) = match f.op {
+                    Mean => ("divide", &values[0]),
+                    Stddev => ("stddev", moments),
+                    _ => ("variance", moments),
+                };
+                crate::snippets::ChainPerl::operand(op, argument, &n.into())?
+            }
             Mean => self.mean(n),
             Variance | Stddev | Covariance | Correlation | Regression => {
                 let [x, y, xx, yy, xy] = self.sums;
