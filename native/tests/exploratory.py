@@ -34,6 +34,15 @@ def main():
             if case["id"] != args.id:
                 continue
             stream = case.get("stream")
+            if stream == "nested" and (args.stdin or args.file):
+                from exploratory_streams import review_five
+
+                if args.file and args.file != "s.json":
+                    parser.error("input file is absent from this case")
+                sys.stdout.buffer.write(
+                    review_five(case["seed"], case["rows"], case["kind"])
+                )
+                return
             if stream == "latencies" and (args.stdin or args.file):
                 from exploratory_streams import review_four
 

@@ -283,6 +283,59 @@ arguments matched Perl. An operand at the end of a chain belongs to the
 last stage. An extra operand after a multiplex child can be rejected.
 The `latencies` generator recreates each stream, including any invalid byte.
 
+### Fifth independent review
+
+A separate read-only review tested [6f2e918](https://github.com/benbernard/RecordStream/tree/6f2e918cee9a84e2bfa8bc19805236bcdd1974e5)
+against Perl and compiled TypeScript. The reviewer rejected this build.
+Of 813 comparisons, 440 matched real output, 173 were matching rejections
+with no records and 200 differed. These counts include four repeat inputs.
+The reviewer used 150 randomized cases at seeds 501 and 8128 and 36 stream
+cases at seed 77 with 12,000 rows each. TS ran on all 777 small inputs
+and the 12 file-argument streams. A few TS commands ignored their file
+argument or timed out. The reviewer reproduced the fourth
+round's previously failing direct reads, writes and fuzzy joins on fresh
+inputs without seeing those failures. Deeper tests found further problems.
+
+| Finding | Impact and correction |
+|---|---|
+| High, inject aggregate | `collate --ii-agg x 0 '$a+{{n/p}}' '$a'` discarded the accumulated value after a scalar parent. A failed evaluation now stops processing. Missing values still produce undef. |
+| High, substream | Inside a chain or multiplex, rows after the end marker leaked into results. Reset the selection on the end record. The stage that reads input can stop the reader. A downstream stage can select another segment when the upstream operation keeps pushing rows. |
+| Medium, nested reads | The domain-language `snip` valuation and `decollate -d split,n/s,/,w` ignored path errors. They now reject a scalar parent like the direct aggregate. |
+| Medium, annotation | An interpreted snippet such as `{{o}}=sprintf("%s",{{n}})` used different cache entries for no selected fields and one empty field. Perl joins both to the same string. The interpreted path now uses the same key as the direct expression. |
+| Medium, alignment | Accept the documented `toprettyprint --aligned l` and `--aligned r`, including before other flags and files. |
+| Medium, misplaced file header | Preserve one `fromsplit` parser across all input files so that the second file retains its first row. |
+
+On [556dfdf](https://github.com/benbernard/RecordStream/tree/556dfdf68de4008610e35a034feb21a2d8116e66),
+66 of the 69 probes assigned high or medium severity match on replay.
+Two file probes, `5/f8128/48` and `5/g77/10`, now reject the same invalid
+path without producing an aggregate. Perl exits 25 and Rust exits 255.
+In `5/f8128/74` the scalar groups match. Perl assigned the same annotation
+to two different objects. Adding one unused empty object to an intervening
+record made Perl assign distinct values, matching Rust. Native does not
+use recycled memory addresses as group identifiers.
+
+The replay also checks a quoted Apache user agent in default, fast and
+strict modes, and invalid UTF-8 in the lookup file of inner and outer joins.
+A comma-delimited `fromsplit --header` consumes one header across the whole
+file list. The same option on `fromcsv` consumes one per file. The tests
+use swapped column order to distinguish these behaviors. For `collate -a`,
+Perl separates the output name at the last equals sign. For `-A`, the
+separator comes first because the code can itself contain equals signs.
+
+SQLite cases `5/l/22` and `5/l/23` created files with different digests.
+Direct queries of both files showed identical `CREATE TABLE` statements
+and all three rows in each case. The ledger retains the byte differences.
+Perl selected both possible winners of the tied mode in `5/a/53` and gave
+three different results for `each` during hash mutation in `5/b/32` across
+six seeds. The ledger identifies those as unstable Perl results.
+
+Review limits include Linux x86-64 only and no real server, packet capture,
+graph rendering, Explorer or updater exercise in this round. The reviewer
+read earlier review notes while checking exceptions. They also ran two
+read-only Git commands and created two empty SQLite fixtures outside the
+designated scratch directory by mistake, then removed them. They reported
+no source or patch inspection and no tracked edits.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -297,7 +350,7 @@ will always match. `at_review` and `replay` give the differing dimensions.
 `files` covers generated files. The second reviewer compared diagnostic
 classes. The first replay compared diagnostic presence.
 
-This snapshot replays the small fixtures and fourth-review streams on [6f2e918](https://github.com/benbernard/RecordStream/tree/6f2e918cee9a84e2bfa8bc19805236bcdd1974e5).
+This snapshot replays the small fixtures and fourth- and fifth-review streams on [556dfdf](https://github.com/benbernard/RecordStream/tree/556dfdf68de4008610e35a034feb21a2d8116e66).
 The second review's large streams were checked on `ba54700`, the third
 review's streams on `ef9bf47` and its live checks on `dcf16a7`. These counts
 include discrepancies found during replay, including byte differences
@@ -306,9 +359,10 @@ omitted by looser comparisons during the reviews.
 | Review | Fixed | Intended | Open bug |
 |---|---:|---:|---:|
 | 1 | 2,275 | 409 | 537 |
-| 2 | 3,068 | 551 | 1,031 |
+| 2 | 3,076 | 551 | 1,023 |
 | 3 | 260 | 251 | 89 |
-| 4 | 119 | 142 | 59 |
+| 4 | 122 | 142 | 56 |
+| 5 | 79 | 99 | 22 |
 
 The [input archive](results/exploratory.jsonl.gz) contains synthetic
 arguments and input fixtures without local paths or captured process data.
@@ -322,6 +376,7 @@ python3 native/tests/exploratory.py 1/xs1/782
 python3 native/tests/exploratory.py 1/xs1/782 --stdin
 python3 native/tests/exploratory.py 2/big/s1/0 --stdin > sample.jsonl
 python3 native/tests/exploratory.py 4/s/34/pipe --stdin > stream.jsonl
+python3 native/tests/exploratory.py 5/g77/10 --file s.json > s.json
 ```
 
 

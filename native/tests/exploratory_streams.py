@@ -314,3 +314,28 @@ def review_four(seed, count, tail):
     if tail:
         rows.insert(tail[0], tail[1])
     return ("\n".join(rows) + "\n").encode("utf-8", "surrogateescape")
+
+
+def review_five(seed, rows, kind):
+    """Recreate the nested numeric streams used by the fifth review."""
+    rng = random.Random(seed)
+    lines = []
+    for i in range(rows):
+        row = {
+            "i": i,
+            "g": rng.choice("abcde"),
+            "v": round(rng.uniform(-9, 99), 2),
+            "m": {"q": rng.randrange(50), "s": rng.choice(["x", "y,z", None])},
+            "l": [rng.randrange(5) for _ in range(rng.randrange(4))],
+        }
+        text = json.dumps(row, separators=(",", ":"))
+        if i == rows - 3:
+            if kind == "scalar":
+                text = '{"i":%d,"g":"a","v":1,"m":5}' % i
+            elif kind == "bytes":
+                text = '{"i":%d,"g":"\udce9"}' % i
+            elif kind == "junk":
+                text = '{"i":%d' % i
+        lines.append(text)
+    ending = "" if kind == "noeol" else "\n"
+    return ("\n".join(lines) + ending).encode("utf-8", "surrogateescape")

@@ -4521,7 +4521,7 @@ id,command,at_review,replay,classification,reason
 2/curated-more/173,collate,out+rc+err,out+rc+err,open bug,collate invalid input or invocation
 2/curated-more/174,collate,out+rc+err,out+rc+err,open bug,collate invalid input or invocation
 2/curated-more/177,collate,out,match,fixed,matches on replay
-2/curated-more/180,collate,out+rc+err,out+rc+err,open bug,reference type status
+2/curated-more/180,collate,out+rc+err,match,fixed,matches on replay
 2/curated-more/181,collate,out,out,open bug,domain language value
 2/curated-more/184,collate,out+rc+err,out+rc+err,open bug,collate invalid input or invocation
 2/curated-multi/2,multiplex,out,match,fixed,matches on replay
@@ -5041,7 +5041,7 @@ id,command,at_review,replay,classification,reason
 2/dl/ascii3/42,collate,rc+err,match,fixed,matches on replay
 2/dl/ascii3/45,collate,out+rc+err,match,fixed,matches on replay
 2/dl/ascii3/50,collate,out+rc+err,out+rc+err,open bug,collate invalid input or invocation
-2/dl/ascii3/54,collate,out+rc+err,out+rc+err,open bug,reference type status
+2/dl/ascii3/54,collate,out+rc+err,match,fixed,matches on replay
 2/dl/ascii3/59,collate,out,match,fixed,matches on replay
 2/dl/ascii3/67,collate,out+rc+err,out+rc+err,intended,arithmetic on aggregator memory addresses
 2/dl/ascii3/69,collate,out+rc+err,out+rc+err,intended,arithmetic on aggregator memory addresses
@@ -5162,7 +5162,7 @@ id,command,at_review,replay,classification,reason
 2/dl/r1/86,collate,err,match,fixed,matches on replay
 2/dl/r1/87,collate,err,match,fixed,matches on replay
 2/dl/r1/91,collate,err,match,fixed,matches on replay
-2/dl/r1/92,collate,out+rc+err,out+rc+err,open bug,reference type status
+2/dl/r1/92,collate,out+rc+err,match,fixed,matches on replay
 2/dl/r1/93,collate,err,match,fixed,matches on replay
 2/dl/r1/94,collate,err,match,fixed,matches on replay
 2/dl/r1/95,collate,out+rc+err,match,fixed,matches on replay
@@ -5229,15 +5229,15 @@ id,command,at_review,replay,classification,reason
 2/dl/r1/199,collate,out+rc+err,out+rc+err,open bug,collate invalid input or invocation
 2/dl/r2/1,collate,out+rc+err,match,fixed,matches on replay
 2/dl/r2/2,collate,warn,match,fixed,matches on replay
-2/dl/r2/5,collate,out+rc+err,out+rc+err,open bug,reference type status
+2/dl/r2/5,collate,out+rc+err,match,fixed,matches on replay
 2/dl/r2/9,collate,out+rc+err,out+rc+err,intended,arithmetic on aggregator memory addresses
 2/dl/r2/13,collate,rc+err,match,fixed,matches on replay
 2/dl/r2/14,collate,out+rc+err,match,fixed,matches on replay
 2/dl/r2/22,collate,out+rc+err,match,fixed,matches on replay
 2/dl/r2/24,collate,rc+err,match,fixed,matches on replay
 2/dl/r2/26,collate,out+rc+err,match,fixed,matches on replay
-2/dl/r2/27,collate,out+rc+err,out+rc+err,open bug,reference type status
-2/dl/r2/28,collate,out+rc+err,out+rc+err,open bug,reference type status
+2/dl/r2/27,collate,out+rc+err,match,fixed,matches on replay
+2/dl/r2/28,collate,out+rc+err,match,fixed,matches on replay
 2/dl/r2/35,collate,fmt,fmt,intended,arithmetic on aggregator memory addresses
 2/dl/r2/36,collate,out+rc+err,match,fixed,matches on replay
 2/dl/r2/37,collate,out+rc+err,out+rc+err,open bug,collate invalid input or invocation
@@ -5281,10 +5281,10 @@ id,command,at_review,replay,classification,reason
 2/dl/r2/165,collate,out+rc,match,fixed,matches on replay
 2/dl/r2/169,collate,out+rc+err,match,fixed,matches on replay
 2/dl/r2/182,collate,out+rc+err,out+rc+err,intended,arithmetic on aggregator memory addresses
-2/dl/r2/185,collate,out+rc+err,out+rc+err,open bug,reference type status
+2/dl/r2/185,collate,out+rc+err,match,fixed,matches on replay
 2/dl/r2/187,collate,out+rc+err,match,fixed,matches on replay
 2/dl/r2/190,collate,out+rc+err,match,fixed,matches on replay
-2/dl/r2/192,collate,out+rc+err,out+rc+err,open bug,reference type status
+2/dl/r2/192,collate,out+rc+err,match,fixed,matches on replay
 2/dl/r2/195,collate,warn,match,fixed,matches on replay
 2/dl/r2/198,collate,out+rc+err,out+rc+err,open bug,collate invalid input or invocation
 2/eval/ascii3/82,eval,warn,warn,open bug,undefined value diagnostic
@@ -8520,7 +8520,7 @@ id,command,at_review,replay,classification,reason
 4/b77/53,decollate,rc,rc,intended,Perl die inherited unrelated errno
 4/b77/62,chain,out,out,open bug,missing usage output for invalid stage arguments
 4/b77/66,chain,out+rc+err,match,fixed,matches on replay
-4/b77/80,chain,out,out,open bug,chain record bytes
+4/b77/80,chain,out,match,fixed,matches on replay
 4/b77/85,chain,out,out,open bug,missing usage output for invalid stage arguments
 4/b77/86,normalizetime,out,out,intended,arithmetic on process-local reference addresses
 4/b77/88,chain,rc,rc,intended,Perl die inherited unrelated errno
@@ -8715,7 +8715,7 @@ id,command,at_review,replay,classification,reason
 4/l31/43,chain,out,out,open bug,nested writes shared across records emitted by decollate
 4/l31/45,chain,out,out,open bug,fuzzy aggregate selection across chained collates
 4/l31/47,topn,out,match,fixed,matches on replay
-4/l31/67,chain,rc,rc,open bug,chain invalid input or invocation
+4/l31/67,chain,rc,match,fixed,matches on replay
 4/l31/71,join,out,match,fixed,matches on replay
 4/l31/75,chain,out,out,intended,distinct containers instead of grouping by recycled addresses
 4/l32/1,grep,out,out,intended,whole decimals independent of earlier fractional comparisons
@@ -8726,7 +8726,7 @@ id,command,at_review,replay,classification,reason
 4/l32/24,delta,out,out,intended,arithmetic on process-local reference addresses
 4/l32/31,chain,out,out,open bug,chain record bytes
 4/l32/41,chain,out+rc+err,out+rc+err,open bug,flatten then annotate through a scalar path in a chain
-4/l32/66,chain,out,out,open bug,annotation reuse with an absent group parent after topn
+4/l32/66,chain,out,match,fixed,matches on replay
 4/l32/83,collate,out+rc,match,fixed,matches on replay
 4/m/30,multiplex,out,out,intended,distinct containers instead of grouping by recycled addresses
 4/m/31,topn,out,match,fixed,matches on replay
@@ -8790,3 +8790,203 @@ id,command,at_review,replay,classification,reason
 4/s/46/file,chain,out,match,fixed,"paired file arguments match, original comparison used a different Perl invocation"
 4/s/46/redirect,chain,out+rc,out+rc,intended,reject malformed UTF-8 at the offending row
 4/s/46/pipe,chain,out+rc,out+rc,intended,reject malformed UTF-8 at the offending row
+5/a/53,collate,out,out,intended,Perl selects either tied mode across six hash seeds
+5/a/65,collate,out+rc+err,match,fixed,matches on replay
+5/a/66,collate,out+rc+err,match,fixed,matches on replay
+5/a/90,decollate,out+rc,match,fixed,matches on replay
+5/a/115,generate,out+rc,out+rc,open bug,shell error on invalid generate command
+5/a/116,generate,out+rc,out+rc,open bug,shell error on invalid generate command
+5/a/123,join,out,out,intended,group or hash enumeration order
+5/b/3,xform,out,out,intended,Unicode character operations and UTF-8 output
+5/b/32,xform,out,out,intended,modifying a hash during each iteration produced three results under six Perl seeds
+5/b/50,xform,out+rc,timeout,open bug,"Perl timeout on redo, native terminates"
+5/b/55,xform,out,out,intended,Unicode character operations and UTF-8 output
+5/c/18,collate,out+rc,out+rc,open bug,invalid for_field callback status and usage
+5/c/20,collate,out+rc+err,match,fixed,matches on replay
+5/c/45,decollate,out+err,match,fixed,matches on replay
+5/c/51,totable,out,out,intended,Unicode display width
+5/c/57,toprettyprint,out+rc+err,match,fixed,matches on replay
+5/c/59,toprettyprint,out+rc+err,match,fixed,matches on replay
+5/c/62,toptable,out,out,intended,Unicode display width
+5/c/68,stream2table,err,err,open bug,undefined value diagnostic
+5/c/69,normalizetime,rc,rc,intended,Perl die inherited unrelated errno
+5/c/70,normalizetime,rc,rc,intended,Perl die inherited unrelated errno
+5/c/71,normalizetime,rc,rc,intended,Perl die inherited unrelated errno
+5/c/72,normalizetime,rc,rc,intended,Perl die inherited unrelated errno
+5/c/77,assert,rc,rc,intended,Perl die inherited unrelated errno
+5/c/78,assert,rc,rc,intended,Perl die inherited unrelated errno
+5/c/85,flatten,out+rc,out+rc,open bug,unknown flag treated as a file by Perl
+5/c/94,chain,out,out,open bug,show-chain text duplicated by Perl across a shell stage
+5/c/113,fromjsonarray,err,err,intended,Unicode character operations and UTF-8 output
+5/c/118,fromapache,out,match,fixed,matches on replay
+5/c/130,sort,out+rc,out+rc,open bug,unknown flag treated as a file by Perl
+5/c/136,fromdb,files,files,open bug,legacy creates empty SQLite file when rejecting late query
+5/d/1,collate,out+rc+err,match,fixed,matches on replay
+5/d/2,collate,out+rc+err,match,fixed,matches on replay
+5/d/3,collate,out+rc+err,match,fixed,matches on replay
+5/d/4,collate,out+rc+err,match,fixed,matches on replay
+5/d/5,collate,out+rc,match,fixed,matches on replay
+5/d/6,collate,out+rc+err,match,fixed,matches on replay
+5/d/7,collate,out+rc+err,match,fixed,matches on replay
+5/d/8,collate,out+rc+err,match,fixed,matches on replay
+5/d/10,collate,out+rc+err,match,fixed,matches on replay
+5/d/11,collate,out+rc+err,match,fixed,matches on replay
+5/d/12,collate,out+rc+err,match,fixed,matches on replay
+5/d/13,collate,out+rc+err,match,fixed,matches on replay
+5/d/15,decollate,out+rc,match,fixed,matches on replay
+5/d/23,generate,rc,rc,open bug,shell error on invalid generate command
+5/d/26,normalizetime,rc,rc,intended,Perl die inherited unrelated errno
+5/d/36,decollate,out+rc,match,fixed,matches on replay
+5/d/40,collate,out+rc+err,match,fixed,matches on replay
+5/d/41,collate,out+rc+err,match,fixed,matches on replay
+5/d/42,collate,out+rc+err,match,fixed,matches on replay
+5/d/43,collate,out+rc+err,match,fixed,matches on replay
+5/d/44,collate,out+rc,match,fixed,matches on replay
+5/d/45,collate,out+rc+err,match,fixed,matches on replay
+5/d/46,collate,out+rc+err,match,fixed,matches on replay
+5/d/47,collate,out+rc+err,match,fixed,matches on replay
+5/d/49,collate,out+rc+err,match,fixed,matches on replay
+5/d/50,collate,out+rc+err,match,fixed,matches on replay
+5/d/51,collate,out+rc+err,match,fixed,matches on replay
+5/d/52,collate,out+rc+err,match,fixed,matches on replay
+5/e/1,xform,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/e/2,xform,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/e/3,grep,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/e/4,xform,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/e/5,eval,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/e/6,xform,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/e/7,tocsv,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/e/8,xform,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/e/9,topn,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/e/10,xform,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/e/11,flatten,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/e/12,xform,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/e/13,toprettyprint,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/e/14,xform,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/e/15,fromcsv,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/e/16,fromcsv,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/e/17,fromsplit,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/e/18,fromre,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/e/19,fromkv,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/e/20,frommultire,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/e/21,fromjsonarray,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/e/23,fromxml,out,out,intended,transcode XML declared as ISO-8859-1 into UTF-8
+5/e/24,fromapache,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/e/25,chain,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/e/27,grep,rc+err,rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/e/28,topn,rc+err,rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/e/29,toprettyprint,rc+err,rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/e/31,xform,rc,rc,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/e/32,xform,rc,rc,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/e/33,collate,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/e/34,join,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/e/35,xform,rc,rc,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/e/36,xform,out,out,intended,Unicode character operations and UTF-8 output
+5/e/37,xform,out,out,intended,Unicode character operations and UTF-8 output
+5/e/38,xform,out,out,intended,Unicode character operations and UTF-8 output
+5/e/39,xform,out,out,intended,Unicode character operations and UTF-8 output
+5/e/40,xform,out,out,intended,Unicode character operations and UTF-8 output
+5/e/41,xform,out,out,intended,Unicode character operations and UTF-8 output
+5/e/42,xform,out,out,intended,Unicode character operations and UTF-8 output
+5/e/43,xform,out,out,intended,Unicode character operations and UTF-8 output
+5/e/44,xform,out,out,intended,Unicode character operations and UTF-8 output
+5/e/46,totable,out,out,intended,Unicode character operations and UTF-8 output
+5/e/47,fromcsv,out+err,out+err,intended,skip leading UTF-8 BOM
+5/f501/1,annotate,out,out,intended,arithmetic on process-local reference addresses
+5/f501/4,xform,rc,rc,intended,Perl die inherited unrelated errno
+5/f501/10,chain,out,out,intended,unstable pivot keys derived from reference addresses
+5/f501/15,chain,out,out,intended,distinct containers rather than recycled group addresses
+5/f501/18,chain,out+err,out+err,open bug,usage and diagnostic on invalid aggregate argument count
+5/f501/22,chain,out,out,intended,stable ordering within a reference type
+5/f501/26,chain,out,out,intended,distinct containers rather than recycled group addresses
+5/f501/27,chain,out+rc+err,match,fixed,matches on replay
+5/f501/35,grep,rc,rc,intended,Perl die inherited unrelated errno
+5/f501/36,chain,out,match,fixed,matches on replay
+5/f501/38,collate,out+rc+err,match,fixed,matches on replay
+5/f501/46,collate,out+rc+err,match,fixed,matches on replay
+5/f501/49,collate,out,out,open bug,whole decimal spelling in a grouped maximum
+5/f501/57,chain,out+err,out+err,open bug,usage and diagnostic on invalid aggregate argument count
+5/f501/71,tocsv,rc,rc,intended,Perl die inherited unrelated errno
+5/f8128/17,xform,out,out,intended,arithmetic on process-local reference addresses
+5/f8128/18,chain,out,match,fixed,matches on replay
+5/f8128/19,xform,rc,rc,intended,Perl die inherited unrelated errno
+5/f8128/24,collate,rc,rc,intended,Perl die inherited unrelated errno
+5/f8128/25,totable,out,out,intended,Unicode display width
+5/f8128/26,toptable,out,out,intended,unstable pivot keys derived from reference addresses
+5/f8128/32,chain,out+err,out+err,open bug,usage and diagnostic on invalid aggregate argument count
+5/f8128/48,collate,out+rc+err,rc,intended,Perl die inherited unrelated errno
+5/f8128/50,chain,out+err,out+err,open bug,usage and diagnostic on invalid aggregate argument count
+5/f8128/58,xform,rc,rc,intended,Perl die inherited unrelated errno
+5/f8128/67,chain,out,out,intended,stable ordering within a reference type
+5/f8128/70,toptable,out,out,intended,Unicode display width
+5/f8128/74,annotate,out,out,intended,distinct containers rather than recycled group addresses
+5/h/1,toprettyprint,out+rc+err,match,fixed,matches on replay
+5/h/2,toprettyprint,out+rc+err,match,fixed,matches on replay
+5/h/3,toprettyprint,out+rc+err,match,fixed,matches on replay
+5/h/12,toprettyprint,out+rc+err,match,fixed,matches on replay
+5/h/13,collate,out+rc+err,match,fixed,matches on replay
+5/h/15,collate,out,match,fixed,matches on replay
+5/h/18,collate,out+rc+err,match,fixed,matches on replay
+5/h/21,assert,rc,rc,open bug,assert filename diagnostic and exit status
+5/h/23,fromapache,out,match,fixed,matches on replay
+5/h/24,fromapache,out,match,fixed,matches on replay
+5/h/27,join,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/h/28,join,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/h/36,chain,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/h/37,tojsonarray,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/h/38,tohtml,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/h/41,fromjsonarray,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/h/42,decollate,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/h/43,generate,rc,rc,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/h/44,stream2table,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/h/45,assert,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/h/46,delta,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/h/47,normalizetime,rc,rc,intended,Perl die inherited unrelated errno
+5/h/49,xform,err,err,intended,Unicode character operations and UTF-8 output
+5/i/2,chain,out,match,fixed,matches on replay
+5/i/3,chain,out,match,fixed,matches on replay
+5/i/4,chain,out,match,fixed,matches on replay
+5/i/6,chain,out,match,fixed,matches on replay
+5/i/7,chain,out,match,fixed,matches on replay
+5/i/8,chain,out,match,fixed,matches on replay
+5/i/11,chain,out,match,fixed,matches on replay
+5/i/32,multiplex,out+rc,out+rc,open bug,invalid multiplex child command status and usage
+5/i/44,multiplex,out+rc,out+rc,open bug,invalid multiplex child command status and usage
+5/i/45,multiplex,out+rc,out+rc,open bug,invalid multiplex child command status and usage
+5/i/49,multiplex,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/i/51,multiplex,rc,rc,open bug,reference type status
+5/j/2,chain,out,match,fixed,matches on replay
+5/j/3,chain,out,match,fixed,matches on replay
+5/j/5,chain,out,match,fixed,matches on replay
+5/j/6,chain,out,match,fixed,matches on replay
+5/j/8,chain,out,match,fixed,matches on replay
+5/j/9,chain,out,match,fixed,matches on replay
+5/j/11,chain,out,match,fixed,matches on replay
+5/j/12,chain,out,match,fixed,matches on replay
+5/j/14,chain,out,match,fixed,matches on replay
+5/j/15,chain,out,match,fixed,matches on replay
+5/j/16,multiplex,out,match,fixed,matches on replay
+5/j/18,chain,out,match,fixed,matches on replay
+5/j/20,annotate,out,match,fixed,matches on replay
+5/j/23,annotate,out,match,fixed,matches on replay
+5/j/26,annotate,out,match,fixed,matches on replay
+5/k/5,annotate,out,match,fixed,matches on replay
+5/k/7,chain,out,match,fixed,matches on replay
+5/k/13,annotate,out,match,fixed,matches on replay
+5/k/15,chain,out,match,fixed,matches on replay
+5/k/21,annotate,out,match,fixed,matches on replay
+5/k/23,chain,out,match,fixed,matches on replay
+5/l/12,fromsplit,out,match,fixed,matches on replay
+5/l/22,todb,files,files,open bug,SQLite file bytes differ despite matching schema and rows
+5/l/23,todb,files,files,open bug,SQLite file bytes differ despite matching schema and rows
+5/g77/10,collate,out+rc+err,rc,intended,Perl die inherited unrelated errno
+5/g77/11,collate,out+rc+err,match,fixed,matches on replay
+5/g77/12,collate,out+rc+err,match,fixed,matches on replay
+5/g77/16,xform,rc,rc,intended,Perl die inherited unrelated errno
+5/g77/19,grep,rc,rc,intended,Perl die inherited unrelated errno
+5/g77/22,tocsv,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/g77/23,tocsv,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/g77/24,tocsv,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/g77/25,xform,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/g77/26,xform,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
+5/g77/27,xform,out+rc+err,out+rc+err,intended,reject invalid UTF-8 before processing the affected record or lookup
