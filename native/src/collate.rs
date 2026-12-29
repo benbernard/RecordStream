@@ -1864,6 +1864,7 @@ enum Level {
         cube: bool,
     },
     Window(usize),
+    Dedup(crate::dedup::Spec),
 }
 impl Level {
     fn parse(s: &str, dl: bool, js: bool) -> Option<Self> {
@@ -1878,6 +1879,7 @@ impl Level {
         }
         match (op, args.as_slice()) {
             ("window", [n]) => Some(Self::Window(n.trim().parse().ok()?)),
+            ("dedup", args) => Some(Self::Dedup(crate::dedup::Spec::parse(args)?)),
             ("keyperfect" | "key" | "cubekeyperfect" | "cubekey", [k]) => {
                 let source = Input::parse(k, dl, js)?;
                 let Input::Key(name) = &source else {
@@ -1925,6 +1927,7 @@ struct Bucket {
     state: Vec<Cell>,
     history: VecDeque<(u64, Row)>,
     groups: LinkedHashMap<GroupKey, Bucket>,
+    seen: Option<Box<crate::dedup::Seen>>,
 }
 impl Bucket {
     fn emit(&mut self, plan: &Plan, out: &mut impl Write) -> io::Result<()> {
@@ -2138,6 +2141,20 @@ impl Bucket {
         };
         match first {
             Level::Keys(_) => unreachable!(),
+            Level::Dedup(spec) => {
+                if self
+                    .seen
+                    .get_or_insert_with(Default::default)
+                    .first(spec, row)?
+                {
+                    let mut inner = Bucket {
+                        keys: self.keys.clone(),
+                        ..Default::default()
+                    };
+                    inner.push(plan, rest, id, row, out)?;
+                    inner.finish(plan, rest, out)?;
+                }
+            }
             Level::Window(n) => {
                 let mut member = row.clone();
                 if crate::value::is_intermediate() {
@@ -2694,8 +2711,20 @@ impl Aggregate {
         self.root.push(&self.plan, &self.levels, id, &record, out)
     }
     pub fn finish(self, out: &mut impl Write) -> io::Result<()> {
-        self.root
-            .finish(&self.plan, if self.bound { &self.levels } else { &[] }, out)?;
+        self.root.finish(
+            &self.plan,
+            if self.bound
+                || self
+                    .levels
+                    .iter()
+                    .any(|level| matches!(level, Level::Dedup(_)))
+            {
+                &self.levels
+            } else {
+                &[]
+            },
+            out,
+        )?;
         if let Some(factory) = self.plan.subcommand {
             factory.flush()?;
         }

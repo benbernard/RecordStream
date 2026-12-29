@@ -3,6 +3,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 import hashlib
 import json
 import os
@@ -153,6 +154,8 @@ def data_cases(tmp):
     from tests.arithmetic import cases as arithmetic_cases
     yield from arithmetic_cases(Case)
     yield Case("rotated JSONL batch", ["tojsonl", "--rows", "1", "--batch-id", "retry", str(tmp / "shards")], b'{"id":1}\n{"id":2}\n')
+    yield Case("dedup forced spill", ["collate", "--no-bucket", "-c", "dedup,id,memory=0"],
+               b'{"id":1}\n{"id":2}\n{"id":1}\n')
     db = tmp / "lookup.jsonl"
     db.write_text('{"team":"a","label":"A"}\n{"team":"a","label":"B"}\n')
     data = b'{"id":2,"team":"a","value":5}\n{"id":1,"team":"b","value":0}\n{"id":3,"team":"a","value":2}\n'
@@ -551,6 +554,26 @@ def ordered_tied_alias(case, data):
     return data
 
 
+def same_numeric_records(left, right):
+    # Tag numbers so Python cannot equate JSON true with 1 or false with 0.
+    # Decimal also distinguishes adjacent integers outside binary64 precision.
+    def number(token):
+        return ("number", Decimal(token))
+
+    def invalid_constant(token):
+        raise ValueError(token)
+
+    def records(data):
+        return [json.loads(line, parse_int=number, parse_float=number, parse_constant=invalid_constant,
+                           object_pairs_hook=tuple) for line in data.splitlines()]
+
+    try:
+        return (left.endswith(b"\n") == right.endswith(b"\n")
+                and records(left) == records(right))
+    except (ValueError, InvalidOperation):
+        return False
+
+
 def check(case):
     perl, ts, native = (invoke(c, case) for c in [PERL, TS, NATIVE])
     if case.name == "Linux stable process fields":
@@ -581,7 +604,9 @@ def check(case):
     reason = ""
     from tests.arithmetic import generated, arithmetic_sources, REASON
     from tests.moments import generated_statistic
-    if case.reference == "integer":
+    if case.reference == "numeric-records":
+        expected = perl
+    elif case.reference == "integer":
         expected = case.expected
         reason = REASON
     elif case.reference == "timestamp-variance":
@@ -683,6 +708,14 @@ def check(case):
             expected = (ordered, *perl[1:])
             reason = "JSON::XS tied hash enumeration order in a chain"
     passed = expected[1:] == native[1:] and (expected[0] == native[0] or checked_moments)
+    # For generated predicates and transforms, compare against the corrected
+    # arithmetic oracle above, including each exact input and result value.
+    numeric = case.reference == "numeric-records" or (
+        case.name.startswith("generated ") and case.args[0] in ("grep", "xform"))
+    if not passed and numeric and expected[1:] == native[1:]:
+        passed = same_numeric_records(expected[0], native[0])
+        if passed:
+            reason = "Equal JSON numeric values with different representations"
     if not passed:
         first = next((i for i, (a, b) in enumerate(zip(expected[0], native[0])) if a != b),
                      min(len(expected[0]), len(native[0])))
