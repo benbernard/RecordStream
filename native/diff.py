@@ -34,14 +34,18 @@ class Case:
     artifact: Path | None = None
     group: str = "data"
     namespace: bool = False
+    timezone: str | None = None
 
 
 def invoke(cmd, case):
     if case.artifact:
         case.artifact.unlink(missing_ok=True)
     prefix = ["--ts"] if cmd == NATIVE and case.namespace else []
+    env = NATIVE_ENV if cmd == NATIVE else None
+    if case.timezone:
+        env = dict(os.environ if env is None else env, TZ=case.timezone)
     result = sp.run(cmd + prefix + case.args, input=case.data, capture_output=True, timeout=25,
-                    env=NATIVE_ENV if cmd == NATIVE else None)
+                    env=env)
     data = result.stdout
     if not case.args and cmd in [PERL,NATIVE]:
         assert result.stderr.removeprefix(b"recs-backend=rust\n") == Path("native/usage.txt").read_bytes()

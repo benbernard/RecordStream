@@ -435,7 +435,7 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
     let source = Rc::new(RefCell::new(if ts { "-" } else { "NONE" }.to_owned()));
     let mut current = source.clone();
     let mut files = vec![];
-    let mut csv_source = false;
+    let mut csv_source = None;
     let mut array_source = None;
     let mut indent = 1;
     let mut last_recs = true;
@@ -559,7 +559,6 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
             // File operands are determined by option arity, even if every
             // file is missing. Falling back to stdin here can transform the
             // wrong data or hang a command that never requested stdin.
-            csv_source = !ts && cmd[0] == "fromcsv";
             let paths = if ts {
                 None
             } else if matches!(
@@ -603,6 +602,9 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
                     }
                 }
             }
+        }
+        if i == 0 && !ts && cmd[0] == "fromcsv" {
+            csv_source = Some(cmd.clone());
         }
         let mut parsed = if !ts && cmd[0] == "substream" {
             ordered::substream(&cmd[1..], current.clone()).map(Stage::Ordered)
@@ -649,51 +651,52 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
         return Ok(0);
     }
     crate::expr::in_chain(ts, || {
-        run_chain(
-            stages,
-            (files, source),
-            csv_source,
-            array_source,
-            args,
-            out,
-            ts,
-        )
+        run_chain(stages, (files, source), csv_source, array_source, out, ts)
     })
 }
 
 fn run_chain(
     mut stages: Vec<Stage>,
     (files, source): (Vec<String>, Filename),
-    csv_source: bool,
+    csv_source: Option<Vec<String>>,
     array_source: Option<crate::array::Import>,
-    args: &[String],
     out: &mut impl Write,
     ts: bool,
 ) -> io::Result<i32> {
     let result = (|| {
         if let Some(import) = array_source {
-            *source.borrow_mut() = "-".into();
             let mut sink = ChainInput {
                 stages: &mut stages,
                 out,
                 partial: vec![],
             };
-            let code = import.run(args, &mut sink)?;
+            let code =
+                import.run_with(&mut sink, |name| name.clone_into(&mut source.borrow_mut()))?;
             if code != 0 {
                 return Err(crate::status_error(code));
             }
         } else if files.is_empty() {
-            pump(&mut stages, io::stdin(), out, false, Some((&source, "-")))?;
+            let name = if csv_source.is_some() { "NONE" } else { "-" };
+            pump(&mut stages, io::stdin(), out, false, Some((&source, name)))?;
         } else {
-            for name in files {
-                let flow = if name == "-" && !csv_source {
+            for (index, name) in files.into_iter().enumerate() {
+                // fromcsv opens a separate header and quote parser per file.
+                // Downstream operations and their counters remain connected.
+                if let (Some(cmd), 1..) = (&csv_source, index) {
+                    let head = match &mut stages[0] {
+                        Stage::Annotated(op, ..) => op.as_mut(),
+                        stage => stage,
+                    };
+                    *head = Stage::parse(cmd).ok_or_else(invalid)?;
+                }
+                let flow = if name == "-" && csv_source.is_none() {
                     pump(&mut stages, io::stdin(), out, false, Some((&source, "-")))?
                 } else {
                     match File::open(&name) {
                         Ok(f) if f.metadata().is_ok_and(|m| m.is_dir()) => continue,
                         Ok(f) => pump(&mut stages, f, out, false, Some((&source, &name)))?,
                         Err(e) if ts => return Err(e),
-                        Err(e) if csv_source => {
+                        Err(e) if csv_source.is_some() => {
                             eprintln!("Could not open file: {e}");
                             return Ok(2);
                         }

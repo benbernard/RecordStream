@@ -200,7 +200,11 @@ impl Import {
         })
     }
     pub fn run(self, _args: &[String], out: &mut impl Write) -> io::Result<i32> {
+        self.run_with(out, |_| {})
+    }
+    pub fn run_with(self, out: &mut impl Write, mut reading: impl FnMut(&str)) -> io::Result<i32> {
         if self.files.is_empty() {
+            reading("NONE");
             return self.one(io::stdin(), "NONE", out);
         }
         for path in &self.files {
@@ -212,6 +216,7 @@ impl Import {
                     return Ok(e.raw_os_error().unwrap_or(255));
                 }
             };
+            reading(path);
             let status = self.one(file, path, out)?;
             if status != 0 {
                 return Ok(status);

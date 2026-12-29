@@ -162,9 +162,38 @@ fn zone_offset(zone: &str) -> Option<i64> {
     Some(hours * 3600)
 }
 
+fn default_offset() -> i64 {
+    use chrono_tz::{OffsetName, Tz};
+    let now = Local::now();
+    if let Ok(zone) = std::env::var("TZ") {
+        if let Some(seconds) = zone_offset(&zone) {
+            return seconds;
+        }
+        if let Ok(tz) = zone.trim_start_matches(':').parse::<Tz>() {
+            // DM5 consults its own abbreviation table before the numeric
+            // offset. In particular, it reads IST as +02 even in India.
+            if let Some(seconds) = now
+                .with_timezone(&tz)
+                .offset()
+                .abbreviation()
+                .and_then(zone_offset)
+            {
+                return seconds;
+            }
+        }
+    }
+    i64::from(now.offset().local_minus_utc())
+}
+
 fn wall_time(t: NaiveDateTime, offset: Option<i64>) -> Option<i64> {
     match offset {
         Some(s) => Some(t.and_utc().timestamp() - s),
+        // Date::Manip's DM5 selects a single default zone at startup,
+        // applying today's offset even to dates in a different DST season.
+        None if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() => {
+            static DEFAULT: LazyLock<i64> = LazyLock::new(default_offset);
+            Some(t.and_utc().timestamp() - *DEFAULT)
+        }
         None => Local
             .from_local_datetime(&t)
             .earliest()
@@ -192,7 +221,7 @@ pub fn timestamp(text: &str) -> Option<i64> {
     static COMPACT: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^([0-9]{8})([0-9]{2}(?::?[0-9]{2}){0,2})$").unwrap());
     static ISO: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)^(.+[0-9])T([0-9]{2})(?::?([0-9]{2})(?::?([0-9]{2})(?:\.[0-9]+)?)?)?(Z|[+-][0-9]{2}:?[0-9]{2})?$").unwrap()
+        Regex::new(r"(?i)^(.+[0-9])T([0-9]{2})(?::?([0-9]{2})(?::?([0-9]{2})(?:\.[0-9]+)?)?)?(Z|[+-][0-9]{2}(?::?[0-9]{2})?)?$").unwrap()
     });
     static ORDINAL: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)([0-9])(?:st|nd|rd|th)\b").unwrap());
@@ -200,7 +229,7 @@ pub fn timestamp(text: &str) -> Option<i64> {
         Regex::new(r"(?xi)(?:^|\s)(?:at\s+)?(noon|midnight|[0-9]{1,2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?(?:\s*[ap]\.?m\.?)?|[0-9]{1,2}\s*[ap]\.?m\.?)(?:$|\s)").unwrap()
     });
     static OFFSET: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\s([+-])([0-9]{2}):?([0-9]{2})$").unwrap());
+        LazyLock::new(|| Regex::new(r"([+-])([0-9]{2})(?::?([0-9]{2}))?$").unwrap());
     let now = Local::now().naive_local();
     let short = SHORT.replace(raw, "${1}T${2}");
     let iso = COMPACT.replace(&short, "${1}T${2}");
@@ -212,7 +241,12 @@ pub fn timestamp(text: &str) -> Option<i64> {
                 0
             } else {
                 let sign = if z.starts_with('-') { -1 } else { 1 };
-                sign * (z[1..3].parse::<i64>().ok()? * 3600 + z[3..].parse::<i64>().ok()? * 60)
+                sign * (z[1..3].parse::<i64>().ok()? * 3600
+                    + if z.len() == 3 {
+                        0
+                    } else {
+                        z[3..].parse::<i64>().ok()? * 60
+                    })
             });
         }
         (
@@ -224,10 +258,15 @@ pub fn timestamp(text: &str) -> Option<i64> {
     } else {
         let fixed = ORDINAL.replace_all(raw, "$1");
         let mut text = fixed.as_ref();
-        if let Some(c) = OFFSET.captures(text) {
+        if let Some(c) = OFFSET.captures(text).filter(|c| {
+            let before = &text[..c.get(0).unwrap().start()];
+            before.ends_with(' ') || before.contains(':')
+        }) {
             let sign = if &c[1] == "-" { -1 } else { 1 };
-            offset =
-                Some(sign * (c[2].parse::<i64>().ok()? * 3600 + c[3].parse::<i64>().ok()? * 60));
+            offset = Some(
+                sign * (c[2].parse::<i64>().ok()? * 3600
+                    + c.get(3).map_or("0", |m| m.as_str()).parse::<i64>().ok()? * 60),
+            );
             text = &text[..c.get(0)?.start()];
         }
         let text = text

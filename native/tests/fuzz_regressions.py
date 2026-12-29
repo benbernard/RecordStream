@@ -763,3 +763,30 @@ def cases(Case, tmp):
         '$f=2; uconcat(",", <<f|{{a}} * $f>>)',
     ]):
         yield case(["collate", "-A", "res=" + expr], pair, f"review thirteen aggregate {n}")
+
+    for i, tz in enumerate(["UTC", "America/Los_Angeles", "America/New_York",
+                            "Europe/Berlin", "Australia/Sydney", "Asia/Kolkata"]):
+        stamps = ["2021-06-07T09:10:11+02", "2021-06-07T09:10:11-03",
+                  "2021-06-07 09:10:11 +02", "2021-06-07 09:10:11+0200",
+                  "7/8/21 09:10", "1/8/21 09:10", "2021-03-14 02:30:00",
+                  "2021-11-07 01:30:00", "2021-03-28 02:30:00"]
+        data = "".join(json.dumps({"t": stamp}) + "\n" for stamp in stamps)
+        yield Case(f"review replay review fourteen zone {i}",
+                   ["normalizetime", "-k", "t", "-s", "-n", "60"],
+                   data.encode(), timezone=tz)
+
+    csv_a, csv_b = tmp / "a.csv", tmp / "b.csv"
+    csv_a.write_text("a,b\n1,2\n3,4\n")
+    csv_b.write_text("a,b\n5,6\n")
+    array_a, array_b = tmp / "a.json", tmp / "b.json"
+    array_a.write_text('[{"n":1},{"n":2}]')
+    array_b.write_text('[{"n":3}]')
+    for i, (source, raw) in enumerate([
+        (["recs-fromcsv", "--header", "--fk", "f", str(csv_a), str(csv_b)], ""),
+        (["recs-fromcsv", "--header", str(csv_a), str(csv_b)], ""),
+        (["recs-fromcsv", "--header", "--fk", "where"], "a,b\n1,2\n"),
+        (["recs-fromjsonarray", str(array_a), str(array_b)], ""),
+        (["recs-fromjsonarray", "--fk", "where"], '[{"a":5}]'),
+    ]):
+        yield case(["chain", *source, "|", "recs-xform", "{{name}}=$filename; {{n}}=$line"],
+                   raw, f"review fourteen source {i}")
