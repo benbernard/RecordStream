@@ -868,7 +868,7 @@ fn arithmetic(v: &Value) -> Number {
 fn promote(v: &mut Value) {
     if let Value::String(s) = v {
         let n = Number::coerce(s);
-        if !*PURE && n.to_string() == *s {
+        if !*PURE && n.float().is_finite() && n.to_string() == *s {
             *v = n.into()
         }
     }
@@ -1034,7 +1034,10 @@ impl Cell {
                 if n == 1
                     || (!record && self.value.is_null())
                     || cmp == Some(better)
-                    || (record && cmp == Some(Ordering::Equal))
+                    // Perl's record selectors keep the previous row only
+                    // for a strict win. An unordered comparison picks the
+                    // later row, just like a tie.
+                    || (record && matches!(cmp, None | Some(Ordering::Equal)))
                 {
                     self.value = x.into_owned();
                     if record {
@@ -1195,6 +1198,9 @@ impl Cell {
                     .sort_by(|a, b| a.num().cmp_numeric(b.num()).unwrap_or(Ordering::Equal));
                 let at = |p: &str| {
                     let len = self.values.len();
+                    if p.trim_ascii().parse::<f64>().is_err() {
+                        Value::String(p.to_owned()).warn_numeric("division (/)");
+                    }
                     let index = (len as f64 * (Number::coerce(p).float() / 100.)) as isize;
                     let i = if index < 0 {
                         len.wrapping_add_signed(index)

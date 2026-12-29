@@ -80,6 +80,14 @@ def main():
             assert result.returncode == 0 and result.stdout == (
                 b'{}\nx{"i":1}\n{}\nx{"i":2}\n{}\nx{"i":3}\n'
             ), (language, result)
+        if node := shutil.which("node"):
+            for code in ["invalid(((", 'throw new Error("example")']:
+                failure = sp.run(
+                    [binary,"--ts","grep",code], cwd=d,
+                    env=dict(env, RECS_SNIPPET_NODE=node),
+                    input=b'{"i":1}\n', capture_output=True,timeout=5,
+                )
+                assert failure.returncode != 0 and failure.stderr, failure
         # A seekable redirect shares its remaining bytes with children.
         # A file argument leaves the real standard input available too.
         data = b'{"k":1}\n{"k":2}\n{"k":3}\n'

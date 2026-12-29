@@ -968,3 +968,8 @@ def cases(Case, tmp):
         yield case(["xform",code], pair, f"review seventeen handle {i}")
     yield case(["collate","-A",'v=my $mk=sub { max(shift) }; $mk->("t")'],
                setup_data, "review seventeen anonymous constructor")
+    yield case(["collate", "-k", "k", "-a", "max,v", "-a", "min,v", "-a", "recformax,v"],
+               '{"k":"a","v":"nan"}\n{"k":"a","v":3}\n{"k":"b","v":3}\n{"k":"b","v":"nan"}\n',
+               "review seventeen unordered record selection")
+    yield case(["collate", "-A", 'p=percmap(["10 20","90"],"t")'], setup_data,
+               "review seventeen percentile warning")

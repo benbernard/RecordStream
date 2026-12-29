@@ -357,6 +357,12 @@ while(1){
         send_result({printed=>$printed,error=>$error});
         next;
     }
+    if (exists $q->{next_stdin}) {
+        my $line = <STDIN>;
+        utf8::decode($line) if defined $line && !utf8::is_utf8($line);
+        send_result({line=>$line});
+        next;
+    }
     if(exists $q->{write_records}) {
         for my $line (@{$q->{write_records}}) {print $line}
         send_result({printed=>take_output()});
@@ -439,6 +445,7 @@ while(1){
     $reply->{suppress}=1 if $suppress;
     $reply->{printed}=$printed if length $printed;
     $reply->{stdout_closed}=1 unless defined fileno(STDOUT);
+    $reply->{reopened_stdin}=1 unless tied(*STDIN);
     if (!$sdk && !$init->{stage} && !exists($reply->{stdout_closed}) &&
         (defined($\) || ($check_stdout && (select() ne 'main::STDOUT' ||
           (join ':',(stat STDOUT)[0,1]) ne $initial_stdout)))) {

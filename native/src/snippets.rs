@@ -487,6 +487,7 @@ pub struct Evaluator {
     input: Option<Box<dyn Write>>,
     output: BufReader<ChildStdout>,
     active_stdin: Option<BufReader<Box<dyn Read>>>,
+    reopened_stdin: bool,
     stages: Vec<Option<crate::pipeline::Stage>>,
     keys: Vec<String>,
     bound: bool,
@@ -554,6 +555,7 @@ impl Evaluator {
         let mut vm = Self {
             input: Some(Box::new(requests)),
             active_stdin: None,
+            reopened_stdin: false,
             output: BufReader::new(child.stdout.take().unwrap()),
             child,
             outstanding: 0,
@@ -684,6 +686,9 @@ impl Evaluator {
             if let Some(Value::String(text)) = response.remove("end_output") {
                 crate::direct_print(&text)?;
                 continue;
+            }
+            if response.contains_key("reopened_stdin") {
+                self.reopened_stdin = true;
             }
             let Some(op) = response.get("record_method").and_then(Value::as_str) else {
                 return Ok(response);
@@ -1497,16 +1502,32 @@ impl Runner {
             };
             let mut input = BufReader::new(source);
             let mut line = Vec::new();
-            if input.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
+            if !(name == "-" && self.vm.borrow().reopened_stdin)
+                && input.fill_buf()?.starts_with(b"\xef\xbb\xbf")
+            {
                 input.consume(3)
             }
             loop {
                 line.clear();
-                crate::stream::before_line(&input, out)?;
-                if input.read_until(10, &mut line)? == 0 {
-                    break;
+                if name == "-" && self.vm.borrow().reopened_stdin {
+                    // Reopening STDIN replaces the input descriptor in the
+                    // worker. The old reader may still contain buffered
+                    // records that Perl would have discarded on reopen.
+                    let reply = self
+                        .vm
+                        .borrow_mut()
+                        .exchange(&Row::from([("next_stdin".into(), 1.into())]))?;
+                    let Some(text) = reply.get("line").and_then(Value::as_str) else {
+                        break;
+                    };
+                    line.extend_from_slice(text.as_bytes());
+                } else {
+                    crate::stream::before_line(&input, out)?;
+                    if input.read_until(10, &mut line)? == 0 {
+                        break;
+                    }
+                    shared.sync(&mut input)?;
                 }
-                shared.sync(&mut input)?;
                 if self.options.typescript && line.iter().all(u8::is_ascii_whitespace) {
                     continue;
                 }
