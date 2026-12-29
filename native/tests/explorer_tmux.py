@@ -1015,7 +1015,7 @@ class Explorer(unittest.TestCase):
         self.keys("]", "]", "]", "]", "]", "]")
         self.see("far-right", "TAIL", absent=("line-119",))
         self.keys("[", "[", "Left", "Right", "Home", "Enter")
-        self.see("full-line", "Record #1", "line-000")
+        self.see("full-line", "Line #1", "line-000")
         self.keys(*(["]"] * 8))
         self.see("pan-record", "TAIL")
         self.keys("q", "t")
@@ -2257,6 +2257,133 @@ class Explorer(unittest.TestCase):
         self.see("whole-path", re.escape("Saved to " + str(file)))
         self.keys("Tab")
         self.see("back", "row 1/3", absent=("Saved to",))
+
+
+    def test_third_warning(self):
+        (self.d / "people.jsonl").write_text(jsonlines([{"last name": "Lee"}, {"last name": "Chang"}]))
+        self.start("people.jsonl")
+        self.see("source", "last name", "Lee")
+        self.keys("a", "sort -k last name")
+        self.see("preview", "Output preview · 0 rows", "Warning.*Can't open name", "Lee")
+        self.keys("Enter")
+        self.see("warned", "sort.*0 cached.*!", "Warning.*Can't open name", "No records",
+                 absent=("ERROR at stage", "sort.*ERROR"))
+        self.keys("a", "totable", "Enter", "Enter")
+        self.see("continues", "totable.*cached", "sort.*cached.*!", absent=("blocked", "Can't open name"))
+        self.keys("Home")
+        self.see("stage", "Warning.*Can't open name")
+        self.quit()
+        self.start("-s", self.active()["sessionId"])
+        self.see("resume", "sort.*cached.*!", "Warning.*Can't open name")
+        self.keys("e", "C-u", "-k 'last name'")
+        self.see("repair", "Output preview · 2 rows", "Chang", absent=("Warning",))
+        self.keys("Enter", "End")
+        s = self.see("fixed", "totable.*4L cached", "Lee", "Chang", absent=("Warning", "cached !"))
+        self.assertLess(s.index("Chang"), s.index("Lee"))
+        self.compare_exports()
+
+    def test_third_warning_with_records(self):
+        prog = self.d / "annotated"
+        prog.write_text("#!/bin/sh\nprintf '\\033[2Jpartial totals\\nsecond line\\n' >&2\ncat\n")
+        prog.chmod(0o700)
+        self.start("-p", "!annotated | topn -n 2", "orders.csv")
+        self.see("downstream", "annotated.*3 cached.*!", "topn.*2 cached", "2 records")
+        self.keys("k")
+        self.see("warning", "Warning.*partial totals", "東京", "Paris", absent=("second line", r"\[2J"))
+        self.keys("e", "C-e")
+        self.see("preview", "Warning.*partial totals", "Output preview · 3 rows", "東京")
+        self.keys("C-c", "Space")
+        self.see("disabled", "annotated.*disabled", "3 records", absent=("Warning", "partial totals"))
+
+    def test_third_redirect_attached(self):
+        self.csv()
+        self.keys("a")
+        self.paste("recs sort -k name <orders.csv")
+        self.keys("Enter")
+        self.see("redirect", "redirection", "Edit: sort", "Stage 2")
+        self.assertEqual(len(self.active_stages()), 1)
+        cmd = "sort -k name <'orders.csv'"
+        result = subprocess.run(["./recs", "explorer", "-p", cmd], cwd=self.d, env=self.env,
+                                text=True, capture_output=True, timeout=5)
+        self.capture("attached", result.stderr)
+        self.assertIn("redirection", result.stderr)
+
+    def test_third_grep_example(self):
+        (self.d / "people.jsonl").write_text(jsonlines([{"name": "John"}, {"name": "Lee"}]))
+        self.start("people.jsonl")
+        self.see("source", "Lee", "John")
+        self.keys("a", "grep", "Enter")
+        screen = self.see("help", r'\$ recs grep.*John')
+        example = re.search(r"\$ (recs grep.*John.*)", screen).group(1)
+        self.type(example)
+        self.keys("Enter")
+        self.see("selected", "grep.*1 cached", "John", absent=("Lee", "ERROR"))
+        self.compare_exports()
+
+    def test_third_guard_scope(self):
+        cmd = """grep --lang js 'r.get("price") >= 3' | grep --lang js 'r.get("price") <= 10' | grep --lang js 'broken.'"""
+        self.start("-p", cmd, "events.jsonl")
+        self.see("broken", "ERROR at stage 3", "1 grep.*3 cached", "2 grep.*3 cached")
+        self.keys("e", "C-u", """--lang js 'r.get("price") >= 7'""", "Enter")
+        self.see("repair", "2 records", "3 grep.*2 cached")
+        self.keys("Home", "A", "topn -n 2", "Enter", "End")
+        self.see("changes", "1 topn.*2 cached", "4 grep.*1 cached", "1 record", "東京",
+                 absent=("press r", "saved pipeline", "ERROR", "Paris"))
+
+    def test_chart_line_detail(self):
+        self.start("-p", "tochart -k price --label-key name --width 35 --title Orders --color", "orders.csv")
+        self.see("chart", "Orders", "東京", "Paris", "lines")
+        self.keys("Tab", "End", "Enter")
+        self.see("last", "Line #5 of 5", "Paris.*█.*7", absent=(r"\\u001b", "fold", "Record #"))
+        self.keys("k")
+        self.see("previous", "Line #4 of 5", "Paris.*█.*3")
+        self.keys("Left")
+        self.see("previous-again", "Line #3 of 5", "東京.*█.*10")
+        copied = self.copied("text", "y")
+        self.assertIn("東京", copied)
+        self.assertNotIn("\033", copied)
+        self.keys("Escape", "Tab", "e")
+        self.see("preview", "Output preview · 5 rows")
+        self.keys("Tab", "Tab", "End", "Enter")
+        self.see("zoom", "Line #5 of 5", "Paris.*7", absent=(r"\\u001b", "Record #"))
+
+
+    def test_picker_snippet_examples(self):
+        rows = [{"name": "John", "price": 10, "id": 1, "old": "East"},
+                {"name": "Lee", "price": 5, "id": 2, "old": "West"}]
+        data = jsonlines(rows)
+        (self.d / "people.jsonl").write_text(data)
+        self.start("people.jsonl", size=(158, 46))
+        self.see("input", "John", "Lee")
+        for stage, count in (("grep", 2), ("xform", 2), ("eval", 1), ("generate", 1),
+                             ("annotate", 1), ("assert", 1), ("substream", 1)):
+            with self.subTest(stage=stage):
+                self.keys("a", stage, "Enter")
+                help_text = self.see(stage, rf"Edit: {stage} ", rf"\$ recs {stage}\b")
+                examples = re.findall(rf"\$ (recs {stage} .+)", help_text)
+                self.assertEqual(len(examples), count)
+                for i, example in enumerate(examples):
+                    cmd = shlex.split(example)
+                    self.assertEqual(cmd[:3], ["recs", stage, "--lang"])
+                    self.assertIn(cmd[3], ("js", "fast"))
+                    run = subprocess.run(cmd, input=data, text=True, cwd=self.d, env=self.env,
+                                         capture_output=True, timeout=12)
+                    self.capture(f"{stage}-{i}", example + "\n" + run.stdout + run.stderr)
+                    self.assertEqual(run.returncode, 0, (cmd, run.stderr))
+                    if stage == "eval":
+                        self.assertEqual(run.stdout.splitlines(), ["John", "Lee"])
+                        continue
+                    seen = [json.loads(line) for line in run.stdout.splitlines()]
+                    if stage == "grep":
+                        self.assertEqual(seen, rows[:1])
+                    elif stage == "xform" and i == 1:
+                        self.assertEqual([r["new"] for r in seen], ["East", "West"])
+                    elif stage in ("annotate", "generate", "xform"):
+                        self.assertEqual([r["buyer"] for r in seen], ["John", "Lee"])
+                    else:
+                        self.assertEqual(seen, rows)
+                self.keys("C-c")
+                self.see(stage + "-close", "2 records", "empty pipeline")
 
 
 if __name__ == "__main__":

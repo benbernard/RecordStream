@@ -95,6 +95,30 @@ pub struct Operation {
     pub help: Vec<String>,
 }
 
+// The embedded TS examples use direct properties on a JavaScript record.
+// Native snippets expose a Record with get/set methods. Keep the examples
+// usable in a shell too, where the default snippet language can differ.
+fn snippet_examples(name: &str) -> &'static [&'static str] {
+    match name {
+        "grep" => &[
+            r#"recs grep --lang js 'r.get("name") === "John"'"#,
+            "recs grep --lang fast '{{price}} >= 10'",
+        ],
+        "xform" => &[
+            r#"recs xform --lang js 'r.set("buyer", r.get("name"))'"#,
+            r#"recs xform --lang js 'r.rename("old", "new")'"#,
+        ],
+        "eval" => &[r#"recs eval --lang js 'r.get("name")'"#],
+        "assert" => &[r#"recs assert --lang js 'r.get("price") > 0'"#],
+        "annotate" => &[r#"recs annotate --lang js -k id 'r.set("buyer", r.get("name"))'"#],
+        "generate" => &[r#"recs generate --lang js '[{buyer: r.get("name")}]'"#],
+        "substream" => {
+            &[r#"recs substream --lang js -b 'r.get("id") === 1' -e 'r.get("id") === 2'"#]
+        }
+        _ => &[],
+    }
+}
+
 // Reuse the help embedded in the native executable. Never spawn a shell or
 // query plugins on each keystroke in the picker.
 pub fn catalog() -> &'static [Operation] {
@@ -109,7 +133,10 @@ pub fn catalog() -> &'static [Operation] {
             .filter(|d| d["name"] != "chain")
             .map(|d| {
                 let name = text(&d["name"]).to_owned();
-                let summary = text(&d["description"]).to_owned();
+                let summary = text(&d["description"]).replace(
+                    " and line set to the current line number (starting at 1)",
+                    "",
+                );
                 let mut help = vec![text(&d["synopsis"]).into(), summary.clone()];
                 if matches!(name.as_str(), "grep" | "eval" | "xform") {
                     help.push(
@@ -117,8 +144,13 @@ pub fn catalog() -> &'static [Operation] {
                             .into(),
                     );
                 }
-                for ex in list(&d["examples"]).iter().take(2) {
-                    help.push(format!("$ {}", text(&ex["command"])));
+                let examples = snippet_examples(&name);
+                if examples.is_empty() {
+                    for ex in list(&d["examples"]).iter().take(2) {
+                        help.push(format!("$ {}", text(&ex["command"])));
+                    }
+                } else {
+                    help.extend(examples.iter().map(|example| format!("$ {example}")));
                 }
                 for opt in list(&d["options"]) {
                     let flags = list(&opt["flags"])

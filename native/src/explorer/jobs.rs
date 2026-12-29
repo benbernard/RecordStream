@@ -35,6 +35,7 @@ pub struct Preview {
     pub input: Vec<V>,
     pub input_note: String,
     pub output: Vec<V>,
+    pub warning: Option<String>,
     pub message: String,
 }
 
@@ -116,7 +117,7 @@ impl Worker {
         source: Option<&Path>,
         file: &NamedTempFile,
         mode: RunMode,
-    ) -> io::Result<()> {
+    ) -> io::Result<Option<String>> {
         command::valid(cfg)?;
         self.check()?;
         let args = command::argv(cfg);
@@ -198,12 +199,12 @@ impl Worker {
             }
             thread::sleep(Duration::from_millis(8));
         };
+        use std::io::Seek;
+        let mut err = err;
+        err.rewind()?;
+        let mut bytes = Vec::new();
+        err.take(8192).read_to_end(&mut bytes)?;
         if !status.success() {
-            use std::io::Seek;
-            let mut err = err;
-            err.rewind()?;
-            let mut bytes = Vec::new();
-            err.take(8192).read_to_end(&mut bytes)?;
             // The standalone grep uses status 1 for a successful search
             // with no matches. Do not collapse real diagnostics or a failed
             // external command with a similar name into an empty result.
@@ -213,7 +214,7 @@ impl Worker {
                 && bytes.is_empty()
                 && file.as_file().metadata()?.len() == 0
             {
-                return self.check();
+                return self.check().map(|()| None);
             }
             if bytes.is_empty() {
                 file.reopen()?.take(2048).read_to_end(&mut bytes)?;
@@ -232,7 +233,14 @@ impl Worker {
                 message.to_owned()
             }));
         }
-        self.check()
+        self.check()?;
+        // Some readers and transforms warn about an unreadable file but
+        // still exit successfully. Keep usable data and a bounded diagnostic.
+        Ok(String::from_utf8_lossy(&bytes)
+            .trim()
+            .lines()
+            .next()
+            .map(|s| s.chars().take(1024).collect()))
     }
 }
 
@@ -292,10 +300,12 @@ impl Plan {
         let previous = path.as_deref();
         if cfg["enabled"] == false && self.upstream["paged"] == true && !legacy {
             // A disabled stage points to the same immutable bytes and index.
-            let meta = self.tag(step, self.upstream.clone(), self.upstream["token"].as_str());
+            let mut meta = self.tag(step, self.upstream.clone(), self.upstream["token"].as_str());
+            meta["warning"] = V::Null;
             return worker.send(Event::Ready(Artifact { meta, temp: None }));
         }
         let start = Instant::now();
+        let mut warning = None;
         let input_path =
             || previous.ok_or_else(|| io::Error::other("No input. Press i to open a file."));
         let (path, temp, rendered) = if legacy {
@@ -330,7 +340,7 @@ impl Plan {
             } else {
                 RunMode::Pipe
             };
-            worker.run(cfg, previous, &file, mode)?;
+            warning = worker.run(cfg, previous, &file, mode)?;
             let rendered = if cfg["external"] == true {
                 seems_text(file.path())?
             } else {
@@ -370,7 +380,10 @@ impl Plan {
                 ));
             }
         }
-        let meta = self.tag(step, scanned, token);
+        let mut meta = self.tag(step, scanned, token);
+        if let Some(message) = warning {
+            meta["warning"] = message.into();
+        }
         worker.send(Event::Ready(Artifact { meta, temp }))
     }
 }
@@ -528,7 +541,7 @@ pub fn preview(
                 return Ok(());
             }
             let output = NamedTempFile::new()?;
-            w.run(&cfg, Some(&path), &output, mode)?;
+            view.warning = w.run(&cfg, Some(&path), &output, mode)?;
             view.output = sample(
                 output.path(),
                 &mut NamedTempFile::new()?,

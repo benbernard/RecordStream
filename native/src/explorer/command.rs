@@ -50,8 +50,7 @@ pub fn words(line: &str) -> io::Result<Vec<String>> {
         return Err(invalid("NUL in command"));
     }
     if unquoted(line, '<').any(|i| {
-        (i == 0 || line[..i].ends_with(char::is_whitespace))
-            && (i + 1 == line.len() || line[i + 1..].starts_with(char::is_whitespace))
+        (i == 0 || line[..i].ends_with(char::is_whitespace)) && !line[i + 1..].starts_with('=')
     }) {
         return Err(invalid(
             "Input redirection is shell syntax. Omit < FILE and supply FILE separately.",
@@ -371,6 +370,7 @@ mod tests {
         assert!(!ends_pipe("x 'a|"));
         assert!(!ends_pipe(r"x \|"));
         assert!(parse("fromcsv --header < input.csv").is_err());
+        assert!(parse("sort -k id <input.csv").is_err());
         assert!(parse(r"grep --lang fast '.x < 10' | sort -k \<").is_ok());
         for invalid in ["x |", "sort -k 'a", "recs", "a||b"] {
             assert!(parse(invalid).is_err(), "{invalid}");

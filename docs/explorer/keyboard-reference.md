@@ -44,6 +44,8 @@ For a **highlighted column**, `g` drafts a filter matching the current record’
 
 In **record detail**, use `j`/`k` or `↓`/`↑` for fields and `h`/`l` or `←`/`→` for records. `Space` or `Enter` folds and unfolds objects and arrays. `y` copies the selected value. `[` and `]` pan. Page keys, `Home` and `End` move within long records. `q` or `Esc` returns to the previous panel. The same controls work in a zoomed preview.
 
+In **line detail** for text output, `j` / `l` or `↓` / `→` go to the next line. `k` / `h` or `↑` / `←` go back. Use `[` and `]` to pan and `y` to copy the line without terminal colors. Press `q` or `Esc` to close.
+
 ## Adding and editing
 
 | Key | Action |

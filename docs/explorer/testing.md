@@ -85,6 +85,13 @@ The recheck found more cases where an external program could run twice. Run `--f
 | Edit a packet reader or a CSV reader with filename metadata | `repeat_binary_preview`, `repeat_filename_preview` and `preview_budget` compare samples with the applied result |
 | Search by each operation's exact name, open the form, cancel | `catalog_search_and_edit` checks the picker against the embedded operation list |
 
+Further manual checks and the third review added the following cases.
+
+- `inspect_while_waiting` and `inspect_waiting_error` send navigation while an external command is running and check that gestures stay on their intended stage. `gibibyte` sends `End` while indexing.
+- `save_under_long_tmpdir` checks a complete path including spaces after saving and resizing. `chart_line_detail` checks a color chart in the inspector, clipboard and preview.
+- `third_warning` checks diagnostics even on exit code zero. `third_redirect_attached` checks `<FILE`. `third_guard_scope` repairs a failed snippet, inserts an earlier stage and checks which stages run.
+- `third_grep_example` and `picker_snippet_examples` run the commands read back from the operation help against actual records.
+
 ## Compatibility choices
 
 - **Saving** uses atomic snapshots before an acknowledged change reaches the screen. An additional idle 30-second rewrite would not capture any newer pipeline state. In-progress form text stays private to the dialog.

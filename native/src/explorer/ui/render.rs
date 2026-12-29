@@ -42,9 +42,24 @@ fn count(meta: &V) -> String {
     };
     format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
 }
+
+fn warning_lines(message: &str, w: usize) -> Vec<String> {
+    let mut lines = wrap(&format!("Warning · {message}"), w.saturating_sub(1));
+    if lines.len() > 2 {
+        lines.truncate(2);
+        lines[1] = format!("{}…", slice(&lines[1], 0, w.saturating_sub(2)));
+    }
+    lines.into_iter().map(|s| format!(" {s}")).collect()
+}
+
 impl View {
     fn left_width(&self) -> usize {
         (self.width * 35 / 100).clamp(23, 51).min(self.width / 2)
+    }
+    pub(super) fn warning_lines(&self) -> Vec<String> {
+        self.meta()["warning"].as_str().map_or_else(Vec::new, |s| {
+            warning_lines(s, self.width.saturating_sub(self.left_width() + 1))
+        })
     }
     pub(super) fn error_lines(&self) -> Option<(Vec<String>, usize)> {
         let error = &self.s["lastError"];
@@ -121,7 +136,12 @@ impl View {
             } else {
                 "ready"
             };
-            return format!("{n}{units} {label}");
+            let warning = if meta["warning"].is_string() {
+                " !"
+            } else {
+                ""
+            };
+            return format!("{n}{units} {label}{warning}");
         }
         if error.is_object() {
             let ids = path(&self.s);
@@ -203,6 +223,7 @@ impl View {
             )
         };
         let mut lines = vec![title, "─".repeat(w)];
+        lines.extend(self.warning_lines());
         let error = &self.s["lastError"];
         if !self.page_error.is_empty() {
             lines.extend(wrap(&self.page_error, w));
@@ -256,7 +277,7 @@ impl View {
                 " No records".into()
             });
         } else {
-            lines.extend(self.body(w, h.saturating_sub(2)));
+            lines.extend(self.body(w, h.saturating_sub(lines.len())));
         }
         lines
     }
@@ -475,7 +496,7 @@ impl View {
                     if name.is_empty() { "input" } else { name }
                 )
             } else if self.deferred {
-                "  Saved command paused · press r to run  ".into()
+                "  Command paused · press r to run  ".into()
             } else if !m.is_null() {
                 let first = num(&output(&self.s, &path_first(&self.s))["recordCount"]);
                 let n = num(&m["recordCount"]);
@@ -577,6 +598,11 @@ impl View {
                 ));
             }
             let mut result = vec![heading];
+            if tab == 2 {
+                if let Some(warning) = &sample.warning {
+                    result.extend(warning_lines(warning, w));
+                }
+            }
             if note {
                 result.push(format!("   {}", sample.input_note));
             }
@@ -710,30 +736,38 @@ impl View {
                 data::len(self.meta())
             };
             let i = self.form.zoom.unwrap_or(self.row());
-            let tree = self.tree();
-            lines.push(format!(
-                " Record #{} of {n}     ←/→ previous/next    Space fold   y copy",
-                i + 1
-            ));
-            lines.push("─".repeat(w));
-            for t in tree {
-                let container = t["isContainer"] == true;
-                let fold = if self.collapsed.contains(text(&t["path"])) {
-                    "▸"
-                } else {
-                    "▾"
-                };
-                let marker = if container { fold } else { " " };
-                let value = if container {
-                    format!("({})", t["childCount"])
-                } else {
-                    t["value"].to_string()
-                };
-                options.push(format!(
-                    "{}{marker} {}  {value}",
-                    "  ".repeat(num(&t["depth"])),
-                    text(&t["label"])
+            if let Some(line) = self.detail_item().and_then(V::as_str) {
+                lines.push(format!(
+                    " Line #{} of {n}     ↑/↓ previous/next    y copy",
+                    i + 1
                 ));
+                lines.push("─".repeat(w));
+                options.push(clean(line));
+            } else {
+                lines.push(format!(
+                    " Record #{} of {n}     ←/→ previous/next    Space fold   y copy",
+                    i + 1
+                ));
+                lines.push("─".repeat(w));
+                for t in self.tree() {
+                    let container = t["isContainer"] == true;
+                    let fold = if self.collapsed.contains(text(&t["path"])) {
+                        "▸"
+                    } else {
+                        "▾"
+                    };
+                    let marker = if container { fold } else { " " };
+                    let value = if container {
+                        format!("({})", t["childCount"])
+                    } else {
+                        t["value"].to_string()
+                    };
+                    options.push(format!(
+                        "{}{marker} {}  {value}",
+                        "  ".repeat(num(&t["depth"])),
+                        text(&t["label"])
+                    ));
+                }
             }
         } else if self.text_form() {
             return self.form_lines(w, h);
@@ -966,6 +1000,9 @@ impl View {
 
     fn footer(&self) -> &'static str {
         if self.form.zoom.is_some() || self.modal == Detail {
+            if self.detail_item().is_some_and(V::is_string) {
+                return " j/k or h/l line   [ ] pan   y copy   q/Esc back";
+            }
             return " j/k field   h/l record   [ ] pan   Space fold   y copy   q/Esc back";
         }
         match self.modal {

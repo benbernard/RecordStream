@@ -26,7 +26,7 @@ If a source goes offline, you can still inspect, fork and extend saved stage out
 - `e` opens the selected arguments. `Ctrl+O` lets you change the operation. Review any retained arguments. A complete `recs OPERATION ...` in the argument field also replaces the operation.
 - An unquoted pipe at the end of the argument field applies the draft and opens the next picker. Quote or escape a literal pipe, including one inside a regular expression.
 - You can paste `recs sort -k city | recs totable` into the picker, or `-k city | totable` into the sort argument field. Backslash line continuations and adjacent pipes such as `sort|totable` work. In a terminal with bracketed paste, Explorer waits for `Enter`. It checks the operation names and quoting together. Press `u` to undo the whole paste.
-- When pasting from an exported shell command or using `-p`, omit the shell's `< FILE` redirection and open the file separately with `i` or a positional file argument.
+- When pasting from an exported shell command or using `-p`, omit the shell's `< FILE` or `<FILE` redirection and open the file separately with `i` or a positional file argument. Quote expressions containing comparisons such as `'{{price}} < 10'`.
 - A quoting error leaves your draft open. A failing operation remains editable and blocks its descendants. Select the failed stage, fix it with `e` and confirm, or use `u`. Earlier results remain available.
 - Move stages with `J` and `K`. Disable a stage with `Space` to pass its input through. Press `d` to request deletion and `y` to confirm. Each change recomputes the affected suffix. A running stage above the change continues.
 
@@ -48,6 +48,10 @@ For expressions use `--lang fast` when possible. For example, `grep --lang fast 
 
 Select a stage on the left. The heading on the right gives a count in records or rendered lines. The status row shows how long ago the result was cached and how long it took. When a stage changes the record count, it shows the fraction remaining relative to the first stage. For long error messages, focus the inspector with `Tab` and use the arrows, page keys or `End`. `cached` means the stage has a reusable result. `ready` is a working result under selective or no caching. `running` means the stage is executing or being indexed. `stale` means a new result is needed. `ERROR` identifies the failure and `blocked` marks its dependents. A count ending in `L` is a line count.
 
+A `!` after the stage status means the command finished successfully but wrote a diagnostic to standard error. Select that stage to read the first warning. The preview also shows it. For example, an unquoted field name in `sort -k last name` can make `sort` try to open a file named `name`. Use `sort -k 'last name'` to sort on that field.
+
+You can move into the inspector as soon as you apply a stage. If the first rows are still loading, Explorer waits to apply your navigation. `End` waits until the last row is known. Press `Esc` to cancel pending navigation.
+
 `Tab` focuses the inspector. Use `t` to cycle through the following views.
 
 | View | What you see |
@@ -57,7 +61,7 @@ Select a stage on the left. The heading on the right gives a count in records or
 | JSON | One complete record per line, with horizontal scrolling |
 | Schema | Field names, observed types, percentage of non-null values and sample values |
 
-`totable`, `tocsv`, `toprettyprint` and `tochart` display their own rendered lines. Scroll with arrows and page keys. `[` / `]` pan horizontally. `Home` resets the horizontal offset. The UI removes terminal control sequences from displayed data. The stage file keeps the original bytes for downstream operations.
+`totable`, `tocsv`, `toprettyprint` and `tochart` display their own rendered lines. Scroll with arrows and page keys. `[` / `]` pan horizontally. `Home` resets the horizontal offset. Press `Enter` to see one line across the full width, then `y` to copy the visible text of that line. The UI removes terminal control sequences from displayed data. The stage file keeps the original bytes for downstream operations.
 
 Press `Enter` on a row to explore the full record. Fold nested arrays or objects with `Space`, compare neighboring records with `h` / `l`, or copy one value with `y`. `v` opens a temporary copy of the entire selected stage in `$EDITOR`, defaulting to `vim`. Closing the editor brings you back to Explorer and discards the copy.
 

@@ -232,19 +232,31 @@ impl View {
         self.message = screen.editor(&file.into_temp_path())?;
         Ok(())
     }
-    pub(super) fn tree(&self) -> Vec<V> {
-        let row = if let Some(i) = self.form.zoom {
+    pub(super) fn detail_item(&self) -> Option<&V> {
+        if let Some(i) = self.form.zoom {
             self.form_rows().get(i)
         } else {
             self.record()
-        };
-        match row {
+        }
+    }
+    pub(super) fn tree(&self) -> Vec<V> {
+        match self.detail_item() {
             Some(v) if v.is_object() => inspect::tree(v, &self.collapsed),
             Some(v) => vec![json!({"label":"value","value":v,"depth":0})],
             _ => vec![],
         }
     }
     pub(super) fn detail_key(&mut self, code: K) -> io::Result<()> {
+        let code = if let Some(line) = self.detail_item().and_then(V::as_str) {
+            match code {
+                K::Char('k') | K::Up => K::Left,
+                K::Char('j') | K::Down => K::Right,
+                K::Char('y') => return self.copy(&screen::clean(line)),
+                _ => code,
+            }
+        } else {
+            code
+        };
         match code {
             K::Esc | K::Char('q') => {
                 if let Some(i) = self.form.zoom.take() {
@@ -595,12 +607,10 @@ impl View {
         } else {
             self.action(json!({"type":"INVALIDATE_STAGE","stageId":cursor,"inputId":self.s["activeInputId"]}));
         }
-        if self.guard_saved {
-            for id in path(&self.s).iter().map(text) {
-                let cfg = &self.s["stages"][id]["config"];
-                if cfg["enabled"] == true && output(&self.s, id)["paged"] != true {
-                    self.consent.insert(self.approval_key(id), cfg.clone());
-                }
+        for id in path(&self.s).iter().map(text) {
+            let cfg = &self.s["stages"][id]["config"];
+            if self.gated(id) && cfg["enabled"] == true && output(&self.s, id)["paged"] != true {
+                self.consent.insert(self.approval_key(id), cfg.clone());
             }
         }
         self.reset_scroll();

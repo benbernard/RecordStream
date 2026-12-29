@@ -70,14 +70,14 @@ Press `Tab` to focus the inspector. Use `j` and `k` to move the selected record.
  Args [insert] --lang fast '{{status}} eq "paid"'▏
   recs grep [options] <expression> [files...]
   Filter records where an expression evaluates to true. The expression is
-  evaluated on each record with r set to the current Record object and line
-  set to the current line number (starting at 1). Records for which the
-  expression is truthy are passed through.
+  evaluated on each record with r set to the current Record object. Records
+  for which the expression is truthy are passed through.
   --lang fast for native expressions, js (default) or python for snippets
-  $ recs grep 'r.name === "John"'
-  $ recs grep -v 'r.ppid === 3456'
+  $ recs grep --lang js 'r.get("name") === "John"'
+  $ recs grep --lang fast '{{price}} >= 10'
   --invert-match, -v Anti-match: records NOT matching the expression will be
-────────────────────────────────────────────────────── docs 1–9 / 18  PgUp/PgDn
+  returned.
+────────────────────────────────────────────────────── docs 1–9 / 17  PgUp/PgDn
    Input · 8 rows                       │   Output preview · 5 rows
    amount=44  city=東京  order=401  sta…│   amount=44  city=東京  order=401  st…
    amount=12  city=Boston  order=402  s…│   amount=27  city=Paris  order=403  s…

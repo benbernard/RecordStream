@@ -138,6 +138,7 @@ struct View {
     modal_pan: usize,
     export_top: usize,
     guard_saved: bool,
+    paused: HashSet<String>,
     // Deliberately local to one visit. Neither a branch switch nor a
     // different command restored by undo inherits consent.
     consent: HashMap<String, V>,
@@ -179,6 +180,7 @@ impl View {
             modal_pan: 0,
             export_top: 0,
             guard_saved: false,
+            paused: HashSet::new(),
             consent: HashMap::new(),
             source_available: true,
             deferred: false,
@@ -282,7 +284,10 @@ impl View {
         }
         let tabs = usize::from(self.s["forks"].as_object().is_some_and(|m| m.len() > 1));
         let labels = usize::from(matches!(self.mode(), "table" | "schema"));
-        let visible = self.height.saturating_sub(5 + tabs + labels).max(1);
+        let visible = self
+            .height
+            .saturating_sub(5 + tabs + labels + self.warning_lines().len())
+            .max(1);
         self.row().min(self.count().saturating_sub(visible))
     }
     fn field(&self) -> Option<&str> {
@@ -365,7 +370,24 @@ impl View {
         format!("{}:{id}", text(&self.s["activeInputId"]))
     }
 
+    fn gated(&self, id: &str) -> bool {
+        self.guard_saved || self.paused.contains(id)
+    }
+
+    // Inherited stages have their own IDs. Copy a pause across that
+    // boundary, never an execution approval.
+    fn inherit_pauses(&mut self) {
+        let fork = &self.s["forks"][text(&self.s["activeForkId"])];
+        let parent = &self.s["forks"][text(&fork["parentForkId"])];
+        for (old, new) in list(&parent["stageIds"]).iter().zip(path(&self.s)) {
+            if self.paused.contains(text(old)) || self.running_stage() == Some(text(old)) {
+                self.paused.insert(text(new).into());
+            }
+        }
+    }
+
     fn edit(&mut self, action: V) -> io::Result<()> {
+        let forked = action["type"] == "CREATE_FORK";
         let committed = matches!(
             text(&action["type"]),
             "ADD_STAGE" | "INSERT_STAGE_BEFORE" | "UPDATE_STAGE_ARGS"
@@ -391,14 +413,19 @@ impl View {
                     ));
                 }
             }
-            if committed && self.guard_saved {
+            if forked {
+                self.inherit_pauses();
+            }
+            if committed {
                 let last = self.position();
                 for id in &path(&self.s)[last.saturating_sub(following)..=last] {
                     let id = text(id);
-                    self.consent.insert(
-                        self.approval_key(id),
-                        self.s["stages"][id]["config"].clone(),
-                    );
+                    if self.gated(id) {
+                        self.consent.insert(
+                            self.approval_key(id),
+                            self.s["stages"][id]["config"].clone(),
+                        );
+                    }
                 }
             }
             self.s["focusedPanel"] = "pipeline".into();
@@ -431,7 +458,7 @@ impl View {
                 self.consent
                     .insert(key, self.s["stages"][stage]["config"].clone());
             }
-            self.guard_saved = true;
+            self.paused.insert(stage.to_owned());
         }
         remember_failure(&mut self.s, stage, message, cancelled);
         self.running = None;
@@ -451,7 +478,7 @@ impl View {
                 && job.config["enabled"] == true
                 && !command::previewable(&job.config)
             {
-                self.guard_saved = true;
+                self.paused.insert(job.stage.clone());
                 self.consent.remove(&format!("{}:{}", job.input, job.stage));
             }
         }
@@ -542,7 +569,7 @@ impl View {
         let id = ids.get(index).map(text).unwrap_or_default().to_owned();
         let cfg = &self.s["stages"][&id]["config"];
         let meta = output(&self.s, &id);
-        if self.guard_saved
+        if self.gated(&id)
             && cfg["enabled"] == true
             && meta["legacy"] != true
             && !command::previewable(cfg)
@@ -550,7 +577,7 @@ impl View {
         {
             self.stop();
             self.deferred = true;
-            self.message = "Uncached commands · press r to run this saved pipeline".into();
+            self.message = "Command paused · press r to run on this input".into();
             return;
         }
         let previous = index.checked_sub(1).map(|i| text(&ids[i]));
