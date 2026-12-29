@@ -858,6 +858,287 @@ class Explorer(unittest.TestCase):
         self.assertEqual(list((self.sessions / saved["sessionId"] / "cache").glob("data-*")), [])
 
 
+    def test_vim_insert_controls(self):
+        self.csv()
+        self.keys("S", "two words", "M-b")
+        self.see("back-word", "two ▏words")
+        self.keys("M-f")
+        self.see("forward-word", "two words▏")
+        self.keys("C-w")
+        self.see("erase-word", r"two ▏$", absent=("words",))
+        self.keys("C-u", "acbd", "Left", "C-t")
+        self.see("transpose", "abc▏d")
+        self.keys("Right", "C-h", "Delete")
+        self.see("erase-behind", "ab▏")
+        self.keys("C-a", "C-d")
+        self.see("erase-ahead", "▏b")
+        self.keys("C-e", "anana", "Left", "C-k")
+        self.see("kill", "banan▏")
+        self.keys("C-l", "a", "Left", "BSpace")
+        self.see("redrawn", "bana▏a")
+        self.keys("C-u")
+        self.type("東🌷京")
+        self.keys("Left", "BSpace")
+        self.see("unicode", "東▏京", absent=("🌷",))
+        self.keys("Enter")
+        self.see("name", "Saved session 東京")
+        self.assertEqual(self.active()["name"], "東京")
+
+    def test_vim_normal_motions(self):
+        self.csv()
+        self.keys("S", "abc-def GHI jkl", "Escape", "0")
+        self.see("normal", r"\[normal\] ▏abc-def GHI jkl")
+        self.keys("l", "Right", "Left", "h", "w")
+        self.see("small-word", "abc▏-def")
+        self.keys("W")
+        self.see("big-word", "abc-def ▏GHI")
+        self.keys("B", "e")
+        self.see("end-word", "ab▏c-def")
+        self.keys("$", "b")
+        self.see("begin", "GHI ▏jkl")
+        self.keys("g", "e")
+        self.see("prev-end", "GH▏I jkl")
+        self.keys("g", "i")
+        self.see("insert-again", r"\[insert\].*jkl▏")
+        self.keys("Escape", "0", "~", "r", "B", "l", "x")
+        self.see("case-replace-delete", "AB▏-def")
+        self.keys("s", "_", "Escape", "a", "+", "Escape", "i", "X")
+        self.see("substitute", r"AB_X▏\+def")
+        self.keys("Escape", "I", "=", "Escape", "A", "=")
+        self.see("both-ends", r"=AB_X\+def GHI jkl=▏")
+        self.keys("Escape", "S", "one two three", "Escape", "0", "d", "w")
+        self.see("delete-word", "▏two three")
+        self.keys("c", "e", "2")
+        self.see("change-word", "2▏ three")
+        self.keys("Escape", "w", "D")
+        self.see("delete-tail", r"2▏ $|2▏$", absent=("three",))
+        self.keys("0", "C", "new", "Escape", "d", "d")
+        self.see("delete-line", r"Name \[normal\] ▏$", absent=("new",))
+        self.keys("c", "c", "new name", "Escape", "d", "Escape")
+        self.see("cancel-operator", "new nam▏e")
+        self.keys("Escape")
+        self.see("cancel-dialog", "fromcsv", "Paris", absent=("new name",))
+
+    def test_vim_find_and_change(self):
+        self.csv()
+        self.keys("S", "a-b-c-d", "Escape", "0", "f", "-")
+        self.see("find", "a▏-b-c-d")
+        self.keys("\\;")
+        self.see("repeat", "a-b▏-c-d")
+        self.keys(",")
+        self.see("reverse", "a▏-b-c-d")
+        self.keys("t", "c")
+        self.see("til", "a-b▏-c-d")
+        self.keys("$", "T", "b")
+        self.see("back-til", "a-b▏-c-d")
+        self.keys("F", "-")
+        self.see("back-find", "a▏-b-c-d")
+        self.keys("0", "d", "t", "b")
+        self.see("delete-til", "▏b-c-d")
+        self.keys("c", "f", "-", "B")
+        self.see("change-find", "B▏c-d")
+        self.keys("Escape", "$", "d", "T", "B")
+        self.see("back-delete", "B▏d")
+        self.keys("c", "F", "B", "finish")
+        self.see("back-change", "finish▏d")
+
+    def test_paste_T9_T10(self):
+        self.start("events.jsonl")
+        self.see("direct", "東京")
+        self.keys("a", "sort", "Enter")
+        self.see("args", "Edit: sort")
+        value = "-k 'a|b'"
+        self.tmux("set-buffer", "--", value)
+        self.tmux("paste-buffer", "-pt", "ui")
+        self.see("paste", re.escape(value), "Edit: sort")
+        self.keys("Enter")
+        self.see("applied", "sort.*3 cached", "Paris")
+        self.assertEqual(self.active_stages()[0]["config"]["args"], ["-k", "a|b"])
+
+    def test_wide_and_unicode_T7_N10(self):
+        obj = {"name": "東京札幌", "count": 123, "accent": "e\u0301té", "padding": "a" * 120 + "END-CELL"}
+        obj.update({f"field_{i:03}": f"value-{i:03}" for i in range(80)})
+        (self.d / "wide.jsonl").write_text(jsonlines([obj]))
+        self.start("wide.jsonl")
+        self.see("wide", "東京札幌", "123", "e\u0301té", "table")
+        self.keys("Tab", "h")
+        self.see("last-column", "Column field_079", "value-079")
+        self.keys("Escape", "]")
+        self.see("pan", r"x\+16", "padding", absent=("東京",))
+        self.keys("[", "t")
+        self.see("pretty", "prettyprint", "東京札幌")
+        self.keys("PageDown")
+        self.see("pretty-page", "field_02", absent=("東京",))
+        self.keys("End")
+        self.see("pretty-end", "value-079")
+        self.keys("Home", "t")
+        self.see("json", "· json", '"name"', "東京札幌")
+        self.keys(*(["]"] * 10))
+        self.see("long-cell", "END-CELL")
+        self.keys("Left", "Right", "h", "l", "Home", "t")
+        self.see("schema", "schema", "Filled", "100%", "string", "count")
+        self.keys("End")
+        self.see("last-field", "field_079", "field 84/84")
+        self.keys("PageUp", "Up", "Down")
+        self.see("schema-page", "field 67/84", "field_062")
+        self.keys("Home", "t")
+        self.see("table", "table", "東京札幌", "123")
+        for cols, rows in [(170, 49), (42, 12), (30, 6), (92, 27), (80, 24)]:
+            self.resize(cols, rows)
+            pattern = "Resize to" if rows < 9 else "Inspector"
+            s = self.see(f"size-{cols}", pattern)
+            self.assertEqual(len(s.splitlines()), rows)
+        self.keys("C-l")
+        self.see("refresh", "東京札幌", "123", "e\u0301té", absent=("Resize", "field_079"))
+
+    def test_text_and_scroll_N10(self):
+        content = [f"line-{i:03} " + "好" * 60 + "TAIL" for i in range(120)]
+        (self.d / "wide.log").write_text("\n".join(content) + "\n")
+        self.start("wide.log")
+        self.see("raw", "120 lines", "line-000", "好")
+        self.keys("Tab", "j", "Down", "Up", "k", "PageDown")
+        self.see("page", "line 18/120", "line-017", absent=("line-000",))
+        self.keys("PageUp", "End")
+        self.see("end", "line 120/120", "line-119")
+        self.keys("]", "]", "]", "]", "]", "]")
+        self.see("far-right", "TAIL", absent=("line-119",))
+        self.keys("[", "[", "Left", "Right", "Home", "Enter")
+        self.see("full-line", "Record #1", "line-000")
+        self.keys(*(["]"] * 8))
+        self.see("pan-record", "TAIL")
+        self.keys("q", "t")
+        self.see("explain-text", "Rendered text")
+
+    def test_formatters_N6(self):
+        for cmd, patterns in [
+            ("totable", ("name", "price", "-----", "5 lines")),
+            ("tocsv -k name,price", ("name,price", "Paris,3", "4 lines")),
+            ("toprettyprint", ('name = "Paris"', "price = ", "----")),
+            ("tochart -k price --label-key name --width 35 --title Orders --no-color", ("Orders", "Paris", "█")),
+        ]:
+            with self.subTest(cmd=cmd):
+                op = cmd.split()[0]
+                self.start("-p", cmd, "orders.csv")
+                self.see(op, "· text", "東京", *patterns, absent=("ERROR", "0 records"))
+                self.keys("k")
+                self.see(op + "-up", "fromcsv · 3 records", "東京", "Paris")
+                self.keys("j")
+                self.see(op + "-down", "· text", "東京", *patterns)
+                self.quit()
+                saved = self.active()
+                self.start("-s", saved["sessionId"])
+                self.see(op + "-restore", "· text", "東京", *patterns, "cached")
+                self.quit()
+
+    def test_help_navigation(self):
+        self.csv()
+        self.keys("?", "j", "Down", "Up", "k", "PageDown")
+        self.see("last", "Ctrl\\+L", "Refresh the terminal")
+        self.keys("PageUp", "Home")
+        self.see("first", "Move between stages")
+        self.keys("?")
+        self.see("toggle", "fromcsv", "Paris")
+        self.keys("?", "Escape")
+        self.see("esc", "fromcsv", "Paris")
+        self.keys("d", "Enter")
+        self.see("delete-enter", "empty pipeline", "4 lines")
+        self.keys("u")
+        self.see("undo-delete", "fromcsv", "3 records")
+
+
+    def copied(self, label, *keys):
+        # This tmux server has only detached sessions and no system clipboard.
+        # Capture the actual OSC 52 payload, including characters outside the pane.
+        self.tmux("set-option", "-g", "set-clipboard", "on")
+        self.tmux("delete-buffer", check=False)
+        self.keys(*keys)
+        end = time.monotonic() + ARGS.timeout
+        while time.monotonic() < end:
+            payload = self.tmux("show-buffer", check=False)
+            if payload:
+                self.see(label, "Sent copy request")
+                return self.capture(label + "-buffer", payload)
+            time.sleep(.03)
+        self.fail("Missing clipboard request\n" + self.capture("clipboard-failed", self.pane()))
+
+    def run_export(self, cmd):
+        result = subprocess.run(["bash", "-o", "pipefail", "-c", cmd], cwd=self.d, env=self.env,
+                                stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, (cmd, result.stderr[:500]))
+        return result.stdout
+
+    def compare_exports(self, chain=True):
+        saved = self.active()
+        if self.active_stages():
+            last = self.active_stages()[-1]["id"]
+            expected = (self.sessions / saved["sessionId"] / "cache" / self.tokens()[last]).read_bytes()
+        else:
+            p = saved["pipeline"]
+            expected = Path(dict(p["inputs"])[p["activeInputId"]]["source"]["path"]).read_bytes()
+        script = self.copied("script", "x")
+        self.assertTrue(script.startswith("#!/usr/bin/env bash\n"))
+        self.assertEqual(self.run_export(script), expected)
+        one = self.copied("one", "c")
+        self.assertNotIn("\n", one)
+        self.assertEqual(self.run_export(one), expected)
+        self.keys("X", "x", "X")
+        self.see("save", "› Save pipe script to file")
+        self.keys("Enter")
+        self.see("saved", "Saved to")
+        path, = self.d.glob("recs-pipeline-*.sh")
+        self.assertEqual(path.read_text(), script)
+        self.assertEqual(self.run_export('bash "$PWD/' + path.name + '"'), expected)
+        path.unlink()
+        if chain:
+            cmd = self.copied("chain", "X", "j", "Enter")
+            self.assertEqual(self.run_export(cmd), expected)
+        else:
+            self.keys("X", "Down")
+            self.see("unsupported", "Use the pipe script")
+            self.keys("Escape")
+        return script
+
+    def test_export_roundtrip_T14_N12(self):
+        name = "Sam's orders $(touch should-not-run).csv"
+        (self.d / name).write_text(ORDERS)
+        self.start("-p", "sort -k name | grep --lang fast '{{price}} > 4' | tocsv -k name,price", name)
+        self.see("ready", "tocsv.*3L cached", "Paris,7", "東京")
+        self.compare_exports()
+        self.assertFalse((self.d / "should-not-run").exists())
+        self.keys("k", "Space", "f")
+        self.see("disabled-fork", "fork-1", "3/3", "disabled", "3 records")
+        script = self.compare_exports()
+        self.assertNotIn("grep", script)
+        self.assertNotIn("tocsv", script)
+        self.assertIn("fromcsv", script)
+
+    def test_export_script_N12(self):
+        self.start("events.jsonl")
+        self.see("raw", "東京")
+        self.assertIn("cat --", self.compare_exports())
+        self.keys("a", "!head", "Enter", "-n 2", "Enter")
+        self.see("external", "head.*2 cached", "Paris")
+        self.assertIn("head -n 2", self.compare_exports(chain=False))
+        self.start("-p", "tochart -k price --width 35 --label-key name --no-color", "orders.csv")
+        self.see("chart", "tochart.*cached", "Paris")
+        self.compare_exports(chain=False)
+
+    @unittest.skipUnless(shutil.which("node"), "the explicit JS snippet needs Node")
+    def test_export_js_N12(self):
+        self.start("-p", """grep 'r.get("price") >= 7' | sort -k price=numeric""", "events.jsonl")
+        self.see("result", "2 records", "Paris", "東京")
+        self.assertIn("grep --lang js", self.compare_exports())
+
+    def test_clipboard_detail(self):
+        self.start("events.jsonl")
+        self.see("input", "東京")
+        self.keys("Tab", "Enter")
+        self.see("detail", "Record #1")
+        self.assertEqual(self.copied("city", "y"), "東京")
+        self.assertEqual(self.copied("price", "j", "y"), "10")
+        self.assertEqual(json.loads(self.copied("nested", "j", "y")), EVENTS[0]["who"])
+
+
 if __name__ == "__main__":
     tests = unittest.TestSuite(Explorer(n) for n in unittest.defaultTestLoader.getTestCaseNames(Explorer)
                                if re.search(ARGS.filter, n))

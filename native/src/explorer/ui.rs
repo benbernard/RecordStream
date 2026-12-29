@@ -264,7 +264,8 @@ impl View {
     }
 
     fn sync_page(&mut self) {
-        if self.meta().is_null() || !self.page_error.is_empty() {
+        // TS caches do not have a page index until the worker migrates them.
+        if self.meta()["paged"] != true || !self.page_error.is_empty() {
             return;
         }
         let row = self.row().min(self.count().saturating_sub(1));
@@ -389,7 +390,10 @@ impl View {
         if resume
             && path(&self.s).iter().any(|id| {
                 let cfg = &self.s["stages"][text(id)]["config"];
-                needs(id) && cfg["enabled"] == true && !command::previewable(cfg)
+                needs(id)
+                    && output(&self.s, text(id))["legacy"] != true
+                    && cfg["enabled"] == true
+                    && !command::previewable(cfg)
             })
         {
             self.message = "Uncached commands · press r to run this saved pipeline".into();
@@ -425,6 +429,7 @@ impl View {
                 ResultEvent::Sample(meta) => {
                     self.partial = meta;
                     self.page = Page::default();
+                    self.page_error.clear();
                 }
                 ResultEvent::Ready(artifact) => {
                     let meta = artifact.commit()?;
@@ -434,6 +439,7 @@ impl View {
                     let key = text(&meta["key"]).to_owned();
                     if meta["stageId"] == self.current() {
                         self.page = Page::default();
+                        self.page_error.clear();
                     }
                     self.s["cache"][&key] = meta;
                     self.partial = V::Null;

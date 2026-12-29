@@ -223,10 +223,12 @@ pub fn export(s: &V, mode: &str) -> io::Result<String> {
         }
         if mode == "chain"
             && (cfg["external"] == true
+                || file_argument(cfg)
                 || list(&cfg["args"]).iter().any(|v| v == "|")
                 || matches!(
                     text(&cfg["operationName"]),
-                    "fromdb"
+                    "fromatomfeed"
+                        | "fromdb"
                         | "frommongo"
                         | "fromxml"
                         | "fromxls"
@@ -234,6 +236,8 @@ pub fn export(s: &V, mode: &str) -> io::Result<String> {
                         | "fromjsonarray"
                         | "fromtcpdump"
                         | "tochart"
+                        | "togdgraph"
+                        | "tognuplot"
                         | "parsedate"
                         | "expandjson"
                         | "todb"
@@ -244,6 +248,11 @@ pub fn export(s: &V, mode: &str) -> io::Result<String> {
             ));
         }
         cfg["args"] = json!(&argv(cfg)[1..]);
+        if mode == "chain" {
+            // The native chain parser treats bare names as external commands.
+            // Keep the legacy model serializer usable for TS session callers.
+            cfg["operationName"] = format!("recs-{}", text(&cfg["operationName"])).into();
+        }
         enabled += 1;
     }
     if enabled == 0 {

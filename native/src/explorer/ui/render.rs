@@ -79,16 +79,18 @@ impl View {
         if error["stageId"] == id {
             return "ERROR".into();
         }
-        if cfg["enabled"] == false {
-            return "disabled".into();
-        }
         if self.running.as_deref() == Some(id) {
             return "running".into();
+        }
+        if meta["legacy"] == true {
+            return "indexing".into();
         }
         if !meta.is_null() {
             let n = data::len(meta);
             let units = if data::is_text(meta) { "L" } else { "" };
-            let label = if cache::retain(&self.s["cacheConfig"], &json!(id)) {
+            let label = if cfg["enabled"] == false {
+                "disabled"
+            } else if cache::retain(&self.s["cacheConfig"], &json!(id)) {
                 "cached"
             } else {
                 "ready"
@@ -161,12 +163,16 @@ impl View {
         };
         let status = self.status(id);
         let badge = if self.inspecting() { "▸ " } else { "" };
-        let title = if meta.is_null() {
+        let title = if meta.is_null() || meta["legacy"] == true {
             format!(" {badge}Inspector · {op} · {status}")
         } else {
             format!(
                 " {badge}Inspector · {op} · {} · {}",
-                count(meta),
+                if self.partial["stageId"] == id {
+                    format!("first {}", count(meta))
+                } else {
+                    count(meta)
+                },
                 self.mode()
             )
         };
@@ -192,7 +198,7 @@ impl View {
             );
             lines.push(String::new());
             lines.push(" e  Edit stage   r  Retry   u  Undo".into());
-        } else if meta.is_null() {
+        } else if meta.is_null() || meta["legacy"] == true {
             lines.push(if self.worker.is_some() {
                 " Running…   Esc cancels".into()
             } else if self.input().is_null() && id.is_empty() {

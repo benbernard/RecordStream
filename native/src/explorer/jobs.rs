@@ -116,7 +116,14 @@ impl Worker {
             cmd.args(&args[1..]);
             cmd
         } else {
-            let mut cmd = Command::new(std::env::current_exe()?);
+            // A package upgrade can unlink the running executable. Linux
+            // still provides the exact image via procfs for a child exec.
+            let exe = if cfg!(target_os = "linux") && Path::new("/proc/self/exe").is_file() {
+                PathBuf::from("/proc/self/exe")
+            } else {
+                std::env::current_exe()?
+            };
+            let mut cmd = Command::new(exe);
             cmd.args(args);
             cmd
         };

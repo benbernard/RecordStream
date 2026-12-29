@@ -66,7 +66,7 @@ with tempfile.TemporaryDirectory() as tmp:
         script = b"#!/usr/bin/env bash\n" + one + b"\n"
         copied(fd, b"x", script)
         copied(fd, b"c", one)
-        copied(fd, b"Xj\r", b"recs chain sort -k n" + source)
+        copied(fd, b"Xj\r", b"recs chain recs-sort -k n" + source)
         os.write(fd, b"Xjj\r")
         expect(fd, b"Saved to ")
         assert [p.read_bytes() for p in d.glob("recs-pipeline-*.sh")] == [script]

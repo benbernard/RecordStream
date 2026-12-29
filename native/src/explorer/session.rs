@@ -150,7 +150,9 @@ fn maps(s: &mut V, encode: bool) {
 fn history(stack: &V, encode: bool) -> V {
     let mut entries = list(stack).to_vec();
     for e in &mut entries {
-        maps(&mut e["snapshot"], encode);
+        if e["snapshot"].is_object() {
+            maps(&mut e["snapshot"], encode);
+        }
     }
     entries.into()
 }
@@ -364,6 +366,15 @@ fn validate(s: &V) -> io::Result<()> {
 }
 
 fn upgrade_branches(s: &mut V) {
+    // v1 stored paths relative to the launch directory. Keep them usable
+    // when the upgraded session is subsequently opened from elsewhere.
+    for input in s["inputs"].as_object_mut().unwrap().values_mut() {
+        if let Some(p) = input["source"]["path"].as_str() {
+            if Path::new(p).is_relative() {
+                input["source"]["path"] = json!(absolute(p));
+            }
+        }
+    }
     let names = s["forks"]
         .as_object()
         .unwrap()
@@ -407,14 +418,15 @@ pub fn restore(base: &Path, query: &str) -> io::Result<V> {
         } else if !super::command::text_output(&s["stages"][stage]["config"]) {
             // v1 TS and the first native release stored JSONL with no index.
             // A zero-row formatter cache cannot be recovered from those files.
-            if let Ok(path) = cache_path(&dir, input, stage) {
+            let original = m["legacyStage"].as_str().unwrap_or(stage);
+            if let Ok(path) = cache_path(&dir, input, original) {
                 if path.is_file() && fs::metadata(&path)?.len() == 0 && m["recordCount"] != 0 {
                     continue;
                 }
                 if path.is_file() {
                     let mut entry = m.clone();
                     entry["legacy"] = true.into();
-                    entry["legacyStage"] = json!(stage);
+                    entry["legacyStage"] = json!(original);
                     entry["inputId"] = json!(input);
                     entry["stageId"] = json!(stage);
                     s["cache"][text(&m["key"])] = entry;
