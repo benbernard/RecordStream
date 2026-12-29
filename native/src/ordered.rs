@@ -124,7 +124,7 @@ pub(crate) fn resume_named(
     }
 }
 
-fn options(args: &[String]) -> Vec<String> {
+pub(crate) fn options(args: &[String]) -> Vec<String> {
     args.iter()
         .flat_map(|a| {
             if a.starts_with("--") {

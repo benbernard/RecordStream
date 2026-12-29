@@ -29,7 +29,7 @@ def snapshot(directory):
 
 
 def exercise(engine, d):
-    write(engine, d, "--rows", "2", "--batch-id", "day7")
+    write(engine, d, "--rows=2", "--batch-id=day7")
     before = snapshot(d)
     assert set(before) == {"0001.jsonl", "0002.jsonl", "manifest.json"}
     assert before["0001.jsonl"] == normalized[:16] and before["0002.jsonl"] == normalized[16:]
