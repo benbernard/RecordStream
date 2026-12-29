@@ -53,12 +53,15 @@ pub enum Stage {
 }
 impl Stage {
     pub(crate) fn parse(args: &[String]) -> Option<Self> {
-        Self::try_parse(args).ok().flatten()
+        Self::try_parse(args, false).ok().flatten()
     }
-    fn try_parse(args: &[String]) -> io::Result<Option<Self>> {
+    fn try_parse(args: &[String], connected: bool) -> io::Result<Option<Self>> {
         if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
             let sink: Option<Sink> = match args[0].as_str() {
-                "todb" => crate::database::Database::parse(args, false).map(|db| {
+                "todb" => crate::database::Database::parse(args, false).map(|mut db| {
+                    if connected {
+                        db.use_chain_input();
+                    }
                     Box::new(move |input, out: &mut SpooledTempFile| db.run_with(false, input, out))
                         as Sink
                 }),
@@ -766,7 +769,7 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
                 if !ts && cmd[0] == "substream" {
                     Ok(ordered::substream(&cmd[1..], current.clone()).map(Stage::Ordered))
                 } else {
-                    match Stage::try_parse(cmd) {
+                    match Stage::try_parse(cmd, !segment_start) {
                         Err(error)
                             if !ts
                                 && cmd[0] == "generate"

@@ -85,6 +85,12 @@ fn fields(list: &str) -> Option<Vec<(String, String)>> {
     (depth == 0).then_some(pairs)
 }
 impl Database {
+    // An upstream operation supplies all records, even when the DB
+    // option parser left trailing arguments for the file reader.
+    pub(crate) fn use_chain_input(&mut self) {
+        self.inputs.clear();
+    }
+
     pub fn parse(args: &[String], ts: bool) -> Option<Self> {
         let insert = match args[0].as_str() {
             "fromdb" => false,

@@ -1430,6 +1430,21 @@ impl ChainPerl {
         REVISIONS.with_borrow_mut(HashMap::clear);
         drop(RUNNING.with_borrow_mut(VecDeque::pop_front));
     }
+    // A Perl global can refer to a prior input that was never pushed
+    // again. Read it at window emission, before the end-of-stream flush.
+    pub(crate) fn refresh_window_row(id: u64, row: &mut Row) -> io::Result<()> {
+        if id % 2 == 1 {
+            if let Some(vm) = RUNNING.with_borrow(|stages| stages.front()?.0.borrow().clone()) {
+                let mut response = vm
+                    .borrow_mut()
+                    .exchange(&Row::from([("window_row".into(), id.into())]))?;
+                if let Some(Value::Object(latest)) = response.remove("value") {
+                    *row = latest;
+                }
+            }
+        }
+        Ok(())
+    }
     pub(crate) fn has_interpreter() -> bool {
         Self::current().is_some_and(|s| s.0.borrow().is_some())
     }
@@ -1507,7 +1522,7 @@ pub struct Runner {
     before_ids: VecDeque<Option<u64>>,
     pending: VecDeque<(Row, String, Option<u64>)>,
     line: u64,
-    cache: HashMap<Vec<String>, Row>,
+    cache: HashMap<Vec<String>, (Row, Option<u64>)>,
     group_keys: crate::groups::RecordKeys,
     seen: bool,
     forced: usize,
@@ -1725,10 +1740,21 @@ impl Runner {
                 group = vec![group.join("\x1e")];
             }
             row = &annotated;
-            if let Some(changes) = self.cache.get(&group).filter(|_| !reference) {
+            if let Some((changes, annotation)) = self.cache.get_mut(&group).filter(|_| !reference) {
+                // In a Perl chain the first row stays tied. Later operations
+                // can add writes to the cache after annotate has returned.
+                if let Some(id) = annotation {
+                    let mut reply = self
+                        .vm
+                        .borrow_mut()
+                        .exchange(&Row::from([("annotation".into(), (*id).into())]))?;
+                    if let Some(Value::Object(live)) = reply.remove("changes") {
+                        *changes = live;
+                    }
+                }
                 let mut result = row.clone();
                 if o.language == Language::Perl && !o.typescript {
-                    for (key, value) in changes {
+                    for (key, value) in changes.iter() {
                         *crate::expr::path_mut(&mut result, key).ok_or_else(|| {
                             io::Error::other(format!("Cannot look for {key} in annotation path"))
                         })? = value.clone();
@@ -1762,6 +1788,15 @@ impl Runner {
             if let Some(key) = &o.filename {
                 context.insert("window_filename".into(), key.clone().into());
             }
+        }
+        let annotation = (o.mode == "annotate"
+            && !reference
+            && o.language == Language::Perl
+            && !o.typescript
+            && crate::value::is_intermediate())
+        .then(|| Value::new_id(true));
+        if let Some(id) = annotation {
+            context.insert("annotation_id".into(), id.into());
         }
         if self.linked {
             context.insert("linked".into(), true.into());
@@ -1950,7 +1985,7 @@ impl Runner {
                             .collect()
                     };
                     if !reference {
-                        self.cache.insert(group, changes);
+                        self.cache.insert(group, (changes, annotation));
                     }
                     if o.language == Language::Perl && !o.typescript {
                         emit_perl(out, value.unwrap_or_default(), filename, &o.filename)?;

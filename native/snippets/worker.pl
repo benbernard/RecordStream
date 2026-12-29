@@ -58,7 +58,7 @@ fieldhash my %identity;
 fieldhash my %published;
 our ($buffered,%revisions);
 my $message_number;
-my ($next_id,%retained,%batch,$batch_id);
+my ($next_id,%retained,%batch,$batch_id,%annotations);
 # Keep lookup by wire ID weak. A user variable or a context window can
 # hold a row past its original epoch, but the registry must not do so.
 my (%live,$sweep);
@@ -81,7 +81,9 @@ sub record_paths {
     local $active->{$id} = 1;
     if ($aliases) {
         my $tag=$identity{$v} //= 2 * ++$next_id + 1;
-        push @$aliases,[$tag,@$path];
+        # A tag used as a hash key can become a dualvar. Keep the
+        # protocol metadata out of the linked scalar value codec.
+        push @$aliases,[0+$tag,map {"$_"} @$path];
         remember_ref($tag,$v) if $tag % 2 && !defined $live{$tag};
         if ($buffered) {
             # Only a value emitted in a previous reply can require a
@@ -97,7 +99,7 @@ sub record_paths {
             record_paths($v->[$i], [@$path,$i], $paths,$active,$aliases) if ref $v->[$i];
         }
     } else {
-        push @$paths, $path if $kind eq 'App::RecordStream::Record';
+        push @$paths, [map {"$_"} @$path] if $kind eq 'App::RecordStream::Record';
         for my $key (keys %$v) {
             record_paths($v->{$key}, [@$path,$key], $paths,$active,$aliases) if ref $v->{$key};
         }
@@ -699,6 +701,20 @@ while(1){
         send_result({printed=>take_output()});
         next;
     }
+    if (exists $q->{annotation} || exists $q->{window_row}) {
+        # A downstream operation can mutate the tied annotation, or
+        # the snippet can still hold an earlier row in a package variable.
+        my $cached = exists $q->{annotation};
+        my $v = $cached ? $annotations{$q->{annotation}} : $live{$q->{window_row}};
+        my $field = $cached ? 'changes' : 'value';
+        my (@records,@aliases);
+        record_paths($v,[$field],\@records,{},\@aliases);
+        # The enclosing object is already known to the caller.
+        local $RecsStageJSON::carry=1;
+        send_result({$field=>$v,record_paths=>[grep {@$_>1} @records],
+                     shared_paths=>[grep {@$_>2} @aliases]});
+        next;
+    }
     if (exists $q->{snapshot}) {
         # Send surviving references once more after the user's last
         # snippet. It may have modified a globally stored row without
@@ -847,6 +863,11 @@ while(1){
     if($mode eq 'annotate' && !$sdk){
         $changes={};
         $q->{r}=record_writes($q->{r},$changes,'');
+        if (my $id=$q->{annotation_id}) {
+            $annotations{$id}=$changes;
+            $identity{$q->{r}}=$id;
+            $retained{$id}=$q->{r};
+        }
     }
     my $r=$sdk ? RecsSDK->new($q->{r}) : App::RecordStream::Record->new($q->{r});
     # Pre/post hooks have no current input record in the original CLI.
@@ -945,11 +966,12 @@ while(1){
             push @classes,grep { @$_ > $skip } @paths;
             # Preserve top-level xform identities as well. The input
             # may be pushed twice, or edited by a later window.
-            my $root=($mode eq 'xform' && $field =~ /^(?:value|output|history)$/)
+            my $root=($q->{annotation_id} && $field eq 'value')
+                     || ($mode eq 'xform' && $field =~ /^(?:value|output|history)$/)
                      || (($mode eq 'grep' || $mode eq 'assert') && $field eq 'r' && $q->{buffered});
             push @shared,grep { @$_ > $skip+1-($root ? 1 : 0) } @aliases;
         }
-        $reply->{revisions}=[keys %revisions] if %revisions;
+        $reply->{revisions}=[map {0+$_} keys %revisions] if %revisions;
         $reply->{shared_paths}=\@shared if @shared;
         $reply->{record_paths}=\@classes if @classes;
     }

@@ -1440,7 +1440,18 @@ def cases(Case, tmp):
     yield case(["join", "--operation", "$i->{h}{v}++; $d->{n}=$i->{h}{v}", "g", "g", str(double_db)], shared,
                "review thirty eight shared input in join")
     series = '{"s":"p","n":1}\n{"s":"q","n":2}\n{"s":"p","n":3}\n{"s":"r","n":4}\n'
+    for i, opts in enumerate([["-n", "1"], ["-n", "2"], ["--adjacent"]]):
+        yield case(["collate", "-K", "k=<<{{s}}>>", *opts, "-a", "array,n"], series,
+                   f"review thirty nine computed group limit {i}")
+    yield case(["multiplex", "-K", "k=<<{{s}}>>", "--adjacent", "recs-collate", "-a", "array,n"], series,
+               "review thirty nine computed multiplex limit")
+    yield case(["collate", "-K", "k=<<$r->{q}={{n}}; {{s}}>>", "-a", "recs", "-n", "1"], series,
+               "review thirty nine computed key writes")
     for i, steps in enumerate([
+        ["recs-xform", "push_output($r,$r)", "|", "recs-xform", "{{c}}++", "|", "recs-grep", "1", "|", "recs-sort", "-k", "n=-n"],
+        ["recs-xform", "push_output($r,$r)", "|", "recs-xform", "{{an/f}}++", "|", "recs-xform", "{{i/v}}+=1", "|", "recs-tojsonarray"],
+        ["recs-xform", "our @k; push @k,$r; $k[0]{seen}=$line", "|", "recs-xform", "{{i/v}}+=1", "|", "recs-collate", "-c", "window,2", "-a", "recs"],
+        ["recs-annotate", "-k", "s", "{{an}}={f=>{{n}}}", "|", "recs-xform", "{{an/f}}++", "|", "recs-xform", "{{i/v}}+=1", "|", "recs-totable"],
         [*edit, "|", "recs-toptable", "-x", "s", "-y", "n", "-v", "next"],
         [*edit, "|", "recs-toptable", "-x", "s", "-y", "n", "--recs"],
         [*edit, "|", "recs-topn", "-n", "2", "-k", "s", "|", "recs-toptable", "-x", "s", "-y", "n", "-v", "next"],

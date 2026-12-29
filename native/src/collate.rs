@@ -2157,6 +2157,7 @@ impl Bucket {
                     };
                     for (source, r) in &mut self.history {
                         crate::snippets::refresh_row(r, Some(*source));
+                        crate::snippets::ChainPerl::refresh_window_row(*source, r)?;
                         inner.push(plan, rest, *source, r, out)?
                     }
                     inner.finish(plan, rest, out)?;
