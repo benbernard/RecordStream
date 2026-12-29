@@ -1,5 +1,5 @@
-//! Run one editor stage at a time with the same operators as the CLI.
-//! The inspector needs materialized intermediate results for random access.
+//! Test-only adapter for the TypeScript model API, which returns materialized
+//! intermediate results. The native UI uses jobs and paged data directly.
 use super::model::*;
 use crate::pipeline::Stage;
 use serde_json::{json, Value as V};
@@ -81,35 +81,11 @@ fn run(config: &V, input: &V, rows: &[V]) -> io::Result<(Vec<V>, Vec<String>)> {
     if let Some(rows) = js_filter(&args, rows) {
         return Ok((rows, vec![]));
     }
-    if matches!(
-        name,
-        "grep"
-            | "xform"
-            | "eval"
-            | "assert"
-            | "generate"
-            | "annotate"
-            | "join"
-            | "collate"
-            | "substream"
-    ) && !args
-        .iter()
-        .any(|s| s == "--lang" || s.starts_with("--lang=") || s == "-l")
-    {
-        args.splice(1..1, ["--lang".into(), "js".into()]);
-    }
+    let mut args = super::command::argv(config);
     let mut buf = vec![];
     let invalid = || error(&format!("Invalid Explorer stage: {name}"));
     let status = match name {
-        "fromps" => {
-            if args.len() == 1 {
-                args.extend([
-                    "-k".into(),
-                    "pid,ppid,uid,fname,pctcpu,pctmem,rss,state".into(),
-                ]);
-            }
-            crate::processes::run(&args[1..], &mut buf, true)?.ok_or_else(invalid)?
-        }
+        "fromps" => crate::processes::run(&args[1..], &mut buf, true)?.ok_or_else(invalid)?,
         "fromdb" => crate::database::Database::parse(&args, true)
             .ok_or_else(invalid)?
             .run(&args, &mut buf)?,
@@ -138,6 +114,15 @@ fn run(config: &V, input: &V, rows: &[V]) -> io::Result<(Vec<V>, Vec<String>)> {
             } else {
                 lines(rows)
             };
+            // Stage::feed round-trips every record to the snippet worker.
+            // With a built CLI exercise the UI runner, including its batching,
+            // input handling and status checks. Keep a units-only fallback.
+            if let Some(binary) = std::env::var_os("RECS_EXPLORER_BINARY")
+                .filter(|_| matches!(name, "xform" | "eval" | "grep"))
+            {
+                let bytes = super::jobs::replay_snippet(binary.into(), config, content.as_bytes())?;
+                return decode(name, bytes);
+            }
             let mut stage = if let Some(op) = Stage::parse(&args) {
                 op
             } else if let Some(path) = crate::snippets::plugin_path(name) {
@@ -161,6 +146,9 @@ fn run(config: &V, input: &V, rows: &[V]) -> io::Result<(Vec<V>, Vec<String>)> {
     if status != 0 {
         return Err(invalid());
     }
+    decode(name, buf)
+}
+fn decode(name: &str, buf: Vec<u8>) -> io::Result<(Vec<V>, Vec<String>)> {
     let result = String::from_utf8(buf).map_err(|e| io::Error::other(e.to_string()))?;
     if name.starts_with("to") || name == "eval" {
         Ok((vec![], result.lines().map(String::from).collect()))

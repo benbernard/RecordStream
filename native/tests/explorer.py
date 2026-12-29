@@ -7,6 +7,7 @@ from cli import ROOT,rust_tests
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--units",type=Path)
+    p.add_argument("--binary",type=Path,help="native recs to run user snippets as in the UI")
     p.add_argument("--report",type=Path)
     p.add_argument("--filter",default=".")
     opts=p.parse_args()
@@ -18,6 +19,9 @@ def main():
         sdk=(ROOT/"native/snippets/worker.js").read_text().split("async function main()")[0]
         (d/"sdk.js").write_text(sdk+"\nexport {Record};\n")
         env=dict(HOME=tmp,PATH=tmp,NO_COLOR="1",TZ="UTC",RUN_SLOW="1",RECS_UNITS=str(d/"units"))
+        binary=opts.binary or ROOT/"native/target/release/recs"
+        if opts.binary or binary.is_file():
+            env["RECS_EXPLORER_BINARY"]=str(binary.resolve(strict=True))
         # Keep Perl off this isolated PATH. Only explicitly supplied user
         # expressions in the upstream examples need a snippet runtime.
         for lang in ("node","python3"):

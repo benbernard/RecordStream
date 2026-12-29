@@ -64,6 +64,24 @@ enum RunMode {
     Pipe,
     Preview,
     PreviewFile,
+    #[cfg(test)]
+    Replay(PathBuf),
+}
+
+/// Exercise the same batched snippet runner in the upstream model tests.
+/// Their current executable is the Rust test harness, so pass the CLI path.
+#[cfg(test)]
+pub(super) fn replay_snippet(exe: PathBuf, cfg: &V, input: &[u8]) -> io::Result<Vec<u8>> {
+    let mut source = NamedTempFile::new()?;
+    source.write_all(input)?;
+    let output = NamedTempFile::new()?;
+    let (tx, _rx) = mpsc::channel();
+    let worker = Worker {
+        tx,
+        cancel: Arc::default(),
+    };
+    worker.run(cfg, Some(source.path()), &output, RunMode::Replay(exe))?;
+    std::fs::read(output.path())
 }
 
 impl Job {
@@ -129,10 +147,13 @@ impl Worker {
         } else {
             // A package upgrade can unlink the running executable. Linux
             // still provides the exact image via procfs for a child exec.
-            let exe = if cfg!(target_os = "linux") && Path::new("/proc/self/exe").is_file() {
-                PathBuf::from("/proc/self/exe")
-            } else {
-                std::env::current_exe()?
+            let exe = match &mode {
+                #[cfg(test)]
+                RunMode::Replay(exe) => exe.clone(),
+                _ if cfg!(target_os = "linux") && Path::new("/proc/self/exe").is_file() => {
+                    PathBuf::from("/proc/self/exe")
+                }
+                _ => std::env::current_exe()?,
             };
             let mut cmd = Command::new(exe);
             cmd.args(args);
