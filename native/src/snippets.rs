@@ -964,21 +964,28 @@ impl Runner {
                         .unwrap_or_default()
                 } else {
                     crate::groups::check_index(&k, &annotated)?;
-                    let v = crate::expr::path_mut(&mut annotated, &k)
-                        .ok_or_else(|| io::Error::other("invalid annotation key"))?;
+                    let v = crate::expr::path_mut(&mut annotated, &k).ok_or_else(|| {
+                        io::Error::other(format!("Cannot look for {k} in annotation key"))
+                    })?;
                     reference |= matches!(v, Value::Object(_) | Value::Array(_));
                     v.text()
                 };
                 group.push(value);
+            }
+            // Perl joins the sorted values with ASCII RS. In particular a
+            // missing parent (zero selected fields) and one undef or empty
+            // leaf must replay the same annotation. TS uses a tuple.
+            if !o.typescript {
+                group = vec![group.join("\x1e")];
             }
             row = &annotated;
             if let Some(changes) = self.cache.get(&group).filter(|_| !reference) {
                 let mut result = row.clone();
                 if o.language == Language::Perl && !o.typescript {
                     for (key, value) in changes {
-                        *crate::expr::path_mut(&mut result, key)
-                            .ok_or_else(|| io::Error::other("invalid annotation path"))? =
-                            value.clone();
+                        *crate::expr::path_mut(&mut result, key).ok_or_else(|| {
+                            io::Error::other(format!("Cannot look for {key} in annotation path"))
+                        })? = value.clone();
                     }
                 } else {
                     result.extend(changes.clone());

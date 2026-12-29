@@ -237,8 +237,19 @@ def cases(Case, tmp):
         ["decollate", "-A", 'split("a",",","b")'],
     ):
         yield case(opts, pair, "registry syntax " + " ".join(opts))
+    for key, data in (
+        ("m/k", '{"n":1}\n{"n":2,"m":{}}\n{"n":3,"m":{"k":""}}\n'),
+        ("l/#0", '{"n":1}\n{"n":2,"l":[]}\n{"n":3,"l":[null]}\n'),
+        ("m/k/j", '{"n":1}\n{"n":2,"m":{"k":{}}}\n{"n":3,"m":{"k":{"j":""}}}\n'),
+    ):
+        for code in ('{{o}}=sprintf("%s",{{n}})', '{{o}}={{n}}'):
+            yield case(["annotate", "-k", key, code], data,
+                       f"annotation group identity {key} {code}")
     segments = '{"i":1,"b":1,"e":1}\n{"i":2,"b":0,"e":0}\n{"i":3,"b":1,"e":1}\n'
     segment = ["recs-substream", "-b", "{{b}}", "-e", "{{e}}"]
+    yield case(["multiplex", "-k", "g", *segment],
+               '{"g":"x","b":1,"e":1}\n{"g":"y","b":1,"e":1}\n{"g":"x","b":0,"e":0}\n',
+               "segment termination multiplex")
     for idx, stages in enumerate((
         [*segment, "|", "recs-eval", "{{i}}"],
         ["recs-grep", "1", "|", *segment],
