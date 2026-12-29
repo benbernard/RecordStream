@@ -1610,14 +1610,21 @@ impl Aggregate {
                         self.plan.replaced.push(parent.into_owned());
                     }
                 }
+                let mut probe = std::borrow::Cow::Borrowed(row);
                 for f in &mut self.plan.functions {
                     for value in [&mut f.x, &mut f.y] {
                         if let Input::Key(k) = value {
                             let key = crate::groups::canonical_key(k);
                             if let Some(spec) = key.strip_prefix('@') {
-                                *k = crate::expr::fuzzy(row, spec);
-                            } else if key.len() != k.len() {
-                                k.pop();
+                                let name = crate::expr::fuzzy(&probe, spec);
+                                crate::expr::bind_chain_key(spec, &name);
+                                crate::expr::path_mut(probe.to_mut(), &name);
+                                *k = name;
+                            } else {
+                                crate::expr::bind_chain_key(key, key);
+                                if key.len() != k.len() {
+                                    k.pop();
+                                }
                             }
                         }
                     }

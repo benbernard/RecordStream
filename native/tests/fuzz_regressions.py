@@ -384,6 +384,27 @@ def cases(Case, tmp):
                      ["recs-collate", "-a", "sum,@cpu"], ["recs-grep", "{{cpu}}>4"]):
             yield case(["chain", *head, "|", *tail], aliases,
                        f"review nine prior literal {head[0]} {tail[0]}")
+    for n, stage in enumerate([
+        ["recs-annotate", "-k", "cpu", "1"],
+        ["recs-flatten", "-k", "cpu"],
+        ["recs-normalizetime", "-k", "cpu", "-e", "-n", "5"],
+        ["recs-collate", "-k", "id", "-a", "sum,cpu", "-a", "first,cpu_total", "--no-bucket"],
+    ]):
+        yield case(["chain", *stage, "|", "recs-eval", '{{id}}.":".{{cpu}}'], aliases,
+                   f"review nine literal reader {n}")
+    for n, tail in enumerate([
+        ["recs-totable", "-k", "id,@cpu"],
+        ["recs-xform", "{{cpu}}*=2; my $z"],
+    ]):
+        yield case(["chain", "recs-sort", "-k", "cpu=n", "|", *tail], aliases,
+                   f"review nine bound helper {n}")
+    for n, args in enumerate([
+        ["collate", "-a", "sum,@req_ms", "-a", "sum,@req"],
+        ["collate", "-k", "@req_ms,@req", "-a", "ct"],
+        ["totable", "-k", "@req_ms,@req"],
+    ]):
+        yield case(args, '{"id":1}\n{"id":2,"req_ms":3,"req":10}\n',
+                   f"review nine selector order {n}")
     for n, (key, arr) in enumerate([
         ("a/b", '[{"a":{"b":1}},{"a":5},{"a":{"b":3}}]'),
         ("a/#0", '[{"a":[1]},{"a":{"k":1}},{"a":[3]}]'),

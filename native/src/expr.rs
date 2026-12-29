@@ -1027,9 +1027,10 @@ fn conservative_parse() {
 }
 
 pub fn fuzzy(row: &Row, k: &str) -> String {
-    if let Some(name) = chain_alias(k) {
-        return name;
-    }
+    chain_alias(k).unwrap_or_else(|| fuzzy_name(row, k))
+}
+
+pub fn fuzzy_name(row: &Row, k: &str) -> String {
     let mut output = String::new();
     let mut object = Some(row);
     let mut node = None;
@@ -1117,6 +1118,17 @@ pub fn bind_chain_key(key: &str, name: &str) {
             }
         }
     });
+}
+
+pub fn chain_bindings() -> Option<Row> {
+    CHAIN_KEYS.with_borrow(|keys| {
+        let keys = keys.as_ref().filter(|keys| !keys.is_empty())?;
+        Some(
+            keys.iter()
+                .map(|(k, v)| (k.clone(), v.clone().into()))
+                .collect(),
+        )
+    })
 }
 
 pub fn chain_alias(k: &str) -> Option<String> {

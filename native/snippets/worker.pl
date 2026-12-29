@@ -147,7 +147,7 @@ sub slot {
     # Cached keys still dereference every parent on the current record.
     # A scalar is not the name of a Perl package variable.
     use strict 'refs';
-    my ($node,$index)=@_;
+    my ($node,$index,$exact)=@_;
     my $ref=\$node;
     my $path=ref($index) ? $index : $paths->[$index];
     if (!defined $node) {
@@ -160,7 +160,7 @@ sub slot {
             $ref=\($$ref->[$part->[0]]);
         } else {
             my $key=$part;
-            if (!$sdk) {
+            if (!$sdk && !$exact) {
                 $prefix.='/'.length($part).":$part";
                 if (!exists $bound{$prefix}) {
                     my $value=$$ref;
@@ -191,10 +191,13 @@ sub slot {
 # join has looked up both sides of the join before the operation executes.
 # The operation has $i and $d but no $r. Only a lookup already compiled by
 # that point can autovivify its local undefined row.
+my $chain_keys = {};
 my %compiled_path = map { (s/^\@//r) => 1 } @{$init->{join_keys} || []};
 sub App::RecordStream::KeySpec::find_key {
     my ($row,$spec)=@_;
     $spec =~ s/^\@//;
+    my $exact=exists $chain_keys->{$spec};
+    $spec=$chain_keys->{$spec} if $exact;
     my @parts=split m{(?<!\\)/}, $spec;
     for (@parts) {
         s{\\/}{/}g;
@@ -214,7 +217,7 @@ sub App::RecordStream::KeySpec::find_key {
     # Once a spec has compiled, a later access in a hook follows the
     # cached path even when there is no current input record.
     $row={} if !defined($row) && $compiled_path{$spec};
-    my $value=slot($row,\@parts);
+    my $value=slot($row,\@parts,$exact);
     $compiled_path{$spec}=1;
     return $value;
 }
@@ -314,6 +317,7 @@ while(1){
     my $scope=$q->{scope}||0;
     my $functions=$scopes{$scope} //= {map {$_=>compile_snippet($init->{$_},$_ eq 'code'?$suffix:'',$scope)} qw(pre code post)};
     $paths=$q->{paths} if exists $q->{paths};
+    $chain_keys=$q->{chain_keys} if exists $q->{chain_keys};
     my $changes;
     if($mode eq 'annotate' && !$sdk){
         $changes={};

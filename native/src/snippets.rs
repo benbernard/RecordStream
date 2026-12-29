@@ -648,6 +648,11 @@ impl Evaluator {
                 }
                 paths.push(Value::Array(parts));
             }
+            if self.language == Language::Perl {
+                if let Some(bindings) = crate::expr::chain_bindings() {
+                    context.insert("chain_keys".into(), bindings.into());
+                }
+            }
             context.insert("paths".into(), Value::Array(paths));
             self.bound = phase == "code";
         }

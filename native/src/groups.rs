@@ -82,6 +82,9 @@ pub fn select(spec: &str, row: &mut Row) -> io::Result<Vec<String>> {
     if !TYPESCRIPT.get().copied().unwrap_or_default() {
         for key in spec.split(',').filter(|key| !key.starts_with('!')) {
             let key = canonical_key(key);
+            if !key.starts_with('@') {
+                crate::expr::bind_chain_key(key, key);
+            }
             let resolved = key.strip_prefix('@').map(|s| fuzzy(row, s));
             let name = resolved.as_deref().unwrap_or(key);
             for (i, _) in name.match_indices('/') {
@@ -125,14 +128,18 @@ impl RecordKeys {
 
 pub fn expand(spec: &str, row: &Row) -> io::Result<Vec<String>> {
     let mut result = vec![];
+    let mut probe = std::borrow::Cow::Borrowed(row);
     for key in spec.split(',') {
         if !key.starts_with('!') {
             let key = canonical_key(key);
-            result.push(
-                key.strip_prefix('@')
-                    .map(|s| fuzzy(row, s))
-                    .unwrap_or_else(|| key.to_owned()),
-            );
+            let name = key
+                .strip_prefix('@')
+                .map(|s| crate::expr::fuzzy_name(&probe, s))
+                .unwrap_or_else(|| key.to_owned());
+            if spec.contains(",@") && !TYPESCRIPT.get().copied().unwrap_or_default() {
+                crate::expr::path_mut(probe.to_mut(), &name);
+            }
+            result.push(name);
             continue;
         }
         let parsed = parse(key)?;

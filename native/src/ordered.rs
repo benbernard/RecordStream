@@ -435,7 +435,9 @@ fn normalize(args: &[String]) -> Option<Operation> {
                     .clone()
             }
         });
-        let v = crate::expr::path_mut(&mut row, name.as_deref().unwrap_or(&k))?;
+        let key = name.as_deref().unwrap_or(&k);
+        crate::expr::bind_chain_key(k.trim_start_matches('@'), key);
+        let v = crate::expr::path_mut(&mut row, key)?;
         let time = if epoch {
             v.num().float() as i64
         } else if let Some(n) = timestamp(&v.text()) {

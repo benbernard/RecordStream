@@ -27,9 +27,13 @@ struct Table {
 }
 impl Table {
     fn push(&mut self, row: &Row) -> io::Result<bool> {
+        let mut probe = std::borrow::Cow::Borrowed(row);
         for pattern in &mut self.patterns {
             if let Some(k) = pattern.strip_prefix('@') {
-                *pattern = crate::expr::fuzzy(row, k);
+                *pattern = crate::expr::fuzzy_name(&probe, k);
+                if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+                    crate::expr::path_mut(probe.to_mut(), pattern);
+                }
             }
             let new_names = if pattern == "!.!returnrefs!sort" {
                 row.keys().filter(|k| !k.is_empty()).cloned().collect()
