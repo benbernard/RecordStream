@@ -1,0 +1,283 @@
+"""Reconstruct the large review inputs without storing 24 MB of JSON lines.
+
+Keep random draws in their original order. Each style shares one stream
+across all commands, transports and thread counts.
+"""
+
+import json
+import random
+
+STR = [
+    "",
+    "a",
+    "b",
+    "ab",
+    "A",
+    "ALL",
+    "x y",
+    " lead",
+    "trail ",
+    "10",
+    "9",
+    "010",
+    "1e3",
+    "0x1f",
+    "-5",
+    "3.50",
+    "0",
+    "0.0",
+    "00",
+    "1abc",
+    "inf",
+    "nan",
+    "NaN",
+    "é",
+    "É",
+    "ß",
+    "日本",
+    "😀",
+    "e\u0301",
+    "a,b",
+    'q"q',
+    "tab\there",
+    "nl\nx",
+    "a/b",
+    "a|b",
+    "<b>&",
+    "true",
+    "null",
+    "\\",
+    "'",
+    "$x",
+    "%s",
+    "@l",
+    "\u0000z",
+    "\u007f",
+    "\u2028",
+]
+NUMT = [
+    "0",
+    "1",
+    "2",
+    "3",
+    "7",
+    "10",
+    "-1",
+    "-5",
+    "100",
+    "1.5",
+    "2.25",
+    "-0.5",
+    "0.1",
+    "0.2",
+    "1e3",
+    "1E-3",
+    "1.0",
+    "2.50",
+    "123456789",
+    "1000000",
+    "99999999999",
+    "1e15",
+    "1.5e16",
+    "1e21",
+    "3.14159265358979",
+    "0.30000000000000004",
+    "-0",
+    "1e-7",
+    "0.0001",
+    "0.00001",
+]
+SMALLN = ["0", "1", "2", "3", "5", "7", "10", "-1", "-4", "1.5", "2.5", "0.25", "12"]
+
+
+def js(s):
+    return json.dumps(s, ensure_ascii=False)
+
+
+def scalar(r, small=False):
+    x = r.random()
+    if x < 0.45:
+        return r.choice(SMALLN if small or r.random() < 0.6 else NUMT)
+    if x < 0.85:
+        return js(r.choice(STR))
+    if x < 0.92:
+        return "null"
+    return r.choice(["true", "false"])
+
+
+def value(r, d=0):
+    x = r.random()
+    if d > 2 or x < 0.75:
+        return scalar(r)
+    if x < 0.88:
+        return "[" + ",".join(value(r, d + 1) for _ in range(r.randint(0, 3))) + "]"
+    return obj(
+        [
+            (r.choice(["x", "y", "k", "a b", "é", "0", "xy"]), value(r, d + 1))
+            for _ in range(r.randint(0, 3))
+        ]
+    )
+
+
+def obj(kv):
+    return "{" + ",".join(js(k) + ":" + v for k, v in dict(kv).items()) + "}"
+
+
+def typed(r):
+    """a mostly well-typed record"""
+    kv = [
+        ("a", r.choice(SMALLN)),
+        ("b", r.choice(SMALLN + NUMT[:14])),
+        (
+            "s",
+            js(
+                r.choice(
+                    [
+                        "foo",
+                        "bar",
+                        "Foo",
+                        "baz qux",
+                        "",
+                        "10",
+                        "9",
+                        "é",
+                        "日本",
+                        "a,b",
+                        "x\ny",
+                    ]
+                )
+            ),
+        ),
+        ("n", js(r.choice(["1", "2.0", "10", "-3", "abc", "", "1.50", " 4", "5x"]))),
+        ("g", js(r.choice(["p", "q", "r"]))),
+        (
+            "h",
+            obj(
+                [
+                    ("x", r.choice(SMALLN)),
+                    ("y", js(r.choice(["u", "v"]))),
+                    ("z", "[1,2]"),
+                ]
+            ),
+        ),
+        ("l", "[" + ",".join(r.choice(SMALLN) for _ in range(r.randint(0, 4))) + "]"),
+        ("t", r.choice(["true", "false", "null", "1"])),
+        ("u", js(r.choice(["é", "É", "ß", "日本", "naïve"]))),
+    ]
+    return obj([k for k in kv if r.random() < 0.88])
+
+
+def wild(r):
+    return obj(
+        [
+            (k, value(r))
+            for k in r.sample(
+                ["a", "b", "c", "k", "abc", "x y", "é", "", "a/b", "#0", "A", "0"],
+                r.randint(0, 6),
+            )
+        ]
+    )
+
+
+def make(style, r):
+    mb = 4
+    out = []
+    n = 0
+    i = 0
+    while n < mb * 1e6:
+        i += 1
+        if style == "mixed":
+            line = typed(r)
+        elif style == "wild":
+            line = wild(r)
+        elif style == "late":
+            # Fuzzy candidates change partway through the stream.
+            kv = [
+                ("i", str(i)),
+                ("g", '"{}"'.format(r.choice("pqr"))),
+                ("value", r.choice(SMALLN)),
+            ]
+            if i > 9000:
+                kv = [("va", r.choice(SMALLN))] + kv
+            if i % 7 == 0:
+                kv = [k for k in kv if k[0] != "value"]
+            line = obj(kv)
+        elif style == "long":
+            line = obj(
+                [
+                    ("i", str(i)),
+                    ("s", js("é" * r.randint(0, 40000))),
+                    ("a", r.choice(SMALLN)),
+                ]
+            )
+        elif style == "blank":
+            line = r.choice([typed(r), " " + typed(r) + " ", typed(r) + "\r"])
+        elif style == "bad":
+            line = (
+                typed(r)
+                if n < mb * 0.7e6
+                else r.choice([typed(r)] * 200 + ['{"a":1', "[1]", "{'x':1}"])
+            )
+        out.append(line)
+        n += len(line.encode()) + 1
+    return ("\n".join(out) + ("\n" if r.random() < 0.6 else "")).encode()
+
+
+def generate(name):
+    r = random.Random("bigs1")
+    small = "".join(typed(r) + "\n" for _ in range(3))
+    if name == "small":
+        return small.encode()
+    for style in ("mixed", "wild", "late", "long", "blank", "bad"):
+        data = make(style, r)
+        if style == name:
+            return data
+    raise ValueError(name)
+
+
+def review_three(name, mixed_escapes=True):
+    """Generate the third review's mixed records in the original order."""
+    if name == "empty":
+        return b""
+    if name == "sm":
+        return b"".join(b'{"id":%d,"nm":"r%d"}\n' % (i, i) for i in range(5))
+    size = 30_000
+    if name == "csv":
+        return b"id,g,t\n" + b"".join(
+            b'%d,"g ""%d""\n,x",t%d\n' % (i, i % 5, i) for i in range(size)
+        )
+    if name == "txt":
+        return b"".join(b"k%d=v%d;z=%d\n" % (i % 3, i, i) for i in range(size))
+    rng = random.Random(777)
+    lines = []
+    for i in range(size):
+        row = {
+            "id": i,
+            "g": rng.choice(["a", "b", "c", "é", "d d"]),
+            "v": rng.choice([i, i * 0.25, str(i), None, f"x{i}", -i, i / 7]),
+            "n": {"x": i % 7, "y": rng.choice([[1, i], {"z": i}, "s"])},
+            "t": f"line {i} {'pad' * rng.randint(0, 30)}",
+        }
+        if i % 11 == 0:
+            del row["v"]
+        if i % 501 == 0:
+            row["late"] = 1
+            row["n"] = {"q": {"w": i}}
+        if i % 977 == 0:
+            row["t"] = 'nl\n"q"\t,\\ ' + "é" * 500
+        lines.append(
+            json.dumps(row, ensure_ascii=mixed_escapes and bool(i % 2)).encode() + b"\n"
+        )
+    if name in ("p1", "p2"):
+        return b"".join(lines[:20001] if name == "p1" else lines[20001:])
+    if name == "bad":
+        lines.insert(22500, b'{"id":,}\n')
+    if name == "blank":
+        return b"".join(
+            v + (b"\n" if i % 100 == 0 else b"") for i, v in enumerate(lines)
+        )
+    if name == "crlf":
+        return b"".join(v[:-1] + b"\r\n" for v in lines)
+    if name in ("big", "nonl", "bad", "trunc"):
+        return b"".join(lines)[: {"nonl": -1, "trunc": -40}.get(name)]
+    raise ValueError(name)

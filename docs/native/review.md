@@ -2,7 +2,7 @@
 
 ## Independent review
 
-The independent, read-only review covered
+The first independent, read-only review covered
 [`ea9caa98ab5f63596b7adaf2f5af340c84c7b115`](https://github.com/benbernard/RecordStream/tree/ea9caa98ab5f63596b7adaf2f5af340c84c7b115).
 The reviewer rejected a general Perl compatibility claim. The review found
 six high-priority problems and no data-dependent handoff. The fixes and
@@ -25,8 +25,8 @@ and rollback.
 Exploratory agreement counts apply to the **old build**. The strict probes
 included formatting and the presence of diagnostics. The looser ones also
 compared parsed data. They include invalid arguments, deliberate differences
-and some probe mistakes. The reviewer sampled disagreements by category
-without classifying every row. These are neither new passing test counts
+and some probe mistakes. The first reviewer sampled disagreements by category.
+The [replay](#replaying-the-first-review) lists each reproduced difference. These are neither new passing test counts
 nor a baseline for calculating a compatibility percentage.
 
 | Area | Agreements / trials |
@@ -100,7 +100,7 @@ Perl, Node or Python require those interpreters. For example, assigning
 `r["z"]=1` in a Python xform produced no row in both TS and native during
 review. Adding `emit(r)` then produced `{"z":1}` in both. Warnings may differ beyond
 the tested categories, and an uncommon combination of options can still
-behave differently. No unclassified exploratory result is counted as a pass.
+behave differently. The [exploratory ledger](results/exploratory.csv) records the remaining differences.
 
 ### Statistics with a large common offset
 
@@ -125,6 +125,165 @@ of the mean loses the small difference. Keep the native centered result for
 these exact integers. This is part of the deliberate arithmetic exception.
 The underlying statistics still use binary64, and the printed intercept
 has 15 significant digits.
+
+### Replaying the first review
+
+The first review used different comparators for different experiments.
+For example, its looser comparisons ignored some missing versus null fields
+and some differences between integers and integral floats. The old table
+above preserves the reviewer's counts. I recovered the generators and
+replayed **21,906 command lines** with the original seeds, the appropriate
+Perl decoder, the archived Linux binary from the review, and a new local
+release build. Each comparison in the [exploratory ledger](results/exploratory.csv)
+checks stdout bytes, exit code and whether stderr was empty. It masks
+process-specific hexadecimal reference addresses. A failed comparison
+in either build is included. There is also a regression found on
+`ddb3cdb` during the replay. The original input could trigger a panic
+when a reference was evaluated twice and its printed address changed.
+The ordered output path now retains the first error and the bytes that
+preceded it. A deterministic reproducer checks that prefix.
+
+The regenerated keys experiment gave 862 loose agreements instead of
+861. A reference's printed address can affect the result. The recovered
+regex generator has 256 command lines and 44 records per invocation,
+different from the 236 and 46 in the reviewer's notes. The PP run with
+no reported total gave 2,983 loose agreements in 3,000 trials. These are
+reconstructed runs. The original reviewer did not archive a complete log
+of stdout and stderr. The counts cannot identify the exact process-local
+addresses or hash order of the original invocations.
+
+### Second independent review
+
+A different Claude session tested the immutable
+[`ddb3cdb` executable](https://github.com/benbernard/RecordStream/tree/ddb3cdb4a9879967df42b7dd7499c43fa677c9cf)
+against Perl and the compiled TypeScript CLI. It generated new inputs and
+argument combinations, retained the disagreements and checked with more
+than one seed. It also tested file arguments, redirected input, pipes and
+different thread counts. The review found silent data loss and rejected a
+general compatibility claim.
+
+The reviewer ran 14,300 generated and 1,436 curated cases, plus 382
+large-stream and 147 malformed-input checks. Across these 16,265 runs,
+4,476 initially differed. The reviewer assigned 315 examples to 12 high
+severity groups, 949 to 20 medium groups, 1,912 to 17 low groups, 533 to
+intentional differences and 767 to faulty probes. These were rule-based
+groupings checked on samples. No Rust panic was observed. The second
+random seed covered 13 of 26 families. The third seed used ASCII data
+and ran TS on disagreements only. These tests did not exercise live
+database servers, network input, packet capture or real graph rendering.
+
+The table summarizes the fixes to the reported examples. Passing a reduced
+case does not establish that every input in the original group now works.
+The ledger also covers 66 discrepancies from 300 preliminary probes outside
+those totals. It retains cases with different failure statuses even when
+the reviewer's primary comparison checked only the emitted prefix.
+
+| Area | Findings and follow-up |
+|---|---|
+| Perl snippets | Interpolate keys in strings, regexes and dynamic variables. Use scalar versus list context for matches, Perl precedence for `not`, first-use binding after prior assignments, and the selected XS boolean string form. Handle negative expressions as operands. |
+| Interpreter protocol | Keep control messages off the snippet's stdin, give `<STDIN>` access to buffered record bytes and set `$.` to the input line. Respect the distinct post-hook and join bindings. |
+| Grouped records | Preserve siblings when the group key and output share a parent. Keep argument whitespace. Record individual `annotate` stores, including changes to array indices. Replaying a group no longer copies unrelated first-row fields. |
+| Key syntax | Apply the unanchored case-insensitive regex search only after the exact and literal-prefix searches. Cover trailing slashes, late parents, array index errors, nested multi-key `topn`, stable fuzzy bindings and filename fields. |
+| Nested operations | Emit the literal multiplex group label alongside the child record, preserve the original nested container, and forward array output as text. Bind successive flatten groups after earlier transforms. Evaluate deaggregation sources and suppress the leading empty token for a zero-width split. |
+| Formats and errors | Preserve a CSV header before malformed input. Cover loose quotes, distinct escapes and record endings. Accept single-quoted and `qw` Apache format lists and test the difference between fast and strict quote handling. Skip directory operands. |
+| Chain status | Use the exit status of the last operation in the parent process, including when a sort feeds a filter and no records match. A shell stage starts another process. |
+| Determinism | Keep nested arrays in input order within a reference type in pretty output. Perl can order these by address. Grouping an array or object uses a fresh identity for each input reference. |
+| Domain language | Cover percentile lists, escaped delimiters, quoted fold arguments, invalid casts, and conflicting cube key paths. Other parser differences remain in the ledger. |
+
+The [reduced regressions](../../native/tests/fuzz_regressions.py) run
+with `python3 native/diff.py --group fuzz`. The Apache cases use
+`--group drivers` so the Perl reference has its optional log modules.
+The standalone tests call both the public CLI and the operation-level
+equivalent where the arguments differ. In particular, Perl's operation
+harness accepts a separator before a multiplex subcommand and a filename
+option after filenames. The actual Perl CLI rejects the separator and
+tries to open late options as input files.
+
+### Third independent review
+
+A fresh Claude session tested the [3b61522 release build](https://github.com/benbernard/RecordStream/tree/3b615220aee362b9074ef52f5982d520fe6525c9)
+on Linux x64 with Cpanel::JSON::XS 4.40 and the compiled TS binary. It
+rejected the build as a general replacement. The reviewer ran 2,201
+curated cases, 672 random pipelines with seeds 4242 and 9001, and 235
+streaming comparisons on 30,000-row inputs. There were 439 disagreements
+in the 3,108 comparisons. Five more tests failed with the writer held
+open. The reviewer assessed five high and six medium issues. The review
+used diagnostic presence and masked reference addresses. It omitted
+live databases, packets, Explorer, self-update and other platforms.
+
+| Finding | Follow-up and evidence |
+|---|---|
+| H1. Perl loop control | `next` skips the current record and `last` ends the loop. Cover xform, grep, assert, annotation and pipelines. A join operation sees cached keys from the two join operands, even without a current `$r`. |
+| H2. Generated key paths | Resolve `generate --keychain` through object paths, array indices and fuzzy key specs. |
+| H3. Lost precision entering Perl | Write round-trippable numeric operands on the private channel, including intermediate pipeline records. With timestamps 1700000000.123456 and 1700000000.123459 and a cutoff of 1700000000.123457, only the second record passes. The public encoder still prints doubles with Perl's precision. |
+| H4. Output delayed until EOF | Flush buffered output when the next read could block. All five live probes returned data before EOF on `dcf16a7`. At two records per second, grep on a pipe or terminal, fromsplit, and a worker xform each returned data after the first record. At 200 per second, grep returned data after three. This was a liveness check on a shared machine. |
+| H5. Multiplex child keys | Share successful literal and fuzzy bindings across child groups. A missing field in a later group no longer collapses rows or changes the selected column. Summing a reference still exposes the process-specific address. |
+| M1 and M6. Apache logs | Respect format list order, including a common prefix of a combined line. Emit `UNKNOWN` for unknown Woothee fields. |
+| M2. Comparison results in chains | Retain the scalar comparison separately from a JSON boolean inside the pipeline. A false comparison produces an empty CSV cell. |
+| M3 and M4. Group names and aggregate paths | Retain nested group keys on collision, keep siblings, and allow an aggregate such as `g/z=ct` to replace the scalar group `g`. The collision policy below is deterministic. |
+| M5. Invalid bytes | Intentional UTF-8 exception. Keep complete prior records, stop on the offending record and return 2. All 19 differences remain visible. Perl can copy the invalid bytes and TS can substitute U+FFFD. |
+
+The ledger also includes 147 preliminary mixed-escape stream discrepancies
+and nine paired open-writer and closed-reader probes, outside the reviewer's
+444 examples. The latter feed two records, wait for the first output,
+close the consumer and attempt 3,000 additional writes. Timing checks use
+the first-output observation, independent of how many bytes one read
+happens to return.
+
+#### Group key collisions
+
+Given two input rows with `g.p = 1` and `v` equal to 2 and 3, try
+`collate -k g/p` with the aggregators below. Changing only the Perl hash
+seed gave the following results in 15 trials per command. Native chooses
+the rightmost outcome, preserving both children where possible and
+reporting an error when a scalar and a parent object would occupy the
+same field. Use distinct names to avoid relying on a particular order.
+
+| Aggregator | Perl, 13 seeds | Perl, 2 seeds and native |
+|---|---|---|
+| `g/p=sum,v` | `{"g":{"p":5}}` | `{"g":{"p":1}}` |
+| `g/z=sum,v` | `{"g":{"z":5}}` | `{"g":{"p":1,"z":5}}` |
+| `g=ct` | `{"g":2}` | Failure, status 255 |
+
+### Reading the exploratory ledger
+
+The ledger is separate from the passing regression suite. Each line is
+one comparison, so many examples can expose the same bug. A fixed row
+matched on replay. An intended difference records the specific exception.
+An open bug means the divergence remains, even when it is confined to
+warnings, malformed input or an uncommon option combination. A matching
+result on a previously nondeterministic probe does not establish that it
+will always match. `at_review` and `replay` give the differing dimensions.
+`out` is stdout, `fmt` means the JSON parsed equally but differed in bytes,
+`rc` is exit status, `warn`, `diagnostic` and `err` describe stderr, and
+`files` covers generated files. The second reviewer compared diagnostic
+classes. The first replay compared diagnostic presence.
+
+This snapshot replays the small fixtures on [ec51049](https://github.com/benbernard/RecordStream/tree/ec5104908dec6502f77f922fc8b6d86bbbf12ee8).
+The second review's large streams were checked on `ba54700`, the third
+review's streams on `ef9bf47` and its live checks on `dcf16a7`. These counts
+include discrepancies found during replay, including byte differences
+omitted by looser comparisons during the reviews.
+
+| Review | Fixed | Intended | Open bug |
+|---|---:|---:|---:|
+| 1 | 2,266 | 409 | 546 |
+| 2 | 3,058 | 551 | 1,041 |
+| 3 | 259 | 251 | 90 |
+
+The [input archive](results/exploratory.jsonl.gz) contains synthetic
+arguments and input fixtures without local paths or captured process data.
+Large streams use the [original seeded generation order](../../native/tests/exploratory_streams.py).
+Use the following commands to check the index, inspect arguments, or write
+input. The reader never executes the saved programs.
+
+```sh
+python3 native/tests/exploratory.py
+python3 native/tests/exploratory.py 1/xs1/782
+python3 native/tests/exploratory.py 1/xs1/782 --stdin
+python3 native/tests/exploratory.py 2/big/s1/0 --stdin > sample.jsonl
+```
+
 
 ## Comparison results
 
@@ -331,9 +490,11 @@ collate, tocsv, totable, fromcsv and the join lookup.
 additional help, alias and Explorer commands panic with exit 101. The
 writers now propagate the I/O error. For example, run `grep 1` on
 `{"v":1.5}` with the read end closed before launch. Perl receives SIGPIPE,
-TS exits 0 and Rust returns the equivalent shell status 141 with empty
-stderr. The test covers ten closed-reader cases. Three further cases place
-invalid UTF-8 after 600,000 valid lines. File arguments, redirects and pipes
+TS exits 0 and Rust receives SIGPIPE on Unix, with empty stderr. The
+shell reports 141 and a waiting parent can see the signal directly. The
+test covers ten closed readers and nine writers held open, including an
+interpreter-backed transform and a chain. Two checks cover invalid or truncated UTF-8 after a complete JSON array.
+Three further cases place invalid UTF-8 after 600,000 valid lines. File arguments, redirects and pipes
 all preserve the complete prefix and return status 2. Reproduce on Linux
 with `python3 native/tests/pipes.py`.
 

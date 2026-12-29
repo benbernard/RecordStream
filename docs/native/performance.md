@@ -190,6 +190,56 @@ speedup to arbitrary user programs.
 python3 native/bench/review_snippets.py --output review-snippets.csv
 ```
 
+### Follow-up measurements
+
+The following repeat covers [`ba54700`](https://github.com/benbernard/RecordStream/tree/ba5470050144cbdd196a7d3c9c41a48a3651362e)
+on the same eight physical cores. The original matrix above was measured
+separately. The [mixed-input runs](results/review-throughput.csv) use the
+same generator and `grep '{{value}} > 49'`. Each median covers three
+trials, including process startup. An interpreter or a missing engine trace
+fails the run.
+
+| Size | Engine | Rows | Seconds | SD (s) | Records/s | CPU (s) | Peak KiB |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 1GB | Rust | 3,960,832 | 1.011 | 0.172 | 3,918,931 | 6.905 | 28,336 |
+| 10GB | Rust | 39,571,456 | 10.015 | 0.215 | 3,951,023 | 67.371 | 28,928 |
+
+These [predicates](results/review-predicates.csv) use nine runs. The
+[reviewer's commands](results/review-commands.csv) use seven. Each time
+is the median wall time in milliseconds. Both files also include CPU
+time, memory, variance information and the observed engine. The difference
+column compares the whole commands, including startup, conversion,
+interpreter work and communication. A positive number means Rust took
+longer. A failed reference has no timing.
+
+| Interpreter case | Rows | Rust and worker (ms) | Reference (ms) | Extra ms | Ratio |
+|---|---:|---:|---:|---:|---:|
+| Perl expression filter | 1 | 22.564 | Perl 45.262 | -22.698 | 0.50× |
+| JS filter | 1 | 31.200 | TS 101.558 | -70.358 | 0.31× |
+| Python SDK filter | 1 | 23.576 | TS 136.734 | -113.158 | 0.17× |
+| Perl SDK filter | 1 | 20.742 | TS 124.740 | -103.998 | 0.17× |
+| Perl expression filter | 1,000 | 33.012 | Perl 48.821 | -15.809 | 0.68× |
+| JS filter | 1,000 | 42.511 | TS 106.869 | -64.358 | 0.40× |
+| Python SDK filter | 1,000 | 33.095 | TS 149.223 | -116.128 | 0.22× |
+| Perl SDK filter | 1,000 | 28.378 | TS 172.147 | -143.769 | 0.16× |
+| Perl expression filter | 100,000 | 1113.793 | Perl 447.945 | +665.848 | 2.49× |
+| JS filter | 100,000 | 434.932 | TS 184.336 | +250.596 | 2.36× |
+| Python SDK filter | 100,000 | 803.415 | TS ENOBUFS | — | — |
+| Perl SDK filter | 100,000 | 790.668 | TS ENOBUFS | — | — |
+| JS assignment | 20,000 | 241.863 | TS 129.518 | +112.345 | 1.87× |
+| JS assignment | 100,000 | 885.151 | TS 216.274 | +668.877 | 4.09× |
+
+The automatic predicate, the fast language and the four non-JS review
+commands ran inside Rust. The explicit language cases above kept one
+worker process for each invocation. A worker still adds substantial cost,
+even when it stays open for every record.
+
+```sh
+python3 native/bench/run.py --cpus 0,1,2,3,4,5,6,7 --require-native --engines rust --sizes 1GB,10GB --cases grep --output review-throughput.csv
+python3 native/bench/snippets.py --cpus 0,1,2,3,4,5,6,7 --output review-predicates.csv
+python3 native/bench/review_snippets.py --output review-commands.csv
+```
+
 ## Arithmetic and parser experiments
 
 [Seven interleaved trials](results/arithmetic.csv) on the same 1 GB input

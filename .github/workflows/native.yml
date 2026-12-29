@@ -56,6 +56,7 @@ jobs:
           python native/tests/literals.py --report literals.json
           python native/diff.py --report differences.json
           python native/diff.py --group fuzz --report fuzz.json
+          python native/tests/exploratory.py
           python native/bench/run.py --sizes empty,ten,short --cases grep,xform,eval,sort,collate,fromcsv --runs 3 --require-native
       - name: Exercise local file and database drivers
         if: matrix.platform == 'linux-x64'
@@ -83,6 +84,8 @@ jobs:
           name: native-checks
           path: |
             differences.json
+            fuzz.json
+            fuzz-xs.json
             drivers.json
             isolated.json
             options.csv

@@ -17,7 +17,7 @@ are required for the differential tests.
 * The local suite passed 1,069 comparisons with JSON::PP and 730 data cases
   with each XS decoder. Those totals include 12 intentional arithmetic
   differences with PP, 30 with Cpanel::JSON::XS and 20 with JSON::XS.
-  All 44 optional driver cases passed.
+  All 51 optional driver cases passed.
   The [isolated mixed-input checks](../../native/tests/mixed.py) passed
   38/38 with no executables on PATH, including no snippet interpreter.
   The [isolated install](results/isolated.json) passed 54/54 checks
@@ -30,16 +30,16 @@ are required for the differential tests.
 
 ## What passed
 
-Of the 1,113 main and driver comparisons, **966 matched Perl** on stdout,
-diagnostic category and exit status. The other **147** passed a specific
+Of the 1,120 main and driver comparisons, **974 matched Perl** on stdout,
+diagnostic category and exit status. The other **146** passed a specific
 exception check. They include 70 TS extensions, 26 help differences,
-30 Unicode and packet encoding cases, 12 arithmetic cases, five
+29 Unicode and packet encoding cases, 12 arithmetic cases, five
 decoder differences and four checks involving changing addresses.
 [The case ledger](coverage.md#case-ledger) marks each one. TS differed
-from Perl in 919 of the 1,113 cases, including all 301 help cases.
+from Perl in 926 of the 1,120 cases, including all 301 help cases.
 
-All 1,113 comparisons used Rust for command processing. Of those,
-1,087 needed no snippet interpreter. The others evaluated user programs
+All 1,120 comparisons used Rust for command processing. Of those,
+1,094 needed no snippet interpreter. The others evaluated user programs
 in Perl (14), Node (7) or Python (5).
 The [option audit](review.md#command-line-and-option-audit) checks a
 representative use of each of 638 flag spellings. Four have plan checks
@@ -312,12 +312,12 @@ JSON encoders locally. Each variant passed all 730 data cases.
 [Proposed commands](suggestions.md) cover five sinks with synchronization
 examples, five sources and five transforms. These are design ideas only.
 
-The [independent review](review.md#independent-review) found six
-high-priority issues on the earlier build. The follow-up includes 112
-review cases per decoder, driver and arithmetic probes, and separate
-interpreter benchmarks. The reviewer sampled discrepancies from a larger
-exploratory run. Some of those remain unclassified. These tests establish
-agreement on selected cases. Exhaustive compatibility remains unproven.
+The [independent reviews](review.md#independent-review) found cases
+of silent data loss in earlier builds. The [exploratory ledger](results/exploratory.csv)
+distinguishes fixed cases, intended differences and open bugs. The passing
+regression suites cover selected examples. They do not establish compatibility
+on every input. Open discrepancies include coercion and undefined-value
+warnings, formatted output, malformed input and uncommon option combinations.
 Unknown invocations fail locally. Custom site module APIs and uncommon
 graph settings have partial test coverage. Live Oracle, MongoDB authentication
 and remote database TLS are unverified. Portable process tables omit fields
