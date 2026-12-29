@@ -1,3 +1,6 @@
+# Original native Explorer in tmux
+
+```text
 Native Explorer baseline at ddb3cdb, tmux 80x24.
 Launch: recs explorer orders.csv (two data rows).
 
@@ -108,3 +111,4 @@ N6   a tochart Enter -k price --width 30 Enter
 
 
 Invalid Explorer stage: tochart
+```

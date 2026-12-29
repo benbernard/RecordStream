@@ -1,6 +1,18 @@
 # Getting started with Explorer
 
-This walkthrough uses the native binary on your `PATH`, a UTF-8 terminal at least 80 columns wide and the eight rows in [orders.csv](./orders.csv). Run the examples from the repository root. The screens are text captured from tmux. Timings will vary.
+This walkthrough uses the native binary on your `PATH`, a UTF-8 terminal at least 80 columns wide and the eight rows in `docs/explorer/orders.csv`. Run the examples from the repository root. The screens are text captured from tmux. Timings will vary.
+
+```csv
+order,city,amount,status
+401,東京,44,paid
+402,Boston,12,returned
+403,Paris,27,paid
+404,東京,19,pending
+405,Montréal,35,paid
+406,Paris,82,paid
+407,Boston,60,paid
+408,Montréal,22,pending
+```
 
 ## Open and inspect the orders
 
@@ -35,7 +47,7 @@ If you see previous work for this file, press `n` for a fresh pipeline. Explorer
                             │
                             │
                             │
- fromcsv --header                                            8 cached · 177 ms
+ fromcsv --header                                    8 cached just now · 33 ms
  a add  A before  e edit  d del  Tab inspect  u undo  X export  ? help  q quit
 ```
 
@@ -118,7 +130,7 @@ Now put the largest orders first.
                             │
                             │
                             │
- sort -k 'amount=-n'                                         5 cached · 100 ms
+ sort -k 'amount=-n'                     5/8 (63%) · 5 cached just now · 41 ms
  a add  A before  e edit  d del  Tab inspect  u undo  X export  ? help  q quit
 ```
 
@@ -138,7 +150,7 @@ Move back to `sort` with `k`. Press `e`, then `Ctrl+U` to clear its arguments. T
 ────────────────────────────┼───────────────────────────────────────────────────
   1 fromcsv        8 cached │ ERROR at stage 3 · sort
     --header                │ recs: invalid arguments for sort
-  2 grep           5 cached │
+  2 grep           5 cached │ sort --not-a-flag
     --lang fast '{{status}}…│ e  Edit stage   r  Retry   u  Undo
  ›3 sort              ERROR │
     --not-a-flag            │

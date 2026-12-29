@@ -50,7 +50,7 @@ def main():
         "App.tsx":"main calls explorer::run and the editor",
         "reports":"Every Rust editor module is declared from mod.rs",
         "usePipeline.ts":"No React hook in Rust. The editor invokes reduce directly.",
-        "cache-manager.ts":"Rust actively uses the cache policy in its executor.",
+        "cache-manager.ts":"Rust actively uses the cache policy when persisting results.",
     }
     results=[]
     for label in cases:
@@ -61,7 +61,7 @@ def main():
         if name in ("getDownstreamStages","getEnabledStages"):src=files["model"]
         if name in exceptional:
             if name=="usePipeline.ts":assert "reduce(" in src
-            if name=="cache-manager.ts":assert "cache::retain(" in files["jobs"]
+            if name=="cache-manager.ts":assert "cache::retain(" in files["session"]
             check=exceptional[name]
         else:
             check=features[name]

@@ -14,7 +14,7 @@ Run `recs explorer` to pick earlier work, open a file with `o` or start empty wi
 
 For a JSON array, specify `-p 'fromjsonarray'`. Use a regular file for the data. The terminal supplies keyboard input. File arguments with spaces need quoting in the shell. Type the path itself in the file dialog.
 
-`i` opens the input list. Each input has its own cached results for the pipeline. A switch keeps the stage definitions, so use inputs with compatible formats or edit the reader. Removing an input leaves the original file intact. A file change detected on resume or rerun invalidates its old results. Press `r` on the first stage to reload a changed source.
+`i` opens the input list. Each input has its own cached results for the pipeline. A switch keeps the stage definitions, so use inputs with compatible formats or edit the reader. Removing an input leaves the original file intact. A file change detected on resume or rerun invalidates its old results. Press `r` on the first stage to reload a changed source. If a source goes offline, you can still inspect, fork and extend saved stage output. Restore the source before rerunning the reader.
 
 ## Build and edit
 
@@ -23,8 +23,9 @@ For a JSON array, specify `-p 'fromjsonarray'`. Use a regular file for the data.
 - Type a name and `Enter`, then arguments and `Enter`. You can also type the name, a space and its arguments without stopping.
 - `e` opens the selected arguments. `Ctrl+O` lets you change the operation. Review any retained arguments. A complete `recs OPERATION ...` in the argument field also replaces the operation.
 - An unquoted pipe at the end of the argument field applies the draft and opens the next picker. Quote or escape a literal pipe, including one inside a regular expression.
+- You can paste `recs sort -k city | recs totable` into the picker, or `-k city | totable` into the sort argument field. In a terminal with bracketed paste, Explorer waits for `Enter`. It checks the operation names and quoting together. Press `u` to undo the whole paste.
 - A quoting error leaves your draft open. A failing operation remains editable and blocks its descendants. Select the failed stage, fix it with `e` and confirm, or use `u`. Earlier results remain available.
-- Move stages with `J` and `K`. Disable a stage with `Space` to pass its input through. Press `d` to request deletion and `y` to confirm. Each change recomputes the affected suffix.
+- Move stages with `J` and `K`. Disable a stage with `Space` to pass its input through. Press `d` to request deletion and `y` to confirm. Each change recomputes the affected suffix. A running stage above the change continues.
 
 ### Preview and external commands
 
@@ -32,7 +33,7 @@ The form samples up to 32 input rows within 512 KiB. A short pause after typing 
 
 Use `!program` for an external command, for example `!head -n 10`. You can also remove the `recs ` prefix in the picker. Arguments are passed directly to the executable. To use shell features, run a shell explicitly and quote its script as one argument.
 
-User code, external programs, network sources and writers can have side effects. Where automatic preview is off, `Ctrl+E` requests a real sample run. This can change files or contact services. A preview has a three-second execution limit. Confirming runs the actual stage again. On resume, a saved command that needs explicit execution is marked stale until you press `r`. Check the command first.
+User code, external programs, network sources and writers can have side effects. Where automatic preview is off, `Ctrl+E` requests a real sample run. This can change files or contact services. A preview has a three-second execution limit. Confirming runs the actual stage again. On resume, an uncached saved command that needs explicit execution stays stale. Review the active branch, then use `r` to run it. Confirming an edited command permits that command alone. Neither gesture grants permission on a different branch.
 
 For expressions use `--lang fast` when possible. For example, `grep --lang fast '{{amount}} >= 40'` uses native evaluation. Unqualified snippets use the Explorer’s JavaScript convention and may need Node. The pipeline export includes the language choice.
 
@@ -57,7 +58,7 @@ Press `Enter` on a row to explore the full record. Fold nested arrays or objects
 
 In a table, use `l` to highlight the first column or `h` for the last. `g` prepares a filter on the selected row’s value. `s` prepares a sort. `c` prepares a `collate` with a count. You can adjust any of these drafts before applying it.
 
-Quick filters run natively. Simple values use `grep --lang fast`. Objects, arrays, fields with mixed string and non-string values and literal field names the expression parser cannot represent use `explorer --match-json KEY JSON`. This is a streaming filter, so exporting a filter such as `recs explorer --match-json 'a/b' '[1,2]'` does not start another terminal UI. It looks for a field named `a/b` containing the array `[1,2]`.
+Quick filters run natively. Simple string and boolean filters use `grep --lang fast`. Numbers, objects, arrays, mixed types and literal keys that the expression parser cannot represent use `explorer --match-json KEY JSON`. This is a streaming filter, so exporting a filter such as `recs explorer --match-json 'a/b' '[1,2]'` does not start another terminal UI. It looks for a field named `a/b` containing the array `[1,2]`. Quick sorts and groups escape slashes. Rename fields containing reserved key syntax such as commas before sorting or grouping.
 
 `F` opens Field Spotlight. It counts values across the whole stage, including rows outside the viewport. It reports frequencies, percentages and, for numeric values, minimum, mean and maximum. Select a value to filter, or sort or group by the field.
 
@@ -122,7 +123,7 @@ Files larger than 100 MiB prompt for a cache policy. The prompt shows a stronger
 | Selective | Stages pinned with `p`, shown with an asterisk |
 | None | No saved stage results |
 
-The inspector reads pages using a sparse index. A direct JSONL input can be indexed in place. Processing a stage uses a private working file even under the no-cache policy. While indexing large results, the first page can appear before the final count. You can still navigate, open help or cancel. Operations such as sort have their own memory and time requirements. Individual input lines above 32 MiB are rejected. Spotlight stops above 100,000 distinct values. For higher cardinalities, add a `collate` stage.
+The inspector reads pages using a sparse index. A direct JSONL input can be indexed in place. Processing a stage uses a private working file even under the no-cache policy. Moving between stages reuses those results for the duration of this visit. While indexing large results, the first page can appear before the final count. You can still navigate, open help or cancel. Operations such as sort have their own memory and time requirements. Individual input lines above 32 MiB are rejected. Spotlight stops above 100,000 distinct values. For higher cardinalities, add a `collate` stage.
 
 ## Export and compatibility
 

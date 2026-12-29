@@ -1,3 +1,6 @@
+# TypeScript Explorer in tmux
+
+```text
 │                                                                      │
 │ Edit: recs totable              [Esc(2x)] cancel  [Tab] switch panel │
 │                                                                      │
@@ -442,3 +445,4 @@ recs explorer                                 input:orders.csv   fork:main   [?]
 │   Counts number of (non-unique) records.                                     │
 └──────────────────────────────────────────────────────────────────────────────┘
 Error: Wrong number of arguments for aggregator count: expected 0, got 1  undo:3
+```

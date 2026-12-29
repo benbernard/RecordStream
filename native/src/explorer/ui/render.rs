@@ -252,10 +252,11 @@ impl View {
 
     fn table(&self, w: usize, h: usize) -> Vec<String> {
         let fields = list(&self.meta()["fieldNames"]);
+        let start = self.viewport_start().max(self.page.start);
         if fields.is_empty() {
-            return (self.row()..self.row() + h)
+            return (start..start + h)
                 .take_while(|i| self.page.get(*i).is_some())
-                .map(|i| format!(" {:>3}  {{}}", i + 1))
+                .map(|i| format!(" {}{:>3}  {{}}", pointer(i == self.row()), i + 1))
                 .collect();
         }
         let sample = &self.page.rows[..self.page.rows.len().min(64)];
@@ -297,7 +298,7 @@ impl View {
             slice(&value, self.pan(), area)
         };
         let mut lines = vec![format!("  {:>digits$} {}", "#", cells(None))];
-        for i in self.row()..self.row() + h.saturating_sub(1) {
+        for i in start..start + h.saturating_sub(1) {
             let Some(row) = self.page.get(i) else {
                 break;
             };
@@ -316,7 +317,7 @@ impl View {
             result.push("Field             Filled  Types · Sample".to_owned());
             for field in list(&self.meta()["schema"])
                 .iter()
-                .skip(self.row())
+                .skip(self.viewport_start())
                 .take(h.saturating_sub(1))
             {
                 let name = text(&field["name"]);
@@ -338,7 +339,8 @@ impl View {
             }
             return result;
         }
-        for i in self.row()..self.row().saturating_add(h) {
+        let start = self.viewport_start().max(self.page.start);
+        for i in start..start.saturating_add(h) {
             let Some(row) = self.page.get(i) else {
                 break;
             };
@@ -367,9 +369,18 @@ impl View {
         if self.mode() == "table" {
             return self.table(w, h);
         }
+        let start = self.viewport_start().max(self.page.start);
+        let cursor = self.row().saturating_sub(start) + usize::from(self.mode() == "schema");
         self.text_lines(h)
             .iter()
-            .map(|s| format!(" {}", slice(&clean(s), self.pan(), w.saturating_sub(1))))
+            .enumerate()
+            .map(|(i, s)| {
+                format!(
+                    "{}{}",
+                    pointer(self.inspecting() && i == cursor),
+                    slice(&clean(s), self.pan(), w.saturating_sub(1))
+                )
+            })
             .collect()
     }
     fn max_pan(&self) -> usize {
@@ -805,7 +816,7 @@ impl View {
                         [
                             "Cache all · keep all stage output",
                             "Cache selectively · p pins a stage",
-                            "No caching · recompute when revisiting",
+                            "No caching · discard working files on exit",
                         ]
                         .map(String::from),
                     );

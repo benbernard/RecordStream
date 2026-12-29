@@ -52,7 +52,7 @@ In **record detail**, use `j`/`k` or `↓`/`↑` for fields and `h`/`l` or `←`
 | `↑` / `↓` | Change the highlighted operation |
 | `Enter` or `Space` after a complete operation | Open the argument field. You may continue typing immediately after Space |
 | `Ctrl+O` | From arguments, select another operation and carry over the existing arguments |
-| `Enter` in arguments | Apply the draft |
+| `Enter` in arguments | Apply the draft. A bracketed paste can contain multiple stages separated by `\|`. One undo removes the entire edit |
 | Unquoted `\|` at the end of arguments | Apply the stage and start another. Quote or backslash-escape a literal pipe |
 | `Tab` / `Shift+Tab` | Cycle through form, input sample and output preview. The picker has only an input sample |
 | `PgUp` / `PgDn` | Page through operation documentation |

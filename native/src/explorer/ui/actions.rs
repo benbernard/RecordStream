@@ -557,25 +557,42 @@ impl View {
         }
         self.action(json!({"type":"SET_CURSOR","stageId":ids[next]}));
         self.reset_scroll();
-        if !self.deferred
-            && self.worker.is_none()
-            && self.s["lastError"].is_null()
-            && !self.meta().is_null()
-            && !cache::retain(&self.s["cacheConfig"], &self.s["cursorStageId"])
-        {
-            self.refresh(false)?;
-        }
         Ok(())
     }
 
     fn rerun(&mut self) -> io::Result<()> {
-        self.guard_saved = false;
+        if self.input()["source"]["path"]
+            .as_str()
+            .is_some_and(|p| data::stamp(Path::new(p)).is_err())
+            && self.saved_boundary().is_some_and(|i| {
+                self.position() <= i
+                    && !path(&self.s)[..self.position()].iter().any(|id| {
+                        let m = output(&self.s, text(id));
+                        m["paged"] == true && m["direct"] != true
+                    })
+            })
+        {
+            return Err(command::invalid(
+                "Source unavailable · keeping saved output",
+            ));
+        }
+        if self.running.as_deref() == Some(self.current()) {
+            self.stop();
+        }
         let cursor = self.s["cursorStageId"].clone();
         if cursor.is_null() {
             let key = format!("{}:", text(&self.s["activeInputId"]));
             self.s["cache"].as_object_mut().unwrap().shift_remove(&key);
         } else {
             self.action(json!({"type":"INVALIDATE_STAGE","stageId":cursor}));
+        }
+        if self.guard_saved {
+            for id in path(&self.s).iter().map(text) {
+                let cfg = &self.s["stages"][id]["config"];
+                if cfg["enabled"] == true && output(&self.s, id)["paged"] != true {
+                    self.consent.insert(id.to_owned(), cfg.clone());
+                }
+            }
         }
         self.reset_scroll();
         self.refresh(false)

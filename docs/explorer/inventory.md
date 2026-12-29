@@ -75,7 +75,7 @@ See the [verification guide](testing.md) for a regression test index and deliber
 
 ## Reproduce the TypeScript findings
 
-Build with `bun install --frozen-lockfile --ignore-scripts && bun run build`. Run `bin/recs explorer` in tmux with a disposable HOME and `EDITOR=/bin/true`. For `orders.csv` use the header `name,price` followed by `東京,10` and `Paris,3`. For `events.jsonl` write one JSON object per line. Unless testing lost input, wait until the record count appears before sending keys. The [initial captures](captures/typescript.txt) and [additional runs](captures/typescript-audit.txt) are actual `tmux capture-pane -p` output. The latter labels input batches, with `@` indicating literal text.
+Build with `bun install --frozen-lockfile --ignore-scripts && bun run build`. Run `bin/recs explorer` in tmux with a disposable HOME and `EDITOR=/bin/true`. For `orders.csv` use the header `name,price` followed by `東京,10` and `Paris,3`. For `events.jsonl` write one JSON object per line. Unless testing lost input, wait until the record count appears before sending keys. The [initial captures](captures/typescript.md) and [additional runs](captures/typescript-audit.md) are actual `tmux capture-pane -p` output. The latter labels input batches, with `@` indicating literal text.
 
 | ID | Steps | Observed result |
 |---|---|---|
@@ -99,7 +99,7 @@ Build with `bun install --frozen-lockfile --ignore-scripts && bun run build`. Ru
 
 ## Native baseline cases
 
-These additional findings follow from the native handlers, executor and serialization at `ddb3cdb`. Run the same recipes with the native executable. The regression suite exercises them with a private home. The [native baseline captures](captures/native-baseline.txt) show the input, deletion, replacement and chart failures.
+These additional findings follow from the native handlers, executor and serialization at `ddb3cdb`. Run the same recipes with the native executable. The regression suite exercises them with a private home. The [native baseline captures](captures/native-baseline.md) show the input, deletion, replacement and chart failures.
 
 | ID | Reproduction and failure |
 |---|---|

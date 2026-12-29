@@ -1,6 +1,6 @@
 //! Jobs own their subprocesses, temporary files and result channel. Replacing
 //! a job drops the entire channel, so a late result cannot enter a newer plan.
-use super::{cache, command, data, model::*, session};
+use super::{command, data, model::*, session};
 use serde_json::{json, Value as V};
 use std::{
     fs::File,
@@ -37,7 +37,6 @@ pub struct Preview {
 }
 
 pub enum Event {
-    Running(String),
     Sample(V),
     Ready(Artifact),
     Error(String, String),
@@ -192,6 +191,17 @@ impl Worker {
             err.rewind()?;
             let mut bytes = Vec::new();
             err.take(8192).read_to_end(&mut bytes)?;
+            // The standalone grep uses status 1 for a successful search
+            // with no matches. Do not collapse real diagnostics or a failed
+            // external command with a similar name into an empty result.
+            if cfg["operationName"] == "grep"
+                && cfg["external"] != true
+                && status.code() == Some(1)
+                && bytes.is_empty()
+                && file.as_file().metadata()?.len() == 0
+            {
+                return self.check();
+            }
             if bytes.is_empty() {
                 file.reopen()?.take(2048).read_to_end(&mut bytes)?;
             }
@@ -199,6 +209,12 @@ impl Worker {
             let message = message.trim();
             return Err(io::Error::other(if message.is_empty() {
                 format!("{} exited with {status}", command::name(cfg))
+            } else if message.contains("invalid arguments") && !list(&cfg["args"]).is_empty() {
+                format!(
+                    "{message}\n{} {}",
+                    command::name(cfg),
+                    command::arguments(cfg)
+                )
             } else {
                 message.to_owned()
             }));
@@ -218,7 +234,8 @@ struct Plan {
     input: V,
     input_id: String,
     stamp: V,
-    steps: Vec<Step>,
+    step: Step,
+    upstream: V,
 }
 
 impl Plan {
@@ -236,22 +253,35 @@ impl Plan {
         meta
     }
 
-    fn step(
-        &self,
-        worker: &Worker,
-        step: &Step,
-        previous: Option<&Path>,
-        upstream_text: bool,
-    ) -> io::Result<(PathBuf, bool)> {
+    fn run(&self, worker: &Worker) -> io::Result<()> {
+        worker.check()?;
+        let step = &self.step;
         let cfg = &step.cfg;
         let legacy = step.cached["legacy"] == true;
-        if !step.cached.is_null() && !legacy {
-            let path = data::file(&self.dir, &self.input, &step.cached)?;
-            if path.is_file() {
-                return Ok((path, data::is_text(&step.cached)));
+        let source = &self.input["source"];
+        let mut capture = None;
+        let path = if !self.upstream.is_null() {
+            Some(data::file(&self.dir, &self.input, &self.upstream)?)
+        } else if source["kind"] == "file" {
+            Some(PathBuf::from(text(&source["path"])))
+        } else if source["records"].is_array() {
+            let mut file = new_cache(&self.dir)?;
+            for r in list(&source["records"]) {
+                worker.check()?;
+                writeln!(file, "{r}")?;
             }
+            let path = file.path().to_owned();
+            capture = Some(file.into_temp_path());
+            Some(path)
+        } else {
+            None
+        };
+        let previous = path.as_deref();
+        if cfg["enabled"] == false && self.upstream["paged"] == true && !legacy {
+            // A disabled stage points to the same immutable bytes and index.
+            let meta = self.tag(step, self.upstream.clone(), self.upstream["token"].as_str());
+            return worker.send(Event::Ready(Artifact { meta, temp: None }));
         }
-        worker.send(Event::Running(step.id.clone()))?;
         let start = Instant::now();
         let input_path =
             || previous.ok_or_else(|| io::Error::other("No input. Press i to open a file."));
@@ -269,8 +299,8 @@ impl Plan {
             (file.path().to_owned(), Some(file.into_temp_path()), false)
         } else if step.id.is_empty() || cfg["enabled"] == false {
             let path = input_path()?.to_owned();
-            let rendered = upstream_text;
-            (path, None, rendered)
+            let rendered = raw_input(&path);
+            (path, capture, rendered)
         } else {
             if previous.is_none()
                 && !command::independent(cfg)
@@ -323,44 +353,7 @@ impl Plan {
             }
         }
         let meta = self.tag(step, scanned, token);
-        worker.send(Event::Ready(Artifact { meta, temp }))?;
-        Ok((path, rendered))
-    }
-
-    fn run(self, worker: &Worker) -> io::Result<()> {
-        let source = &self.input["source"];
-        let mut capture = None;
-        let mut path = if source["kind"] == "file" {
-            Some(PathBuf::from(text(&source["path"])))
-        } else if source["records"].is_array() {
-            let mut file = new_cache(&self.dir)?;
-            for r in list(&source["records"]) {
-                writeln!(file, "{r}")?;
-            }
-            let path = file.path().to_owned();
-            capture = Some(file);
-            Some(path)
-        } else {
-            None
-        };
-        let mut rendered = path.as_ref().is_some_and(|p| raw_input(p));
-        for step in &self.steps {
-            worker.check()?;
-            match self.step(worker, step, path.as_deref(), rendered) {
-                Ok((next, output_text)) => {
-                    if capture.as_ref().is_some_and(|f| f.path() == next) {
-                        capture.take().unwrap().keep().map_err(|e| e.error)?;
-                    }
-                    path = Some(next);
-                    rendered = output_text;
-                }
-                Err(e) => {
-                    worker.send(Event::Error(step.id.clone(), e.to_string()))?;
-                    break;
-                }
-            }
-        }
-        Ok(())
+        worker.send(Event::Ready(Artifact { meta, temp }))
     }
 }
 
@@ -395,44 +388,40 @@ fn seems_text(file: &Path) -> io::Result<bool> {
         .is_some_and(|b| *b != b'{'))
 }
 
-pub fn pipeline(s: &V, dir: PathBuf, limit: Option<usize>) -> Job {
+// Each handoff returns to the UI before the next stage is selected.
+// A downstream edit cannot launch an obsolete command or disturb the input
+// of a running, unchanged stage.
+pub fn pipeline(s: &V, dir: PathBuf, index: usize, source_available: bool) -> Job {
     let input_id = text(&s["activeInputId"]).to_owned();
     let input = s["inputs"][&input_id].clone();
-    let stamp = input["stamp"].clone();
-    let mut steps: Vec<_> = path(s)
-        .iter()
-        .take(limit.unwrap_or(usize::MAX))
-        .map(|id| Step {
-            id: text(id).to_owned(),
-            cfg: s["stages"][text(id)]["config"].clone(),
-            cached: if cache::retain(&s["cacheConfig"], id) {
-                output(s, text(id)).clone()
-            } else {
-                V::Null
-            },
-        })
-        .collect();
-    if path(s).is_empty() && !input.is_null() {
-        steps.push(Step {
-            id: String::new(),
-            cfg: V::Null,
-            cached: if cache::retain(&s["cacheConfig"], &V::Null) {
-                output(s, "").clone()
-            } else {
-                V::Null
-            },
-        });
-    }
+    let stamp = if source_available {
+        input["stamp"].clone()
+    } else {
+        V::Null
+    };
+    let ids = path(s);
+    let id = ids.get(index).map(text).unwrap_or_default();
+    let upstream = if index > 0 {
+        output(s, text(&ids[index - 1])).clone()
+    } else {
+        V::Null
+    };
+    let step = Step {
+        id: id.into(),
+        cfg: s["stages"][id]["config"].clone(),
+        cached: output(s, id).clone(),
+    };
     let plan = Plan {
         dir,
         input,
         input_id,
         stamp,
-        steps,
+        step,
+        upstream,
     };
     Job::start(move |w| {
         if let Err(e) = plan.run(w) {
-            let _ = w.send(Event::Error(String::new(), e.to_string()));
+            let _ = w.send(Event::Error(plan.step.id, e.to_string()));
         }
     })
 }

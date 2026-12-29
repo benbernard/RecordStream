@@ -100,32 +100,47 @@ impl View {
         self.auxiliary = Some(jobs::preview(source, text, cfg, self.form.opt_in));
     }
     fn draft_config(&self) -> io::Result<V> {
-        if self.form.query.starts_with("recs ") {
-            let mut cfgs = command::parse(&self.form.query)?;
-            if cfgs.len() != 1 {
-                return Err(command::invalid("Enter one stage at a time"));
-            }
-            return Ok(cfgs.remove(0));
+        let mut cfgs = self.draft_configs()?;
+        if cfgs.len() != 1 {
+            return Err(command::invalid(format!(
+                "Enter applies {} stages together",
+                cfgs.len()
+            )));
         }
-        let args = command::words(&self.form.query)?;
-        Ok(command::config(&self.form.op, &args))
+        Ok(cfgs.remove(0))
+    }
+    fn draft_configs(&self) -> io::Result<Vec<V>> {
+        let position = self.stage_number();
+        command::segments(&self.form.query)
+            .into_iter()
+            .enumerate()
+            .map(|(i, segment)| {
+                let cfg =
+                    if i == 0 && !segment.starts_with("recs ") && !segment.starts_with("recs-") {
+                        command::words(segment).map(|args| command::config(&self.form.op, &args))
+                    } else {
+                        command::parse_stage(segment)
+                    };
+                cfg.and_then(|v| {
+                    command::valid(&v)?;
+                    Ok(v)
+                })
+                .map_err(|e| command::invalid(format!("Stage {} · {e}", position + i)))
+            })
+            .collect()
     }
     fn commit(&mut self, pipe: bool) -> io::Result<()> {
-        let cfg = self
-            .draft_config()
-            .and_then(|v| {
-                command::valid(&v)?;
-                Ok(v)
-            })
-            .map_err(|e| command::invalid(format!("Stage {} · {e}", self.stage_number())))?;
+        let mut cfgs = self.draft_configs()?;
+        let cfg = cfgs.remove(0);
         let cursor = self.s["cursorStageId"].clone();
-        let action = match self.form.place {
+        let mut action = match self.form.place {
             Place::Before if !cursor.is_null() => {
                 json!({"type":"INSERT_STAGE_BEFORE","config":cfg,"beforeStageId":cursor})
             }
             Place::Replace => json!({"type":"UPDATE_STAGE_ARGS","stageId":cursor,"config":cfg}),
             _ => json!({"type":"ADD_STAGE","config":cfg,"afterStageId":cursor}),
         };
+        action["following"] = V::Array(cfgs);
         self.open(Main);
         self.edit(action)?;
         if pipe && self.modal == Main {
@@ -206,7 +221,15 @@ impl View {
             .replace("\\\r\n", " ")
             .replace("\\\n", " ")
             .replace(['\r', '\n'], " ");
-        self.input_text(&new, json!({}))
+        let value = if self.modal == Add && self.form.query == "recs " {
+            let s = new.trim_start();
+            s.strip_prefix("recs ")
+                .or_else(|| s.strip_prefix("recs-"))
+                .unwrap_or(s)
+        } else {
+            &new
+        };
+        self.input_text(value, json!({"paste":true}))
     }
 
     fn input_text(&mut self, input: &str, flags: V) -> io::Result<()> {
@@ -225,6 +248,9 @@ impl View {
         // Consent to preview a command applies only to those arguments.
         self.form.opt_in = false;
         if self.modal == Add {
+            if self.form.query == "recs recs " {
+                self.set_text("recs ".to_owned());
+            }
             self.selected = 0;
             self.form.doc = 0;
             let query = self
@@ -243,7 +269,7 @@ impl View {
             }
         }
         if self.modal == Edit {
-            if command::ends_pipe(&self.form.query) {
+            if input == "|" && flags["paste"] != true && command::ends_pipe(&self.form.query) {
                 self.form.query.pop();
                 self.form.query = self.form.query.trim_end().to_owned();
                 return self.commit(true);
@@ -348,11 +374,24 @@ impl View {
             .field()
             .ok_or_else(|| command::invalid("Highlight a column with h or l first"))?
             .to_owned();
+        if matches!(key, 's' | 'c') {
+            if field.contains(',') {
+                return Err(command::invalid(
+                    "Rename this field first · comma separates native keys",
+                ));
+            }
+            if field.is_empty() || field.starts_with('!') || field.contains(['=', '\\']) {
+                return Err(command::invalid(
+                    "Rename this field first · reserved native key syntax",
+                ));
+            }
+        }
+        let literal_key = || field.replace('/', "\\/");
         let (name, args) = match key {
-            's' => ("sort", vec!["-k".to_owned(), field]),
+            's' => ("sort", vec!["-k".to_owned(), literal_key()]),
             'c' => (
                 "collate",
-                vec!["-k".to_owned(), field, "-a".into(), "count".into()],
+                vec!["-k".to_owned(), literal_key(), "-a".into(), "count".into()],
             ),
             _ => {
                 // Spotlight counts JSON types separately. A string comparison
@@ -362,7 +401,7 @@ impl View {
                     .find(|v| v["name"] == field)
                     .map(|v| list(&v["types"]))
                     .unwrap_or_default();
-                let ambiguous = types.len() > 1 && types.iter().any(|t| t == "string");
+                let ambiguous = types.len() > 1 && !value.is_null();
                 let expr = if value.is_null() {
                     format!("!defined({{{{{field}}}}})")
                 } else {
@@ -370,6 +409,7 @@ impl View {
                 };
                 if !field.contains(['/', '{', '}'])
                     && !ambiguous
+                    && !value.is_number()
                     && !value.is_object()
                     && !value.is_array()
                     && crate::expr::Expr::parse(&expr, true).is_some()

@@ -17,7 +17,7 @@ use super::{
 use crossterm::event::{self, KeyCode as K, KeyEvent, KeyEventKind, KeyModifiers};
 use serde_json::{json, Value as V};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs,
     io::{self, IsTerminal, Write},
     path::{Path, PathBuf},
@@ -123,6 +123,11 @@ struct View {
     modal_pan: usize,
     export_top: usize,
     guard_saved: bool,
+    // Deliberately local to one visit. Neither a branch switch nor a
+    // different command restored by undo inherits consent.
+    consent: HashMap<String, V>,
+    source_available: bool,
+    worker_key: V,
     deferred: bool,
     sessions: Vec<V>,
     from_welcome: bool,
@@ -159,6 +164,9 @@ impl View {
             modal_pan: 0,
             export_top: 0,
             guard_saved: false,
+            consent: HashMap::new(),
+            source_available: true,
+            worker_key: V::Null,
             deferred: false,
             sessions: vec![],
             from_welcome: false,
@@ -250,6 +258,17 @@ impl View {
             data::len(self.meta())
         }
     }
+    // scrollOffset is the selected record. At the bottom of the data keep
+    // the preceding rows on screen without changing which one Enter opens.
+    fn viewport_start(&self) -> usize {
+        if self.mode() == "prettyprint" {
+            return self.row();
+        }
+        let tabs = usize::from(self.s["forks"].as_object().is_some_and(|m| m.len() > 1));
+        let labels = usize::from(matches!(self.mode(), "table" | "schema"));
+        let visible = self.height.saturating_sub(5 + tabs + labels).max(1);
+        self.row().min(self.count().saturating_sub(visible))
+    }
     fn field(&self) -> Option<&str> {
         if !self.inspecting() || self.mode() != "table" {
             return None;
@@ -284,21 +303,31 @@ impl View {
         if row != self.row() {
             self.s["inspector"]["scrollOffset"] = row.into();
         }
-        let row = if self.mode() == "schema" { 0 } else { row };
-        let remaining = data::len(self.meta()).saturating_sub(row);
+        let (start, selected) = if self.mode() == "schema" {
+            (0, 0)
+        } else {
+            (self.viewport_start(), row)
+        };
+        let remaining = data::len(self.meta()).saturating_sub(start);
         if remaining == 0
-            || (self.page.get(row).is_some()
+            || (self.page.get(start).is_some()
                 && self
                     .page
-                    .get(row + remaining.min(self.height).saturating_sub(1))
+                    .get(start + remaining.min(self.height).saturating_sub(1))
                     .is_some())
         {
             return;
         }
-        match self
-            .file()
-            .and_then(|p| Page::read(&p, self.meta(), row, self.height.saturating_mul(3).max(128)))
-        {
+        let limit = self.height.saturating_mul(3).max(128);
+        match self.file().and_then(|p| {
+            let page = Page::read(&p, self.meta(), start, limit)?;
+            // A page of very wide rows may hit the byte cap first.
+            if page.get(selected).is_none() && start < selected {
+                Page::read(&p, self.meta(), selected, limit)
+            } else {
+                Ok(page)
+            }
+        }) {
             Ok(page) => self.page = page,
             Err(e) => {
                 self.page = Page::default();
@@ -320,9 +349,15 @@ impl View {
             text(&action["type"]),
             "ADD_STAGE" | "INSERT_STAGE_BEFORE" | "UPDATE_STAGE_ARGS"
         );
+        let following = list(&action["following"]).len();
         if self.action(action) {
-            if committed && !self.deferred {
-                self.guard_saved = false;
+            if committed && self.guard_saved {
+                let last = self.position();
+                for id in &path(&self.s)[last.saturating_sub(following)..=last] {
+                    let id = text(id);
+                    self.consent
+                        .insert(id.to_owned(), self.s["stages"][id]["config"].clone());
+                }
             }
             self.s["focusedPanel"] = "pipeline".into();
             self.reset_scroll();
@@ -333,6 +368,7 @@ impl View {
 
     fn stop(&mut self) {
         self.worker = None;
+        self.worker_key = V::Null;
         self.partial = V::Null;
         self.running = None;
     }
@@ -346,7 +382,7 @@ impl View {
     }
 
     fn refresh(&mut self, resume: bool) -> io::Result<()> {
-        self.stop();
+        self.source_available = true;
         self.guard_saved |= resume;
         self.deferred = false;
         self.page = Page::default();
@@ -355,14 +391,14 @@ impl View {
         if !resume {
             self.s["lastError"] = V::Null;
         }
-        if let Some(path) = self.input()["source"]["path"].as_str() {
-            let path = Path::new(path);
+        if let Some(source) = self.input()["source"]["path"].as_str().map(PathBuf::from) {
             let input = text(&self.s["activeInputId"]).to_owned();
-            let stamp = data::stamp(path);
-            let size = fs::metadata(path).map(|v| v.len()).unwrap_or_default();
+            let stamp = data::stamp(&source);
+            let size = fs::metadata(&source).map(|v| v.len()).unwrap_or_default();
             if size > 100 * 1024 * 1024
                 && self.input()["approved"] != *stamp.as_ref().unwrap_or(&V::Null)
             {
+                self.stop();
                 self.dirty = false;
                 self.open(Large);
                 return Ok(());
@@ -370,6 +406,7 @@ impl View {
             match stamp {
                 Ok(stamp) => {
                     if !self.input()["stamp"].is_null() && self.input()["stamp"] != stamp {
+                        self.stop();
                         self.s["cache"]
                             .as_object_mut()
                             .unwrap()
@@ -380,60 +417,96 @@ impl View {
                     self.s["inputs"][&input]["stamp"] = stamp;
                 }
                 Err(e) => {
-                    if resume && !self.meta().is_null() && self.meta()["direct"] != true {
-                        self.message = "Source unavailable · showing saved output".into();
+                    self.source_available = false;
+                    if self.saved_boundary().is_some() {
+                        self.message = "Source unavailable · using saved output".into();
                     } else {
+                        self.stop();
                         let stage = path_first(&self.s);
-                        self.fail(stage, format!("Cannot read {}: {e}", path.display()));
+                        self.fail(stage, format!("Cannot read {}: {e}", source.display()));
+                        return Ok(());
                     }
-                    return Ok(());
                 }
             }
         }
         self.sync_page();
-        if resume && !self.s["lastError"].is_null() {
-            return Ok(());
+        if !resume || self.s["lastError"].is_null() {
+            self.schedule();
         }
-        if self.input().is_null() && path(&self.s).is_empty() {
-            return Ok(());
-        }
-        let needs = |id: &V| {
-            let m = output(&self.s, text(id));
-            m["paged"] != true || !cache::retain(&self.s["cacheConfig"], id)
-        };
-        if path(&self.s).is_empty() {
-            if !needs(&V::Null) {
-                return Ok(());
-            }
-        } else if !path(&self.s).iter().any(needs) {
-            return Ok(());
-        }
-        // Restoring a session may load local, read-only stages. Navigation
-        // (including switching to an uncached branch) cannot opt into running
-        // an external program or snippet. Run the safe prefix up to that point.
-        let limit = if self.guard_saved {
-            path(&self.s).iter().position(|id| {
-                let cfg = &self.s["stages"][text(id)]["config"];
-                needs(id)
-                    && output(&self.s, text(id))["legacy"] != true
-                    && cfg["enabled"] == true
-                    && !command::previewable(cfg)
-            })
-        } else {
-            None
-        };
-        if let Some(stop) = limit {
-            self.deferred = true;
-            self.message = "Uncached commands · press r to run this saved pipeline".into();
-            if !path(&self.s)[..stop].iter().any(needs) {
-                return Ok(());
-            }
-        }
-        self.worker = Some(jobs::pipeline(&self.s, self.dir.clone(), limit));
         Ok(())
     }
 
-    fn receive(&mut self, auxiliary: bool) -> io::Result<bool> {
+    // When the source is offline we can still run after the last cached
+    // stage, including a selective cache with gaps. A direct index points
+    // at the original input and cannot serve as a copy.
+    fn saved_boundary(&self) -> Option<usize> {
+        path(&self.s).iter().rposition(|id| {
+            let m = output(&self.s, text(id));
+            (m["paged"] == true && m["direct"] != true) || m["legacy"] == true
+        })
+    }
+
+    // Decide one stage at a time. Discarding a stale *plan* after an edit
+    // must not repeat a still-running, unchanged upstream command.
+    fn schedule(&mut self) {
+        self.deferred = false;
+        let ids = path(&self.s);
+        let start = if self.source_available {
+            0
+        } else {
+            self.saved_boundary().unwrap_or(0)
+        };
+        let next = if ids.is_empty() {
+            (!self.input().is_null() && output(&self.s, "")["paged"] != true).then_some(0)
+        } else {
+            (start..ids.len()).find(|&i| output(&self.s, text(&ids[i]))["paged"] != true)
+        };
+        let Some(index) = next else {
+            self.stop();
+            return;
+        };
+        let id = ids.get(index).map(text).unwrap_or_default().to_owned();
+        let cfg = &self.s["stages"][&id]["config"];
+        let meta = output(&self.s, &id);
+        if self.guard_saved
+            && cfg["enabled"] == true
+            && meta["legacy"] != true
+            && !command::previewable(cfg)
+            && self.consent.get(&id) != Some(cfg)
+        {
+            self.stop();
+            self.deferred = true;
+            self.message = "Uncached commands · press r to run this saved pipeline".into();
+            return;
+        }
+        let previous = index.checked_sub(1).map(|i| text(&ids[i]));
+        let token = previous.map(|id| &output(&self.s, id)["token"]);
+        let key = json!([
+            self.s["activeInputId"],
+            self.input()["stamp"],
+            self.source_available,
+            id,
+            cfg,
+            previous,
+            token,
+            meta["legacyStage"]
+        ]);
+        if self.worker.is_some() && self.worker_key == key {
+            return;
+        }
+        self.stop();
+        self.running = Some(id);
+        self.worker_key = key;
+        self.worker = Some(jobs::pipeline(
+            &self.s,
+            self.dir.clone(),
+            index,
+            self.source_available,
+        ));
+    }
+
+    fn receive(&mut self, auxiliary: bool, advance_jobs: bool) -> io::Result<bool> {
+        let mut completed = false;
         let mut changed = false;
         loop {
             let slot = if auxiliary {
@@ -452,10 +525,6 @@ impl View {
             };
             changed = true;
             match event {
-                ResultEvent::Running(id) => {
-                    self.running = Some(id);
-                    self.partial = V::Null;
-                }
                 ResultEvent::Sample(meta) => {
                     self.partial = meta;
                     self.page = Page::default();
@@ -463,6 +532,7 @@ impl View {
                 }
                 ResultEvent::Ready(artifact) => {
                     let meta = artifact.commit()?;
+                    completed = true;
                     if self.form.waiting_for.as_deref() == meta["stageId"].as_str() {
                         self.form.due = Some(Instant::now());
                     }
@@ -494,6 +564,9 @@ impl View {
                 ResultEvent::Preview(view) => self.form.sample = Some(view),
                 ResultEvent::Spotlight(v) => self.spotlight = v,
             }
+        }
+        if completed && advance_jobs {
+            self.schedule();
         }
         Ok(changed)
     }
@@ -531,7 +604,7 @@ impl View {
         if let Some(aux) = &mut self.auxiliary {
             aux.finish();
         }
-        self.receive(false)?;
+        self.receive(false, false)?;
         self.save()?;
         for token in self.owned.difference(&saved_tokens(&self.s)) {
             if let Ok(path) = session::artifact(&self.dir, token) {
@@ -585,7 +658,7 @@ pub fn run(s: V, base: &Path, launch: Launch) -> io::Result<i32> {
     let mut input = input::Input::default();
     loop {
         for auxiliary in [false, true] {
-            match view.receive(auxiliary) {
+            match view.receive(auxiliary, true) {
                 Ok(updated) => changed |= updated,
                 Err(e) => {
                     view.message = e.to_string();

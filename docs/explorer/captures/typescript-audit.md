@@ -1,3 +1,6 @@
+# Additional TypeScript runs
+
+```text
 ------- Tab l F
 │Inspector: fromcsv (2 records, cached 14s ago)                                │
 │#   name   price                                                              │
@@ -1489,3 +1492,4 @@ Copied pipe script!                                                             
 
 Clipboard bytes
 #!/usr/bin/env bash
+```

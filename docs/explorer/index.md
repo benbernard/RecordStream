@@ -37,7 +37,7 @@ The [walkthrough](getting-started.md) builds this four-stage pipeline at 80×24.
                             │
                             │
                             │
- totable                                                    7L cached · 192 ms
+ totable                                            7L cached just now · 44 ms
  a add  A before  e edit  d del  Tab inspect  u undo  X export  ? help  q quit
 ```
 

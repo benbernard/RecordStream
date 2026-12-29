@@ -10,7 +10,7 @@ pub fn invalid(s: impl Into<String>) -> io::Error {
 
 // Split while quotes are still present. Splitting the result of shlex::split
 // would confuse grep 'a|b', a literal "|" argument, and adjacent commands.
-fn segments(line: &str) -> Vec<&str> {
+pub fn segments(line: &str) -> Vec<&str> {
     let mut parts = Vec::new();
     let (mut start, mut quote, mut escaped) = (0, None, false);
     for (i, c) in line.char_indices() {
@@ -54,26 +54,25 @@ pub fn config(name: &str, args: &[String]) -> V {
     cfg
 }
 
+pub fn parse_stage(segment: &str) -> io::Result<V> {
+    let argv = words(segment)?;
+    let args = if argv.first().is_some_and(|a| a == "recs") {
+        &argv[1..]
+    } else {
+        &argv
+    };
+    let (name, args) = args
+        .split_first()
+        .ok_or_else(|| invalid("Empty stage in pipeline"))?;
+    let name = name.strip_prefix("recs-").unwrap_or(name);
+    if name.is_empty() || name == "!" || name.starts_with('-') {
+        return Err(invalid("Expected an operation name"));
+    }
+    Ok(config(name, args))
+}
+
 pub fn parse(line: &str) -> io::Result<Vec<V>> {
-    segments(line)
-        .into_iter()
-        .map(|segment| {
-            let argv = words(segment)?;
-            let args = if argv.first().is_some_and(|a| a == "recs") {
-                &argv[1..]
-            } else {
-                &argv
-            };
-            let (name, args) = args
-                .split_first()
-                .ok_or_else(|| invalid("Empty stage in pipeline"))?;
-            let name = name.strip_prefix("recs-").unwrap_or(name);
-            if name.is_empty() || name == "!" || name.starts_with('-') {
-                return Err(invalid("Expected an operation name"));
-            }
-            Ok(config(name, args))
-        })
-        .collect()
+    segments(line).into_iter().map(parse_stage).collect()
 }
 
 pub fn name(cfg: &V) -> String {

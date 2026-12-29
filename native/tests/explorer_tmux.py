@@ -1617,6 +1617,237 @@ class Explorer(unittest.TestCase):
         self.keys("Space")
         self.see("changed", "undo 2  redo 0", "fromcsv.*disabled")
 
+    def test_review_zero_matches(self):
+        for expr in ("--lang fast '.price > 99'", """'r.get("price") > 99'"""):
+            with self.subTest(expr=expr):
+                self.start("-p", "sort -k city", "events.jsonl")
+                self.see("input", "3 records", "東京")
+                self.keys("a", "grep", "Enter")
+                self.type(expr)
+                self.see("preview", "Output preview · 0 rows", absent=("exit status", "ERROR"))
+                self.keys("Enter")
+                self.see("empty", "grep.*0 cached", "No records", absent=("ERROR",))
+                self.keys("a", "totable", "Enter", "Enter")
+                self.see("output", "totable.*L cached", "text", absent=("ERROR", "blocked"))
+                self.keys("k")
+                self.see("upstream", "0 records", "No records")
+                self.quit()
+
+    def make_counter(self, name="observe", wait=False):
+        stage = self.d / name
+        stage.write_text("#!/bin/sh\necho started >> calls\n" +
+                         ("while ! test -f ready; do sleep .02; done\n" if wait else "") +
+                         "cat\n")
+        stage.chmod(0o700)
+
+    def test_review_consent_per_branch(self):
+        self.make_counter()
+        self.csv()
+        self.keys("f", "a", "!observe", "Enter", "Enter")
+        self.see("branch", "fork-1", "observe.*3 cached")
+        self.quit()
+        saved = self.active()
+        cache = self.sessions / saved["sessionId"] / "cache"
+        (cache / self.tokens()[self.active_stages()[-1]["id"]]).unlink()
+        self.start("-s", saved["sessionId"])
+        self.see("paused", "observe.*stale", "press r")
+        self.keys("b", "Up", "Enter")
+        self.see("main", "1/1", "fromcsv.*3 cached")
+        self.keys("a", "totable", "Enter", "Enter")
+        self.see("edit", "totable.*5L cached")
+        self.keys("r")
+        self.see("main-r", "totable.*5L cached")
+        self.keys("b", "Down", "Enter")
+        self.see("still-paused", "observe.*stale", "press r")
+        self.assertEqual((self.d / "calls").read_text(), "started\n")
+        self.keys("r")
+        self.see("ran", "observe.*3 cached")
+        self.assertEqual((self.d / "calls").read_text(), "started\n" * 2)
+
+    def test_review_consent_before_saved(self):
+        self.make_counter()
+        self.start("-p", "!observe", "orders.csv")
+        self.see("input", "observe.*3 cached")
+        self.quit()
+        key = self.active()["sessionId"]
+        self.start("-s", key)
+        self.see("resume", "observe.*3 cached")
+        self.keys("A", "sort", "Enter", "-k name", "Enter")
+        self.see("inserted", "sort.*3 cached", "observe.*stale", "press r")
+        self.assertEqual((self.d / "calls").read_text(), "started\n")
+        self.keys("r")
+        self.see("run", "observe.*3 cached")
+        self.quit()
+        self.start("--session", key, "orders.csv")
+        self.see("new-input", "sort.*3 cached", "observe.*stale", "press r")
+        self.assertEqual((self.d / "calls").read_text(), "started\n" * 2)
+
+    def test_review_filter_float_and_mixed(self):
+        rows = [{"price": n, "m": v, "id": i} for i, (n, v) in enumerate(
+            [(10.0, 1), (12.5, "1"), (10.0, 1.0), (3.75, True), (0.05, ""), (0.2, None)])]
+        rows.append({"price": 1.75, "id": 6})
+        (self.d / "mix.jsonl").write_text(jsonlines(rows))
+        self.start("mix.jsonl", env=dict(PATH=str(self.d)))
+        self.see("input", "7 records", "12.5")
+        self.keys("Tab", "l", "F")
+        self.see("price", "10.0.*28.6%")
+        self.keys("Enter", "Enter")
+        self.see("float", "2 records", "10.0", absent=("ERROR", "12.5"))
+        self.compare_exports(chain=False)
+        for i, value in enumerate([1, "1", 1.0, True, ""]):
+            self.keys("u")
+            self.see("undo", "7 records", "empty pipeline")
+            self.keys("Tab", *(["j"] * i), "l", "l", "g", "Enter")
+            self.see(f"exact-{i}", r"1 record\b", "1 cached")
+            saved = self.active()
+            token = self.tokens()[self.active_stages()[-1]["id"]]
+            matched = json.loads((self.sessions / saved["sessionId"] / "cache" / token).read_text())
+            self.assertEqual(matched["id"], i, value)
+
+    def test_review_none_navigation(self):
+        self.make_counter()
+        self.start("-p", "fromcsv --header | !observe | totable", "orders.csv")
+        self.see("ready", "totable.*5L cached")
+        self.quit()
+        saved = self.active()
+        saved["cacheConfig"]["cachePolicy"] = "none"
+        saved["cacheManifest"] = []
+        (self.sessions / saved["sessionId"] / "session.json").write_text(json.dumps(saved))
+        self.start("-s", saved["sessionId"])
+        self.see("paused", "observe.*stale", "press r")
+        self.keys("r")
+        self.see("ran", "totable.*5L ready")
+        for _ in range(2):
+            self.keys("Home")
+            self.see("reader", "1/3", "3 records", "東京", absent=("running",))
+            self.keys("Down")
+            self.see("program", "2/3", "3 records", "Paris", absent=("running",))
+            self.keys("End")
+            self.see("end", "3/3", "5 lines", absent=("running",))
+        self.assertEqual((self.d / "calls").read_text(), "started\n" * 2)
+        self.quit()
+        self.assertEqual(self.tokens(), {})
+
+    def paste(self, value):
+        self.log("paste", repr(value))
+        self.tmux("set-buffer", "--", value)
+        self.tmux("paste-buffer", "-pt", "ui")
+
+    def test_review_paste_program(self):
+        self.csv()
+        self.keys("a")
+        self.see("picker", "Search")
+        self.paste("recs sort -k name | recs totable")
+        self.see("draft", "Edit: sort", "totable", absent=("fromatomfeed",))
+        self.keys("Enter")
+        self.see("batch", "sort.*3 cached", "totable.*5L cached", "undo 1")
+        self.assertEqual([s["config"]["operationName"] for s in self.active_stages()],
+                         ["fromcsv", "sort", "totable"])
+        self.keys("u")
+        self.see("undo", "1/1", "3 records", absent=("sort", "totable"))
+        self.keys("C-r")
+        self.see("redo", "totable.*5L cached", "Paris")
+
+    def test_review_paste_arguments(self):
+        self.csv()
+        self.keys("a", "sort", "Enter")
+        self.see("edit", "Edit: sort")
+        self.paste("-k name | bogus-operation | totable")
+        self.keys("Enter")
+        self.see("invalid", "Stage 3", "bogus-operation", "Edit: sort")
+        self.assertEqual(len(self.active_stages()), 1)
+        self.keys("C-u")
+        self.paste("-k name | tocsv -k name,price")
+        self.keys("Enter")
+        self.see("batch", "sort.*3 cached", "tocsv.*4L cached", "Paris,3")
+        self.compare_exports()
+        self.keys("e", "C-u")
+        self.paste("recs grep --lang fast '.price >= 7' | recs totable")
+        self.keys("Enter")
+        self.see("replace", "grep.*2 cached", "totable.*4L cached", absent=("tocsv",))
+
+    def test_review_literal_sort_group(self):
+        rows = [{"a/b": n, "last, first": "Q"} for n in [3, 1, 2]]
+        (self.d / "literal.jsonl").write_text(jsonlines(rows))
+        self.start("literal.jsonl")
+        self.see("input", "3 records", "a/b")
+        for key in ("s", "c"):
+            self.keys("Tab", "l", key, "Enter")
+            self.see("literal-" + key, "3 records", "a/b", absent=("null", "ERROR"))
+            saved = self.active()
+            token = self.tokens()[self.active_stages()[-1]["id"]]
+            content = (self.sessions / saved["sessionId"] / "cache" / token).read_text()
+            records = [json.loads(line) for line in content.splitlines()]
+            self.assertEqual(len(records), 3)
+            if key == "s":
+                self.assertEqual([r["a/b"] for r in records], [1, 2, 3])
+            else:
+                self.assertEqual(sorted(r["a/b"] for r in records), [1, 2, 3])
+                self.assertTrue(all(r["count"] == 1 for r in records))
+            self.compare_exports()
+            self.keys("u")
+            self.see("undo", "empty pipeline", "3 records")
+        self.keys("Tab", "h")
+        for key in ("s", "c"):
+            self.keys(key)
+            self.see("comma-" + key, "Rename", "comma", absent=("Edit:",))
+            self.assertEqual(self.active_stages(), [])
+
+    def test_review_edit_below_running(self):
+        self.make_counter(wait=True)
+        self.start("-p", "!observe", "orders.csv")
+        self.see("slow", "observe.*running")
+        self.wait_file("calls")
+        self.keys("a", "topn", "Enter", "-n 1", "Enter")
+        self.see("added", "observe.*running", "topn.*stale")
+        self.keys("e", "C-u", "-n 2", "Enter")
+        self.see("updated", "observe.*running", "topn.*stale", "-n 2")
+        self.keys("a", "totable", "Enter", "Enter")
+        self.see("tail", "observe.*running", "totable.*stale")
+        (self.d / "ready").touch()
+        self.see("done", "observe.*3 cached", "topn.*2 cached", "totable.*4L cached", "Paris")
+        self.assertEqual((self.d / "calls").read_text(), "started\n")
+
+    def test_review_missing_source(self):
+        self.csv()
+        self.quit()
+        original = self.tokens()
+        (self.d / "orders.csv").rename(self.d / "moved.csv")
+        self.start("-s", self.active()["sessionId"])
+        self.see("offline", "Source unavailable", "3 records", "東京")
+        self.keys("f")
+        self.see("branch", "fork-1", "3 records", "東京", absent=("ERROR",))
+        self.keys("a", "sort", "Enter", "-k name", "Enter")
+        self.see("new-stage", "sort.*3 cached", "Paris", absent=("ERROR",))
+        self.keys("Home", "r")
+        self.see("cannot-reload", "unavailable", "3 records", absent=("ERROR",))
+        self.keys("b", "Up", "Enter")
+        self.see("main", "1/1", "3 records", "東京")
+        self.assertEqual({k: self.tokens()[k] for k in original}, original)
+        (self.d / "moved.csv").rename(self.d / "orders.csv")
+        self.keys("r")
+        self.see("back-online", "fromcsv.*3 cached", "Paris", absent=("unavailable",))
+
+    def test_review_end_context(self):
+        rows = [{"city": f"store-{n:03}"} for n in range(300)]
+        (self.d / "stores.jsonl").write_text(jsonlines(rows))
+        self.start("stores.jsonl")
+        self.see("start", "300 records", "store-000")
+        self.keys("Tab", "End")
+        self.see("bottom", "row 300/300", "store-295", r"›\s*300\s+store-299")
+        self.keys("Enter")
+        self.see("detail", "Record #300", "store-299")
+        self.keys("q", "t", "t", "End")
+        self.see("json", "row 300/300", "store-295", "store-299")
+        self.keys("Tab", "a", "tocsv", "Enter", "-k city", "Enter")
+        self.see("render", "301 lines")
+        self.keys("Tab", "End")
+        self.see("last-lines", "line 301/301", "store-295", "store-299")
+
+    def test_review_bad_option(self):
+        self.start("-p", "sort --not-a-sort-flag | totable", "orders.csv")
+        self.see("broken", "ERROR at stage 2", "blocked", r"│.*--not-a-sort-flag")
+
 
 if __name__ == "__main__":
     tests = unittest.TestSuite(Explorer(n) for n in unittest.defaultTestLoader.getTestCaseNames(Explorer)

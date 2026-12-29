@@ -1,3 +1,6 @@
+# Building reports in native Explorer
+
+```text
 Native Explorer · two free-form tmux sessions during development at 80×24
 
 The input files are examples. The lines between headings are capture-pane text.
@@ -594,3 +597,4 @@ Dublin	ruler	70	12	12.10
                             │
  tochart -k available --label-key store --title 'A…  5L cached 26s ago · 18 ms
  a add  A before  e edit  d del  Tab inspect  u undo  X export  ? help  q quit
+```

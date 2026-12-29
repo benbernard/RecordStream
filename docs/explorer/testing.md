@@ -28,11 +28,11 @@ The existing compatibility checks also run with Bun as a test harness. `native/t
 
 ## Free-form sessions
 
-The [native session captures](captures/native-manual.txt) include example inputs and keystrokes from two manual sessions during development. One parses a log, uses a Vim edit to change the status threshold from 400 to 500, compares the charts and forks a pretty-printed report. The other aggregates inventory from a TSV file, computes available units, inserts a threshold before the sort, forks to CSV and resumes the chart. The chart and table let you check the counts and totals by hand.
+The [native session captures](captures/native-manual.md) include example inputs and keystrokes from two manual sessions during development. One parses a log, uses a Vim edit to change the status threshold from 400 to 500, compares the charts and forks a pretty-printed report. The other aggregates inventory from a TSV file, computes available units, inserts a threshold before the sort, forks to CSV and resumes the chart. The chart and table let you check the counts and totals by hand.
 
 ## From baseline to regression tests
 
-The [inventory](inventory.md) contains reproduction steps and the [TypeScript](captures/typescript.txt), [additional TypeScript](captures/typescript-audit.txt) and [native baseline](captures/native-baseline.txt) terminal captures. The table lists search terms for `--filter`. Tests check actual data, saved state or command output in addition to the UI where possible. A changed prompt can also make a test fail on an older binary. The recorded reproduction, rather than a timeout alone, identifies the original behavior.
+The [inventory](inventory.md) contains reproduction steps and the [TypeScript](captures/typescript.md), [additional TypeScript](captures/typescript-audit.md) and [native baseline](captures/native-baseline.md) terminal captures. The table lists search terms for `--filter`. Tests check actual data, saved state or command output in addition to the UI where possible. A changed prompt can also make a test fail on an older binary. The recorded reproduction, rather than a timeout alone, identifies the original behavior.
 
 | Finding | Driver case or check |
 |---|---|
@@ -54,6 +54,22 @@ The [inventory](inventory.md) contains reproduction steps and the [TypeScript](c
 | N8 | `middle_N7` and `rerun_N8` assert unchanged upstream file tokens, replaced downstream tokens, move, disable, confirm/cancel delete, undo and redo |
 | Additional regressions | `relative_count_and_age`, `long_error_message`, `saved_stdin_capture` and `quick_nested_without_runtime` verify status information, diagnostic scrolling, embedded input export and exact field matching |
 | Other key paths | `vim`, `preview`, `picked_operation`, `long_arguments`, `clipboard_detail`, `no_implicit_external`, `clean_and_list` and `no_interpreters` |
+
+## Independent review
+
+The first independent pass used a separate home and tmux server. The following cases reproduce what the reviewer saw. Run `--filter 'review_|guard_collate|saved_plus_pipeline'` to repeat them.
+
+| Gesture | Check |
+|---|---|
+| Filter out every record, preview, then add a renderer | `review_zero_matches` checks an empty result with fast and JS expressions |
+| Resume a saved program, edit another fork, return, change inputs or insert before the program | `review_consent` and `saved_plus_pipeline` check an invocation log and the paused prompt |
+| Type a collate operation with a user-defined aggregator or key | `guard_collate` checks that automatic preview stays off |
+| Filter 10.0, or select 1, "1", 1.0, true and the empty string in one column | `review_filter_float` compares exact records and exported output |
+| Navigate without persistent caching, or edit below a slow stage | `review_none_navigation` and `review_edit_below_running` count the number of starts |
+| Paste a prefixed pipeline or several stages into an argument field | `review_paste` checks validation, undo and replacement |
+| Sort or group by `a/b` or `last, first` | `review_literal` checks escaped literal keys and guidance for reserved syntax |
+| Temporarily move the source file, fork and extend the saved result | `review_missing_source` checks saved bytes, offline rerun and recovery |
+| Go to the end of a long result or supply an invalid flag | `review_end_context` and `review_bad_option` check neighboring rows and the offending argument |
 
 ## Compatibility choices
 

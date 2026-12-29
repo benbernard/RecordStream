@@ -226,6 +226,17 @@ pub fn reduce(s: &mut V, a: &V) -> bool {
     if change(s, a).is_none() {
         return false;
     }
+    // A pasted pipeline was checked as a whole before the first edit.
+    // Keep one undo entry, including when replacing a stage in the middle.
+    if matches!(
+        op,
+        "ADD_STAGE" | "INSERT_STAGE_BEFORE" | "UPDATE_STAGE_ARGS"
+    ) {
+        for cfg in list(&a["following"]) {
+            let next = json!({"type":"ADD_STAGE","afterStageId":s["cursorStageId"],"config":cfg});
+            change(s, &next);
+        }
+    }
     if let Some(previous) = edit {
         let stack = s["undoStack"].as_array_mut().unwrap();
         stack.push(json!({"snapshot":previous,"label":describe(a),"timestamp":now()}));
@@ -273,7 +284,7 @@ fn change(s: &mut V, a: &V) -> Option<()> {
                         cfg["args"] = a["args"].clone();
                     }
                     if stage["config"] == cfg {
-                        return None;
+                        return (!list(&a["following"]).is_empty()).then_some(());
                     }
                     s["stages"][sid]["config"] = cfg
                 }
@@ -575,6 +586,43 @@ mod tests {
             assert!(reduce(&mut s, &json!({"type":"REDO"})));
             assert_eq!(output(&s, text(&ids[0]))["token"], ids[0]);
         }
+    }
+
+    #[test]
+    fn pasting_after_an_unchanged_command_keeps_its_output_and_undoes_once() {
+        let mut s = build();
+        let ids = path(&s).to_vec();
+        let before = list(&s["undoStack"]).len();
+        s["cursorStageId"] = ids[1].clone();
+        let paste = json!({
+            "type": "UPDATE_STAGE_ARGS", "stageId": ids[1],
+            "config": s["stages"][text(&ids[1])]["config"],
+            "following":[
+                {"operationName":"topn","args":["-n","1"],"enabled":true},
+                {"operationName":"flatten","args":[],"enabled":true}
+            ]
+        });
+        assert!(reduce(&mut s, &paste));
+        let edited = path(&s).to_vec();
+        assert_eq!(edited.len(), 5);
+        assert_eq!(edited[4], ids[2]);
+        assert_eq!(s["cursorStageId"], edited[3]);
+        assert_eq!(
+            s["stages"][text(&edited[2])]["config"]["operationName"],
+            "topn"
+        );
+        assert_eq!(
+            s["stages"][text(&edited[3])]["config"]["operationName"],
+            "flatten"
+        );
+        assert_eq!(list(&s["undoStack"]).len(), before + 1);
+        assert_eq!(output(&s, text(&ids[1]))["token"], ids[1]);
+        assert!(output(&s, text(&ids[2])).is_null());
+        assert!(reduce(&mut s, &json!({"type":"UNDO"})));
+        assert_eq!(path(&s), ids);
+        assert_eq!(s["cursorStageId"], ids[1]);
+        assert!(reduce(&mut s, &json!({"type":"REDO"})));
+        assert_eq!(path(&s), edited);
     }
 
     #[test]
