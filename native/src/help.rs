@@ -90,7 +90,7 @@ pub fn show(args: &[String]) -> io::Result<Option<i32>> {
                 .lines()
                 .map(|row| row.split('\t').next().unwrap())
                 .filter(|name| !name.starts_with("DBHandle/"))
-                .chain(["fromarrow", "toarrow"])
+                .chain(["fromarrow", "toarrow", "fromparquet", "toparquet"])
                 .collect::<Vec<_>>();
             commands.sort_unstable();
             for name in commands {

@@ -61,6 +61,8 @@ jobs:
           python native/tests/fromarchive.py
           python -m pip install --only-binary=:all: pyarrow==27.0.0
           python native/tests/arrow.py
+          python -m pip install --only-binary=:all: pyarrow==27.0.0
+          python native/tests/parquet.py
           python native/tests/standalone.py --report standalone.json
           python native/tests/perl_api.py --report perl-api.json
           python native/tests/legacy.py --report legacy.json

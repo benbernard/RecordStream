@@ -457,3 +457,5 @@ any of several tied modes or order unmatched join keys differently.
 The native implementation makes a deterministic choice in those cases.
 
 See [reading and writing Arrow](arrow.md) for the command and format contract.
+
+See [reading and writing Parquet](parquet.md) for the command and format contract.

@@ -27,6 +27,7 @@ mod json;
 mod logs;
 mod mongo;
 mod ordered;
+mod parquet_io;
 mod pcap;
 mod pipeline;
 mod pivot;
@@ -94,6 +95,18 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
             columnar::help(include_str!("../../docs/native/arrow.md"), name)?;
         } else {
             ipc::run(name == "toarrow", flags).map_err(columnar::io_error)?;
+        }
+        return Ok(0);
+    }
+    if matches!(name, "toparquet" | "fromparquet") {
+        if flags
+            .iter()
+            .take_while(|a| a.as_str() != "--")
+            .any(|a| matches!(a.as_str(), "--help" | "-h"))
+        {
+            columnar::help(include_str!("../../docs/native/parquet.md"), name)?;
+        } else {
+            parquet_io::run(name == "toparquet", flags).map_err(columnar::io_error)?;
         }
         return Ok(0);
     }

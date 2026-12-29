@@ -10,6 +10,8 @@ arrow-ipc = { version = "60.3.0", default-features = false, features = ["lz4", "
 arrow-array = { version = "60.3.0", features = ["chrono-tz"] }
 arrow-schema = "60.3.0"
 arrow-json = { version = "60.3.0", default-features = false }
+parquet = { version = "60.3.0", default-features = false, features = ["arrow", "snap"] }
+arrow-select = "60.3.0"
 base64 = "0.22"
 zip = { version = "=9.10.1", default-features = false, features = ["deflate-flate2-zlib"] }
 memchr = "2"
@@ -21,7 +23,7 @@ sonic-rs = "0.5"
 regex = "1"
 unicode-width = "0.2.3"
 simdutf8 = "0.1.5"
-serde = "1.0.230"
+serde = { version = "1.0.230", features = ["derive"] }
 miniz_oxide = "0.9.1"
 rusqlite = { version = "0.44.0", features = ["bundled","column_decltype"] }
 quick-xml = { version = "0.43.0", features = ["encoding"] }

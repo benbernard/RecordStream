@@ -25,10 +25,11 @@ const noUpdateCheck = Boolean(process.env["RECS_RUNTIME"]) || args.includes("--n
 // A single binary codec keeps file and stream formats identical across CLIs.
 function runCodec(args: string[]): void {
   const name = args[0] === "help" ? args[1] : args[0];
-  if (!["fromarrow", "toarrow"].includes(name ?? "")) return;
+  const codec = /^(?:from|to)(arrow|parquet)$/.exec(name ?? "");
+  if (!codec) return;
   const native = process.env["RECS_NATIVE"];
   if (!native || !isAbsolute(native) || process.env["RECS_CODEC_ACTIVE"]) {
-    console.error("Set RECS_NATIVE to the absolute path of native recs for arrow");
+    console.error(`Set RECS_NATIVE to the absolute path of native recs for ${codec[1]}`);
     process.exit(1);
   }
   try {
@@ -78,7 +79,7 @@ if (!command || command === "help" || command === "--help" || command === "-h") 
     // recs help  /  recs --help  /  recs (no args)
     const docs = loadAllDocs();
     console.log(formatCommandList(docs));
-    console.log("\nBinary formats (Perl and TS launchers use RECS_NATIVE)\n  fromarrow    toarrow");
+    console.log("\nBinary formats (Perl and TS launchers use RECS_NATIVE)\n  fromarrow    toarrow\n  fromparquet    toparquet");
   }
   process.exit(0);
 }
@@ -106,7 +107,11 @@ if (command === "install-manpages") {
 }
 
 if (command === "--list" || command === "-l" || command === "list") {
-  const docs = [...loadAllDocs(), { name: "fromarrow" }, { name: "toarrow" }];
+  const docs = [
+    ...loadAllDocs(),
+    { name: "fromarrow" }, { name: "toarrow" },
+    { name: "fromparquet" }, { name: "toparquet" },
+  ];
   for (const doc of docs.sort((a, b) => a.name.localeCompare(b.name))) {
     console.log(doc.name);
   }
