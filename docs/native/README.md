@@ -30,13 +30,16 @@ are required for the differential tests.
 
 ## What passed
 
-Of the 1,138 main and driver comparisons, **993 matched Perl** on stdout,
-diagnostic category and exit status. The other **145** passed a specific
-exception check. They include 70 TS extensions, 26 help differences,
-29 Unicode and packet encoding cases, 12 arithmetic cases, four
+Of the 1,138 main and driver comparisons, **996 matched Perl** on stdout,
+diagnostic category and exit status. The other **142** passed a specific
+exception check. They include 70 TS extensions, 24 help differences,
+29 Unicode and packet encoding cases, 12 arithmetic cases, three
 decoder differences and four checks involving changing addresses.
 [The case ledger](coverage.md#case-ledger) marks each one. TS differed
 from Perl in 944 of the 1,138 cases, including all 301 help cases.
+These counts depend on installed Perl modules. For example, the two
+`fromatomfeed` help comparisons match when Perl can load its feed
+reader. Without the required modules, Perl reports a dependency error.
 
 All 1,138 comparisons used Rust for command processing. Of those,
 1,112 needed no snippet interpreter. The others evaluated user programs
