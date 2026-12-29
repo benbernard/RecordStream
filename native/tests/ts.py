@@ -74,6 +74,9 @@ def adapt(c):
             if not args[n].startswith("recs-"):
                 args[n]="recs-"+args[n]
             if args[n]=="recs-xform":args[n+1:n+1]=["--lang","js"]
+        # TS supports writing groups to separate files. Perl rejects these switches.
+        if "--output-file-key" in args or "--output-file-eval" in args:
+            args.insert(0, "--ts")
     # Second-moment accumulators are public registry aliases in TS
     # only. Perl's registry rejects the same command line with exit 255.
     if k=="collate" and "ord2" in " ".join(args):
@@ -90,7 +93,7 @@ def verify(c,work,exe,env):
     args=adapt(c)
     if not args:return "unit", ""
     if "db" in c:(work/"join.jsonl").write_text(c["db"])
-    if args[0]=="multiplex":
+    if c["args"][0]=="multiplex":
         for path in re.findall(r'work/[^" ]+',c["input"]+" "+" ".join(args)):
             (work/path).parent.mkdir(parents=True,exist_ok=True)
     try:
@@ -121,7 +124,7 @@ def verify(c,work,exe,env):
         if "O'Brien" in c["input"]:parts.append("O''Brien")
         if "--key" in args and '"age"' in actual:return "fail","unselected age column"
         if all(s in actual for s in parts):return "pass",""
-    if args[0]=="multiplex" and ("--output-file-eval" in args or "--output-file-key" in args):
+    if c["args"][0]=="multiplex" and ("--output-file-eval" in args or "--output-file-key" in args):
         groups={}
         for row in map(json.loads,c["input"].splitlines()):
             if "--output-file-key" in args:
