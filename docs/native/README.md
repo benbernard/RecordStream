@@ -194,6 +194,16 @@ to user snippets as `Record.sdk`. Run only trusted snippets, generated commands 
 shell stages. Set `RECS_TRACE_BACKEND=1` to see `recs-backend=rust` plus a
 `recs-snippet` line whenever an interpreter is launched.
 
+On Unix the evaluator reads requests on a dedicated file descriptor.
+A command run by a snippet can still read standard input. With redirected
+input, such a command can consume subsequent records. With a pipe,
+the record reader may already have buffered those bytes. Redirect a
+child's stdin explicitly when it should read no data. The Perl worker
+captures ordinary prints and direct writes separately from the records
+sent down a chain. On Windows the Perl worker reserves stdin for requests
+and gives child processes an empty input stream. CI builds and unit-tests
+on Windows but does not test interactive interpreter I/O there.
+
 An expression such as `collate -A 'p= my $n=90; perc($n,"latency")'`
 runs its Perl setup once to build the aggregation plan. Rust evaluates
 the resulting percentile across the stream. A captured Perl expression

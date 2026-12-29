@@ -828,6 +828,56 @@ invalid database options. The first-row-only Perl exception state is
 classified as a history-dependent exception. The TypeScript index has
 458 rows under its byte comparison rules.
 
+### Seventeenth independent review
+
+A new read-only reviewer exercised
+[c30d2a6](https://github.com/benbernard/RecordStream/tree/c30d2a6e84ea2dd82c91c2ad8ffa30e84b9e2c8f)
+(SHA-256 `a5110250cb6a311c7092f6dd1316c02f3c53181261644e8eee658e7ae5588afc`).
+The reviewer found **two high and six medium issues** in 40 cases.
+Of 479 comparisons, 160 differed beyond diagnostic wording and 54 more
+differed on stderr alone. The 160 include 26 low-severity and 94
+reviewer-designated intentional differences. TypeScript differed from
+Perl in 441 cases.
+
+| Severity | Finding | Cases | Change |
+|---|---|---:|---|
+| High | A child reading stdin could hang while Rust waited for a worker response. | 13 | Send requests on a private descriptor on Unix. Preserve file offsets for seekable input and keep buffered pipe data in the reader. |
+| High | Printed lines could enter a chain as extra records or stop it on invalid JSON. | 6 | Send direct output to the final writer independently of records sent downstream. |
+| Medium | Aggregators, key generators, substream predicates and join operations dropped printed text. | 6 | Forward side effects alongside the relevant record or aggregate. |
+| Medium | Perl `END` blocks lost their final output. | 3 | Drain a final reply when the Perl worker exits. |
+| Medium | Changes to Perl output separators corrupted the protocol. | 3 | Localize separators during worker I/O and send redirected output to the selected handle. |
+| Medium | `int` and `%` turned NaN into zero. | 6 | Retain nonfinite operands in floating-point arithmetic. |
+| Medium | Calling an anonymous Perl constructor failed at setup. | 2 | Evaluate the constructor and reserve deferred code references for valuations. |
+| Medium | Reopening stdin failed on a tied handle. | 1 | Release the tie on explicit reopen. |
+
+The review used 424 initial probes and 55 follow-ups, exceeding the target
+of 400 initial probes while staying under 480 overall. Of the 43 probes
+marked invalid, seven had misplaced filename or database options. The
+reviewer supplied corrected examples. Five other probes failed in both
+implementations. A 900-record chain, paused input and early pipe closure
+on a 3,000-record input matched. Two seeds did not establish the cause
+of every apparent hash-order difference. The review excluded database
+servers, packet capture, other platforms, large files and performance.
+
+All 40 high- and medium-severity cases matched on replay at `a0248a8`.
+Additional checks cover reopened stdin within a stream, a separate file
+argument with stdin available to a child, and JavaScript syntax errors.
+The latter exposed a blocking read on interpreter shutdown. The Node
+worker now uses an event-driven socket for the Unix request pipe.
+Non-Unix builds use the original request channel. The Windows Perl
+worker gives child processes an empty input stream. These descriptor
+tests ran on Linux.
+
+Of the 70 remaining discrepancies, 56 involve diagnostic wording alone.
+Six numeric sorts disagree on where to put a NaN. Three results differ
+in numeric spelling. The others cover a malformed chain, a missing NaN
+warning, relative paths after `chdir`, Perl caller and line information,
+and status 1 instead of 2 for a malformed UTF-8 snippet file. The
+reviewer grouped this last case under Unicode differences. It remains
+an open bug here because the status is inconsistent with other invalid
+input. Streaming commands may already have emitted records when they
+detect invalid UTF-8. Check the exit status before using the output.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -844,8 +894,8 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Reviews ten through sixteen were replayed on `a4bb344`, `101edf1`,
-`72326c7`, `a592fda`, `78bd2a7`, `33aa15a` and `c30d2a6` respectively.
+Reviews ten through seventeen were replayed on `a4bb344`, `101edf1`,
+`72326c7`, `a592fda`, `78bd2a7`, `33aa15a`, `c30d2a6` and `a0248a8` respectively.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -868,6 +918,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 14 | 55 | 38 | 99 |
 | 15 | 39 | 34 | 91 |
 | 16 | 22 | 50 | 66 |
+| 17 | 47 | 97 | 70 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes
