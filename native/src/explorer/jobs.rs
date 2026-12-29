@@ -1,0 +1,463 @@
+//! Jobs own their subprocesses, temporary files and result channel. Replacing
+//! a job drops the entire channel, so a late result cannot enter a newer plan.
+use super::{cache, command, data, model::*, session};
+use serde_json::{json, Value as V};
+use std::{
+    fs::{self, File},
+    io::{self, BufRead, BufReader, Read, Write},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc,
+    },
+    thread,
+    time::{Duration, Instant},
+};
+use tempfile::{NamedTempFile, TempPath};
+
+pub struct Artifact {
+    pub meta: V,
+    pub temp: Option<TempPath>,
+}
+
+impl Artifact {
+    pub fn commit(self) -> io::Result<V> {
+        if let Some(file) = self.temp {
+            file.keep().map_err(|e| e.error)?;
+        }
+        Ok(self.meta)
+    }
+}
+
+pub struct Preview {
+    pub input: Vec<V>,
+    pub output: Vec<V>,
+    pub message: String,
+}
+
+pub enum Event {
+    Running(String),
+    Sample(V),
+    Ready(Artifact),
+    Error(String, String),
+    Preview(Preview),
+    Spotlight(V),
+}
+
+pub struct Job {
+    cancel: Arc<AtomicBool>,
+    pub rx: mpsc::Receiver<Event>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+struct Worker {
+    cancel: Arc<AtomicBool>,
+    tx: mpsc::Sender<Event>,
+}
+
+impl Job {
+    fn start(run: impl FnOnce(&Worker) + Send + 'static) -> Self {
+        let (tx, rx) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker = Worker {
+            cancel: cancel.clone(),
+            tx,
+        };
+        let thread = thread::spawn(move || run(&worker));
+        Self {
+            rx,
+            cancel,
+            thread: Some(thread),
+        }
+    }
+    pub fn finish(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+        if let Some(handle) = self.thread.take() {
+            let _ = handle.join();
+        }
+    }
+}
+impl Drop for Job {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Worker {
+    fn check(&self) -> io::Result<()> {
+        if self.cancel.load(Ordering::Relaxed) {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "Cancelled"));
+        }
+        Ok(())
+    }
+    fn send(&self, event: Event) -> io::Result<()> {
+        self.check()?;
+        self.tx
+            .send(event)
+            .map_err(|_| io::Error::new(io::ErrorKind::Interrupted, "Cancelled"))
+    }
+
+    // Both streams go to private files. An operation which writes a lot to
+    // stderr cannot deadlock on a pipe, corrupt the screen or eat UI input.
+    fn run(
+        &self,
+        cfg: &V,
+        source: Option<&Path>,
+        file: &NamedTempFile,
+        preview: bool,
+    ) -> io::Result<()> {
+        command::valid(cfg)?;
+        self.check()?;
+        let args = command::argv(cfg);
+        let mut cmd = if cfg["external"] == true {
+            let mut cmd = Command::new(&args[0]);
+            cmd.args(&args[1..]);
+            cmd
+        } else {
+            let mut cmd = Command::new(std::env::current_exe()?);
+            cmd.args(args);
+            cmd
+        };
+        let err = tempfile::tempfile()?;
+        if let Some(path) = source.filter(|_| !command::independent(cfg)) {
+            if command::file_argument(cfg) {
+                cmd.arg(path).stdin(Stdio::null());
+            } else {
+                cmd.stdin(File::open(path)?);
+            }
+        } else {
+            cmd.stdin(Stdio::null());
+        }
+        cmd.stdout(file.reopen()?).stderr(err.try_clone()?);
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| io::Error::other(format!("{}: {e}", command::name(cfg))))?;
+        let started = Instant::now();
+        let status = loop {
+            if let Some(status) = child.try_wait()? {
+                break status;
+            }
+            let timed_out = preview && started.elapsed() > Duration::from_secs(3);
+            if timed_out || self.check().is_err() {
+                #[cfg(target_os = "linux")]
+                // SAFETY: this unreaped child was put in its own process group
+                // at spawn, so the negative PID addresses only that group.
+                unsafe {
+                    libc::kill(-(child.id() as i32), libc::SIGKILL);
+                }
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(io::Error::other(if timed_out {
+                    "Preview timed out"
+                } else {
+                    "Cancelled"
+                }));
+            }
+            thread::sleep(Duration::from_millis(8));
+        };
+        if !status.success() {
+            use std::io::Seek;
+            let mut err = err;
+            err.rewind()?;
+            let mut bytes = Vec::new();
+            err.take(8192).read_to_end(&mut bytes)?;
+            if bytes.is_empty() {
+                file.reopen()?.take(2048).read_to_end(&mut bytes)?;
+            }
+            let message = String::from_utf8_lossy(&bytes);
+            let message = message.trim();
+            return Err(io::Error::other(if message.is_empty() {
+                format!("{} exited with {status}", command::name(cfg))
+            } else {
+                message.to_owned()
+            }));
+        }
+        self.check()
+    }
+}
+
+struct Step {
+    id: String,
+    cfg: V,
+    cached: V,
+}
+
+struct Plan {
+    dir: PathBuf,
+    input: V,
+    input_id: String,
+    stamp: V,
+    steps: Vec<Step>,
+}
+
+impl Plan {
+    fn tag(&self, step: &Step, mut meta: V, token: Option<&str>) -> V {
+        meta["key"] = json!(format!("{}:{}", self.input_id, step.id));
+        meta["stageId"] = json!(step.id);
+        meta["inputId"] = json!(self.input_id);
+        meta["sourceStamp"] = self.stamp.clone();
+        if let Some(token) = token {
+            meta["token"] = json!(token);
+            meta["file"] = json!(format!("cache/{token}"));
+        } else {
+            meta["direct"] = true.into();
+        }
+        meta
+    }
+
+    fn step(
+        &self,
+        worker: &Worker,
+        step: &Step,
+        previous: Option<&Path>,
+        upstream_text: bool,
+    ) -> io::Result<(PathBuf, bool)> {
+        let cfg = &step.cfg;
+        let legacy = step.cached["legacy"] == true;
+        if !step.cached.is_null() && !legacy {
+            let path = data::file(&self.dir, &self.input, &step.cached)?;
+            if path.is_file() {
+                return Ok((path, data::is_text(&step.cached)));
+            }
+        }
+        worker.send(Event::Running(step.id.clone()))?;
+        let start = Instant::now();
+        let input_path =
+            || previous.ok_or_else(|| io::Error::other("No input. Press i to open a file."));
+        let (path, temp, rendered) = if legacy {
+            let file = new_cache(&self.dir)?;
+            let original = session::legacy_file(&self.dir, &step.cached)?;
+            fs::copy(original, file.path())?;
+            (file.path().to_owned(), Some(file.into_temp_path()), false)
+        } else if step.id.is_empty() || cfg["enabled"] == false {
+            let path = input_path()?.to_owned();
+            let rendered = upstream_text;
+            (path, None, rendered)
+        } else {
+            if previous.is_none()
+                && !command::independent(cfg)
+                && !command::is_reader(cfg)
+                && cfg["external"] != true
+            {
+                return Err(io::Error::other(
+                    "No input. Press i to open a file or add an input stage.",
+                ));
+            }
+            let file = new_cache(&self.dir)?;
+            worker.run(cfg, previous, &file, false)?;
+            let rendered = if cfg["external"] == true {
+                seems_text(file.path())?
+            } else {
+                command::text_output(cfg)
+            };
+            (
+                file.path().to_owned(),
+                Some(file.into_temp_path()),
+                rendered,
+            )
+        };
+        let direct = temp.is_none()
+            && self.input["source"]["path"]
+                .as_str()
+                .is_some_and(|p| Path::new(p) == path);
+        let token = if direct {
+            None
+        } else {
+            path.file_name().and_then(|n| n.to_str())
+        };
+        let scanned = data::scan(&path, rendered, start, |sample| {
+            worker.check()?;
+            if let Some(sample) = sample {
+                worker.send(Event::Sample(self.tag(step, sample, token)))?;
+            }
+            Ok(())
+        })?;
+        if legacy && scanned["recordCount"] != step.cached["recordCount"] {
+            return Err(io::Error::other(
+                "Incomplete saved result. Press r to recompute.",
+            ));
+        }
+        if let Some(path) = self.input["source"]["path"].as_str() {
+            if !self.stamp.is_null() && data::stamp(Path::new(path))? != self.stamp {
+                return Err(io::Error::other(
+                    "Input changed during execution. Press r to reload.",
+                ));
+            }
+        }
+        let meta = self.tag(step, scanned, token);
+        worker.send(Event::Ready(Artifact { meta, temp }))?;
+        Ok((path, rendered))
+    }
+
+    fn run(self, worker: &Worker) -> io::Result<()> {
+        let source = &self.input["source"];
+        let mut capture = None;
+        let mut path = if source["kind"] == "file" {
+            Some(PathBuf::from(text(&source["path"])))
+        } else if source["records"].is_array() {
+            let mut file = new_cache(&self.dir)?;
+            for r in list(&source["records"]) {
+                writeln!(file, "{r}")?;
+            }
+            let path = file.path().to_owned();
+            capture = Some(file);
+            Some(path)
+        } else {
+            None
+        };
+        let mut rendered = path.as_ref().is_some_and(|p| raw_input(p));
+        for step in &self.steps {
+            worker.check()?;
+            match self.step(worker, step, path.as_deref(), rendered) {
+                Ok((next, output_text)) => {
+                    if capture.as_ref().is_some_and(|f| f.path() == next) {
+                        capture.take().unwrap().keep().map_err(|e| e.error)?;
+                    }
+                    path = Some(next);
+                    rendered = output_text;
+                }
+                Err(e) => {
+                    worker.send(Event::Error(step.id.clone(), e.to_string()))?;
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn new_cache(dir: &Path) -> io::Result<NamedTempFile> {
+    tempfile::Builder::new()
+        .prefix("data-")
+        .suffix(".jsonl")
+        .tempfile_in(session::cache_dir(dir)?)
+}
+
+fn raw_input(path: &Path) -> bool {
+    match path
+        .extension()
+        .and_then(|v| v.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "json" | "jsonl" | "ndjson" => false,
+        "log" | "csv" | "tsv" | "xml" => true,
+        _ => seems_text(path).unwrap_or(false),
+    }
+}
+
+fn seems_text(file: &Path) -> io::Result<bool> {
+    let mut buf = [0; 4096];
+    let n = File::open(file)?.read(&mut buf)?;
+    let raw = buf[..n].strip_prefix(b"\xef\xbb\xbf").unwrap_or(&buf[..n]);
+    Ok(raw
+        .iter()
+        .find(|b| !b.is_ascii_whitespace())
+        .is_some_and(|b| *b != b'{'))
+}
+
+pub fn pipeline(s: &V, dir: PathBuf) -> Job {
+    let input_id = text(&s["activeInputId"]).to_owned();
+    let input = s["inputs"][&input_id].clone();
+    let stamp = input["stamp"].clone();
+    let mut steps: Vec<_> = path(s)
+        .iter()
+        .map(|id| Step {
+            id: text(id).to_owned(),
+            cfg: s["stages"][text(id)]["config"].clone(),
+            cached: if cache::retain(&s["cacheConfig"], id) {
+                output(s, text(id)).clone()
+            } else {
+                V::Null
+            },
+        })
+        .collect();
+    if steps.is_empty() && !input.is_null() {
+        steps.push(Step {
+            id: String::new(),
+            cfg: V::Null,
+            cached: output(s, "").clone(),
+        });
+    }
+    let plan = Plan {
+        dir,
+        input,
+        input_id,
+        stamp,
+        steps,
+    };
+    Job::start(move |w| {
+        if let Err(e) = plan.run(w) {
+            let _ = w.send(Event::Error(String::new(), e.to_string()));
+        }
+    })
+}
+
+pub fn spotlight(path: PathBuf, field: String) -> Job {
+    Job::start(move |w| {
+        let event = match data::frequencies(&path, &field, || w.check()) {
+            Ok(v) => Event::Spotlight(v),
+            Err(e) => Event::Error(String::new(), e.to_string()),
+        };
+        let _ = w.send(event);
+    })
+}
+
+fn sample(file: &Path, out: &mut NamedTempFile, text: bool) -> io::Result<Vec<V>> {
+    let mut reader = BufReader::new(File::open(file)?.take(512 * 1024));
+    let mut rows = Vec::new();
+    for _ in 0..32 {
+        let mut line = String::new();
+        if reader.read_line(&mut line)? == 0 {
+            break;
+        }
+        out.write_all(line.as_bytes())?;
+        let row = if text {
+            None
+        } else {
+            serde_json::from_str(&line).ok()
+        };
+        rows.push(row.unwrap_or_else(|| V::String(line.trim_end().to_owned())));
+    }
+    Ok(rows)
+}
+
+pub fn preview(source: Option<PathBuf>, text: bool, cfg: Option<V>, opt_in: bool) -> Job {
+    Job::start(move |w| {
+        let mut view = Preview {
+            input: vec![],
+            output: vec![],
+            message: String::new(),
+        };
+        let result = (|| -> io::Result<()> {
+            let mut input = NamedTempFile::new()?;
+            if let Some(source) = source {
+                view.input = sample(&source, &mut input, text)?;
+            }
+            let Some(cfg) = cfg else { return Ok(()) };
+            command::valid(&cfg)?;
+            if !opt_in && !command::previewable(&cfg) {
+                view.message = "Ctrl+E to run a sample with this command".into();
+                return Ok(());
+            }
+            let output = NamedTempFile::new()?;
+            w.run(&cfg, Some(input.path()), &output, true)?;
+            view.output = sample(
+                output.path(),
+                &mut NamedTempFile::new()?,
+                command::text_output(&cfg),
+            )?;
+            Ok(())
+        })();
+        if let Err(e) = result {
+            view.message = e.to_string();
+        }
+        let _ = w.send(Event::Preview(view));
+    })
+}

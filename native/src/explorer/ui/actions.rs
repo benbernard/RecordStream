@@ -1,0 +1,730 @@
+use super::*;
+use base64::Engine;
+
+impl View {
+    pub(super) fn cancel(&mut self) -> io::Result<()> {
+        match self.modal {
+            Resume => {
+                self.open(Main);
+                self.refresh(false)?;
+            }
+            Fork | DeleteFork => self.manager(Forks),
+            FilePath if !self.from_welcome => self.manager(Inputs),
+            FilePath => self.open(Welcome),
+            Large if self.pending_file.take().is_some() && !self.from_welcome => {
+                self.manager(Inputs)
+            }
+            Large => {
+                // Subsequent large inputs are staged in pending_file. Declining
+                // them must never erase the pipeline already being edited.
+                self.pending_file = None;
+                self.open(Welcome);
+            }
+            _ => self.open(Main),
+        }
+        Ok(())
+    }
+
+    fn manager(&mut self, modal: Modal) {
+        self.open(modal);
+        let (map, key) = if modal == Forks {
+            ("forks", "activeForkId")
+        } else {
+            ("inputs", "activeInputId")
+        };
+        self.selected = self.s[map]
+            .as_object()
+            .unwrap()
+            .keys()
+            .position(|k| k == &self.s[key])
+            .unwrap_or_default();
+    }
+    pub(super) fn item(&self, map: &str) -> Option<String> {
+        self.s[map].as_object()?.keys().nth(self.selected).cloned()
+    }
+
+    pub(super) fn open_file(&mut self, name: &str) -> io::Result<()> {
+        if name.is_empty() {
+            return Err(command::invalid("Enter a file path"));
+        }
+        let file = session::absolute(name);
+        let meta = fs::metadata(&file).map_err(|e| io::Error::other(format!("{name}: {e}")))?;
+        if !meta.is_file() {
+            return Err(command::invalid("Choose a regular file"));
+        }
+        if self.from_welcome {
+            let mut s = initial();
+            reduce(&mut s, &input_action(name));
+            let cfg = search::detect(name);
+            if cfg.is_object() {
+                reduce(&mut s, &json!({"type":"ADD_STAGE","config":cfg}));
+            }
+            s["undoStack"] = json!([]);
+            let mut view = Self::new(&self.base, s)?;
+            view.sessions = session::matches(&self.base, name);
+            if !view.sessions.is_empty() {
+                view.open(Resume);
+            } else {
+                view.refresh(false)?;
+            }
+            *self = view;
+        } else if meta.len() > 100 * 1024 * 1024 {
+            self.pending_file = Some(name.to_owned());
+            self.open(Large);
+        } else {
+            self.add_input(name)?;
+            self.open(Main);
+            self.refresh(false)?;
+        }
+        Ok(())
+    }
+    fn add_input(&mut self, name: &str) -> io::Result<()> {
+        let action = input_action(name);
+        if let Some((_, input)) = self.s["inputs"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .find(|(_, v)| v["source"] == action["source"])
+        {
+            let switch = json!({"type":"SWITCH_INPUT","inputId":input["id"]});
+            self.action(switch);
+        } else {
+            self.action(action);
+            let cfg = search::detect(name);
+            if cfg.is_object() && path(&self.s).is_empty() {
+                self.action(json!({"type":"ADD_STAGE","config":cfg}));
+                // Opening a detected input is a single undoable gesture.
+                self.s["undoStack"].as_array_mut().unwrap().pop();
+            }
+        }
+        self.reset_scroll();
+        Ok(())
+    }
+    fn large(&mut self) -> io::Result<()> {
+        if let Some(name) = self.pending_file.take() {
+            self.add_input(&name)?;
+        }
+        let stamp = data::stamp(Path::new(text(&self.input()["source"]["path"])))?;
+        let id = text(&self.s["activeInputId"]).to_owned();
+        self.s["inputs"][&id]["approved"] = stamp;
+        self.action(
+            json!({"type":"SET_CACHE_POLICY","policy":(["all","selective","none"][self.selected])}),
+        );
+        self.open(Main);
+        self.refresh(false)
+    }
+
+    pub(super) fn fork(&mut self, name: &str) -> io::Result<()> {
+        if self.current().is_empty() {
+            return Err(command::invalid("Select a stage to fork"));
+        }
+        let mut number = self.s["forks"].as_object().unwrap().len();
+        let exists = |n: &str| {
+            self.s["forks"]
+                .as_object()
+                .unwrap()
+                .values()
+                .any(|v| v["name"] == n)
+        };
+        let name = if name.is_empty() {
+            while exists(&format!("fork-{number}")) {
+                number += 1
+            }
+            format!("fork-{number}")
+        } else {
+            if exists(name) {
+                return Err(command::invalid("A fork with that name already exists"));
+            }
+            name.into()
+        };
+        self.open(Main);
+        self.edit(json!({"type":"CREATE_FORK","name":name,"atStageId":self.s["cursorStageId"],"inherit":true}))
+    }
+    pub(super) fn name_session(&mut self, name: &str) -> io::Result<()> {
+        if name.is_empty() || name.contains(char::is_control) {
+            return Err(command::invalid("Enter a nonempty session name"));
+        }
+        if session::sessions(&self.base).iter().any(|m| {
+            (m["name"] == name || m["sessionId"] == name)
+                && (m["sessionId"] != self.s["sessionId"] || self.modal == CopyName)
+        }) {
+            return Err(command::invalid("Session name is already in use"));
+        }
+        if self.modal == CopyName {
+            self.save()?;
+            let mut next = self.s.clone();
+            next["sessionId"] = id().into();
+            next["createdAt"] = now().into();
+            next["sessionName"] = name.into();
+            let dir = session::directory(&self.base, &next)?;
+            session::cache_dir(&dir)?;
+            for token in saved_tokens(&self.s) {
+                let source = session::artifact(&self.dir, &token)?;
+                let dest = session::artifact(&dir, &token)?;
+                if fs::hard_link(&source, &dest).is_err() {
+                    fs::copy(source, dest)?;
+                }
+            }
+            next["cache"]
+                .as_object_mut()
+                .unwrap()
+                .retain(|_, v| cache::retain(&self.s["cacheConfig"], &v["stageId"]));
+            session::save(&self.base, &next)?;
+            self.resume(text(&next["sessionId"]))?;
+        } else {
+            self.action(json!({"type":"SET_SESSION_NAME","name":name}));
+            self.save()?;
+            self.open(Main);
+        }
+        self.message = format!("Saved session {name}");
+        Ok(())
+    }
+
+    fn copy(&mut self, value: &str) -> io::Result<()> {
+        let data = base64::engine::general_purpose::STANDARD.encode(value);
+        let mut out = io::stdout().lock();
+        write!(out, "\x1b]52;c;{data}\x07")?;
+        out.flush()?;
+        self.message = "Sent copy request (OSC 52) · use X to save a file".into();
+        Ok(())
+    }
+    fn export(&mut self) -> io::Result<()> {
+        let script = command::export(
+            &self.s,
+            if self.selected == 1 {
+                "chain"
+            } else {
+                "script"
+            },
+        )?;
+        if self.selected == 2 {
+            let mut file = tempfile::Builder::new()
+                .prefix("recs-pipeline-")
+                .suffix(".sh")
+                .tempfile()?;
+            file.write_all(script.as_bytes())?;
+            let (_, file) = file.keep().map_err(|e| e.error)?;
+            self.message = format!("Saved to {}", file.display());
+        } else {
+            self.copy(&script)?;
+        }
+        self.open(Main);
+        Ok(())
+    }
+    fn editor(&mut self, screen: &mut screen::Screen) -> io::Result<()> {
+        if self.partial["stageId"] == self.current() {
+            return Err(command::invalid(
+                "Wait for the stage to finish before opening the editor",
+            ));
+        }
+        let path = self.file()?;
+        self.save()?;
+        let suffix = if data::is_text(self.meta()) {
+            ".txt"
+        } else {
+            ".jsonl"
+        };
+        let mut file = tempfile::Builder::new()
+            .prefix("recs-explorer-")
+            .suffix(suffix)
+            .tempfile()?;
+        io::copy(&mut fs::File::open(path)?, &mut file)?;
+        self.message = screen.editor(&file.into_temp_path())?;
+        Ok(())
+    }
+    pub(super) fn tree(&self) -> Vec<V> {
+        let row = if let Some(i) = self.form.zoom {
+            self.form_rows().get(i)
+        } else {
+            self.record()
+        };
+        match row {
+            Some(v) if v.is_object() => inspect::tree(v, &self.collapsed),
+            Some(v) => vec![json!({"label":"value","value":v,"depth":0})],
+            _ => vec![],
+        }
+    }
+    pub(super) fn detail_key(&mut self, code: K) -> io::Result<()> {
+        match code {
+            K::Esc | K::Char('q') => {
+                if let Some(i) = self.form.zoom.take() {
+                    self.form.row = i;
+                    self.selected = 0;
+                } else {
+                    self.open(Main);
+                }
+            }
+            K::Char('h' | 'l') | K::Left | K::Right => {
+                let back = matches!(code, K::Char('h') | K::Left);
+                let next = |i: usize, n: usize| {
+                    if back {
+                        i.saturating_sub(1)
+                    } else {
+                        (i + 1).min(n.saturating_sub(1))
+                    }
+                };
+                if let Some(i) = self.form.zoom {
+                    self.form.zoom = Some(next(i, self.form_rows().len()));
+                } else {
+                    self.s["inspector"]["scrollOffset"] =
+                        next(self.row(), data::len(self.meta())).into();
+                    self.s["inspector"]["lineOffset"] = 0.into();
+                    self.dirty = true;
+                    self.sync_page();
+                }
+                self.collapsed.clear();
+                self.selected = 0;
+                self.modal_pan = 0;
+            }
+            K::Char(' ') | K::Enter | K::Char('y') => {
+                if let Some(v) = self.tree().get(self.selected) {
+                    if code == K::Char('y') {
+                        let value = match &v["value"] {
+                            V::String(s) => s.clone(),
+                            v => serde_json::to_string_pretty(v)?,
+                        };
+                        self.copy(&value)?;
+                    } else if v["isContainer"] == true {
+                        let path = text(&v["path"]);
+                        if !self.collapsed.remove(path) {
+                            self.collapsed.insert(path.to_owned());
+                        }
+                    } else {
+                        self.message = "Scalar value · y copies this field".into();
+                    }
+                }
+            }
+            _ => self.navigate(code, self.tree().len()),
+        }
+        Ok(())
+    }
+    fn navigate(&mut self, code: K, n: usize) {
+        let page = self.height.saturating_sub(7).max(1);
+        let last = n.saturating_sub(1);
+        match code {
+            K::Char('j') | K::Down => self.selected = (self.selected + 1).min(last),
+            K::Char('k') | K::Up => self.selected = self.selected.saturating_sub(1),
+            K::Home => self.selected = 0,
+            K::End => self.selected = last,
+            K::PageDown => self.selected = (self.selected + page).min(last),
+            K::PageUp => self.selected = self.selected.saturating_sub(page),
+            K::Char('[') => self.modal_pan = self.modal_pan.saturating_sub(12),
+            K::Char(']') => self.modal_pan += 12,
+            _ => {}
+        }
+    }
+    fn modal_key(&mut self, key: KeyEvent) -> io::Result<bool> {
+        let code = key.code;
+        if self.text_form() {
+            self.form_key(key)?;
+            return Ok(true);
+        }
+        if self.modal == Detail {
+            self.detail_key(code)?;
+            return Ok(true);
+        }
+        if code == K::Esc {
+            if self.modal != Welcome {
+                self.cancel()?;
+            }
+            return Ok(true);
+        }
+        let confirm = matches!(code, K::Enter | K::Char('y'));
+        let choose = matches!(code, K::Char(' ') | K::Enter);
+        match self.modal {
+            Help if matches!(code, K::Char('?' | 'q')) => self.open(Main),
+            Help => self.navigate(
+                code,
+                HELP.len().saturating_sub(self.height.saturating_sub(5)) + 1,
+            ),
+            Welcome if code == K::Char('q') => return Ok(false),
+            Welcome if code == K::Char('n') => {
+                *self = View::new(&self.base, initial())?;
+            }
+            Welcome if matches!(code, K::Char('o' | 'i')) => {
+                self.from_welcome = true;
+                self.open(FilePath);
+            }
+            Resume if code == K::Char('n') => self.cancel()?,
+            Welcome | Resume if code == K::Enter => {
+                if let Some(s) = self.sessions.get(self.selected) {
+                    let id = text(&s["sessionId"]).to_owned();
+                    self.resume(&id)?;
+                } else if self.modal == Resume {
+                    self.cancel()?;
+                } else {
+                    self.message = "Use o to open a file or n to start empty".into();
+                }
+            }
+            Welcome | Resume => self.navigate(
+                code,
+                self.sessions.len() + usize::from(self.modal == Resume),
+            ),
+            Delete if confirm => {
+                self.open(Main);
+                self.edit(json!({"type":"DELETE_STAGE","stageId":self.s["cursorStageId"]}))?;
+            }
+            DeleteFork if confirm => {
+                let id = self.item("forks").unwrap_or_default();
+                self.open(Main);
+                self.edit(json!({"type":"DELETE_FORK","forkId":id,"recall":true}))?;
+            }
+            Delete | DeleteFork if code == K::Char('n') => self.cancel()?,
+            Save if code == K::Enter => {
+                let copy = self.selected == 1;
+                self.open(if copy { CopyName } else { Name });
+                if !copy {
+                    self.set_text(text(&self.s["sessionName"]).into());
+                }
+            }
+            Save => self.navigate(code, 2),
+            Export if code == K::Enter => self.export()?,
+            Export if matches!(code, K::Char('x' | 'X')) => self.selected = (self.selected + 1) % 3,
+            Export => self.navigate(code, 3),
+            Large if code == K::Enter => self.large()?,
+            Large => self.navigate(code, 3),
+            Forks if code == K::Char('n') => self.open(Fork),
+            Forks if code == K::Char('d') => {
+                let id = self.item("forks").unwrap_or_default();
+                if self.s["forks"][&id]["parentForkId"].is_null() {
+                    self.message = "Keep the main fork".into();
+                } else {
+                    self.modal = DeleteFork;
+                }
+            }
+            Forks if choose => {
+                if let Some(id) = self.item("forks") {
+                    self.open(Main);
+                    self.edit(json!({"type":"SWITCH_FORK","forkId":id,"recall":true}))?;
+                }
+            }
+            Forks => self.navigate(code, self.s["forks"].as_object().unwrap().len()),
+            Inputs if code == K::Char('a') => {
+                self.from_welcome = false;
+                self.open(FilePath);
+            }
+            Inputs if code == K::Char('d') => {
+                if self.s["inputs"].as_object().unwrap().len() < 2 {
+                    self.message = "Cannot remove the only input".into();
+                } else if let Some(id) = self.item("inputs") {
+                    self.open(Main);
+                    self.edit(json!({"type":"REMOVE_INPUT","inputId":id}))?;
+                }
+            }
+            Inputs if choose => {
+                if let Some(id) = self.item("inputs") {
+                    self.open(Main);
+                    self.edit(json!({"type":"SWITCH_INPUT","inputId":id}))?;
+                } else {
+                    self.from_welcome = false;
+                    self.open(FilePath);
+                }
+            }
+            Inputs => self.navigate(code, self.s["inputs"].as_object().unwrap().len()),
+            Spotlight if matches!(code, K::Enter | K::Char('s' | 'c')) => {
+                let value = &self.spotlight["items"][self.selected];
+                if value.is_array() {
+                    let key = if let K::Char(c) = code { c } else { 'g' };
+                    self.quick(key, value[0].clone())?;
+                }
+            }
+            Spotlight if code == K::Char('q') => self.open(Main),
+            Spotlight => self.navigate(code, list(&self.spotlight["items"]).len()),
+            _ => {}
+        }
+        Ok(true)
+    }
+
+    fn scroll(&mut self, code: K) {
+        let page = self.height.saturating_sub(7).max(1);
+        let mut row = self.row();
+        let mut line = self.line();
+        let last = self.count().saturating_sub(1);
+        let pretty = self.mode() == "prettyprint";
+        let lines = |v: &Self| {
+            v.record()
+                .and_then(|r| serde_json::to_string_pretty(r).ok())
+                .map(|s| s.lines().count())
+                .unwrap_or_default()
+                .max(1)
+        };
+        match code {
+            K::Home => {
+                row = 0;
+                line = 0;
+                self.s["inspector"]["horizontalOffset"] = 0.into();
+            }
+            K::End => {
+                row = last;
+                self.s["inspector"]["scrollOffset"] = row.into();
+                self.sync_page();
+                line = if pretty {
+                    lines(self).saturating_sub(page)
+                } else {
+                    0
+                };
+            }
+            _ => {
+                let down = matches!(code, K::Down | K::Char('j') | K::PageDown);
+                let count = if matches!(code, K::PageDown | K::PageUp) {
+                    page
+                } else {
+                    1
+                };
+                if pretty {
+                    for _ in 0..count {
+                        if down && line + 1 < lines(self) {
+                            line += 1;
+                        } else if !down && line > 0 {
+                            line -= 1;
+                        } else {
+                            if down && row == last || !down && row == 0 {
+                                break;
+                            }
+                            if down {
+                                row += 1;
+                            } else {
+                                row -= 1;
+                            }
+                            self.s["inspector"]["scrollOffset"] = row.into();
+                            self.sync_page();
+                            line = if down { 0 } else { lines(self) - 1 };
+                        }
+                    }
+                } else if down {
+                    row = (row + count).min(last);
+                } else {
+                    row = row.saturating_sub(count);
+                }
+            }
+        }
+        self.s["inspector"]["scrollOffset"] = row.into();
+        self.s["inspector"]["lineOffset"] = line.into();
+        self.dirty = true;
+    }
+
+    fn move_stage(&mut self, code: K) -> io::Result<()> {
+        let ids = path(&self.s);
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let i = self.position();
+        let last = ids.len() - 1;
+        let page = self.height.saturating_sub(6) / 2;
+        let next = match code {
+            K::Home => 0,
+            K::End => last,
+            K::PageUp => i.saturating_sub(page),
+            K::PageDown => (i + page).min(last),
+            K::Char('h' | 'k') | K::Left | K::Up => i.saturating_sub(1),
+            _ => (i + 1).min(last),
+        };
+        if i == next {
+            return Ok(());
+        }
+        self.action(json!({"type":"SET_CURSOR","stageId":ids[next]}));
+        self.reset_scroll();
+        if self.worker.is_none()
+            && self.s["lastError"].is_null()
+            && (self.meta().is_null()
+                || !cache::retain(&self.s["cacheConfig"], &self.s["cursorStageId"]))
+        {
+            self.refresh(false)?;
+        }
+        Ok(())
+    }
+
+    fn rerun(&mut self) -> io::Result<()> {
+        let cursor = self.s["cursorStageId"].clone();
+        if cursor.is_null() {
+            let key = format!("{}:", text(&self.s["activeInputId"]));
+            self.s["cache"].as_object_mut().unwrap().shift_remove(&key);
+        } else {
+            self.action(json!({"type":"INVALIDATE_STAGE","stageId":cursor}));
+        }
+        self.reset_scroll();
+        self.refresh(false)
+    }
+    pub(super) fn key(&mut self, key: KeyEvent, screen: &mut screen::Screen) -> io::Result<bool> {
+        let code = key.code;
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        self.message.clear();
+        if ctrl && code == K::Char('c') {
+            if matches!(self.modal, Welcome | Main) {
+                return Ok(false);
+            }
+            self.cancel()?;
+            return Ok(true);
+        }
+        if ctrl && code == K::Char('l') {
+            self.redraw = true;
+            return Ok(true);
+        }
+        if self.modal != Main {
+            return self.modal_key(key);
+        }
+        let cursor = self.s["cursorStageId"].clone();
+        let inspecting = self.inspecting();
+        match code {
+            K::Char('q') => return Ok(false),
+            K::Char('?') => self.open(Help),
+            K::Char('S') => self.open(if text(&self.s["sessionName"]).is_empty() {
+                Name
+            } else {
+                Save
+            }),
+            K::Char('u') | K::Char('r') if ctrl || code == K::Char('u') => {
+                let action = if code == K::Char('u') { "UNDO" } else { "REDO" };
+                let history = if action == "UNDO" {
+                    "undoStack"
+                } else {
+                    "redoStack"
+                };
+                if list(&self.s[history]).is_empty() {
+                    self.message = format!("Nothing to {}", action.to_lowercase());
+                } else {
+                    self.edit(json!({"type":action}))?;
+                }
+            }
+            K::Char('f') => self.fork("")?,
+            K::Char('b') => self.manager(Forks),
+            K::Char('i') => self.manager(Inputs),
+            K::Char('p') if !cursor.is_null() => {
+                self.action(json!({"type":"PIN_STAGE","stageId":cursor}));
+                self.message = if list(&self.s["cacheConfig"]["pinnedStageIds"]).contains(&cursor) {
+                    "Pinned stage for selective caching".into()
+                } else {
+                    "Unpinned stage".into()
+                };
+            }
+            K::Char('X') => self.open(Export),
+            K::Char('x') => self.copy(&command::export(&self.s, "script")?)?,
+            K::Char('c') if self.field().is_none() => {
+                self.copy(&command::export(&self.s, "one")?)?
+            }
+            K::Char('v') => self.editor(screen)?,
+            K::Char('r') => self.rerun()?,
+            K::Tab | K::BackTab | K::Enter if !inspecting || code != K::Enter => {
+                self.action(json!({"type":"TOGGLE_FOCUS"}));
+                if inspecting {
+                    self.action(json!({"type":"CLEAR_COLUMN_HIGHLIGHT"}));
+                }
+            }
+            K::Esc if self.field().is_some() => {
+                self.action(json!({"type":"CLEAR_COLUMN_HIGHLIGHT"}));
+            }
+            K::Esc if inspecting => {
+                self.action(json!({"type":"TOGGLE_FOCUS"}));
+            }
+            K::Esc if self.worker.is_some() => {
+                self.stop();
+                self.message = "Cancelled · r runs the pipeline again".into();
+            }
+            K::Enter if inspecting => {
+                self.sync_page();
+                if self.mode() == "schema" {
+                    self.message = "Schema lists fields · t switches to records".into();
+                } else if self.record().is_some() {
+                    self.open(Detail);
+                } else {
+                    self.message = "No record to inspect".into();
+                }
+            }
+            K::Char('t') if inspecting => {
+                if data::is_text(self.meta()) {
+                    self.message =
+                        "Rendered text · use arrows to scroll, Enter to inspect a line".into();
+                } else {
+                    let next = match self.mode() {
+                        "table" => "prettyprint",
+                        "prettyprint" => "json",
+                        "json" => "schema",
+                        _ => "table",
+                    };
+                    self.action(json!({"type":"SET_VIEW_MODE","viewMode":next}));
+                    self.reset_scroll();
+                }
+            }
+            K::Char('h' | 'l') | K::Left | K::Right if inspecting && self.mode() == "table" => {
+                let dir = if matches!(code, K::Left | K::Char('h')) {
+                    "left"
+                } else {
+                    "right"
+                };
+                self.action(json!({"type":"MOVE_COLUMN_HIGHLIGHT","direction":dir,"fieldCount":list(&self.meta()["fieldNames"]).len()}));
+                self.s["inspector"]["horizontalOffset"] = 0.into();
+            }
+            K::Char('h' | 'l' | '[' | ']') | K::Left | K::Right if inspecting => {
+                let left = matches!(code, K::Left | K::Char('h' | '['));
+                let step = if matches!(code, K::Char('[' | ']')) {
+                    16
+                } else {
+                    6
+                };
+                let new = if left {
+                    self.pan().saturating_sub(step)
+                } else {
+                    (self.pan() + step).min(self.max_pan())
+                };
+                self.s["inspector"]["horizontalOffset"] = new.into();
+                self.dirty = true;
+            }
+            K::Char('j' | 'k') | K::Down | K::Up | K::Home | K::End | K::PageDown | K::PageUp
+                if inspecting =>
+            {
+                self.scroll(code)
+            }
+            K::Char('F') if self.field().is_some() => {
+                let file = self.file()?;
+                let field = self.field().unwrap().to_owned();
+                self.open(Spotlight);
+                self.spotlight = V::Null;
+                self.auxiliary = Some(jobs::spotlight(file, field));
+            }
+            K::Char(k @ ('g' | 's' | 'c')) if self.field().is_some() => {
+                self.sync_page();
+                let field = self.field().unwrap();
+                if let Some(record) = self.record() {
+                    self.quick(k, record[field].clone())?;
+                }
+            }
+            K::Char('g' | 's' | 'F') if inspecting => {
+                self.message = "Highlight a table column with h or l first".into()
+            }
+            K::Char('j' | 'k' | 'h' | 'l')
+            | K::Down
+            | K::Up
+            | K::Left
+            | K::Right
+            | K::Home
+            | K::End
+            | K::PageUp
+            | K::PageDown => self.move_stage(code)?,
+            K::Char('a' | 'A') => self.add(if code == K::Char('A') {
+                Place::Before
+            } else {
+                Place::After
+            }),
+            K::Char('e' | 'd' | 'J' | 'K' | ' ' | 'p') if cursor.is_null() => {
+                self.message = "No stage selected · a adds one".into()
+            }
+            K::Char('e') => {
+                let cfg = &self.s["stages"][text(&cursor)]["config"];
+                self.draft(Place::Replace, command::name(cfg), command::arguments(cfg));
+            }
+            K::Char('d') => self.open(Delete),
+            K::Char(' ') => self.edit(json!({"type":"TOGGLE_STAGE","stageId":cursor}))?,
+            K::Char(c @ ('J' | 'K')) => {
+                if (c == 'K' && self.position() == 0)
+                    || (c == 'J' && self.position() + 1 >= path(&self.s).len())
+                {
+                    self.message = "Already at the end of the pipeline in this direction".into();
+                } else {
+                    self.edit(json!({"type":"REORDER_STAGE","stageId":cursor,"direction":if c=='J'{"down"}else{"up"}}))?;
+                }
+            }
+            _ => self.message = "Press ? for keyboard help".into(),
+        }
+        Ok(true)
+    }
+}

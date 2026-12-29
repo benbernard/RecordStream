@@ -48,7 +48,7 @@ pub fn initial() -> V {
         "inputs":{},"activeInputId":id(),"activeForkId":main,"cursorStageId":null,"focusedPanel":"pipeline","cache":{},
         "cacheConfig":{"maxMemoryBytes":536870912,"cachePolicy":"all","pinnedStageIds":[]},
         "inspector":{"viewMode":"table","scrollOffset":0,"searchQuery":null,"highlightedColumn":null},
-        "executing":false,"lastError":null,"undoStack":[],"redoStack":[],"sessionId":id(),"sessionDir":""})
+        "executing":false,"lastError":null,"undoStack":[],"redoStack":[],"sessionId":id(),"sessionDir":"","createdAt":now()})
 }
 pub fn snapshot(state: &V) -> V {
     FIELDS
@@ -92,6 +92,109 @@ fn invalidate(s: &mut V, ids: &[V]) {
     if let Some(map) = s["cache"].as_object_mut() {
         map.retain(|k, _| !ids.iter().any(|id| k.ends_with(&format!(":{}", text(id)))));
     }
+    if ids.contains(&s["lastError"]["stageId"]) {
+        s["lastError"] = V::Null;
+    }
+}
+
+// A v1 fork owns the stages *after* its branch point. A builder branch also
+// needs editable stages before that point. Give it independent IDs and reuse
+// the immutable cache files. No records are copied, even for very large inputs.
+pub fn inherit_prefix(s: &mut V, fork: &str) {
+    let branch = &s["forks"][fork];
+    let parent = text(&branch["parentForkId"]);
+    if parent.is_empty() || branch["includesPrefix"] == true {
+        return;
+    }
+    let parent_ids = list(&s["forks"][parent]["stageIds"]);
+    let Some(end) = index(parent_ids, &branch["forkPointStageId"]) else {
+        return;
+    };
+    let prefix = parent_ids[..=end].to_vec();
+    let suffix = list(&branch["stageIds"]).to_vec();
+    let mut ids = Vec::with_capacity(prefix.len() + suffix.len());
+    for old in prefix {
+        let mut stage = s["stages"][text(&old)].clone();
+        if !stage.is_object() {
+            continue;
+        }
+        let next = id();
+        stage["id"] = json!(next);
+        stage["forkId"] = json!(fork);
+        s["stages"][&next] = stage;
+        if let Some(cache) = s["cache"].as_object_mut() {
+            let shared: Vec<_> = cache
+                .values()
+                .filter(|v| v["stageId"] == old)
+                .cloned()
+                .collect();
+            for mut meta in shared {
+                let key = format!("{}:{next}", text(&meta["inputId"]));
+                meta["key"] = json!(key);
+                meta["stageId"] = json!(next);
+                cache.insert(key, meta);
+            }
+        }
+        if let Some(pins) = s["cacheConfig"]["pinnedStageIds"].as_array_mut() {
+            if pins.contains(&old) {
+                pins.push(json!(next));
+            }
+        }
+        if s["activeForkId"] == fork && s["cursorStageId"] == old {
+            s["cursorStageId"] = json!(next);
+        }
+        ids.push(json!(next));
+    }
+    ids.extend(suffix);
+    rebuild(s, fork, ids);
+    s["forks"][fork]["includesPrefix"] = true.into();
+}
+
+// Reuse precisely the unchanged prefix of each branch across undo/redo.
+// The IDs alone are insufficient: updating an operation preserves its ID.
+fn restore(s: &mut V, snapshot: &V) {
+    let mut keep = std::collections::HashSet::new();
+    if let Some(forks) = snapshot["forks"].as_object() {
+        for (k, f) in forks {
+            for (a, b) in list(&f["stageIds"])
+                .iter()
+                .zip(list(&s["forks"][k]["stageIds"]))
+            {
+                if a != b || snapshot["stages"][text(a)]["config"] != s["stages"][text(b)]["config"]
+                {
+                    break;
+                }
+                keep.insert(text(a));
+            }
+        }
+    }
+    if let Some(cache) = s["cache"].as_object_mut() {
+        cache.retain(|_, v| {
+            let input = text(&v["inputId"]);
+            let stage = text(&v["stageId"]);
+            (snapshot["inputs"].get(input).is_some() || snapshot["activeInputId"] == input)
+                && (stage.is_empty() || keep.contains(stage))
+        });
+    }
+    for &k in FIELDS {
+        s[k] = snapshot[k].clone();
+    }
+    s["lastError"] = V::Null;
+}
+
+pub fn remember_cursor(s: &mut V) {
+    let fork = text(&s["activeForkId"]).to_owned();
+    s["forks"][fork]["cursor"] = s["cursorStageId"].clone();
+}
+
+pub fn recall_cursor(s: &mut V) {
+    let cursor = &s["forks"][text(&s["activeForkId"])]["cursor"];
+    let ids = path(s);
+    s["cursorStageId"] = if ids.contains(cursor) {
+        cursor.clone()
+    } else {
+        ids.last().cloned().unwrap_or_default()
+    };
 }
 fn move_pos(old: Option<usize>, up: bool, n: usize) -> Option<usize> {
     if n == 0 {
@@ -116,11 +219,7 @@ pub fn reduce(s: &mut V, a: &V) -> bool {
         };
         let save = json!({"label":entry["label"],"snapshot":snapshot(s),"timestamp":now()});
         s[to].as_array_mut().unwrap().push(save);
-        for &k in FIELDS {
-            s[k] = entry["snapshot"][k].clone();
-        }
-        s["cache"] = json!({});
-        s["lastError"] = V::Null;
+        restore(s, &entry["snapshot"]);
         return true;
     }
     let edit = EDITS.contains(&op).then(|| snapshot(s));
@@ -166,10 +265,17 @@ fn change(s: &mut V, a: &V) -> Option<()> {
             let mut start = i;
             match op {
                 "UPDATE_STAGE_ARGS" => {
-                    if stage["config"]["args"] == a["args"] {
+                    let mut cfg = stage["config"].clone();
+                    if a["config"].is_object() {
+                        cfg = a["config"].clone();
+                        cfg["enabled"] = stage["config"]["enabled"].clone();
+                    } else {
+                        cfg["args"] = a["args"].clone();
+                    }
+                    if stage["config"] == cfg {
                         return None;
                     }
-                    s["stages"][sid]["config"]["args"] = a["args"].clone()
+                    s["stages"][sid]["config"] = cfg
                 }
                 "TOGGLE_STAGE" => {
                     s["stages"][sid]["config"]["enabled"] =
@@ -201,9 +307,14 @@ fn change(s: &mut V, a: &V) -> Option<()> {
             rebuild(s, &f, ids);
         }
         "CREATE_FORK" => {
+            remember_cursor(s);
             let key = id();
             s["forks"][&key] = json!({"id":key,"name":a["name"],"forkPointStageId":a["atStageId"],"parentForkId":fork,"stageIds":[],"createdAt":now()});
-            s["activeForkId"] = key.into();
+            s["activeForkId"] = json!(key);
+            if a["inherit"] == true {
+                inherit_prefix(s, &key);
+                recall_cursor(s);
+            }
         }
         "DELETE_FORK" => {
             let key = text(&a["forkId"]);
@@ -213,12 +324,28 @@ fn change(s: &mut V, a: &V) -> Option<()> {
                 s["stages"].as_object_mut()?.shift_remove(text(stage));
             }
             invalidate(s, list(&f["stageIds"]));
-            s["activeForkId"] = parent.into();
-            s["cursorStageId"] = V::Null;
+            for child in s["forks"].as_object_mut()?.values_mut() {
+                if child["parentForkId"] == key {
+                    child["parentForkId"] = json!(parent);
+                    child["forkPointStageId"] = V::Null;
+                }
+            }
+            if key == fork {
+                s["activeForkId"] = parent.into();
+                s["cursorStageId"] = V::Null;
+                if a["recall"] == true {
+                    recall_cursor(s);
+                }
+            }
         }
         "SWITCH_FORK" => {
+            s["forks"].get(text(&a["forkId"]))?;
+            remember_cursor(s);
             s["activeForkId"] = a["forkId"].clone();
             s["cursorStageId"] = V::Null;
+            if a["recall"] == true {
+                recall_cursor(s);
+            }
         }
         "ADD_INPUT" => {
             let key = id();
@@ -236,6 +363,9 @@ fn change(s: &mut V, a: &V) -> Option<()> {
             if s["activeInputId"] == key {
                 s["activeInputId"] = next.into()
             }
+            s["cache"]
+                .as_object_mut()?
+                .retain(|_, item| item["inputId"] != key);
         }
         "SWITCH_INPUT" => s["activeInputId"] = a["inputId"].clone(),
         "MOVE_CURSOR" => {
@@ -251,7 +381,12 @@ fn change(s: &mut V, a: &V) -> Option<()> {
         "CACHE_RESULT" => {
             s["cache"][format!("{}:{sid}", text(&a["inputId"]))] = a["result"].clone()
         }
-        "INVALIDATE_STAGE" => invalidate(s, &[a["stageId"].clone()]),
+        "INVALIDATE_STAGE" => {
+            let ids = path(s);
+            let start = index(ids, &a["stageId"])?;
+            let suffix = ids[start..].to_vec();
+            invalidate(s, &suffix);
+        }
         "PIN_STAGE" => {
             let ids = s["cacheConfig"]["pinnedStageIds"].as_array_mut()?;
             if let Some(i) = index(ids, &a["stageId"]) {
@@ -303,7 +438,7 @@ pub fn escape(arg: &str) -> String {
     if !arg.is_empty()
         && arg
             .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "_-.,/:=@+%^~".contains(c))
+            .all(|c| c.is_ascii_alphanumeric() || "_-.,/:=@+%^".contains(c))
     {
         return arg.into();
     }
@@ -326,15 +461,19 @@ pub fn export(s: &V, input: &V, mode: &str) -> String {
         }
         let name = text(&cfg["operationName"]);
         let mut args = vec![];
-        if mode != "chain" && known(name) {
+        if mode != "chain" && known(name) && cfg["external"] != true {
             args.push("recs".into());
         }
-        args.push(name.to_owned());
+        args.push(escape(name));
         for a in list(&cfg["args"]) {
             args.push(escape(text(a)));
         }
-        if mode != "chain" && lines.is_empty() && input["source"]["kind"] == "file" {
-            args.push(escape(text(&input["source"]["path"])))
+        if lines.is_empty() && input["source"]["kind"] == "file" {
+            let path = text(&input["source"]["path"]);
+            if input["source"]["redirect"] == true || mode == "chain" {
+                args.push("<".into());
+            }
+            args.push(escape(path))
         }
         lines.push(args.join(" "));
     }
@@ -379,4 +518,99 @@ pub fn delta(s: &V, id: &str) -> V {
     json!({"kind":kind(text(&stage["config"]["operationName"])),"parentCount":parent["recordCount"],
         "outputCount":if is_text{list(&curr["lines"]).len().into()}else{curr["recordCount"].clone()},
         "fieldsAdded":fields(curr,parent),"fieldsRemoved":fields(parent,curr),"isTextOutput":is_text})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn build() -> V {
+        let mut s = initial();
+        reduce(
+            &mut s,
+            &json!({"type":"ADD_INPUT","label":"orders","source":{"kind":"file","path":"orders.csv"}}),
+        );
+        for op in ["fromcsv", "sort", "totable"] {
+            assert!(reduce(
+                &mut s,
+                &json!({"type":"ADD_STAGE","config":{"operationName":op,"args":[],"enabled":true}})
+            ));
+            let id = text(&s["cursorStageId"]);
+            let input = text(&s["activeInputId"]);
+            let key = format!("{input}:{id}");
+            let meta = json!({"key":key,"inputId":input,"stageId":id,"token":id});
+            s["cache"][key] = meta;
+        }
+        s
+    }
+
+    #[test]
+    fn replace_reorder_and_undo_keep_the_common_input() {
+        for change in [
+            json!({"type":"UPDATE_STAGE_ARGS","config":{"operationName":"grep","args":["true"]}}),
+            json!({"type":"TOGGLE_STAGE"}),
+            json!({"type":"REORDER_STAGE","direction":"down"}),
+            json!({"type":"DELETE_STAGE"}),
+            json!({"type":"INSERT_STAGE_BEFORE","config":{"operationName":"sort","enabled":true,"args":[]}}),
+        ] {
+            let mut s = build();
+            let ids = path(&s).to_vec();
+            let mut action = change;
+            action["stageId"] = ids[1].clone();
+            action["beforeStageId"] = ids[1].clone();
+            assert!(reduce(&mut s, &action));
+            assert_eq!(s["cache"].as_object().unwrap().len(), 1);
+            assert_eq!(output(&s, text(&ids[0]))["token"], ids[0]);
+            assert!(reduce(&mut s, &json!({"type":"UNDO"})));
+            assert_eq!(path(&s), ids);
+            assert_eq!(output(&s, text(&ids[0]))["token"], ids[0]);
+            assert!(reduce(&mut s, &json!({"type":"REDO"})));
+            assert_eq!(output(&s, text(&ids[0]))["token"], ids[0]);
+        }
+    }
+
+    #[test]
+    fn rerun_discards_every_dependent_result() {
+        let mut s = build();
+        let ids = path(&s).to_vec();
+        reduce(&mut s, &json!({"type":"INVALIDATE_STAGE","stageId":ids[1]}));
+        assert_eq!(s["cache"].as_object().unwrap().len(), 1);
+        assert!(output(&s, text(&ids[2])).is_null());
+    }
+
+    #[test]
+    fn branches_share_files_but_are_independently_editable() {
+        let mut s = build();
+        let main = s["activeForkId"].clone();
+        let ids = path(&s).to_vec();
+        s["cursorStageId"] = ids[1].clone();
+        assert!(reduce(
+            &mut s,
+            &json!({"type":"CREATE_FORK","atStageId":ids[1],"name":"alternative","inherit":true})
+        ));
+        let other = s["activeForkId"].clone();
+        let branch = path(&s).to_vec();
+        assert_eq!(branch.len(), 2);
+        assert_ne!(branch[1], ids[1]);
+        assert_eq!(output(&s, text(&branch[1]))["token"], ids[1]);
+        assert!(export(&s, &V::Null, "script").contains("fromcsv"));
+        assert!(reduce(
+            &mut s,
+            &json!({"type":"UPDATE_STAGE_ARGS","stageId":branch[0],"args":["--header"]})
+        ));
+        assert_eq!(s["stages"][text(&ids[0])]["config"]["args"], json!([]));
+        assert!(output(&s, text(&branch[1])).is_null());
+        assert!(reduce(
+            &mut s,
+            &json!({"type":"SWITCH_FORK","forkId":main,"recall":true})
+        ));
+        assert_eq!(s["cursorStageId"], ids[1]);
+        assert_eq!(output(&s, text(&ids[2]))["token"], ids[2]);
+        assert!(reduce(
+            &mut s,
+            &json!({"type":"DELETE_FORK","forkId":other,"recall":true})
+        ));
+        assert_eq!(path(&s), ids);
+        assert_eq!(s["cursorStageId"], ids[1]);
+    }
 }

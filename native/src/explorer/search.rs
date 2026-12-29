@@ -57,3 +57,66 @@ pub fn rank(query: &str, name: &str, description: &str) -> u32 {
         score(query, description)
     }
 }
+
+pub struct Operation {
+    pub name: String,
+    pub group: String,
+    pub summary: String,
+    pub help: Vec<String>,
+}
+
+// Reuse the help embedded in the native executable. Never spawn a shell or
+// query plugins on each keystroke in the picker.
+pub fn catalog() -> &'static [Operation] {
+    static CATALOG: std::sync::OnceLock<Vec<Operation>> = std::sync::OnceLock::new();
+    CATALOG.get_or_init(|| {
+        let bytes =
+            miniz_oxide::inflate::decompress_to_vec_zlib(include_bytes!("../../ts-docs.json.z"))
+                .expect("embedded command docs");
+        let docs: Vec<V> = serde_json::from_slice(&bytes).expect("command docs JSON");
+        use super::model::{list, text};
+        docs.iter()
+            .filter(|d| d["name"] != "chain")
+            .map(|d| {
+                let name = text(&d["name"]).to_owned();
+                let summary = text(&d["description"]).to_owned();
+                let mut help = vec![text(&d["synopsis"]).into(), summary.clone()];
+                if matches!(name.as_str(), "grep" | "eval" | "xform") {
+                    help.push(
+                        "--lang fast for native expressions, js (default) or python for snippets"
+                            .into(),
+                    );
+                }
+                for ex in list(&d["examples"]).iter().take(2) {
+                    help.push(format!("$ {}", text(&ex["command"])));
+                }
+                for opt in list(&d["options"]) {
+                    let flags = list(&opt["flags"])
+                        .iter()
+                        .map(text)
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    help.push(format!("{flags}  {}", text(&opt["description"])));
+                }
+                Operation {
+                    name,
+                    group: text(&d["category"]).into(),
+                    summary,
+                    help,
+                }
+            })
+            .collect()
+    })
+}
+
+pub fn matches(query: &str) -> Vec<&'static Operation> {
+    let mut choices: Vec<_> = catalog()
+        .iter()
+        .filter_map(|doc| {
+            let score = rank(query, &doc.name, &doc.summary);
+            (score > 0).then_some((score, doc))
+        })
+        .collect();
+    choices.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+    choices.into_iter().map(|(_, d)| d).collect()
+}

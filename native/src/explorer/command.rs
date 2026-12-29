@@ -1,0 +1,295 @@
+//! Parse an editable command without expanding variables, globs or shell code.
+//! The same argv builder drives execution, previews and shell export.
+use super::model::*;
+use serde_json::{json, Value as V};
+use std::io;
+
+pub fn invalid(s: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, s.into())
+}
+
+// Split while quotes are still present. Splitting the result of shlex::split
+// would confuse grep 'a|b', a literal "|" argument, and adjacent commands.
+fn segments(line: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let (mut start, mut quote, mut escaped) = (0, None, false);
+    for (i, c) in line.char_indices() {
+        if escaped {
+            escaped = false;
+        } else if c == '\\' && quote != Some('\'') {
+            escaped = true;
+        } else if quote == Some(c) {
+            quote = None;
+        } else if quote.is_none() {
+            if matches!(c, '\'' | '"') {
+                quote = Some(c);
+            } else if c == '|' {
+                parts.push(line[start..i].trim());
+                start = i + 1;
+            }
+        }
+    }
+    parts.push(line[start..].trim());
+    parts
+}
+
+pub fn ends_pipe(line: &str) -> bool {
+    line.ends_with('|') && segments(line).last() == Some(&"")
+}
+
+pub fn words(line: &str) -> io::Result<Vec<String>> {
+    if line.contains('\0') {
+        return Err(invalid("NUL in command"));
+    }
+    shlex::split(line).ok_or_else(|| invalid("Unclosed quote or trailing backslash"))
+}
+
+pub fn config(name: &str, args: &[String]) -> V {
+    let external = name.starts_with('!');
+    let name = name.strip_prefix('!').unwrap_or(name);
+    let mut cfg = json!({"operationName":name, "args":args, "enabled":true});
+    if external {
+        cfg["external"] = true.into();
+    }
+    cfg
+}
+
+pub fn parse(line: &str) -> io::Result<Vec<V>> {
+    segments(line)
+        .into_iter()
+        .map(|segment| {
+            let argv = words(segment)?;
+            let args = if argv.first().is_some_and(|a| a == "recs") {
+                &argv[1..]
+            } else {
+                &argv
+            };
+            let (name, args) = args
+                .split_first()
+                .ok_or_else(|| invalid("Empty stage in pipeline"))?;
+            let name = name.strip_prefix("recs-").unwrap_or(name);
+            if name.is_empty() || name == "!" || name.starts_with('-') {
+                return Err(invalid("Expected an operation name"));
+            }
+            Ok(config(name, args))
+        })
+        .collect()
+}
+
+pub fn name(cfg: &V) -> String {
+    format!(
+        "{}{}",
+        if cfg["external"] == true { "!" } else { "" },
+        text(&cfg["operationName"])
+    )
+}
+
+pub fn arguments(cfg: &V) -> String {
+    shlex::try_join(list(&cfg["args"]).iter().map(text)).unwrap_or_default()
+}
+
+pub fn is_reader(cfg: &V) -> bool {
+    cfg["external"] != true && text(&cfg["operationName"]).starts_with("from")
+}
+
+pub fn text_output(cfg: &V) -> bool {
+    let name = text(&cfg["operationName"]);
+    cfg["external"] != true && ((name.starts_with("to") && name != "topn") || name == "eval")
+}
+
+// The Explorer has always used JS for unqualified snippets. Do not silently
+// fall through to the compatibility CLI's default interpreter on export.
+pub fn argv(cfg: &V) -> Vec<String> {
+    let name = text(&cfg["operationName"]);
+    let args = list(&cfg["args"]);
+    let mut command = vec![name.to_owned()];
+    if cfg["external"] != true {
+        if matches!(
+            name,
+            "grep"
+                | "eval"
+                | "xform"
+                | "generate"
+                | "annotate"
+                | "assert"
+                | "join"
+                | "substream"
+                | "collate"
+        ) && !args.iter().any(|arg| {
+            matches!(text(arg), "--lang" | "-l" | "--shell") || text(arg).starts_with("--lang=")
+        }) {
+            command.extend(["--lang".into(), "js".into()]);
+        }
+        if name == "fromps" && args.is_empty() {
+            command.extend([
+                "-k".into(),
+                "pid,ppid,uid,fname,pctcpu,pctmem,rss,state".into(),
+            ]);
+        }
+    }
+    command.extend(args.iter().map(|v| text(v).to_string()));
+    command
+}
+
+pub fn valid(cfg: &V) -> io::Result<()> {
+    let name = text(&cfg["operationName"]);
+    if name.is_empty() || name.contains('\0') || name.starts_with('-') {
+        return Err(invalid("Expected an operation name"));
+    }
+    if cfg["external"] == true {
+        return Ok(());
+    }
+    if !known(name) || matches!(name, "help" | "story" | "examples" | "chain") || name.contains('/')
+    {
+        return Err(invalid(format!(
+            "Unknown operation '{name}'. Press e then Ctrl+O to change it."
+        )));
+    }
+    Ok(())
+}
+
+pub fn file_argument(cfg: &V) -> bool {
+    cfg["external"] != true
+        && (matches!(text(&cfg["operationName"]), "fromxls" | "fromtcpdump")
+            || list(&cfg["args"])
+                .iter()
+                .any(|a| matches!(text(a), "--filename-key" | "--fk")))
+}
+
+pub fn independent(cfg: &V) -> bool {
+    cfg["external"] != true
+        && matches!(
+            text(&cfg["operationName"]),
+            "fromps" | "fromdb" | "frommongo" | "fromatomfeed"
+        )
+}
+
+pub fn previewable(cfg: &V) -> bool {
+    if cfg["external"] == true {
+        return false;
+    }
+    // Only preview read-only, local transforms. Editing a field must not
+    // launch a network client, run user code, or create an output file.
+    let name = text(&cfg["operationName"]);
+    let args = list(&cfg["args"]);
+    if args.iter().any(|a| {
+        matches!(
+            text(a).split('=').next(),
+            Some(
+                "--output-file"
+                    | "--output"
+                    | "--filename"
+                    | "--dlaggregator"
+                    | "--dldeaggregator"
+                    | "--snippet-file"
+                    | "-E"
+                    | "--shell"
+            )
+        )
+    }) {
+        return false;
+    }
+    match name {
+        "grep" | "xform" | "eval" => crate::arguments::fast_options(&argv(cfg)[1..]).is_some(),
+        "collate" => !args
+            .iter()
+            .any(|a| text(a).contains("code") || text(a).contains("mapreduce")),
+        "sort" | "totable" | "toprettyprint" | "tojsonarray" | "tocsv" | "tohtml" | "tochart"
+        | "topn" | "fromcsv" | "fromsplit" | "fromre" | "fromkv" | "fromapache"
+        | "fromjsonarray" | "frommultire" | "delta" | "expandjson" | "flatten"
+        | "normalizetime" | "parsedate" | "stream2table" => true,
+        _ => false,
+    }
+}
+
+/// Export a runnable command from a compact projection of the current branch.
+/// No history, UI state or cache payload is cloned.
+pub fn export(s: &V, mode: &str) -> io::Result<String> {
+    let mut plan = snapshot(s);
+    let mut input = s["inputs"][text(&s["activeInputId"])].clone();
+    let mut enabled = 0;
+    for id in path(s) {
+        let cfg = &mut plan["stages"][text(id)]["config"];
+        if cfg["enabled"] != true {
+            continue;
+        }
+        valid(cfg)?;
+        if enabled == 0 && input["source"]["kind"] == "file" {
+            if independent(cfg) {
+                input = V::Null;
+            } else {
+                input["source"]["redirect"] = json!(!file_argument(cfg));
+            }
+        }
+        if mode == "chain"
+            && (cfg["external"] == true
+                || list(&cfg["args"]).iter().any(|v| v == "|")
+                || matches!(
+                    text(&cfg["operationName"]),
+                    "fromdb"
+                        | "frommongo"
+                        | "fromxml"
+                        | "fromxls"
+                        | "fromps"
+                        | "fromjsonarray"
+                        | "fromtcpdump"
+                        | "tochart"
+                        | "parsedate"
+                        | "expandjson"
+                        | "todb"
+                ))
+        {
+            return Err(invalid(
+                "Use the pipe script for this pipeline. A stage needs the standalone CLI.",
+            ));
+        }
+        cfg["args"] = json!(&argv(cfg)[1..]);
+        enabled += 1;
+    }
+    if enabled == 0 {
+        if let Some(file) = input["source"]["path"].as_str() {
+            let cmd = format!("cat -- {}", escape(file));
+            return Ok(if mode == "script" {
+                format!("#!/usr/bin/env bash\n{cmd}\n")
+            } else {
+                cmd
+            });
+        }
+    }
+    Ok(super::model::export(&plan, &input, mode))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quoted_pipe_is_data() {
+        let s = parse(r#"recs sort -k 'a|b'|recs-tocsv --delim \| | grep "1 || 2""#).unwrap();
+        assert_eq!(s.len(), 3);
+        assert_eq!(s[0]["args"][1], "a|b");
+        assert_eq!(s[1]["args"][1], "|");
+        assert_eq!(s[2]["args"][0], "1 || 2");
+        assert!(ends_pipe("x |"));
+        assert!(!ends_pipe("x 'a|"));
+        assert!(!ends_pipe(r"x \|"));
+        for invalid in ["x |", "sort -k 'a", "recs", "a||b"] {
+            assert!(parse(invalid).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn unqualified_scripts_and_generated_filters_have_explicit_languages() {
+        assert_eq!(
+            argv(&parse("grep 'r.x'").unwrap()[0]),
+            ["grep", "--lang", "js", "r.x"]
+        );
+        assert_eq!(
+            argv(&parse("grep -l fast '.x'").unwrap()[0]),
+            ["grep", "-l", "fast", ".x"]
+        );
+        assert!(!previewable(&parse("!echo me").unwrap()[0]));
+        assert!(valid(&parse("!head -1").unwrap()[0]).is_ok());
+        assert!(valid(&parse("typo").unwrap()[0]).is_err());
+    }
+}

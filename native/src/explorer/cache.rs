@@ -9,6 +9,13 @@ use std::{
     path::Path,
 };
 const SPILL: u64 = 50 * 1024 * 1024;
+pub fn retain(config: &V, stage: &V) -> bool {
+    match text(&config["cachePolicy"]) {
+        "none" => false,
+        "selective" => list(&config["pinnedStageIds"]).contains(stage),
+        _ => true,
+    }
+}
 fn size(item: &V) -> u64 {
     if item["spillFile"].is_string() {
         0
@@ -44,9 +51,7 @@ fn spill(item: &V, dir: &Path) -> io::Result<V> {
 }
 pub fn put(entries: &mut Map<String, V>, config: &V, mut item: V, dir: Option<&Path>) {
     let pinned = list(&config["pinnedStageIds"]);
-    if config["cachePolicy"] == "none"
-        || (config["cachePolicy"] == "selective" && !pinned.contains(&item["stageId"]))
-    {
+    if !retain(config, &item["stageId"]) {
         return;
     }
     let key = format!("{}:{}", text(&item["inputId"]), text(&item["stageId"]));

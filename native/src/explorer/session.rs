@@ -8,6 +8,65 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub fn directory(base: &Path, s: &V) -> io::Result<PathBuf> {
+    safe(base, text(&s["sessionId"]))
+}
+
+pub fn cache_dir(dir: &Path) -> io::Result<PathBuf> {
+    let cache = safe(dir, "cache")?;
+    fs::create_dir_all(&cache)?;
+    Ok(cache)
+}
+
+// A generated basename, never a path read from a manifest. We do not trust
+// the serialized "file" field, including on cache eviction and Save As.
+pub fn artifact(dir: &Path, token: &str) -> io::Result<PathBuf> {
+    if !token.starts_with("data-") || !token.ends_with(".jsonl") {
+        return Err(io::Error::other("invalid Explorer cache file"));
+    }
+    safe(&safe(dir, "cache")?, token)
+}
+
+pub fn absolute(file: &str) -> PathBuf {
+    let path = Path::new(file);
+    path.canonicalize()
+        .unwrap_or_else(|_| env::current_dir().unwrap_or_default().join(path))
+}
+
+pub fn matches(base: &Path, path: &str) -> Vec<V> {
+    let key = absolute(path);
+    sessions(base)
+        .into_iter()
+        .filter(|meta| {
+            list(&meta["inputPaths"])
+                .iter()
+                .any(|v| absolute(text(v)) == key)
+        })
+        .collect()
+}
+
+pub fn resolve(base: &Path, query: &str) -> io::Result<String> {
+    if query.is_empty() {
+        return Err(io::Error::other("Missing session ID or name"));
+    }
+    if safe(base, query).is_ok_and(|p| p.is_dir()) {
+        return Ok(query.into());
+    }
+    let matching = sessions(base);
+    let mut names = matching.iter().filter(|m| m["name"] == query);
+    let Some(hit) = names.next() else {
+        return Err(io::Error::other(format!(
+            "No session '{query}'. Run recs explorer --list"
+        )));
+    };
+    if names.next().is_some() {
+        return Err(io::Error::other(format!(
+            "Ambiguous session '{query}'. Choose an ID from recs explorer --list"
+        )));
+    }
+    Ok(text(&hit["sessionId"]).into())
+}
+
 pub fn base() -> io::Result<PathBuf> {
     let home = env::var_os("HOME")
         .or_else(|| env::var_os("USERPROFILE"))
@@ -36,7 +95,7 @@ fn read(path: &Path) -> io::Result<V> {
     Ok(serde_json::from_slice(&fs::read(path)?)?)
 }
 fn write(path: &Path, data: &V) -> io::Result<()> {
-    put(path, &serde_json::to_vec_pretty(data)?)
+    put(path, &serde_json::to_vec(data)?)
 }
 
 pub fn sessions(base: &Path) -> Vec<V> {
@@ -99,6 +158,9 @@ fn cache_path(dir: &Path, input: &str, stage: &str) -> io::Result<PathBuf> {
     safe(&safe(dir, "cache")?, &format!("{input}-{stage}.jsonl"))
 }
 pub fn cache_write(dir: &Path, item: &V) -> io::Result<V> {
+    if item["paged"] == true || item["legacy"] == true {
+        return Ok(item.clone());
+    }
     let file = cache_path(dir, text(&item["inputId"]), text(&item["stageId"]))?;
     let mut bytes = vec![];
     for record in list(&item["records"]) {
@@ -107,6 +169,9 @@ pub fn cache_write(dir: &Path, item: &V) -> io::Result<V> {
     }
     put(&file, &bytes)?;
     let mut m = json!({"cacheKey":item["key"],"file":format!("cache/{}",file.file_name().unwrap().to_string_lossy())});
+    if !list(&item["lines"]).is_empty() {
+        m["lines"] = item["lines"].clone();
+    }
     for key in [
         "key",
         "recordCount",
@@ -128,6 +193,17 @@ pub fn cache_all(dir: &Path, cache: &V) -> io::Result<Vec<V>> {
         .collect()
 }
 pub fn cache_read(dir: &Path, entry: &V) -> io::Result<V> {
+    if entry["paged"] == true {
+        if let Some(token) = entry["token"].as_str() {
+            let stat = fs::metadata(artifact(dir, token)?)?;
+            if !stat.is_file() || Some(stat.len()) != entry["sizeBytes"].as_u64() {
+                return Err(io::Error::other("incomplete Explorer cache"));
+            }
+        } else if entry["direct"] != true {
+            return Err(io::Error::other("missing Explorer cache"));
+        }
+        return Ok(entry.clone());
+    }
     let key = text(&entry["key"]);
     let (input, stage) = key.split_once(':').unwrap_or((key, key));
     let file = cache_path(dir, input, stage)?;
@@ -136,6 +212,9 @@ pub fn cache_read(dir: &Path, entry: &V) -> io::Result<V> {
         .filter_map(|s| serde_json::from_str(s).ok())
         .collect();
     let mut item = json!({"key":key,"inputId":input,"stageId":stage,"records":rows,"lines":[],"spillFile":null});
+    if entry["lines"].is_array() {
+        item["lines"] = entry["lines"].clone();
+    }
     for k in [
         "recordCount",
         "fieldNames",
@@ -157,21 +236,29 @@ fn file_paths(s: &V) -> Vec<&str> {
         .collect()
 }
 pub fn save(base: &Path, s: &V) -> io::Result<()> {
-    let dir = safe(base, text(&s["sessionId"]))?;
-    let cache = cache_all(&dir, &s["cache"])?;
+    let dir = directory(base, s)?;
+    let mut cache = Vec::new();
+    for item in s["cache"].as_object().into_iter().flat_map(|m| m.values()) {
+        if item["paged"] != true || super::cache::retain(&s["cacheConfig"], &item["stageId"]) {
+            cache.push(cache_write(&dir, item)?);
+        }
+    }
     let size = cache
         .iter()
         .map(|x| x["sizeBytes"].as_u64().unwrap_or_default())
-        .sum::<u64>();
+        .fold(0u64, u64::saturating_add);
     let mut pipeline = snapshot(s);
     maps(&mut pipeline, true);
-    let mut session = json!({"sessionId":s["sessionId"],"createdAt":now(),"lastAccessedAt":now()});
+    let mut session = json!({"sessionId":s["sessionId"],"createdAt":s["createdAt"].as_i64().unwrap_or_else(now),"lastAccessedAt":now()});
     if s["sessionName"].is_string() {
         session["name"] = s["sessionName"].clone();
     }
     let mut meta = session.clone();
     session["version"] = 1.into();
     session["pipeline"] = pipeline;
+    for k in ["focusedPanel", "inspector", "lastError"] {
+        session[k] = s[k].clone();
+    }
     session["cacheConfig"] = s["cacheConfig"].clone();
     session["cacheManifest"] = cache.into();
     for k in ["undoStack", "redoStack"] {
@@ -227,6 +314,16 @@ pub fn hydrate(base: &Path, data: &V) -> io::Result<V> {
     }
     s["sessionDir"] = json!(dir);
     s["sessionId"] = data["sessionId"].clone();
+    s["createdAt"] = data["createdAt"].clone();
+    if data["focusedPanel"] == "inspector" {
+        s["focusedPanel"] = "inspector".into();
+    }
+    if data["inspector"].is_object() {
+        s["inspector"] = data["inspector"].clone();
+    }
+    if data["lastError"].is_object() {
+        s["lastError"] = data["lastError"].clone();
+    }
     if data["name"].is_string() {
         s["sessionName"] = data["name"].clone();
     }
@@ -234,6 +331,102 @@ pub fn hydrate(base: &Path, data: &V) -> io::Result<V> {
         s["cacheConfig"] = data["cacheConfig"].clone();
     }
     Ok(s)
+}
+
+fn validate(s: &V) -> io::Result<()> {
+    let invalid = || io::Error::other("Invalid Explorer pipeline in saved session");
+    let forks = s["forks"].as_object().ok_or_else(invalid)?;
+    if !forks.contains_key(text(&s["activeForkId"])) {
+        return Err(invalid());
+    }
+    for (id, f) in forks {
+        if f["id"] != *id || !f["stageIds"].is_array() {
+            return Err(invalid());
+        }
+        for sid in list(&f["stageIds"]) {
+            let stage = &s["stages"][text(sid)];
+            if !sid.is_string()
+                || stage["id"] != *sid
+                || !stage["config"]["args"].is_array()
+                || !stage["config"]["operationName"].is_string()
+            {
+                return Err(invalid());
+            }
+        }
+    }
+    for input in s["inputs"].as_object().ok_or_else(invalid)?.values() {
+        if !input["source"].is_object() {
+            return Err(invalid());
+        }
+    }
+    Ok(())
+}
+
+fn upgrade_branches(s: &mut V) {
+    let names = s["forks"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect::<Vec<_>>();
+    for f in names {
+        inherit_prefix(s, &f);
+    }
+    if !path(s).contains(&s["cursorStageId"]) {
+        recall_cursor(s);
+    }
+}
+
+pub fn restore(base: &Path, query: &str) -> io::Result<V> {
+    let key = resolve(base, query)?;
+    let data = load(base, &key)?;
+    let mut s = hydrate(base, &data)?;
+    validate(&s)?;
+    let dir = directory(base, &s)?;
+    for k in ["undoStack", "redoStack"] {
+        for entry in s[k].as_array_mut().unwrap() {
+            validate(&entry["snapshot"])?;
+            upgrade_branches(&mut entry["snapshot"]);
+        }
+    }
+    for m in list(&data["cacheManifest"]) {
+        let Some((input, stage)) = text(&m["key"]).split_once(':') else {
+            continue;
+        };
+        if !stage.is_empty() && s["stages"].get(stage).is_none() {
+            continue;
+        }
+        if m["paged"] == true {
+            if m["stageId"] != stage || m["inputId"] != input {
+                continue;
+            }
+            if let Ok(item) = cache_read(&dir, m) {
+                s["cache"][text(&m["key"])] = item;
+            }
+        } else if !super::command::text_output(&s["stages"][stage]["config"]) {
+            // v1 TS and the first native release stored JSONL with no index.
+            // A zero-row formatter cache cannot be recovered from those files.
+            if let Ok(path) = cache_path(&dir, input, stage) {
+                if path.is_file() && fs::metadata(&path)?.len() == 0 && m["recordCount"] != 0 {
+                    continue;
+                }
+                if path.is_file() {
+                    let mut entry = m.clone();
+                    entry["legacy"] = true.into();
+                    entry["legacyStage"] = json!(stage);
+                    entry["inputId"] = json!(input);
+                    entry["stageId"] = json!(stage);
+                    s["cache"][text(&m["key"])] = entry;
+                }
+            }
+        }
+    }
+    upgrade_branches(&mut s);
+    Ok(s)
+}
+
+pub fn legacy_file(dir: &Path, item: &V) -> io::Result<PathBuf> {
+    cache_path(dir, text(&item["inputId"]), text(&item["legacyStage"]))
 }
 #[cfg(test)]
 pub fn api(method: &str, q: &V) -> io::Result<V> {

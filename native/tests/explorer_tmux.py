@@ -122,7 +122,7 @@ class Explorer(unittest.TestCase):
     def quit(self, key="q"):
         self.keys(key)
         end = time.monotonic() + ARGS.timeout
-        while self.tmux("display-message", "-t", "ui", "-p", "#{pane_pid}", check=False).strip():
+        while "ui" in self.tmux("list-sessions", "-F", "#{session_name}").splitlines():
             if time.monotonic() >= end:
                 self.fail("Did not quit\n" + self.capture("still-running", self.pane()))
             time.sleep(.04)
