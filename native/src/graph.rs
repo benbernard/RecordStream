@@ -4,7 +4,7 @@ use crate::value::Value;
 use crate::{expr::scalar, stream::keys};
 
 use std::{
-    io::{self, BufRead, Write},
+    io::{self, BufRead, BufReader, Write},
     process::{Command, Stdio},
 };
 use tempfile::NamedTempFile;
@@ -12,6 +12,7 @@ use tempfile::NamedTempFile;
 #[derive(Default)]
 pub struct Graph {
     fields: Vec<String>,
+    inputs: Vec<String>,
     file: String,
     title: String,
     supplied_title: bool,
@@ -81,10 +82,19 @@ impl Graph {
                     let (k, v) = it.next()?.split_once('=')?;
                     g.options.push((k.into(), v.into()));
                 }
+                "--" => {
+                    g.inputs.extend(it.cloned());
+                    break;
+                }
+                _ if a == "-" || !a.starts_with('-') || (gd && a == "--keys") => {
+                    g.inputs.push(a.clone());
+                    g.inputs.extend(it.cloned());
+                    break;
+                }
                 _ => return None,
             }
         }
-        if g.fields.is_empty()
+        if (!gd && g.fields.is_empty())
             || g.bar && g.lines
             || !matches!(g.kind.as_str(), "scatter" | "bar" | "line")
         {
@@ -148,14 +158,43 @@ impl Graph {
         script.push_str(&plots.join(", "));
         script
     }
-    pub fn run(self, _args: &[String], out: &mut impl Write) -> io::Result<i32> {
-        let mut input = io::stdin().lock();
-        if input.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
-            input.consume(3);
+    pub fn run(mut self, _args: &[String], out: &mut impl Write) -> io::Result<i32> {
+        if self.inputs.is_empty() {
+            self.inputs.push("-".into());
         }
-        self.render(&mut input, out)
+        // Each file starts a new line stream. A missing final newline
+        // must not join the last JSON object to the next file's first.
+        let lines = std::mem::take(&mut self.inputs)
+            .into_iter()
+            .filter_map(|path| {
+                let input: Box<dyn BufRead> = if path == "-" {
+                    Box::new(io::stdin().lock())
+                } else {
+                    match std::fs::File::open(&path) {
+                        Ok(file) => Box::new(BufReader::new(file)),
+                        Err(error) => {
+                            eprintln!("Can't open {path}: {error}");
+                            return None;
+                        }
+                    }
+                };
+                Some(input.split(b'\n').enumerate().map(|(i, line)| {
+                    line.map(|mut line| {
+                        if i == 0 && line.starts_with(b"\xef\xbb\xbf") {
+                            line.drain(..3);
+                        }
+                        line
+                    })
+                }))
+            })
+            .flatten();
+        self.render(lines, out)
     }
-    fn render(mut self, input: &mut dyn BufRead, out: &mut impl Write) -> io::Result<i32> {
+    fn render(
+        mut self,
+        input: impl Iterator<Item = io::Result<Vec<u8>>>,
+        out: &mut impl Write,
+    ) -> io::Result<i32> {
         if self.gd && self.dump {
             if !self.supplied_title && (self.x.is_some() || self.y.is_some()) {
                 eprintln!("Use of uninitialized value $title in concatenation (.) or string");
@@ -179,7 +218,7 @@ impl Graph {
             Some(NamedTempFile::new()?)
         };
         let mut first = true;
-        for line in input.split(10) {
+        for line in input {
             let line = line?;
             let Some(row) = crate::json::driver(&line) else {
                 let code = crate::json::invalid(&line, false);
@@ -253,7 +292,7 @@ impl Graph {
     fn plot(&self, mut series: Vec<Vec<Value>>, out: &mut impl Write) -> io::Result<i32> {
         use crate::raster::{Image, LARGE, SMALL, TINY};
         use crate::value::decimal;
-        let n = series[0].len();
+        let n = series.first().map_or(0, Vec::len);
         if n == 0 {
             writeln!(out, "could not plot data")?;
             return Ok(0);

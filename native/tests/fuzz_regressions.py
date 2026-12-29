@@ -418,6 +418,18 @@ def cases(Case, tmp):
         ]):
             yield case(["chain", *parent, "|", *child], delayed,
                        f"review eleven delayed binding {n} {j}")
+    for n, value in enumerate([
+        "2024-03-01 01:00", "Mar 1 2024", "1 Mar 2024 13:05",
+        "2024-03-01 1:02 PM", "10/Oct/2000:13:55:36 -0700",
+        "20240301", "2024-03-01 01:02:03 +0530", "2024-03-01 01:02:03.5",
+    ]):
+        yield case(["normalizetime", "-s", "-k", "t", "-n", "60"],
+                   json.dumps({"t": value})+"\n", f"review eleven date {n}")
+    plot1, plot2 = tmp / "plot-one", tmp / "plot-two"
+    plot1.write_text('{"id":1,"m":{"x":3}}')
+    plot2.write_text('{"id":2,"m":{"x":4}}\n')
+    yield case(["tognuplot", "--dump-to-screen", "--lines", "-k", "id,m/x",
+                str(plot1), str(plot2)], "", "review eleven plot files")
     skipped = ('{"id":1,"error_count":7}\n{"id":2,"error_count":0,"error":9}\n'
                '{"id":3,"error_count":0}\n{"id":4,"error_count":1,"error":8}\n')
     for n, args in enumerate([

@@ -370,13 +370,30 @@ pub fn timestamp(text: &str) -> Option<i64> {
         std::sync::LazyLock::new(|| regex::Regex::new(r"(?i) ([0-9]{1,2})(am|pm)$").unwrap());
     let with_minutes = CLOCK.replace(&fixed, " $1:00$2");
     let raw = with_minutes.as_ref();
+    for fmt in ["%Y-%m-%d %H:%M:%S%.f %z", "%Y-%m-%d %H:%M %z"] {
+        if let Ok(t) = DateTime::parse_from_str(raw, fmt) {
+            return Some(t.timestamp());
+        }
+    }
+    // The Apache log parser in the reference takes the wall time from
+    // the date prefix and discards the trailing offset.
+    if let Ok(t) = DateTime::parse_from_str(raw, "%d/%b/%Y:%H:%M:%S %z") {
+        return Some(t.naive_local().and_utc().timestamp());
+    }
     for fmt in [
         "%B %d, %Y %H:%M:%S",
         "%B %d %Y %H:%M:%S",
         "%B %d %Y %I:%M%P",
         "%Y %b %d %H:%M:%S",
-        "%Y-%m-%d %H:%M:%S",
-        "%Y-%m-%dT%H:%M:%S",
+        "%Y-%m-%d %H:%M:%S%.f",
+        "%Y-%m-%d %H:%M",
+        "%Y-%m-%d %I:%M %p",
+        "%Y-%m-%dT%H:%M:%S%.f",
+        "%Y-%m-%dT%H:%M",
+        "%d %b %Y %H:%M",
+        "%d %b %Y %H:%M:%S",
+        "%b %d %Y %H:%M",
+        "%b %d %Y %H:%M:%S",
         "%m/%d/%Y %H:%M:%S",
         "%d/%b/%Y:%H:%M:%S",
         "%a %b %d %H:%M:%S %Y",
@@ -386,8 +403,10 @@ pub fn timestamp(text: &str) -> Option<i64> {
         }
     }
     use chrono::{Datelike, Local, TimeZone};
-    if let Ok(date) = NaiveDate::parse_from_str(raw, "%Y-%m-%d") {
-        return date.and_hms_opt(0, 0, 0).map(|d| d.and_utc().timestamp());
+    for fmt in ["%Y-%m-%d", "%Y%m%d", "%b %d %Y", "%d %b %Y", "%B %d, %Y"] {
+        if let Ok(date) = NaiveDate::parse_from_str(raw, fmt) {
+            return date.and_hms_opt(0, 0, 0).map(|d| d.and_utc().timestamp());
+        }
     }
     // Date::Manip recognizes month/day with a period or slash. Omitting
     // the year uses the local calendar year, even for a JSON decimal.
