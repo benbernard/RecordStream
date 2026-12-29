@@ -464,8 +464,10 @@ fn write_message(buf: &mut Vec<u8>, msg: &Row) -> io::Result<()> {
             path: &mut Vec<Value>,
             paths: &mut Vec<Value>,
             records: &mut Vec<Value>,
+            refs: &mut Vec<Value>,
         ) {
             match v {
+                Value::PerlRef(_) => refs.push(Value::Array(path.clone())),
                 Value::Comparison(_) => paths.push(Value::Array(path.clone())),
                 Value::Object(map) | Value::Record(map) => {
                     if matches!(v, Value::Record(_)) {
@@ -473,14 +475,14 @@ fn write_message(buf: &mut Vec<u8>, msg: &Row) -> io::Result<()> {
                     }
                     for (key, child) in map {
                         path.push(key.clone().into());
-                        visit(child, path, paths, records);
+                        visit(child, path, paths, records, refs);
                         path.pop();
                     }
                 }
                 Value::Array(list) => {
                     for (index, child) in list.iter().enumerate() {
                         path.push(index.into());
-                        visit(child, path, paths, records);
+                        visit(child, path, paths, records, refs);
                         path.pop();
                     }
                 }
@@ -489,15 +491,21 @@ fn write_message(buf: &mut Vec<u8>, msg: &Row) -> io::Result<()> {
         }
         let mut paths = Vec::new();
         let mut records = Vec::new();
+        let mut refs = Vec::new();
         for (key, child) in msg {
             visit(
                 child,
                 &mut vec![key.clone().into()],
                 &mut paths,
                 &mut records,
+                &mut refs,
             );
         }
         buf.pop();
+        if !refs.is_empty() {
+            buf.extend_from_slice(br#","ref_paths":"#);
+            Value::Array(refs).write(buf)?;
+        }
         if !records.is_empty() {
             buf.extend_from_slice(br#","record_paths":"#);
             Value::Array(records).write(buf)?;
@@ -562,6 +570,7 @@ pub fn end_status() -> Option<i32> {
 }
 struct Worker {
     next_scope: u64,
+    ephemeral: bool,
     child: Child,
     outstanding: usize,
     input: Option<Box<dyn Write>>,
@@ -650,6 +659,7 @@ impl Worker {
         };
         let mut vm = Self {
             next_scope: 0,
+            ephemeral: false,
             input: Some(Box::new(requests)),
             active_stdin: None,
             reopened_stdin: false,
@@ -887,6 +897,12 @@ impl Worker {
         // conditional branch. Refresh before its next call. The shared
         // map grows monotonically within one in-process pipeline.
         if self.language == Language::Perl {
+            if crate::value::is_intermediate() {
+                context.insert("preserve_refs".into(), true.into());
+            }
+            if self.ephemeral {
+                context.insert("epoch".into(), EPOCH.get().into());
+            }
             if let Some(bindings) = crate::expr::chain_bindings(&mut self.chain_size) {
                 context.insert("chain_keys".into(), bindings.into());
             }
@@ -1236,9 +1252,18 @@ type Interpreter = std::rc::Rc<std::cell::RefCell<Worker>>;
 #[derive(Default, Clone)]
 pub(crate) struct ChainPerl(std::rc::Rc<std::cell::RefCell<Option<Interpreter>>>);
 thread_local! {
+    static EPOCH:std::cell::Cell<u64>=const {std::cell::Cell::new(0)};
     static SEGMENT: std::cell::RefCell<Option<ChainPerl>>=const { std::cell::RefCell::new(None) };
 }
 impl ChainPerl {
+    pub(crate) fn next_record() {
+        EPOCH.set(EPOCH.get().wrapping_add(1));
+    }
+    pub(crate) fn streaming(&self) {
+        if let Some(vm) = self.0.borrow().as_ref() {
+            vm.borrow_mut().ephemeral = true;
+        }
+    }
     pub fn current() -> Option<Self> {
         SEGMENT.with_borrow(Clone::clone)
     }
@@ -1337,6 +1362,9 @@ impl Runner {
             self.vm.clone(),
             id,
         ))
+    }
+    pub fn has_window(&self) -> bool {
+        self.options.before != 0 || self.options.after != 0
     }
     pub fn chain_pre(&mut self, out: &mut Vec<u8>) -> io::Result<()> {
         if !self.options.pre.is_empty() && self.options.language == Language::Perl {

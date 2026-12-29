@@ -47,6 +47,9 @@ pub enum Value {
     // A Perl Record is also a hash, but a later valuation may call
     // methods on it. The class never appears in user JSON.
     Record(Row),
+    // The value lives in the Perl interpreter for this chain segment.
+    // Only a private frame can carry its handle across native operators.
+    PerlRef(u64),
 }
 
 impl From<Number> for Value {
@@ -150,7 +153,7 @@ impl Value {
             Self::Bool(b) | Self::Comparison(b) => Number::Int(i128::from(*b)),
             Self::Null => Number::Float(0.),
             Self::String(s) => Number::coerce(s),
-            Self::Array(_) | Self::Object(_) | Self::Record(_) => {
+            Self::PerlRef(_) | Self::Array(_) | Self::Object(_) | Self::Record(_) => {
                 Number::Int(self.identity() as i128)
             }
         }
@@ -189,6 +192,7 @@ impl Value {
             Self::Number(n) => n.to_string(),
             Self::Literal(pair) => pair.0.to_string(),
             Self::String(s) => s.clone(),
+            Self::PerlRef(id) => format!("REF({id})"),
             Self::Array(_) => format!("ARRAY(0x{:x})", self.identity()),
             Self::Record(_) => format!("App::RecordStream::Record=HASH(0x{:x})", self.identity()),
             Self::Object(_) => format!("HASH(0x{:x})", self.identity()),
@@ -199,7 +203,8 @@ impl Value {
     }
     fn encode<const WIRE: bool>(&self, out: &mut impl Write) -> io::Result<()> {
         match self {
-            Self::Null => out.write_all(b"null"),
+            Self::PerlRef(id) if WIRE => write!(out, "\"{id}\"\t"),
+            Self::Null | Self::PerlRef(_) => out.write_all(b"null"),
             // An unescaped tab is whitespace in JSON. Private encoders
             // never emit it elsewhere. Input files never opt into tags.
             Self::Comparison(b) if WIRE => out.write_all(if *b { b"true\t" } else { b"false\t" }),
@@ -237,6 +242,10 @@ impl Value {
 // External commands and the final stage still see ordinary CLI bytes.
 thread_local! {
     static INTERNAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub(crate) fn is_intermediate() -> bool {
+    INTERNAL.get()
 }
 
 pub fn intermediate<T>(enabled: bool, run: impl FnOnce() -> T) -> T {

@@ -1342,6 +1342,17 @@ def cases(Case, tmp):
     ]):
         yield case(["chain", *steps], '{"g":"u","n":3}\n{"g":"v","n":8}\n{"g":"u","n":5}\n',
                    f"review thirty three shared operation state {i}")
+    for i, steps in enumerate([
+        ["recs-xform", "{{o}}=qr/b/", "|", "recs-grep", "{{s}} =~ $r->{o}", "|", "recs-xform", "delete $r->{o}"],
+        ["recs-xform", "{{o}}=qr/b/", "|", "recs-collate", "-k", "g", "-a", "last,o", "-a", "last,s",
+         "|", "recs-xform", "{{m}}={{last_s}}=~{{last_o}}?1:0; delete $r->{last_o}"],
+        ["recs-xform", '{{o}}=bless [{{n}}],"Pt"; sub Pt::x{$_[0][0]}', "|", "recs-sort", "-k", "n=n",
+         "|", "recs-xform", "{{v}}={{o}}->x; delete $r->{o}"],
+        ["recs-xform", "{{o}}=[sub{$_[0]*2}]", "|", "recs-xform", "{{v}}=$r->{o}[0]->({{n}}); delete $r->{o}"],
+        ["recs-xform", r'{{o}}=\"txt"', "|", "recs-xform", "{{v}}=${$r->{o}}; delete $r->{o}"],
+    ]):
+        yield case(["chain", *steps], '{"s":"aa","n":8,"g":"x"}\n{"s":"bb","n":2,"g":"y"}\n{"s":"cc","n":6,"g":"x"}\n',
+                   f"review thirty three live references {i}")
     for key in ("u/n=-n", "u/n=n,u/a"):
         yield case(["chain", "recs-stream2table", "--field", "g", "|", "recs-sort", "-k", key,
                     "|", "recs-eval", 'ref({{u}})." ".{{u}}->get("n")'],
@@ -1514,6 +1525,14 @@ def cases(Case, tmp):
     if perl and subprocess.run(
         [perl, "-MApache::Log::Parser", "-e", "1"], capture_output=True
     ).returncode == 0:
+        for i, check in enumerate(["", ",sub{my $x=shift; defined($x->{vhost})}",
+                                   ',sub{$_[0]{vhost} eq "web"}']):
+            layout = r'[["\t",[qw(rhost logname user datetime request status bytes vhost)]'+check+'],"common"]'
+            yield case(["fromapache", "--strict", layout],
+                       '192.0.2.2\t-\tamy\t[11/Mar/2026:08:15:02 +0000]\t"GET /x HTTP/1.1"\t200\t5\tweb\n'
+                       '192.0.2.3\t-\tamy\t[11/Mar/2026:08:15:03 +0000]\t"GET /s HTTP/1.1"\t200\t6\tapi\n'
+                       '192.0.2.4 - - [11/Mar/2026:08:15:04 +0000] "GET / HTTP/1.1" 200 1\n',
+                       f"review thirty three custom strict Apache layout {i}")
         for i, args in enumerate([[], ['["combined"]'], ['[qw(debug combined common)]'],
                                   ['[qw(common combined)]'], ['["vhost_common"]']]):
             entries = ['"GET /p HTTP/1.1" 200 44 0.021', '"GET / HTTP/1.1" - - "-" "ag ent" 4',

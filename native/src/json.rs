@@ -172,7 +172,14 @@ impl<'a> Parser<'a> {
         }
         self.space();
         match self.rest.as_bytes().first()? {
-            b'"' => Some(self.string()?.into()),
+            b'"' => {
+                let s = self.string()?;
+                Some(if INTERNAL_INPUT.get() && self.take("\t") {
+                    Value::PerlRef(s.parse().ok()?)
+                } else {
+                    s.into()
+                })
+            }
             b'{' => {
                 let row = self.object(depth + 1)?;
                 Some(if INTERNAL_INPUT.get() && self.take("\t") {

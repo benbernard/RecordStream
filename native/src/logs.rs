@@ -42,16 +42,106 @@ fn formats_list(value: &str) -> Option<Vec<String>> {
         .collect()
 }
 
+const REQUIRED: [&str; 7] = [
+    "rhost", "logname", "user", "datetime", "request", "status", "bytes",
+];
+
+struct Layout {
+    fields: Vec<String>,
+    separator: Option<Regex>,
+    check: Check,
+}
+enum Check {
+    Required,
+    All,
+    Duration,
+    Snippet(Box<crate::snippets::Evaluator>),
+}
+impl Layout {
+    fn named(name: &str) -> Option<Self> {
+        let mut fields = REQUIRED.map(String::from).to_vec();
+        let check = match name {
+            "common" => Check::Required,
+            "vhost_common" => {
+                fields.insert(0, "vhost".into());
+                Check::Required
+            }
+            "combined" | "debug" => {
+                fields.extend(["referer".into(), "agent".into()]);
+                if name == "debug" {
+                    fields.push("duration".into());
+                    Check::Duration
+                } else {
+                    Check::All
+                }
+            }
+            _ => return None,
+        };
+        Some(Self {
+            fields,
+            separator: None,
+            check,
+        })
+    }
+
+    fn parse_list(value: &str) -> Option<Vec<Self>> {
+        if let Some(names) = formats_list(value) {
+            return names.iter().map(|s| Self::named(s)).collect();
+        }
+        let body = value.strip_prefix('[')?.strip_suffix(']')?;
+        crate::collate::arguments(body)
+            .into_iter()
+            .map(|rule| {
+                if !rule.starts_with('[') {
+                    return Self::named(rule.trim_matches(['\'', '"']));
+                }
+                let parts = crate::collate::arguments(rule.strip_prefix('[')?.strip_suffix(']')?);
+                let sep = parts.first()?;
+                let sep: String = if let Some(single) =
+                    sep.strip_prefix('\'').and_then(|s| s.strip_suffix('\''))
+                {
+                    single.to_owned()
+                } else {
+                    serde_json::from_str(sep).ok()?
+                };
+                let fields = formats_list(parts.get(1)?)?;
+                if sep.is_empty() || !REQUIRED.iter().all(|k| fields.iter().any(|f| f == k)) {
+                    return None;
+                }
+                let separator = if sep == " " {
+                    None
+                } else {
+                    Some(Regex::new(&sep).ok()?)
+                };
+                // Only a user-supplied Perl callback needs the interpreter.
+                // Compile it once and pass an ordinary hash on each match.
+                let check = match parts.get(2).copied() {
+                    None | Some("undef") => Check::Required,
+                    Some(source) if source.starts_with("sub") => {
+                        let code =
+                            format!("my $fields={{%$r}}; ({source})->($fields) ? $fields : undef");
+                        Check::Snippet(Box::new(
+                            crate::snippets::Evaluator::aggregate("", &code, "", false, "code")
+                                .ok()?,
+                        ))
+                    }
+                    _ => return None,
+                };
+                Some(Self {
+                    fields,
+                    separator,
+                    check,
+                })
+            })
+            .collect()
+    }
+}
+
 // The strict parser joins whitespace-separated words inside brackets or
 // quotes before trying each layout. A trailing incomplete item does not
 // invalidate an earlier, complete layout.
-fn strict_apache(text: &str, formats: &[String]) -> Option<Row> {
-    const FIELDS: [&str; 10] = [
-        "rhost", "logname", "user", "datetime", "request", "status", "bytes", "referer", "agent",
-        "duration",
-    ];
-    let mut tokens = Vec::with_capacity(FIELDS.len());
-    let mut words = text.split_ascii_whitespace();
+fn strict_tokens<'a>(mut words: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut tokens = Vec::with_capacity(10);
     while let Some(word) = words.next() {
         let mut item = word.to_owned();
         if let Some(close) = match word.as_bytes()[0] {
@@ -85,28 +175,49 @@ fn strict_apache(text: &str, formats: &[String]) -> Option<Row> {
             }
         }
         tokens.push(item);
-        if tokens.len() == FIELDS.len() {
-            break;
-        }
     }
-    for format in formats {
-        let (offset, count) = match format.as_str() {
-            "common" => (0, 7),
-            "vhost_common" => (1, 7),
-            "combined" => (0, 9),
-            "debug"
-                if tokens
+    tokens
+}
+
+fn strict_apache(text: &str, formats: &mut [Layout]) -> std::io::Result<Option<Row>> {
+    let common = std::cell::OnceCell::new();
+    for layout in formats {
+        let custom;
+        let tokens = if let Some(sep) = &layout.separator {
+            let mut parts: Vec<_> = sep.split(text).collect();
+            while parts.last() == Some(&"") {
+                parts.pop();
+            }
+            custom = strict_tokens(parts.into_iter());
+            &custom
+        } else {
+            common.get_or_init(|| strict_tokens(text.split_ascii_whitespace()))
+        };
+        if tokens.len() < REQUIRED.len() {
+            continue;
+        }
+        let mut row: Row = layout
+            .fields
+            .iter()
+            .enumerate()
+            .map(|(i, k)| (k.clone(), tokens.get(i).map(String::as_str).into()))
+            .collect();
+        if !REQUIRED.iter().all(|k| row[*k].as_str().is_some()) {
+            continue;
+        }
+        match layout.check {
+            Check::All if tokens.len() < layout.fields.len() => continue,
+            Check::Duration
+                if !tokens
                     .get(9)
                     .is_some_and(|s| s.starts_with(|c: char| c.is_ascii_digit())) =>
             {
-                (0, 10)
+                continue
             }
-            _ => continue,
-        };
-        let Some(items) = tokens.get(offset..offset + count) else {
-            continue;
-        };
-        let Some((date, clock)) = items[3].split_once(':') else {
+            _ => (),
+        }
+        let datetime = row["datetime"].text();
+        let Some((date, clock)) = datetime.split_once(':') else {
             continue;
         };
         let Some((time, zone)) = clock.split_once(' ') else {
@@ -122,7 +233,8 @@ fn strict_apache(text: &str, formats: &[String]) -> Option<Row> {
         {
             continue;
         }
-        let request = items[4].as_str();
+        let request_value = row["request"].text();
+        let request = request_value.as_str();
         let (req, proto) = request
             .rsplit_once(' ')
             .filter(|(_, v)| {
@@ -135,14 +247,6 @@ fn strict_apache(text: &str, formats: &[String]) -> Option<Row> {
         let Some((method, path)) = req.split_once(' ') else {
             continue;
         };
-        let mut row: Row = FIELDS
-            .into_iter()
-            .zip(items)
-            .map(|(k, v)| (k.into(), v.as_str().into()))
-            .collect();
-        if offset != 0 {
-            row.insert("vhost".into(), tokens[0].as_str().into());
-        }
         for (k, v) in [
             ("date", date),
             ("time", time),
@@ -153,9 +257,17 @@ fn strict_apache(text: &str, formats: &[String]) -> Option<Row> {
             row.insert(k.into(), v.into());
         }
         row.insert("proto".into(), proto.into());
-        return Some(row);
+        if let Check::Snippet(checker) = &mut layout.check {
+            let none = crate::value::Value::Null;
+            let crate::value::Value::Object(fields) = checker.apply("code", &row, &none, &none)?
+            else {
+                continue;
+            };
+            row = fields;
+        }
+        return Ok(Some(row));
     }
-    None
+    Ok(None)
 }
 
 pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
@@ -164,6 +276,7 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
     let mut woothee = false;
     let ftp = cmd == "fromxferlog";
     let mut formats = Vec::new();
+    let mut layouts = Vec::new();
     let re = match cmd {
         "fromapache" => {
             let mut fast = false;
@@ -183,7 +296,15 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
                 } else {
                     value
                 };
-                if value.starts_with('[') {
+                if flag == "--strict" && value.starts_with('[') && value.ends_with(']') {
+                    let Some(parsed) = Layout::parse_list(value) else {
+                        return Some(Box::new(|_, _| {
+                            eprintln!("specified fields not enough");
+                            Some(Flow::Exit(1))
+                        }));
+                    };
+                    layouts = parsed;
+                } else if value.starts_with('[') {
                     // The Perl CLI accepts a Perl array literal, including
                     // single-quoted format names. Decode the literal subset
                     // directly, without evaluating arbitrary option text.
@@ -211,10 +332,11 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
                     Some(Flow::Exit(1))
                 }));
             }
-            if strict && formats.is_empty() {
-                formats = ["debug", "combined", "common", "vhost_common"]
-                    .map(String::from)
-                    .to_vec();
+            if strict && layouts.is_empty() {
+                layouts = ["debug", "combined", "common", "vhost_common"]
+                    .into_iter()
+                    .filter_map(Layout::named)
+                    .collect();
             }
             // Fast format recognizes a prefix. Protocol is optional,
             // status and byte count are tokens, and each additional
@@ -245,10 +367,11 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
             Some(Flow::Next)
         };
         if strict {
-            let Some(parsed) = strict_apache(text, &formats) else {
-                return reject();
+            row = match strict_apache(text, &mut layouts) {
+                Ok(Some(parsed)) => parsed,
+                Ok(None) => return reject(),
+                Err(_) => return Some(Flow::Exit(255)),
             };
-            row = parsed;
         } else {
             let Some(caps) = re.captures(text) else {
                 if ftp {

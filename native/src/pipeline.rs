@@ -368,6 +368,7 @@ fn pump(
         if let Some((current, name)) = source.take() {
             name.clone_into(&mut current.borrow_mut());
         }
+        ChainPerl::next_record();
         let flow = feed(
             stages,
             line.strip_suffix(b"\n").unwrap_or(&line),
@@ -690,6 +691,29 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
             Some(field) => Stage::Annotated(Box::new(stage), current.clone(), field),
             None => stage,
         });
+    }
+    // In a row-at-a-time chain the last consumer has returned before
+    // the next input row. Other operators can retain handles past EOF
+    // (for instance in a sort run or a look-ahead window).
+    if args.split(|s| s == "|").all(|stage| {
+        matches!(
+            stage.first().map(String::as_str),
+            Some(
+                "recs-assert"
+                    | "recs-xform"
+                    | "recs-grep"
+                    | "recs-eval"
+                    | "recs-flatten"
+                    | "recs-tocsv"
+                    | "recs-topn"
+            )
+        )
+    }) && stages.iter().all(|s| match s {
+        Stage::Script(r) => !r.has_window(),
+        Stage::Ordered(_) => true,
+        _ => false,
+    }) {
+        perl.streaming();
     }
     drop(perl);
     if dry {

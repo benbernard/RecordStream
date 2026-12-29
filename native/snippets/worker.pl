@@ -158,6 +158,30 @@ my $init=$codec->decode(read_request());
 # binary64 value without turning numeric strings or wide IVs into NVs.
 {
     package RecsStageJSON;
+    # User objects, compiled regexes and code references cannot be
+    # round-tripped through JSON. A private handle keeps the original
+    # live in this interpreter, even across a native sort or aggregate.
+    our $carry;
+    my ($serial,$epoch,%held,%ids);
+    sub new_epoch {
+        return if defined($epoch) && $epoch == $_[0];
+        $epoch=$_[0];
+        %held=(); %ids=();
+    }
+    sub restore {
+        die "Unknown Perl reference in chain" unless exists $held{$_[0]};
+        return $held{$_[0]};
+    }
+    sub object_to_json {
+        my ($self,$v)=@_;
+        if ($carry && ref($v) && ref($v) !~ /^(?:HASH|ARRAY|App::RecordStream::Record|JSON::PP::Boolean)$/) {
+            my $addr=Scalar::Util::refaddr($v);
+            my $id=$ids{$addr} //= ++$serial;
+            $held{$id}=$v;
+            return qq{"$id"\t};
+        }
+        return $self->SUPER::object_to_json($v);
+    }
     our @ISA = ('JSON::PP');
     sub value_to_json {
         my ($self,$v)=@_;
@@ -629,6 +653,14 @@ while(1){
         %input_octets=();
         $q=transport_text({},1,$q);
     }
+    RecsStageJSON::new_epoch($q->{epoch}) if exists $q->{epoch};
+    for my $path (@{delete($q->{ref_paths}) || []}) {
+        my $slot=\$q;
+        for my $k (@$path) {
+            $slot=ref($$slot) eq 'ARRAY' ? \($$slot->[$k]) : \($$slot->{$k});
+        }
+        $$slot=RecsStageJSON::restore($$slot);
+    }
     for my $path (@{delete($q->{record_paths}) || []}) {
         my $slot=$q;
         for my $k (@$path) {
@@ -745,5 +777,6 @@ while(1){
         && !utf8::is_utf8($reply->{value}) && $reply->{value}=~/[\x80-\xff]/) {
         $reply->{value_octets}=1;
     }
+    local $RecsStageJSON::carry=$q->{preserve_refs};
     send_result($reply);
 }
