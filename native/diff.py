@@ -753,6 +753,14 @@ def main():
             for case in reduced_cases(Case, tmp):
                 case.group = "fuzz"
                 cases.append(case)
+        # Each invocation clears its own output before running. Two cases
+        # sharing that path can delete or append to each other's results.
+        owners = {}
+        for case in cases:
+            if case.artifact is not None:
+                if case.artifact in owners:
+                    raise ValueError(f"Shared artifact for {owners[case.artifact]} and {case.name}")
+                owners[case.artifact] = case.name
         with ThreadPoolExecutor(opts.jobs) as pool:
             results = list(pool.map(check, cases))
         if opts.group == "drivers":

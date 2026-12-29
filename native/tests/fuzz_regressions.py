@@ -1571,8 +1571,8 @@ def cases(Case, tmp):
     yield case(["chain", "recs-stream2table", "--field", "kind", "|", "recs-xform", "{{x}}=$r->{a}; {{y}}={{kind}}"],
                '{"kind":"a","q":1}\n{"kind":"kinder","q":2}\n', "review forty two pivot key")
     if subprocess.run(["perl", "-MDBD::SQLite", "-e1"], capture_output=True).returncode == 0:
-        db = tmp / "chain.sqlite"
         for i, steps in enumerate([[], ["recs-xform", "{{n}}*=2", "|"], ["recs-sort", "-k", "n=-n", "|"]]):
+            db = tmp / f"chain-{i}.sqlite"
             yield Case(f"review replay review thirty nine chained SQLite writer {i}",
                        ["chain", *steps, "recs-todb", "--table", "sample", "-k", "s=TEXT,n=REAL", "--dbfile", str(db)],
                        series.encode(), artifact=db)
