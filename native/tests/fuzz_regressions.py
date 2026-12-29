@@ -97,6 +97,12 @@ def cases(Case, tmp):
     yield case(["xform", "{{n}} = scalar @_"], pair, "xform argument count")
     yield case(["xform", '{{w}} = {{v}} * 2; {{k}} = "{{g}}-{{id}}"'],
                '{"id":13,"g":"c","v":1.8571428571428572}\n' * 5, "worker preserves floating operands")
+    for second in ("{{z}}=2", ";{{z}}=2", "+2"):
+        yield case(["xform", "-e", "{{y}}=1", "-e", second], pair, "literal concatenation " + second)
+    unused = tmp / "later.jsonl"
+    unused.write_text(pair)
+    yield case(["chain", "recs-xform", "{{z}}=1", "|", "recs-collate", "-a", "ct", str(unused), str(unused)], pair, "later file operands")
+    yield case(["multiplex", "-k", "a", "recs-topn", "-n", "2", str(unused)], pair, "child file operands")
     epoch = '{"t":1700000000.123456,"g":"x"}\n{"t":1700000000.123459,"g":"x"}\n'
     for label, argv in [
         ("compare", ["grep", "my $c=1700000000.123457; {{t}} > $c"]),

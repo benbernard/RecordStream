@@ -395,7 +395,20 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
                 files.insert(0, cmd.pop().unwrap());
             }
         }
-        stages.push(Stage::parse(&cmd).ok_or_else(invalid)?);
+        // Only the head reads files. Later operations may have unused
+        // positional filenames left after option parsing. Never open them.
+        let mut parsed = Stage::parse(&cmd);
+        if i > 0 && !ts && cmd[0] != "join" {
+            while cmd.len() > 1
+                && cmd.last().is_some_and(|s| crate::files::is_input(s))
+                && !matches!(cmd[cmd.len() - 2].as_str(), "-E" | "--snippet-file")
+                && parsed.is_none()
+            {
+                cmd.pop();
+                parsed = Stage::parse(&cmd);
+            }
+        }
+        stages.push(parsed.ok_or_else(invalid)?);
     }
     if dry {
         return Ok(0);

@@ -95,6 +95,11 @@ impl Language {
             Self::Javascript => cmd.args(["--input-type=module", "-e"]),
             _ => cmd.arg("-e"),
         };
+        // The reference PP encoder inspects the scalar flags, including
+        // the cached string left behind by interpolating an integer.
+        if self == Self::Perl && *crate::value::PURE {
+            cmd.env("PERL_JSON_PP_USE_B", "1");
+        }
         cmd.arg(program);
         if self == Self::Javascript {
             cmd.arg(include_bytes!("../snippets/worker.js").len().to_string());
@@ -225,7 +230,12 @@ impl Options {
         if o.mode == "annotate" && o.group.is_empty() {
             return None;
         }
-        o.code = code.join(";\n");
+        // Executor::Getopt concatenates repeated -e/-E values literally.
+        o.code = if o.language == Language::Perl {
+            code.concat()
+        } else {
+            code.join(";\n")
+        };
         // The default Perl executor increments its line counter before
         // the snippet. In an empty expression this is the return value.
         if o.language == Language::Perl

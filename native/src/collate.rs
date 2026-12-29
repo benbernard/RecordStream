@@ -1109,6 +1109,7 @@ struct Plan {
     subcommand: Option<crate::pipeline::Factory>,
     functions: Vec<Function>,
     replaced: Vec<String>,
+    nested_keys: Vec<String>,
     incremental: bool,
     originals: bool,
 }
@@ -1154,6 +1155,18 @@ impl Bucket {
                     )));
                 };
                 *slot = value.clone();
+            }
+            // Perl merges the aggregate roots first, then expands the
+            // literal nested group names. A group at n/p therefore wins
+            // over an aggregate at n/p, and cannot descend through n=ct.
+            for name in &plan.nested_keys {
+                if let Some(value) = lookup(base, name) {
+                    let Some(slot) = path_mut(&mut row, name) else {
+                        eprintln!("Cannot expand group key {name} through a scalar");
+                        return Err(crate::status_error(255));
+                    };
+                    *slot = value.clone();
+                }
             }
             write_row(out, &row)?;
             writeln!(out)
@@ -1478,6 +1491,22 @@ impl Aggregate {
                 return Err(crate::status_error(255));
             }
             if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+                if !self.plan.originals {
+                    for level in &self.levels {
+                        if let Level::Key { name, .. } = level {
+                            let mut path = crate::expr::components(name);
+                            let Some(root) = path.next() else { continue };
+                            if path.next().is_some()
+                                && self.plan.functions.iter().any(|f| {
+                                    crate::expr::components(&f.name).next().as_deref()
+                                        == Some(root.as_ref())
+                                })
+                            {
+                                self.plan.nested_keys.push(name.clone());
+                            }
+                        }
+                    }
+                }
                 for f in &self.plan.functions {
                     if !f.name.contains('/') {
                         continue;

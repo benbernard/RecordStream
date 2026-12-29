@@ -168,6 +168,22 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
         }
     }
     if !ts && command == "multiplex" {
+        if let Some(i) = flags.iter().position(|s| s.starts_with("recs-")) {
+            let nested = &flags[i..];
+            // A multiplex child has no input files of its own. Leftover
+            // arguments are an error before the first group is opened.
+            if nested[0] == "recs-topn"
+                && nested[1..].chunks(2).any(|pair| {
+                    !matches!(
+                        pair[0].as_str(),
+                        "--key" | "-k" | "--topn" | "-n" | "--delimiter"
+                    )
+                })
+            {
+                eprintln!("Extra options to multiplex operation.");
+                return Ok(255);
+            }
+        }
         // Unknown options become the child script name under Perl's
         // pass_through parser. Output file switches belong to --ts.
         let mut it = flags.iter();
