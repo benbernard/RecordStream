@@ -116,6 +116,24 @@ def main():
         assert json.loads(byte_result.stdout) == dict(
             record, text=content + "\n", a=expected, b=expected, c=expected
         ), byte_result
+        # A byte decoder and a character encoder in the same program
+        # must see the same text. Compare nested JSON independently so
+        # doubled UTF-8 or a truncated row cannot pass unnoticed.
+        mixed = [{"s": name} for name in ("José", "Łódź", "日本", "last")]
+        codec = sp.run(
+            [binary, "xform", "-MJSON::PP",
+             r'''my $j=JSON::PP->new->utf8; {{d}}=$j->decode("[\"{{s}}\"]")->[0];
+                {{e}}=encode_json([{{s}}]);'''],
+            cwd=d, env=old, input=b"".join(json.dumps(r).encode() + b"\n" for r in mixed),
+            capture_output=True, timeout=5,
+        )
+        assert codec.returncode == 0 and not codec.stderr, codec
+        decoded = [json.loads(line) for line in codec.stdout.splitlines()]
+        assert len(decoded) == len(mixed), codec
+        for item, original in zip(decoded, mixed):
+            assert item["s"] == item["d"] == original["s"], item
+            assert json.loads(item["e"]) == [original["s"]], item
+
         # Raw file descriptor writes can look like protocol messages.
         # Keep all three rows, including the ones after a JSON-looking line.
         for language, runtime, code in [

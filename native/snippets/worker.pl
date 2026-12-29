@@ -295,13 +295,14 @@ sub App::RecordStream::KeySpec::find_key {
 my %installed;
 # Match variables are dynamically scoped in Perl. Keep setup matches
 # out of the scope in which a user reads $&, $` or $' after a failed match.
-my $external;
+my ($external, $json_utf8);
 {
     my $program=join "\n",map {$_//''} @{$init}{qw(imports pre code post)};
     $octets=!$sdk && $program=~/(?:\b(?:Digest|MIME|Compress|Crypt|IO|IPC|File|HTTP)::|\b(?:syswrite|sysread|decode_json|pack|unpack|open|qx|vec|binmode|uri_escape|uri_unescape|crypt)\b|`)/;
     # A JSON object configured with ->utf8 expects encoded octets in
     # decode(), even when construction and decoding are separate calls.
-    $octets=1 if !$sdk && $program=~/->\s*utf8\b/ && $program=~/->\s*decode\b/;
+    $json_utf8=!$sdk && $program=~/->\s*utf8\b/ && $program=~/->\s*decode\b/;
+    $octets=1 if $json_utf8 && $program!~/\bJSON::PP\b/;
     # Percent encoding formats one octet per escape. Plain ord() on a
     # character retains its normal Unicode semantics.
     $octets=1 if !$sdk && $program=~/\bsprintf\b[^;]*%%0?2[xX][^;]*\bord\b/;
@@ -310,7 +311,21 @@ my $external;
     # layers expect character strings on input.
     $octets=1 if !$sdk && $program=~/\bEncode(?:::|\b)/ && $program=~/\bdecode(?:_utf8)?\b/;
     $octets=0 if $program=~/:(?:utf8|encoding)\b/;
-    $external=!$sdk && ($octets || $program=~/(?:\b(?:glob|readdir|readlink|ENV|getcwd|ARGV|open|require|use)\b|<[^>]*\*[^>]*>)/);
+    $external=!$sdk && ($octets || $json_utf8 || $program=~/(?:\b(?:glob|readdir|readlink|ENV|getcwd|ARGV|open|require|use)\b|<[^>]*\*[^>]*>)/);
+}
+# A JSON::PP snippet can decode UTF-8 input and encode another field
+# in the same expression. Convert only the operand of the byte decoder.
+# Passing the entire record as octets would double encode encode_json().
+if ($json_utf8 && !$octets) {
+    my $decode=\&JSON::PP::decode;
+    *JSON::PP::decode=sub {
+        if (utf8::is_utf8($_[1]) && $_[0]->get_utf8) {
+            my $bytes=$_[1];
+            utf8::encode($bytes);
+            return $decode->($_[0],$bytes);
+        }
+        goto &$decode;
+    };
 }
 binmode STDOUT,':raw' if $octets;
 # Diagnostics and user prints must use the same encoding as stdout.
