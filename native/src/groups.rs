@@ -134,11 +134,7 @@ pub fn expand(spec: &str, row: &Row) -> io::Result<Vec<String>> {
             let key = canonical_key(key);
             let name = key
                 .strip_prefix('@')
-                .map(|s| {
-                    let name = crate::expr::fuzzy(&probe, s);
-                    crate::expr::bind_chain_key(s, &name);
-                    name
-                })
+                .map(|s| crate::expr::group_guess(&probe, s))
                 .unwrap_or_else(|| key.to_owned());
             if spec.contains(",@") && !TYPESCRIPT.get().copied().unwrap_or_default() {
                 crate::expr::path_mut(probe.to_mut(), &name);

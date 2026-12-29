@@ -667,8 +667,7 @@ impl Evaluator {
         // conditional branch. Refresh before its next call. The shared
         // map grows monotonically within one in-process pipeline.
         if self.language == Language::Perl {
-            if let Some(bindings) = crate::expr::chain_bindings(self.chain_size) {
-                self.chain_size = Some(bindings.len());
+            if let Some(bindings) = crate::expr::chain_bindings(&mut self.chain_size) {
                 context.insert("chain_keys".into(), bindings.into());
             }
         }
@@ -683,6 +682,7 @@ impl Evaluator {
         if let Some(Value::Object(bindings)) = reply.remove("chain_keys") {
             for (key, name) in bindings {
                 if let Value::String(name) = name {
+                    crate::expr::bind_guess(&key, &name);
                     crate::expr::bind_chain_key(&key, &name);
                 }
             }

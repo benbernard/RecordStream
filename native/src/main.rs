@@ -247,7 +247,13 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
         }
         if let Some(mut plan) = stream::Plan::parse(&args, fast) {
             plan.typescript = ts;
-            let code = plan.run(&args, &mut out)?;
+            // The ordered binding pass of a fused chain must share
+            // successful lookups in exactly the same way as general stages.
+            let code = if command == "chain" {
+                expr::in_chain(ts, || plan.run(&args, &mut out))?
+            } else {
+                plan.run(&args, &mut out)?
+            };
             out.flush()?;
             return Ok(code);
         }

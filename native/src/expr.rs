@@ -1027,7 +1027,29 @@ fn conservative_parse() {
 }
 
 pub fn fuzzy(row: &Row, k: &str) -> String {
-    chain_alias(k).unwrap_or_else(|| fuzzy_name(row, k))
+    chain_alias(k).unwrap_or_else(|| group_guess(row, k))
+}
+
+// Perl keeps successful fuzzy name guesses separate from compiled path
+// readers. A prior literal read can fix a snippet lookup, but a key-group
+// probe with an explicit @ still performs its own fuzzy name search.
+pub fn group_guess(row: &Row, k: &str) -> String {
+    if let Some(name) = CHAIN_KEYS.with_borrow(|c| c.as_ref()?.guesses.get(k).cloned()) {
+        return name;
+    }
+    let name = fuzzy_name(row, k);
+    bind_guess(k, &name);
+    name
+}
+
+pub fn bind_guess(k: &str, name: &str) {
+    CHAIN_KEYS.with_borrow_mut(|c| {
+        if let Some(c) = c {
+            c.guesses
+                .entry(k.to_owned())
+                .or_insert_with(|| name.to_owned());
+        }
+    });
 }
 
 pub fn fuzzy_name(row: &Row, k: &str) -> String {
@@ -1090,13 +1112,17 @@ pub fn fuzzy_name(row: &Row, k: &str) -> String {
 // reader in the same process uses a literal instead of a fuzzy key.
 // An exact binding also matters when a later fuzzy read would pick
 // another field. Keep only command-specified keys in this cache.
-type ChainKeys = std::collections::HashMap<String, String>;
+#[derive(Default)]
+struct ChainKeys {
+    readers: std::collections::HashMap<String, String>,
+    guesses: std::collections::HashMap<String, String>,
+}
 thread_local! {
     static CHAIN_KEYS: std::cell::RefCell<Option<ChainKeys>> = const { std::cell::RefCell::new(None) };
 }
 
 pub fn in_chain<T>(ts: bool, run: impl FnOnce() -> T) -> T {
-    let outer = CHAIN_KEYS.replace((!ts).then(ChainKeys::new));
+    let outer = CHAIN_KEYS.replace((!ts).then(ChainKeys::default));
     let result = run();
     CHAIN_KEYS.replace(outer);
     result
@@ -1105,7 +1131,8 @@ pub fn in_chain<T>(ts: bool, run: impl FnOnce() -> T) -> T {
 pub fn reset_chain_keys() {
     CHAIN_KEYS.with_borrow_mut(|keys| {
         if let Some(keys) = keys {
-            keys.clear();
+            keys.readers.clear();
+            keys.guesses.clear();
         }
     });
 }
@@ -1113,21 +1140,25 @@ pub fn reset_chain_keys() {
 pub fn bind_chain_key(key: &str, name: &str) {
     CHAIN_KEYS.with_borrow_mut(|keys| {
         if let Some(keys) = keys {
-            if !keys.contains_key(key) {
-                keys.insert(key.to_owned(), name.to_owned());
+            if !keys.readers.contains_key(key) {
+                keys.readers.insert(key.to_owned(), name.to_owned());
             }
         }
     });
 }
 
-pub fn chain_bindings(previous_size: Option<usize>) -> Option<Row> {
+pub fn chain_bindings(previous_size: &mut Option<usize>) -> Option<Row> {
     CHAIN_KEYS.with_borrow(|keys| {
         let keys = keys.as_ref()?;
-        if previous_size == Some(keys.len()) {
+        let size = keys.guesses.len() + keys.readers.len();
+        if *previous_size == Some(size) {
             return None;
         }
+        *previous_size = Some(size);
         Some(
-            keys.iter()
+            keys.guesses
+                .iter()
+                .chain(&keys.readers)
                 .map(|(k, v)| (k.clone(), v.clone().into()))
                 .collect(),
         )
@@ -1135,7 +1166,7 @@ pub fn chain_bindings(previous_size: Option<usize>) -> Option<Row> {
 }
 
 pub fn chain_alias(k: &str) -> Option<String> {
-    CHAIN_KEYS.with_borrow(|keys| keys.as_ref()?.get(k).cloned())
+    CHAIN_KEYS.with_borrow(|keys| keys.as_ref()?.readers.get(k).cloned())
 }
 
 pub fn lookup<'a>(row: &'a Row, k: &str) -> Option<&'a Value> {
@@ -1143,7 +1174,7 @@ pub fn lookup<'a>(row: &'a Row, k: &str) -> Option<&'a Value> {
         return path(row, &fuzzy(row, s));
     }
     CHAIN_KEYS.with_borrow(|keys| {
-        let alias = keys.as_ref().and_then(|keys| keys.get(k));
+        let alias = keys.as_ref().and_then(|keys| keys.readers.get(k));
         path(row, alias.map_or(k, String::as_str))
     })
 }
