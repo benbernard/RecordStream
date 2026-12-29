@@ -1233,6 +1233,7 @@ def cases(Case, tmp):
         yield case(["collate", "-A", "r="+code], '{"tb":4}\n{"tb":7}\n{"tb":2}\n',
                    f"review twenty eight nested callbacks {i}")
     for i, code in enumerate([
+        'my $t=2; # comment\nsum("tb")',
         'no strict; $t=2; sum(<<t|{{tb}}*$t>>)',
         'my $t=2; my $q=q(a}b); sum(<<t|{{tb}}*$t>>)',
         '# comment {\nmy $t=2; # more }\nsum(<<t|{{tb}}*$t>>)',
@@ -1262,6 +1263,19 @@ def cases(Case, tmp):
     for i, spec in enumerate(['concat(",")', 'uconcat("tb")', 'perc(50)', 'percmap([50])',
                                'cov("x")', 'corr("x")', 'linreg("x")', 'vk("x")']):
         yield case(["collate", "-A", "r="+spec], '{"x":1}\n', f"review twenty eight missing operand {i}")
+    yield case(["collate", "--ii-agg", "n", "7", "$a+1", "$a"], "", "review twenty eight empty inject")
+    for i, spec in enumerate([
+        'subset_agg(<<0>>,ii_agg(<<5>>,<<$a+1>>))',
+        'subset_agg(<<0>>,ii_agg(<<[]>>,<<[@$a,1]>>,<<scalar @$a>>))',
+        'my $t=5; subset_agg(<<{{tb}}>5>>,ii_agg(<<t|[$t]>>,<<[@$a,{{tb}}]>>,<<join "-",@$a>>))',
+        'my $t=5; subset_agg(<<{{tb}}>5>>,ii_agg(<<t|$t>>,<<$a+1>>,<<$a*2>>))',
+    ]):
+        for flag in ([], ["--incremental"]):
+            yield case(["collate", *flag, "-A", "r="+spec], '{"tb":2}\n{"tb":4}\n{"tb":7}\n',
+                       f"review twenty eight empty subset {i} {bool(flag)}")
+    yield case(["toptable", "-x", "x", "-y", "y", "-v", "v"],
+               '{"x":2,"y":"foo","v":1}\n{"x":true,"y":true,"v":2}\n{"x":false,"y":false,"v":3}\n',
+               "review twenty eight boolean after nonzero label")
     for i, data in enumerate(['"a"', 'x,"a""b"', '"a\nb"', 'x,"a\nb"',
                               '"a""', 'x,"a""b","z"', '"a""b","a""b","a""b"']):
         for mode in ([], ["--strict"]):

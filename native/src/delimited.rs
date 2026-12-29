@@ -105,7 +105,14 @@ impl Csv {
             } else if !self.strict && matches!(c, ' ' | '\t') && self.state != State::Plain {
                 continue;
             } else if self.state == State::Start && Some(c) == self.quote {
-                self.state = State::Quoted;
+                // In loose mode CSV_PP accepts a field with no closing
+                // quote on this physical line as ordinary unquoted text.
+                if *crate::value::PURE && !self.strict && !chars.clone().any(|next| next == c) {
+                    self.state = State::Plain;
+                    self.value.push(c);
+                } else {
+                    self.state = State::Quoted;
+                }
             } else if c == self.escape && Some(c) != self.quote && self.state != State::End {
                 // Text::CSV_XS processes a distinct escape in plain fields,
                 // including an escaped separator or physical line break.

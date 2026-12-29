@@ -212,7 +212,7 @@ pub fn expression(body: &str) -> Option<Cow<'_, str>> {
         || (syntax.contains("q(") && syntax.starts_with("xform(") && !syntax.contains("snip("))
         || literal(&syntax, 0)
         || syntax.starts_with("type_")
-        || syntax.contains(" #")
+        || (syntax.contains(" #") && !syntax.contains('\n'))
         || syntax.starts_with("split(")
         || syntax.starts_with("last(")
         || snippets.iter().any(|range| {
@@ -406,6 +406,15 @@ $plan"#
             .ok()?;
         let Value::Array(plan) = result else {
             return None;
+        };
+        // snip(<<...>>) also accepts an already constructed valuation.
+        let plan = match plan.as_slice() {
+            [tag, op, Value::Array(inner)]
+                if tag.as_str() == Some("__call") && op.as_str() == Some("snip") =>
+            {
+                inner
+            }
+            _ => &plan,
         };
         let [name, id] = plan.as_slice() else {
             return None;

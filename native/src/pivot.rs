@@ -171,10 +171,15 @@ fn labels(axis: &[(usize, Vec<Value>)], n: usize, mut put: impl FnMut(usize, usi
     for (i, (_, values)) in axis.iter().enumerate() {
         for (j, v) in values.iter().enumerate() {
             let s = v.text();
-            // Cpanel::JSON::XS overloads false to compare equal to the
-            // initial empty label. A numeric zero remains a visible label.
-            if !*crate::value::PURE && previous[j].is_empty() && matches!(v, Value::Bool(false)) {
-                continue;
+            // With a Cpanel::JSON::XS boolean on the right, Perl's
+            // overloaded ne compares the truth of the previous label.
+            if !*crate::value::PURE {
+                if let Value::Bool(b) = v {
+                    let truth = !previous[j].is_empty() && previous[j] != "0";
+                    if *b == truth {
+                        continue;
+                    }
+                }
             }
             if previous[j] != s {
                 previous[j] = s.clone();

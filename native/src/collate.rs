@@ -1210,6 +1210,7 @@ struct Cell {
     nested: Option<Box<Cell>>,
     fields: std::collections::BTreeMap<String, FieldState>,
     fields_consumed: bool,
+    seeded: bool,
 }
 fn arithmetic(v: &Value) -> Number {
     let n = v.num();
@@ -1369,6 +1370,9 @@ impl Cell {
         if f.op == Count {
             return Ok(());
         }
+        if f.op == Inject {
+            self.seed(f)?;
+        }
         if let Some(callbacks) = &f.callbacks {
             let map = |row| callbacks[0].get(row);
             if f.op == Reduce {
@@ -1379,20 +1383,15 @@ impl Cell {
                     callbacks[1].fold(&Row::new(), vec![self.value.clone(), mapped])?
                 };
             } else {
-                if n == 1 {
-                    self.value = map(&Row::new())?;
-                }
                 self.value = callbacks[1].fold(row, vec![self.value.clone()])?;
             }
             return Ok(());
         }
         if let Some(vm) = &f.script {
             let mut vm = vm.borrow_mut();
-            if n == 1 {
+            if n == 1 && f.op == Reduce {
                 self.value = vm.apply("pre", row, &Value::Null, &Value::Null)?;
-                if f.op == Reduce {
-                    return Ok(());
-                }
+                return Ok(());
             }
             let mapped = if f.op == Reduce {
                 vm.apply("pre", row, &Value::Null, &Value::Null)?
@@ -1405,7 +1404,11 @@ impl Cell {
         if f.op == Constant {
             return Ok(());
         }
-        let x = f.x.get_for_fields(row, fields)?;
+        let x = if f.op == Inject {
+            std::borrow::Cow::Borrowed(&Value::Null)
+        } else {
+            f.x.get_for_fields(row, fields)?
+        };
         if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
             // These aggregators put the scalar into a hash, compare it or
             // stringify it. Unlike sum/count they warn for a missing value.
@@ -1536,11 +1539,9 @@ impl Cell {
                 }
             }
             Reduce | Inject => {
-                if n == 1 {
-                    self.value = x.clone().into_owned();
-                    if f.op == Reduce {
-                        return Ok(());
-                    }
+                if n == 1 && f.op == Reduce {
+                    self.value = x.into_owned();
+                    return Ok(());
                 }
                 let mut input = row.clone();
                 input.insert("__accumulator".into(), self.value.clone());
@@ -1550,6 +1551,23 @@ impl Cell {
                     .ok_or_else(expression_error)?;
             }
             _ => {}
+        }
+        Ok(())
+    }
+    // An empty subset still has an inject accumulator. Incremental
+    // output can finalize it repeatedly before the first matching row.
+    fn seed(&mut self, f: &Function) -> io::Result<()> {
+        if !self.seeded {
+            let row = Row::new();
+            self.value = if let Some(callbacks) = &f.callbacks {
+                callbacks[0].get(&row)?
+            } else if let Some(vm) = &f.script {
+                vm.borrow_mut()
+                    .apply("pre", &row, &Value::Null, &Value::Null)?
+            } else {
+                f.x.get(&row)?.into_owned()
+            };
+            self.seeded = true;
         }
         Ok(())
     }
@@ -1589,6 +1607,9 @@ impl Cell {
                 return Ok(expr.get(&Row::from([("__result".into(), v)]))?.into_owned());
             }
             return Ok(v);
+        }
+        if f.op == Inject {
+            self.seed(f)?;
         }
         if n == 0
             && matches!(
