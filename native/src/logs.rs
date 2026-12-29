@@ -154,6 +154,12 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
                 let (referer, agent) = (left.to_string(), format!("{right}\""));
                 row.insert("referer".into(), referer.into());
                 row.insert("agent".into(), agent.into());
+            } else if let Some((head, _)) = row
+                .get("agent")
+                .and_then(|v| v.as_str())
+                .and_then(|s| s.split_once('"'))
+            {
+                row.insert("agent".into(), head.to_owned().into());
             }
         }
         if let Some(request) = row

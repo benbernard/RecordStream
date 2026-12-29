@@ -860,6 +860,14 @@ fn join(args: &[String]) -> Option<Operation> {
         } else {
             &line
         };
+        // Validate the lookup file just like the primary input. Returning
+        // None here would misreport invalid data as a command-line error.
+        if simdutf8::basic::from_utf8(bytes).is_err() {
+            return Some(Box::new(|_, _| {
+                eprintln!("recs: input is not valid UTF-8");
+                Some(Flow::Exit(2))
+            }));
+        }
         let mut row = decode(bytes, false)?;
         let k = group(&mut row, &db)?;
         if js && !lookup.contains_key(&k) {

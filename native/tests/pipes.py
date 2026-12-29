@@ -166,6 +166,17 @@ def main():
                 [-signal.SIGPIPE],
                 [-signal.SIGPIPE, 0, -signal.SIGPIPE],
             ), (args, statuses)
+        # Reject the entire lookup before any unmatched rows are emitted.
+        (d / "join.json").write_bytes(b'{"id":1}\n{"id":2,"name":"\xe9"}\n')
+        for flags in ([], ["--outer"]):
+            r = sp.run(
+                [binary, "join", *flags, "id", "id", "join.json"],
+                input=b'{"id":1}\n{"id":2}\n',
+                cwd=d, env=env, capture_output=True, timeout=15,
+            )
+            assert (r.returncode, r.stdout, r.stderr) == (
+                2, b"", TRACE + b"recs: input is not valid UTF-8\n"
+            ), r
         # Only complete arrays can be committed. An invalid record in
         # the next array must fail without losing the earlier array.
         for suffix in [b'{"a":"\xff"}]', b'{"a":"\xf0\x9f']:
