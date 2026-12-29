@@ -660,6 +660,13 @@ fn decollate(args: &[String]) -> Option<Operation> {
         for s in specs.split(|ch| ch == ':' && !domain) {
             let dl = domain && s.contains('(');
             let perl = dl && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default();
+            let unescaped;
+            let s = if perl {
+                unescaped = crate::domain::unescape_snippets(s);
+                &*unescaped
+            } else {
+                s
+            };
             let factory = if perl && crate::domain::has_valuation(s) {
                 Some(crate::domain::FieldFactory::new(s)?)
             } else {

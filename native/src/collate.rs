@@ -236,7 +236,11 @@ pub(crate) fn captured_body(s: &str) -> &str {
 // The domain language captures all three sigils by reference. Keep these
 // aliases in the interpreter that ran setup so mutations survive callbacks.
 fn capture_setup(init: &str, names: &str, package: &str) -> String {
-    let mut setup = init.to_owned();
+    // A dynamically localized symbol reverts when setup returns. Bind
+    // the scoped value by reference before leaving that scope.
+    let mut setup = init
+        .strip_prefix("local ")
+        .map_or_else(|| init.to_owned(), |decl| format!("my {decl}"));
     for name in names.split(',') {
         for sigil in ['$', '@', '%'] {
             setup.push_str(&format!(r"*{package}::{name} = \{sigil}{name};"));
@@ -565,7 +569,8 @@ impl Function {
 
     fn domain(spec: &str) -> Option<Self> {
         let (name, body) = spec.split_once('=')?;
-        let body = body.trim().trim_end_matches(';').trim_end();
+        let unescaped = crate::domain::unescape_snippets(body);
+        let body = unescaped.trim().trim_end_matches(';').trim_end();
         if ((body.starts_with('{') && body.ends_with('}'))
             || (body.starts_with('[') && body.ends_with(']')))
             && !body.starts_with("{{")
@@ -668,7 +673,8 @@ impl Function {
         let (init, s) = if dl
             && (s.trim_start().starts_with(['$', '@', '%'])
                 || s.trim_start().starts_with("my ")
-                || s.trim_start().starts_with("our "))
+                || s.trim_start().starts_with("our ")
+                || s.trim_start().starts_with("local "))
         {
             let program = s.trim().trim_end_matches(';').trim_end();
             let parts = split_terms(program, ';');
@@ -1049,6 +1055,9 @@ impl Function {
                             .map(|s| {
                                 if s.starts_with('"') {
                                     serde_json::from_str::<String>(s).ok()
+                                } else if let Ok(number) = s.parse::<f64>() {
+                                    // Perl stringifies numeric array keys in scalar context.
+                                    Some(crate::value::decimal(number, false))
                                 } else {
                                     Some(unquote(s).to_owned())
                                 }
@@ -2041,7 +2050,11 @@ impl Aggregate {
                     }
                     a.levels.push(Level::Key {
                         name: name.into(),
-                        source: Input::dlkey(code, js)?,
+                        source: if js {
+                            Input::dlkey(code, true)?
+                        } else {
+                            Input::dlkey(&crate::domain::unescape_snippets(code), false)?
+                        },
                         capacity: None,
                         cube: false,
                     });

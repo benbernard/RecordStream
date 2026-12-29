@@ -119,6 +119,29 @@ fn literal(text: &str, depth: usize) -> bool {
     args.iter().all(|arg| literal(arg, depth + 1))
 }
 
+// Inline code first passes through a single-quoted Perl string in
+// the domain-language compiler. Decode that layer exactly once, at
+// the command boundary, before recursively parsing nested aggregates.
+pub(crate) fn unescape_snippets(source: &str) -> Cow<'_, str> {
+    static QUOTED: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?s)<<.*?>>|\bsnip\(\s*'(?:\\.|[^'\\])*'\s*\)").unwrap());
+    if !source.contains(r"\\") && !source.contains(r"\'") {
+        return Cow::Borrowed(source);
+    }
+    QUOTED.replace_all(source, |m: &regex::Captures| {
+        let mut chars = m[0].chars().peekable();
+        let mut code = String::new();
+        while let Some(ch) = chars.next() {
+            if ch == '\\' && matches!(chars.peek(), Some('\\' | '\'')) {
+                code.push(chars.next().unwrap());
+            } else {
+                code.push(ch);
+            }
+        }
+        code
+    })
+}
+
 pub fn expression(body: &str) -> Option<Cow<'_, str>> {
     let body = body
         .trim_end()
@@ -269,7 +292,11 @@ pub(crate) fn deferred_plan(body: &str) -> Option<String> {
     // scalar parameters and aggregate factories returned by Perl code.
     let setup = crate::collate::split_terms(body, ';');
     let result = setup.last()?.trim();
-    if !body.contains("sub ")
+    if !result.starts_with(['$', '{'])
+        && !body.contains("<<a|")
+        && !body.contains("<<b|")
+        && !body.starts_with("$::")
+        && !body.contains("sub ")
         && !body.contains("sub{")
         && !body.contains("->(")
         && !result.starts_with("perc")
@@ -282,7 +309,12 @@ pub(crate) fn deferred_plan(body: &str) -> Option<String> {
     let plan = CODE.replace_all(body, |m: &regex::Captures| {
         let code = crate::collate::captured_body(&m[1]);
         invalid |= code.contains("<<") || code.contains('\'');
-        format!("val(sub {{ my ($r,$a,$b)=splice(@_,0,3); {code}\n }})")
+        let bindings = if body.contains("_agg(") || body.contains("_aggregator(") {
+            "my ($r,$a,$b)=splice(@_,0,3);"
+        } else {
+            "my $r=shift;"
+        };
+        format!("val(sub {{ {bindings} {code}\n }})")
     });
     (!invalid).then(|| plan.into_owned())
 }

@@ -1125,6 +1125,29 @@ def cases(Case, tmp):
     for i, code in enumerate(["window(type_scalar(2))","window(sqrt(4))","my $w=3; window($w-1)"]):
         yield case(["collate", "--dlclumper", code, "-A", 'r=concat(",",n)'],
                    '{"n":3}\n{"n":1}\n{"n":4}\n', f"review twenty six window {i}")
+    for i, code in enumerate([
+        'our ($m,$n)=(2,3); sum(<<m,n|{{pts}}*$m+$n>>)',
+        'our $m=2; ii_agg(<<0>>,<<m|$a+{{pts}}*$m>>)',
+        'our $m=2; for_field(qr/^p/,<<m|sum(val(sub { $_[0]{$f}*$m }))>>)',
+        'local $m=2; sum(<<m|{{pts}}*$m>>)',
+        'my $a=100; sum(<<a|{{pts}}+$a>>)',
+        'my $b=3; mr_agg(<<{{pts}}>>, <<b|$a+$b>>)',
+        'my $m=2; my $z=sum(<<m|{{pts}}*$m>>); $m=100; $z',
+        'my $m=2; { my $m=3; sum(<<m|{{pts}}*$m>>) }',
+        r'sum(<<{{gate}}=~/^\\w\\d+$/ ? 1:0>>)',
+        r'subset_agg(<<{{gate}}=~/\\d/>>, ct())',
+        r'for_field(qr/^p/,<<concat("\\t",$f)>>)',
+        r"sum(snip('{{gate}}=~/\\d/ ? 1:0'))",
+        r'xform(uarray(gate),<<join "\\>", @$r>>)',
+        'percmap([100/2, 75],<<{{pts}}*2>>)',
+    ]):
+        yield case(["collate", "-A", "r="+code],
+                   '{"gate":"n1","pts":20}\n{"gate":"s22","pts":5}\n{"gate":"w","pts":3}\n',
+                   f"review twenty six bindings {i}")
+    yield case(["collate", "-K", r'g=<<{{gate}}=~/(\\d+)/ ? $1 : 0>>', "-a", "ct"],
+               '{"gate":"n1"}\n{"gate":"s22"}\n', "review twenty six key escaping")
+    yield case(["decollate","--dldeaggregator",r'unarray(<<[split /\\s+/, {{l}}]>>,"v")'],
+               '{"l":"a b"}\n', "review twenty six deaggregator escaping")
     for i, (pattern, data) in enumerate([("(a", "a\n"), ("(a", ""), ("", "x\n0\n")]):
         yield case(["fromre", pattern], data, f"review twenty one fromre {i}")
     for i, data in enumerate(['a,""', 'a, """"', 'a,"""', 'a","', 'a""', 'a",x', 'a",x\n']):
