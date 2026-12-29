@@ -416,7 +416,9 @@ sub compile_snippet {
         $bindings='my ($r,$filename,$B,$A)=@_;';
         $args=$suffix ? '$#_=3; $line++;' : '@_=(); undef $filename;';
     }
-    my $src='sub { '.$bindings.' my $d=$r; '.
+    # A domain expression has no database record. A lexical $d here
+    # would hide an explicitly captured variable of the same name.
+    my $src='sub { '.$bindings.($mode eq 'aggregate' ? '' : ' my $d=$r; ').
             ($mode eq "join" ? 'my $i=$_[5]; $r=undef;' : "").
             ($mode eq "aggregate" ? 'local ($a,$b)=@_[6,7];' : "").
             $init->{imports}."\n".$args."\n".$code."\n;".$suffix."\n}";
