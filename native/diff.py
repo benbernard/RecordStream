@@ -158,6 +158,8 @@ def data_cases(tmp):
                b'{"id":1}\n{"id":2}\n{"id":1}\n')
     yield Case("route by key", ["tofiles", "--by", "id", str(tmp / "output-files")], b'{"id":1}\n{"id":2}\n')
     yield Case("collect schema issues", ["validate", "--schema", "id:int", "--errors-key", "issues"], b'{"id":1}\n{"id":"2"}\n')
+    yield Case("session equality", ["collate", "-c", "session,t,5", "-a", "n=count"],
+               b'{"t":1}\n{"t":6}\n{"t":12}\n')
     db = tmp / "lookup.jsonl"
     db.write_text('{"team":"a","label":"A"}\n{"team":"a","label":"B"}\n')
     data = b'{"id":2,"team":"a","value":5}\n{"id":1,"team":"b","value":0}\n{"id":3,"team":"a","value":2}\n'

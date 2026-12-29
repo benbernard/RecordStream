@@ -1,4 +1,5 @@
 import { DedupClumper } from "./Dedup.ts";
+import { SessionClumper } from "./Session.ts";
 import { HelpExit } from "../Operation.ts";
 import type { Clumper, ClumperCallback } from "../Clumper.ts";
 import { clumperRegistry } from "../Clumper.ts";
@@ -86,11 +87,14 @@ export class ClumperOptions {
       throw new HelpExit(clumperRegistry.showImplementation(this.helpShow));
     }
     // Retain the order of -k and -c. Each parent has an independent
-    // history and each surviving row opens a fresh downstream group.
-    const index = this.pending.findIndex(p => p.value instanceof DedupClumper);
+    // history or clock, and each surviving row or session opens a fresh
+    // downstream group. A later dedup or session level is handled by the child.
+    const index = this.pending.findIndex(
+      p => p.value instanceof DedupClumper || p.value instanceof SessionClumper,
+    );
     if (index >= 0) {
       const [entry, ...tail] = this.pending.splice(index);
-      const clumper = entry!.value as DedupClumper;
+      const clumper = entry!.value as DedupClumper | SessionClumper;
       const next = callback;
       callback = clumper.wrap(!tail.length ? next : {
         clumperCallbackBegin: bucket => {

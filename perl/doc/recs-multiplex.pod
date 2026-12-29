@@ -74,6 +74,7 @@ recs-multiplex
     dedup: one group for each first occurrence of a key
     keylru: clump records by the value for a key, limiting number of active clumps
     keyperfect: clump records by the value for a key
+    session: group adjacent events by an inactivity gap
     window: clump records by a rolling window
  
  Help from: --help-domainlanguage:
