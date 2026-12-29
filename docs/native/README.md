@@ -204,12 +204,14 @@ sent down a chain. On Windows the Perl worker reserves stdin for requests
 and gives child processes an empty input stream. CI builds and unit-tests
 on Windows but does not test interactive interpreter I/O there.
 
-In Perl syntax, ordinary file and command I/O in a snippet defaults to
-UTF-8 text. Use an explicit layer such as `<:raw` to read binary data.
-The worker recognizes common explicit decoders, including `decode_utf8`
-and `decode_json`, and leaves the input as bytes in those snippets.
-Imported MD5 and Base64 functions receive UTF-8 bytes for character
-arguments. Arbitrary Perl modules can have their own encoding conventions.
+Perl snippets keep Perl's default byte-oriented file handles. Binary
+writes and reads preserve octets. Use explicit layers such as `<:utf8`
+for text handles. For programs using file and command I/O or byte-oriented
+modules such as Digest, the worker passes string values as UTF-8 bytes
+and converts well-formed byte strings back to text at the record boundary.
+It selects this behavior from the source and imports. It cannot infer
+the encoding requirements of every dynamically loaded module. Test
+mixed binary and text programs on representative input.
 
 An expression such as `collate -A 'p= my $n=90; perc($n,"latency")'`
 runs its Perl setup once to build the aggregation plan. Rust evaluates

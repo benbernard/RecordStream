@@ -134,14 +134,12 @@ my $sdk=$init->{sdk};
 my (@inputs,@outputs,$suppress,$paths);
 sub push_input {
     die "Undefined subroutine push_input called\n" unless $sdk || $mode eq "xform";
-    push @inputs,@_;
-    return
+    return push @inputs,@_;
 }
 sub push_output {
     die "Undefined subroutine push_output called\n" unless $sdk || $mode eq "xform" || $mode eq "script";
     $suppress=1;
-    push @outputs,@_;
-    return
+    return push @outputs,@_;
 }
 sub push_record {push_output(@_)}
 # annotate caches writes, including assignments that leave the first value
@@ -298,8 +296,11 @@ sub convert_text {
         return unless defined($_[2]);
         if ($encode) {
             utf8::encode($_[2]) if utf8::is_utf8($_[2]);
-        } elsif (!utf8::is_utf8($_[2]) && $_[2]=~/[\xc2-\xf4]/) {
-            utf8::decode($_[2]);
+        } elsif (!utf8::is_utf8($_[2])) {
+            # A regex on the original SV can set its string flag. PP
+            # would then quote an unrelated integer in the same record.
+            my $copy=$_[2];
+            $_[2]=$copy if $copy=~/[\xc2-\xf4]/ && utf8::decode($copy);
         }
         return;
     }

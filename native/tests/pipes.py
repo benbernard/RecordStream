@@ -1,6 +1,7 @@
 """Linux stream contracts including a writer that cannot seek or be reopened."""
 
 import errno
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -80,6 +81,41 @@ def main():
             )
             assert result.returncode == 0 and not result.stderr, result
             assert json.loads(result.stdout) == dict(record, l=content + "\n", m=encoded), result
+        # Opening a binary handle must preserve both valid UTF-8 and
+        # arbitrary octets. Check the on-disk file independently of JSON.
+        payload = b"\x89P\xff\0\xc3\xa9\n"
+        (d / "binary-in").write_bytes(payload)
+        binary_result = sp.run(
+            [binary, "xform",
+             r"""open my $i,'<','binary-in' or die $!;
+                 my $n=sysread($i,my $bytes,64); {{size}}=$n;
+                 open my $o,'>','binary-out' or die $!;
+                 print $o $bytes,pack('C*',128,255); close $o or die $!;"""],
+            cwd=d, env=old, input=b"{}\n", capture_output=True, timeout=5,
+        )
+        assert binary_result.returncode == 0 and not binary_result.stderr, binary_result
+        assert json.loads(binary_result.stdout) == {"size": len(payload)}, binary_result
+        assert (d / "binary-out").read_bytes() == payload + b"\x80\xff"
+        # Imported, fully qualified and object methods take the same bytes.
+        # Read them through a raw handle and through IO::File as well.
+        content = "café 東京"
+        record = {"f": "mixed.txt", "s": content}
+        (d / record["f"]).write_text(content + "\n", encoding="utf-8")
+        byte_result = sp.run(
+            [binary, "xform", "-MDigest::SHA=sha256_hex", "-MIO::File",
+             r"""my $f=IO::File->new({{f}}, "r") or die $!;
+                 {{text}}=$f->getline;
+                 {{a}}=sha256_hex({{s}});
+                 {{b}}=Digest::SHA::sha256_hex({{s}});
+                 {{c}}=Digest::SHA->new(256)->add({{s}})->hexdigest;"""],
+            cwd=d, env=old, input=json.dumps(record).encode() + b"\n",
+            capture_output=True, timeout=5,
+        )
+        assert byte_result.returncode == 0 and not byte_result.stderr, byte_result
+        expected = hashlib.sha256(content.encode()).hexdigest()
+        assert json.loads(byte_result.stdout) == dict(
+            record, text=content + "\n", a=expected, b=expected, c=expected
+        ), byte_result
         # Raw file descriptor writes can look like protocol messages.
         # Keep all three rows, including the ones after a JSON-looking line.
         for language, runtime, code in [

@@ -208,6 +208,13 @@ impl<'a> Parser<'a> {
     }
 }
 pub fn decode(line: &[u8], fast: bool) -> Option<Row> {
+    // Cpanel::JSON::XS accepts a BOM at the start of each independently
+    // decoded record. PP and JSON::XS reject one after the first line.
+    let line = if !fast && !*PURE {
+        line.strip_prefix(b"\xef\xbb\xbf").unwrap_or(line)
+    } else {
+        line
+    };
     record(line, fast, false)
 }
 

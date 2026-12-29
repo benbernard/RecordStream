@@ -1010,3 +1010,12 @@ def cases(Case, tmp):
         (["fromkv","-f",""],"ab\ncd\nEND\n"),
     ]):
         yield case(args, text, f"review nineteen parsers {i}")
+    for i, code in enumerate([
+        'push_output(1, "abc", undef, [1,2], {x=>1})',
+        'sub push_output { "mine" } {{z}}=push_output({{a}})',
+        'sub push_input { "mine" } {{z}}=push_input({{a}})',
+        'END { $? = 7 } {{z}}=length `/usr/bin/printf hello`',
+    ]):
+        yield case(["xform",code], pair, f"review nineteen scalar queue {i}")
+    yield case(["delta","-k","q"], '{"a":1}\n\ufeff{"a":1}\n{"a":true,"b":null}\n',
+               "review nineteen inner byte order mark")

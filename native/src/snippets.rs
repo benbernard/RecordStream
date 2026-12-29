@@ -1476,8 +1476,18 @@ impl Runner {
                 }
             }
         }
-        for r in objects(result.remove("output")) {
-            emit(out, &r, filename, &o.filename)?
+        if o.language == Language::Perl && !o.typescript {
+            // push_output queues individual values. An array argument is
+            // one JSON array, unlike an array returned from the expression.
+            if let Some(Value::Array(items)) = result.remove("output") {
+                for item in items {
+                    emit_perl(out, item, filename, &o.filename)?;
+                }
+            }
+        } else {
+            for r in objects(result.remove("output")) {
+                emit(out, &r, filename, &o.filename)?
+            }
         }
         if redirect && !records.is_empty() {
             let records = std::str::from_utf8(&records).map_err(io::Error::other)?;
@@ -1488,6 +1498,16 @@ impl Runner {
                 .exchange(&Row::from([("write_records".into(), Value::Array(lines))]))?;
             if let Some(Value::String(text)) = reply.remove("printed") {
                 target.write_all(text.as_bytes())?;
+            }
+        }
+        if o.language == Language::Perl && !o.typescript {
+            if let Some(Value::Array(items)) = result.get("input") {
+                if let Some(v) = items.iter().find(|v| !matches!(v, Value::Object(_))) {
+                    return Err(io::Error::other(format!(
+                        "Can't use string (\"{}\") as a HASH ref",
+                        v.text()
+                    )));
+                }
             }
         }
         for r in objects(result.remove("input")).into_iter().rev() {
