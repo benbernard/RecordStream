@@ -542,9 +542,16 @@ impl Evaluator {
         if o.mode == "join" {
             setup.insert("join_keys".into(), Value::Array(o.join_keys.clone()));
         }
+        let mut static_keys = Row::new();
         for (name, code) in [("code", &o.code), ("pre", &o.pre), ("post", &o.post)] {
             let rewritten = spec.replace_all(code, |m: &regex::Captures| {
                 if o.language == Language::Perl {
+                    // Only names present in the program can be exported
+                    // to the chain. Dynamically interpolated specs stay
+                    // private to the interpreter.
+                    if o.stage && !m[1].contains(['$', '@']) {
+                        static_keys.insert(m[1].to_owned(), 1.into());
+                    }
                     // As in Executor::transform_code, expand before Perl
                     // quoting. qq{} also permits lexical variables in keys.
                     return format!(
@@ -560,6 +567,9 @@ impl Evaluator {
                 }
             });
             setup.insert(name.into(), rewritten.into_owned().into());
+        }
+        if !static_keys.is_empty() {
+            setup.insert("static_keys".into(), static_keys.into());
         }
         if o.language == Language::Perl {
             setup.insert(
@@ -664,6 +674,13 @@ impl Evaluator {
         } else {
             self.exchange(&context)?
         };
+        if let Some(Value::Object(bindings)) = reply.remove("chain_keys") {
+            for (key, name) in bindings {
+                if let Value::String(name) = name {
+                    crate::expr::bind_chain_key(&key, &name);
+                }
+            }
+        }
         if matches!(self.language, Language::Perl | Language::PerlSdk) {
             for key in ["r", "value"] {
                 if let Some(Value::Object(new)) = reply.get_mut(key) {

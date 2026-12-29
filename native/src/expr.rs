@@ -1122,7 +1122,7 @@ pub fn bind_chain_key(key: &str, name: &str) {
 
 pub fn chain_bindings() -> Option<Row> {
     CHAIN_KEYS.with_borrow(|keys| {
-        let keys = keys.as_ref().filter(|keys| !keys.is_empty())?;
+        let keys = keys.as_ref()?;
         Some(
             keys.iter()
                 .map(|(k, v)| (k.clone(), v.clone().into()))

@@ -378,6 +378,15 @@ def cases(Case, tmp):
     ]):
         yield case(args, '{"x":"p","y":2,"m":{"#1":"oops"}}\n',
                    f"review eight array index on object {n}")
+    aliases = ('{"id":1,"net_total":5}\n{"id":2,"net_total":6,"net":1}\n'
+               '{"id":3,"net":2,"net_total":7}\n{"id":4,"net":3}\n')
+    for n, code in enumerate([
+        "{{net}}={{net_total}}*2",
+        "my $v={{net_total}}; {{net}}=defined $v ? $v*2 : -1",
+    ]):
+        for child in (["recs-sort", "-k", "net=n"], ["recs-collate", "-a", "sum,net"]):
+            yield case(["chain", "recs-xform", code, "|", *child], aliases,
+                       f"review ten chain binding {n} {child[0]}")
     skipped = ('{"id":1,"error_count":7}\n{"id":2,"error_count":0,"error":9}\n'
                '{"id":3,"error_count":0}\n{"id":4,"error_count":1,"error":8}\n')
     for n, args in enumerate([

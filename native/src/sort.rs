@@ -136,6 +136,15 @@ impl Sort {
             );
             return Err(crate::status_error(255));
         }
+        // A prior chain stage can bind a short key to a longer name.
+        // Use the same name for both flat and general object decoders.
+        if self.seq == 0 && self.first.is_none() {
+            for field in &mut self.fields {
+                if let Some(name) = crate::expr::chain_alias(&field.name) {
+                    field.name = name;
+                }
+            }
+        }
         if let Some(first) = self.first.take() {
             if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
                 for field in &mut self.fields {

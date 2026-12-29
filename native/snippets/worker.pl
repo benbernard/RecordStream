@@ -152,7 +152,7 @@ sub slot {
     # Cached keys still dereference every parent on the current record.
     # A scalar is not the name of a Perl package variable.
     use strict 'refs';
-    my ($node,$index,$exact)=@_;
+    my ($node,$index,$exact,$capture)=@_;
     my $ref=\$node;
     my $path=ref($index) ? $index : $paths->[$index];
     if (!defined $node) {
@@ -185,6 +185,7 @@ sub slot {
                 }
                 $key=$bound{$prefix};
             }
+            $part=$key if $capture;
             $ref=\($$ref->{$key});
         }
     }
@@ -196,12 +197,13 @@ sub slot {
 # join has looked up both sides of the join before the operation executes.
 # The operation has $i and $d but no $r. Only a lookup already compiled by
 # that point can autovivify its local undefined row.
-my $chain_keys = {};
+my ($chain_keys, %new_keys);
 my %compiled_path = map { (s/^\@//r) => 1 } @{$init->{join_keys} || []};
 sub App::RecordStream::KeySpec::find_key {
     my ($row,$spec)=@_;
     $spec =~ s/^\@//;
-    my $exact=exists $chain_keys->{$spec};
+    my $exact=$chain_keys && exists $chain_keys->{$spec};
+    my $capture=$chain_keys && !$exact && $init->{static_keys}{$spec} && !$compiled_path{$spec};
     $spec=$chain_keys->{$spec} if $exact;
     my @parts=split m{(?<!\\)/}, $spec;
     for (@parts) {
@@ -222,7 +224,10 @@ sub App::RecordStream::KeySpec::find_key {
     # Once a spec has compiled, a later access in a hook follows the
     # cached path even when there is no current input record.
     $row={} if !defined($row) && $compiled_path{$spec};
-    my $value=slot($row,\@parts,$exact);
+    my $value=slot($row,\@parts,$exact,$capture);
+    if ($capture) {
+        $new_keys{$spec}=join '/',map {ref($_) ? '#'.$_->[0] : s{/}{\\/}gr} @parts;
+    }
     $compiled_path{$spec}=1;
     return $value;
 }
@@ -375,6 +380,10 @@ while(1){
     if($mode eq 'grep'||$mode eq 'assert'){$result=undef}
     # For xform the return value is the same record. Send it just once.
     my $reply={truth=>$truth};
+    if (%new_keys) {
+        $reply->{chain_keys}={%new_keys};
+        %new_keys=();
+    }
     $reply->{control}=$control if defined $control;
     $reply->{changes}=$changes if defined $changes;
     $reply->{r}=$r if $mode ne 'xform' && !defined $changes;
