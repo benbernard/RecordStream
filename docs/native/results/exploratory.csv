@@ -14717,3 +14717,219 @@ id,command,at_review,replay,classification,reason
 33/g/21,chain,out+rc+err,match,fixed,matches on replay
 33/h/5,chain,out,match,fixed,matches on replay
 33/k/1,fromapache,out+rc+err,match,fixed,matches on replay
+34/a/7,chain,out,match,fixed,matches on replay
+34/a/8,chain,out,match,fixed,matches on replay
+34/a/10,chain,out,match,fixed,matches on replay
+34/a/11,chain,out,match,fixed,matches on replay
+34/a/12,chain,out,match,fixed,matches on replay
+34/a/17,chain,out,match,fixed,matches on replay
+34/a/23,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/a/27,chain,out,match,fixed,matches on replay
+34/a/31,chain,out,match,fixed,matches on replay
+34/a/32,chain,out,match,fixed,matches on replay
+34/a/34,chain,out,match,fixed,matches on replay
+34/a/35,chain,out+rc+err,match,fixed,matches on replay
+34/a/42,chain,out,out,open bug,invalid or failing command differs in output or status
+34/a/43,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/a/44,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/a/47,chain,out,out,open bug,invalid or failing command differs in output or status
+34/a/48,chain,out+err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/a/56,chain,out,out,open bug,invalid or failing command differs in output or status
+34/a/58,fromapache,rc+err,match,fixed,matches on replay
+34/a/61,fromapache,out,out,open bug,invalid or failing command differs in output or status
+34/a/62,fromapache,out,out,open bug,invalid or failing command differs in output or status
+34/a/63,fromapache,out,out,open bug,invalid or failing command differs in output or status
+34/a/64,fromapache,out,out,open bug,invalid or failing command differs in output or status
+34/a/66,fromapache,out,out,open bug,invalid or failing command differs in output or status
+34/a/67,chain,out,out,open bug,invalid or failing command differs in output or status
+34/a/68,fromapache,out,out,open bug,invalid or failing command differs in output or status
+34/b/3,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/b/6,fromcsv,err,err,intended,valid UTF-8 output without a Perl wide character warning
+34/b/9,fromcsv,rc,rc,open bug,invalid or failing command differs in output or status
+34/b/10,fromcsv,rc,rc,open bug,invalid or failing command differs in output or status
+34/b/12,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/b/16,fromcsv,rc,rc,open bug,invalid or failing command differs in output or status
+34/b/17,fromcsv,out,out,intended,emit Unicode text as UTF-8
+34/b/18,fromcsv,out+err,out+err,intended,emit Unicode text as UTF-8
+34/b/21,fromcsv,out+err,out+err,intended,"split, match and name keys by decoded characters rather than UTF-8 bytes"
+34/b/23,fromsplit,out,out,intended,"split, match and name keys by decoded characters rather than UTF-8 bytes"
+34/b/24,fromsplit,out,out,intended,"split, match and name keys by decoded characters rather than UTF-8 bytes"
+34/b/33,fromkv,out+rc,out+rc,open bug,invalid or failing command differs in output or status
+34/b/34,fromkv,out+rc,out+rc,open bug,invalid or failing command differs in output or status
+34/b/38,fromkv,out+rc,out+rc,open bug,invalid or failing command differs in output or status
+34/b/40,fromkv,out+rc,out+rc,open bug,invalid or failing command differs in output or status
+34/b/42,fromkv,out+rc,out+rc,open bug,invalid or failing command differs in output or status
+34/b/43,fromre,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/b/47,fromre,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/b/53,frommultire,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/b/54,fromre,rc,rc,open bug,invalid or failing command differs in output or status
+34/b/55,fromre,out,out,intended,"split, match and name keys by decoded characters rather than UTF-8 bytes"
+34/b/60,fromjsonarray,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/b/61,fromjsonarray,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/b/62,fromjsonarray,err,err,intended,valid UTF-8 output without a Perl wide character warning
+34/b/63,fromjsonarray,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/b/64,fromjsonarray,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/b/65,fromjsonarray,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/b/66,fromjsonarray,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/b/70,fromxml,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/b/75,fromxml,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/b/79,fromapache,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/b/82,fromapache,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/b/83,fromapache,out,out,open bug,invalid or failing command differs in output or status
+34/b/84,fromapache,out+rc+err,match,fixed,matches on replay
+34/b/85,fromapache,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/b/86,fromapache,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/1,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/2,collate,out,out,intended,process-specific addresses in the output or as arithmetic operands
+34/c/3,collate,out,out,intended,same output except process addresses in reference labels
+34/c/10,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/11,collate,out,out,intended,process-specific addresses in the output or as arithmetic operands
+34/c/12,collate,out,out,intended,process-specific addresses in the output or as arithmetic operands
+34/c/13,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/14,collate,out,out,open bug,percmap prints 1000000.0 where Perl prints 1000000
+34/c/15,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/16,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/17,collate,out,out,intended,"Perl hash ordering varies with the seed, affecting output order or tied mode values"
+34/c/18,collate,out,out,intended,"Perl hash ordering varies with the seed, affecting output order or tied mode values"
+34/c/19,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/20,collate,out,out,intended,process-specific addresses in the output or as arithmetic operands
+34/c/21,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/22,collate,out,out,intended,same output except process addresses in reference labels
+34/c/25,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/26,collate,out,out,intended,process-specific addresses in the output or as arithmetic operands
+34/c/29,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/33,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/34,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/35,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/36,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/37,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/38,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/41,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/44,topn,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/45,topn,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/46,topn,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/48,delta,out,out,intended,process-specific addresses in the output or as arithmetic operands
+34/c/49,delta,out,out,intended,process-specific addresses in the output or as arithmetic operands
+34/c/50,delta,out,out,intended,process-specific addresses in the output or as arithmetic operands
+34/c/60,decollate,rc,rc,open bug,invalid or failing command differs in output or status
+34/c/61,decollate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/62,decollate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/66,toptable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/67,toptable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/70,toptable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/71,totable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/72,totable,out,out,intended,use Unicode characters for operations and UTF-8 for output
+34/c/76,totable,out,out,intended,"Perl hash ordering varies with the seed, affecting output order or tied mode values"
+34/c/77,tohtml,out,out,intended,same output except process addresses in reference labels
+34/c/79,tohtml,out,out,intended,same output except process addresses in reference labels
+34/c/80,tocsv,out,out,intended,same output except process addresses in reference labels
+34/c/83,tocsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/84,tocsv,out,out,intended,"Perl hash ordering varies with the seed, affecting output order or tied mode values"
+34/c/86,join,out,out,intended,"Perl hash ordering varies with the seed, affecting output order or tied mode values"
+34/c/88,join,out,out,intended,"Perl hash ordering varies with the seed, affecting output order or tied mode values"
+34/c/91,join,out,out,intended,"Perl hash ordering varies with the seed, affecting output order or tied mode values"
+34/c/92,normalizetime,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/93,normalizetime,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/95,stream2table,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/96,stream2table,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/100,togdgraph,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/101,toprettyprint,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/102,toprettyprint,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/104,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/106,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/109,sort,out,out,intended,same output except process addresses in reference labels
+34/c/110,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/111,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/112,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/113,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/116,sort,out,out,intended,emit Unicode text as UTF-8
+34/c/117,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/118,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/119,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/c/120,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/d/1,xform,out,out,intended,use Unicode characters for operations and UTF-8 for output
+34/d/5,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/d/7,xform,out,out,intended,use Unicode characters for operations and UTF-8 for output
+34/d/8,xform,out,out,intended,use Unicode characters for operations and UTF-8 for output
+34/d/11,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/d/21,xform,out,out,intended,use Unicode characters for operations and UTF-8 for output
+34/d/25,xform,out,out,intended,use Unicode characters for operations and UTF-8 for output
+34/d/30,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/d/35,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/d/40,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/d/41,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/d/45,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/d/48,xform,out+err,out+err,intended,use Unicode characters for operations and UTF-8 for output
+34/d/49,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/d/57,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/d/61,xform,out,out,open bug,invalid or failing command differs in output or status
+34/d/62,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/d/64,xform,out,out,intended,same output except process addresses in reference labels
+34/d/70,eval,out,out,intended,same output except process addresses in reference labels
+34/d/74,eval,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/d/86,assert,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/e/1,xform,out+rc+err,out+rc+err,intended,"stop at malformed UTF-8, a downstream shell command may succeed on the prefix"
+34/e/2,sort,out+rc+err,out+rc+err,intended,"stop at malformed UTF-8, a downstream shell command may succeed on the prefix"
+34/e/3,collate,out+rc+err,out+rc+err,intended,"stop at malformed UTF-8, a downstream shell command may succeed on the prefix"
+34/e/4,grep,out+rc+err,out+rc+err,intended,"stop at malformed UTF-8, a downstream shell command may succeed on the prefix"
+34/e/5,fromcsv,out+rc+err,out+rc+err,intended,"stop at malformed UTF-8, a downstream shell command may succeed on the prefix"
+34/e/6,fromsplit,out+rc+err,out+rc+err,intended,"stop at malformed UTF-8, a downstream shell command may succeed on the prefix"
+34/e/7,xform,out,out,intended,use Unicode characters for operations and UTF-8 for output
+34/e/8,fromkv,out+rc+err,out+rc+err,intended,"stop at malformed UTF-8, a downstream shell command may succeed on the prefix"
+34/e/10,SH,out+err,out+err,intended,"stop at malformed UTF-8, a downstream shell command may succeed on the prefix"
+34/e/11,totable,rc,rc,intended,"stop at malformed UTF-8, a downstream shell command may succeed on the prefix"
+34/e/12,xform,out+err,out+err,intended,use Unicode characters for operations and UTF-8 for output
+34/e/17,SH,out+files,out+files,intended,store and retrieve Unicode text in SQLite without double encoding
+34/e/19,fromdb,rc,rc,open bug,invalid or failing command differs in output or status
+34/e/23,SH,out,out,open bug,short pipeline with head reports success in native and a broken pipe in Perl
+34/e/25,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/e/27,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/e/28,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/e/29,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/e/30,join,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/e/35,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/f/3,chain,out,match,fixed,matches on replay
+34/f/6,chain,out,match,fixed,matches on replay
+34/f/8,chain,out,match,fixed,matches on replay
+34/f/9,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+34/f/10,chain,out,out,open bug,invalid or failing command differs in output or status
+34/f/12,chain,out,match,fixed,matches on replay
+34/f/13,chain,out,match,fixed,matches on replay
+34/f/14,chain,out,match,fixed,matches on replay
+34/f/15,chain,out,match,fixed,matches on replay
+34/f/17,chain,out,match,fixed,matches on replay
+34/f/18,chain,out,match,fixed,matches on replay
+34/f/19,chain,out,match,fixed,matches on replay
+34/f/20,chain,out,match,fixed,matches on replay
+34/f/21,chain,out,match,fixed,matches on replay
+34/f/22,chain,out,match,fixed,matches on replay
+34/f/23,chain,out,match,fixed,matches on replay
+34/f/24,chain,out,match,fixed,matches on replay
+34/f/25,chain,out,out,intended,all five tied mode values observed in 12 Perl replays with varied hash seeds
+34/f/26,chain,out,match,fixed,matches on replay
+34/f/27,chain,out,match,fixed,matches on replay
+34/f/28,chain,out,match,fixed,matches on replay
+34/f/29,chain,out,match,fixed,matches on replay
+34/f/30,chain,out,match,fixed,matches on replay
+34/f/31,chain,out+err,match,fixed,matches on replay
+34/f/35,chain,out,match,fixed,matches on replay
+34/f/37,chain,out,out,open bug,invalid or failing command differs in output or status
+34/f/40,fromapache,out+rc+err,match,fixed,matches on replay
+34/f/42,fromapache,out,out,open bug,invalid or failing command differs in output or status
+34/f/43,fromapache,rc+err,match,fixed,matches on replay
+34/f/47,fromapache,out+rc+err,match,fixed,matches on replay
+34/f/48,fromapache,out+rc+err,match,fixed,matches on replay
+34/f/50,SH,out+err,out+err,open bug,the CLI rejects a file argument containing a non-UTF-8 byte
+34/f/51,fromre,out,out,intended,"split, match and name keys by decoded characters rather than UTF-8 bytes"
+34/g/2,chain,out,match,fixed,matches on replay
+34/g/7,chain,out,match,fixed,matches on replay
+34/g/8,chain,out,match,fixed,matches on replay
+34/g/9,chain,out,match,fixed,matches on replay
+34/g/10,chain,out,match,fixed,matches on replay
+34/g/21,chain,out,match,fixed,matches on replay
+34/g/22,chain,out,match,fixed,matches on replay
+34/g/23,fromapache,rc+err,match,fixed,matches on replay
+34/g/24,fromapache,rc+err,match,fixed,matches on replay
+34/g/25,fromapache,out+rc+err,match,fixed,matches on replay
+34/g/26,chain,out+rc+err,match,fixed,matches on replay
+34/g/27,chain,out,match,fixed,matches on replay

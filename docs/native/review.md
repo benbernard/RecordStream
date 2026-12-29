@@ -1660,6 +1660,58 @@ and 4,000-row pipelines. Some invalid commands tested only diagnostics.
 Server databases, packet capture, live feeds, graphics, performance and
 other platforms were outside this review.
 
+### Thirty-fourth independent review
+
+A new reviewer tested [aedd513](https://github.com/benbernard/RecordStream/tree/aedd51342d3aad01923900135ecdcb4f2ce9e717)
+(SHA-256 `c04b3ef234451b292ecfeb7f381edb5c1a8a67da6bf31464e6e8b6e313c498c2`)
+with seed 844139569. The reviewer saw the previous report and five
+commit subjects and did not read patches or implementation code.
+There were 400 initial comparisons and 78 follow-ups against Perl and
+TypeScript. Native differed in 132 cases on output, files or status and
+84 more on stderr alone. TypeScript differed in 423 cases plus ten
+with only stderr differences.
+
+The reviewer found **three medium issues, no high issues and eight low
+issues**. Package variables survived all valid probes. The regex filter
+from the preceding review worked, but other commands could still use
+the wrong value.
+
+| Cases | Issue | Change |
+|---|---|---|
+| 23 | A native operator could display a reference handle, order objects by their addresses or sum those addresses. | Ask the interpreter that owns the operand for the required numeric, text, boolean or JSON conversion. Use Perl arithmetic for overloaded sums, means and differences. |
+| 9 | Even an ordinary comparison could ignore overloading. A filter comparing two times alternately selected every row or none. | When the segment already has a Perl interpreter, compile later default Perl expressions in it at setup. Explicit fast expressions still use Rust. |
+| 5 | Custom field lists for the fast Apache reader and regex separators for the strict reader were rejected. | Parse ordered lists of trailing fields in fast mode and accept regex separators in strict mode. |
+
+On [0cfb7eb](https://github.com/benbernard/RecordStream/tree/0cfb7eb88e7ae15970e23ab9a59ff8e961383f81),
+36 of 37 medium comparisons matched exactly. In the last case, `f/25`,
+the original native result contained a handle. The new result chose
+`8` and Perl chose `0`. All five input values occurred once. Twelve
+Perl reruns with varied hash seeds returned all five winners, including
+`8`. The count of distinct values was five throughout.
+
+In `f/8`, a filter compared two `Time::Piece` values. The reviewer saw
+14 empty results and 11 unfiltered results in 25 trials. Twenty-five
+repetitions with the corrected build all matched Perl, selecting
+`kiwi`, `mango` and `fig`. An isolated installation initially encoded
+a negative `Math::BigInt` as null even with the Cpanel profile. The
+worker now tests the type returned by `bstr` to match that codec without
+requiring an optional XS module. The focused suite passed 2,162 comparisons
+across four Perl JSON configurations and 455 upstream Perl cases.
+
+Of 216 differences on the reviewed binary, 51 matched on replay, 53
+are intended and 112 remain open. The fixes include empty matches
+in Apache separators that had caused a panic, dual numeric and string
+values and shared or cyclic references in linked Perl stages. Among
+the open cases, 83 differ only in diagnostic text and 26 involve errors
+or invalid arguments. The remaining three involve a file name with
+invalid UTF-8, a closed pipe and `percmap` printing `1000000.0` where
+Perl prints `1000000`.
+
+This review included 2,500-row pipelines and SQLite. Some malformed
+commands tested only diagnostics. External database servers, packet
+capture, live feeds, graphics, benchmarks and other platforms were
+outside this round.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -1676,9 +1728,9 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Reviews ten through thirty-three were replayed on `a4bb344`, `101edf1`,
+Reviews ten through thirty-four were replayed on `a4bb344`, `101edf1`,
 `72326c7`, `a592fda`, `78bd2a7`, `33aa15a`, `c30d2a6`, `a0248a8`, `14fec1b`,
-`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5` and `aedd513` respectively.
+`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5`, `aedd513` and `0cfb7eb` respectively.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -1718,6 +1770,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 31 | 34 | 42 | 107 |
 | 32 | 30 | 54 | 81 |
 | 33 | 31 | 40 | 100 |
+| 34 | 51 | 53 | 112 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes
