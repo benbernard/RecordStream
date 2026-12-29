@@ -799,10 +799,40 @@ impl Expr {
         self.resolved.get().is_some()
     }
     pub fn bind(&self, row: &Row) {
+        self.bind_fields(row, false);
+    }
+    fn bind_fields(&self, row: &Row, tied: bool) {
         self.resolved.get_or_init(|| {
             let mut mappings = Vec::new();
             if self.fast {
                 return mappings;
+            }
+            // A {{key}} read can create a missing source before Perl
+            // resolves the assignment target. Only visit operands that
+            // execute (not the skipped side of an && or ||). A tied
+            // annotation FETCH does not create an absent leaf.
+            let mut first = std::borrow::Cow::Borrowed(row);
+            if self.fuzzy_dest && !tied {
+                let previous = crate::json::take_operand_error();
+                self.result(&mut |key, create, _| {
+                    if key == "$line" {
+                        return Some(1.into());
+                    }
+                    if !create {
+                        return Some(path(&first, key).cloned().unwrap_or_default());
+                    }
+                    let resolved = fuzzy(&first, key);
+                    if let Some(v) = path(&first, &resolved) {
+                        return Some(v.clone());
+                    }
+                    path_mut(first.to_mut(), &resolved).cloned()
+                });
+                // Binding does not report evaluation errors. The record
+                // reader will attach them to the actual failing line.
+                crate::json::take_operand_error();
+                if let Some(error) = previous {
+                    crate::json::operand_error(error);
+                }
             }
             let mut resolve = |k: &str| {
                 let resolved = fuzzy(row, k);
@@ -828,7 +858,10 @@ impl Expr {
             }
             visit(&self.root, &mut resolve);
             if let Some(k) = self.dest.as_ref().filter(|_| self.fuzzy_dest) {
-                resolve(k);
+                let dest = fuzzy(&first, k);
+                if &dest != k {
+                    mappings.push((k.clone(), dest));
+                }
             }
             mappings
         });
@@ -862,7 +895,7 @@ impl Expr {
     // numeric read must not change the source field's JSON type or spelling.
     // Only an explicit STORE changes the row and is replayed on cache hits.
     pub fn annotation(&self, row: &mut Row, line: u64, stores: &mut Vec<String>) -> Option<Value> {
-        self.bind(row);
+        self.bind_fields(row, true);
         let value = self.result(&mut |k, create, _| {
             let k = if create { self.resolution(k) } else { k };
             if k == "$line" {
@@ -950,12 +983,13 @@ impl Expr {
             self.result(&mut read)?
         };
         if let Some(name) = self.dest() {
-            if !self.fast && matches!(v, Value::Array(_) | Value::Object(_)) {
+            if !self.fast {
                 if let Atom::Field(k, fuzzy) = &self.root {
                     let source = if *fuzzy { self.resolution(k) } else { k };
-                    if name
-                        .strip_prefix(source)
-                        .is_some_and(|rest| rest.starts_with('/'))
+                    if (matches!(v, Value::Array(_) | Value::Object(_)) || (*fuzzy && v.is_null()))
+                        && name
+                            .strip_prefix(source)
+                            .is_some_and(|rest| rest.starts_with('/'))
                     {
                         crate::json::operand_error(
                             "json text or perl structure exceeds maximum nesting level",

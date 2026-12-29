@@ -378,6 +378,18 @@ def cases(Case, tmp):
     ]):
         yield case(args, '{"x":"p","y":2,"m":{"#1":"oops"}}\n',
                    f"review eight array index on object {n}")
+    sparse = '{"id":1}\n{"id":2,"hostname":"h2","cpu_total":3}\n'
+    for n, code in enumerate([
+        "{{host}}={{hostname}}", "{{cpu}}={{cpu_total}}*2",
+        "{{total}}={{cpu_total}}/2", "{{host}}=lc({{hostname}})",
+        "{{host}}={{hostname}} eq 'h2'", "{{u}}={{user/name}}",
+        "{{host}}=0 && {{hostname}}", "{{host/x}}={{hostname}}",
+    ]):
+        yield case(["xform", code], sparse, f"review eight target binding {n}")
+    yield case(["annotate", "-k", "id", "{{cpu}}={{cpu_total}}*2"], sparse,
+               "review eight tied target binding")
+    yield case(["chain", "recs-xform", "{{cpu}}={{cpu_total}}*2", "|", "recs-collate",
+                "-a", "sum,cpu_total"], sparse, "review eight chained target binding")
     array_file = tmp / "review-eight-array.json"
     array_file.write_text('[{"a":5},{"a":3}]')
     first = ["chain", "recs-fromjsonarray"]
