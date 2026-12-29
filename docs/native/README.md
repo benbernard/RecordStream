@@ -14,10 +14,10 @@ are required for the differential tests.
 * [Parser research](parsing.md) compares Rust and handwritten SIMD.
   [Performance and reproduction](performance.md) tracks small invocations,
   the 1 GB and 10 GB corpora, memory use and the separate integer control.
-* The local suite passed 1,069 comparisons with JSON::PP and 730 data cases
+* The local suite passed 1,072 comparisons with JSON::PP and 733 data cases
   with each XS decoder. Those totals include 12 intentional arithmetic
   differences with PP, 30 with Cpanel::JSON::XS and 20 with JSON::XS.
-  All 56 optional driver cases passed.
+  All 66 optional driver cases passed.
   The [isolated mixed-input checks](../../native/tests/mixed.py) passed
   38/38 with no executables on PATH, including no snippet interpreter.
   The [isolated install](results/isolated.json) passed 54/54 checks
@@ -30,16 +30,16 @@ are required for the differential tests.
 
 ## What passed
 
-Of the 1,125 main and driver comparisons, **980 matched Perl** on stdout,
+Of the 1,138 main and driver comparisons, **993 matched Perl** on stdout,
 diagnostic category and exit status. The other **145** passed a specific
 exception check. They include 70 TS extensions, 26 help differences,
 29 Unicode and packet encoding cases, 12 arithmetic cases, four
 decoder differences and four checks involving changing addresses.
 [The case ledger](coverage.md#case-ledger) marks each one. TS differed
-from Perl in 931 of the 1,125 cases, including all 301 help cases.
+from Perl in 944 of the 1,138 cases, including all 301 help cases.
 
-All 1,125 comparisons used Rust for command processing. Of those,
-1,099 needed no snippet interpreter. The others evaluated user programs
+All 1,138 comparisons used Rust for command processing. Of those,
+1,112 needed no snippet interpreter. The others evaluated user programs
 in Perl (14), Node (7) or Python (5).
 The [option audit](review.md#command-line-and-option-audit) checks a
 representative use of each of 638 flag spellings. Four have plan checks
@@ -305,7 +305,7 @@ python3 native/coverage.py differences.json drivers.json > coverage.md
 The [ledger](coverage.md#case-ledger) records each comparison, including
 Unicode fixes, TS extensions, driver differences and changing Perl
 reference addresses. The generated scalar cases ran against all three
-JSON encoders locally. Each variant passed all 730 data cases.
+JSON encoders locally. Each variant passed all 733 data cases.
 
 ## Remaining work
 
