@@ -731,3 +731,86 @@ I named the session `Gateway failures` and resumed it. Later I returned to the f
 
  j/k field   h/l record   [ ] pan   Space fold   y copy   q/Esc back
 ```
+
+## Adding late reports
+
+The night shift logged 1,602 outages. A second file arrived later with reports from the same depots. The log and the late reports used different formats.
+
+```text
+2026-11-01T08:23:00Z EV-00001 depot="Salé" downtime=79 state=closed
+```
+
+```json
+{"code":"EV-01602","depot":"Fort Lee","minutes":67,"status":"closed"}
+```
+
+I opened the log, parsed the lines with `fromre`, filtered closed outages of at least 30 minutes and grouped them by depot. To add the late reports, I selected the filter and pressed `A`. The new sort takes both the current stream (`-`) and the named file. Here are the six stages after adding the final sort and chart.
+
+```text
+fromre -k code,depot,minutes,status '(EV-\d+) depot="([^"]+)" downtime=(\d+) state=(\w+)$'
+sort -k code - 'late reports.jsonl'
+grep --lang fast '{{status}} eq "closed" && {{minutes}} >= 30'
+collate -k depot -a count -a sum,minutes -a max,minutes
+sort -k sum_minutes=-n
+tochart -k sum_minutes --label-key depot --width 40 --title 'Downtime · min' --no-color
+```
+
+With 40 late reports, 907 outages met the filter. I named the session, saved the script and forked at the final sort. On the fork I changed `30` to `60` in the filter, then added `tocsv -k depot,count,sum_minutes,max_minutes`. I killed the tmux server at 140×46. Reopening at 80×24 returned me to the same fork, on row 8 of stage 5.
+
+When I replaced the file with 61 late reports and reopened the session, both forks reused the 1,602 records from the log. The main chart now covers 923 closed outages totaling 59,657 minutes.
+
+```text
+ recs explorer  /  Équipe de nuit.log  ·  Depot outage report  undo 10  redo 0
+  [main]   60+ min
+ ▸ Pipeline             6/6 │ Inspector · tochart · 10 lines · text
+────────────────────────────┼───────────────────────────────────────────────────
+  1 fromre      1602 cached │              Downtime · min
+    -k 'code,depot,minutes,…│
+  2 sort        1663 cached │     Salé  █████████████████████████ 8137
+    -k code - 'late reports…│   Québec  ███████████████████████▊ 7730
+  3 grep         923 cached │     Rīga  ███████████████████████▏ 7507
+    --lang fast '{{status}}…│ Fort Lee  ██████████████████████▋ 7372
+  4 collate        8 cached │    İzmir  ██████████████████████▌ 7311
+    -k depot -a count -a 's…│   Málaga  ██████████████████████▍ 7288
+  5 sort           8 cached │   新北市  ██████████████████████▍ 7277
+    -k 'sum_minutes=-n'     │     東京  █████████████████████▋ 7035
+ ›6 tochart      10L cached │
+    -k sum_minutes --label-…│
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+ Stage input changed                                10L cached just now · 9 ms
+ a add  A before  e edit  d del  Tab inspect  u undo  X export  ? help  q quit
+```
+
+The 60-minute fork has 533 outages totaling 42,731 minutes. I checked each depot’s count, maximum and sum against the source data in Python. Both exported scripts reproduced the cached output byte for byte with each version of the file.
+
+```text
+ recs explorer  /  Équipe de nuit.log  ·  Depot outage report  undo 10  redo 0
+   main   [60+ min]
+ ▸ Pipeline             6/6 │ Inspector · tocsv · 9 lines · text
+────────────────────────────┼───────────────────────────────────────────────────
+  1 fromre      1602 cached │ depot,count,sum_minutes,max_minutes
+    -k 'code,depot,minutes,…│ "Salé",81,6341,99
+  2 sort        1663 cached │ "İzmir",67,5433,99
+    -k code - 'late reports…│ "新北市",67,5405,99
+  3 grep         533 cached │ "東京",66,5310,99
+    --lang fast '{{status}}…│ "Québec",64,5195,99
+  4 collate        8 cached │ "Fort Lee",66,5194,99
+    -k depot -a count -a 's…│ "Málaga",62,4942,98
+  5 sort           8 cached │ "Rīga",60,4911,98
+    -k 'sum_minutes=-n'     │
+ ›6 tocsv         9L cached │
+    -k 'depot,count,sum_min…│
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+ Stage input changed                                 9L cached just now · 9 ms
+ a add  A before  e edit  d del  Tab inspect  u undo  X export  ? help  q quit
+```

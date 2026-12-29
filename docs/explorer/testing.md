@@ -32,7 +32,7 @@ On Unix, `cancel_stage_process_group` starts a command that holds an advisory fi
 
 ## Free-form sessions
 
-The [native session captures](captures/native-manual.md) include example inputs and keystrokes from three manual sessions during development. One parses a log, uses a Vim edit to change the status threshold from 400 to 500, compares the charts and forks a pretty-printed report. The second aggregates inventory from a TSV file, computes available units, inserts a threshold before the sort, forks to CSV and resumes the chart. The third follows the HTTP log exercise through a chart and a fork. The chart and table let you check the counts and totals by hand.
+The [native session captures](captures/native-manual.md) include example inputs and keystrokes from four manual sessions during development. One parses a log, uses a Vim edit to change the status threshold from 400 to 500, compares the charts and forks a pretty-printed report. The second aggregates inventory from a TSV file, computes available units, inserts a threshold before the sort, forks to CSV and resumes the chart. The third follows the HTTP log exercise through a chart and a fork. The [fourth session](captures/native-manual.md#adding-late-reports) inserts late reports from a second file and compares a chart with a CSV fork after a terminal loss. The chart and table let you check the counts and totals by hand.
 
 ## From baseline to regression tests
 
