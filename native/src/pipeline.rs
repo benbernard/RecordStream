@@ -226,11 +226,21 @@ impl Stage {
                                 io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
                             ) =>
                     {
-                        // In Perl the forked reader continues to copy its
-                        // input when exec fails. A filter that actually
-                        // starts and exits nonzero is different (below).
+                        // When exec fails, Perl's forked reader continues
+                        // to decode its input as records. A table or CSV
+                        // header stops the reader before it prints anything.
                         eprintln!("Can't exec \"{}\": {e}", cmd[0]);
-                        io::copy(&mut f, out)?;
+                        let mut input = BufReader::new(f);
+                        let mut line = Vec::new();
+                        while input.read_until(b'\n', &mut line)? != 0 {
+                            let Some(row) = decode(&line, false) else {
+                                crate::json::invalid(&line, false);
+                                break;
+                            };
+                            write_row(out, &row)?;
+                            writeln!(out)?;
+                            line.clear();
+                        }
                         return Ok(0);
                     }
                     Err(e) => return Err(e),

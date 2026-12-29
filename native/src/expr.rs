@@ -643,7 +643,11 @@ impl Atom {
                     }
                     let floating = v.wide_decimal()
                         || match v {
-                            Value::Number(Number::Float(f)) => f.fract() != 0. || f.abs() >= 1e15,
+                            // Whole NVs below 2^53 can acquire an IV without
+                            // changing the integer on the other side.
+                            Value::Number(Number::Float(f)) => {
+                                f.fract() != 0. || f.abs() >= 9_007_199_254_740_992.
+                            }
                             Value::String(s) => matches!(Number::coerce(s), Number::Float(_)),
                             Value::Number(Number::Int(i)) => {
                                 op == "*" && i.unsigned_abs() >= 1 << 53
@@ -656,7 +660,9 @@ impl Atom {
                         } else {
                             Context::FractionalOperand
                         }
-                    } else if matches!(v, Value::Number(Number::Float(_))) {
+                    } else if matches!(v, Value::Number(Number::Float(_)))
+                        && !matches!(op.as_str(), "*" | "/")
+                    {
                         Context::FloatOperand
                     } else {
                         context
@@ -665,7 +671,7 @@ impl Atom {
                 let defer = num
                     && (!*PURE || *crate::value::JSON_XS)
                     && matches!(a.as_ref(), Self::Field(..))
-                    && matches!(b.as_ref(), Self::Field(..));
+                    && !matches!(b.as_ref(), Self::Literal(_));
                 let mut x = a.eval(
                     read,
                     match b.as_ref() {
@@ -701,9 +707,11 @@ impl Atom {
                         numeric(&x)
                     };
                     let result = lhs.math(rhs, op);
-                    // Division only forces an NV when the operands do
-                    // not admit Perl's exact integer division shortcut.
-                    if op == "/" && matches!(result, Some(Number::Float(_))) {
+                    // Division can use an exact integer shortcut. An
+                    // overflowing product, like inexact division, adds
+                    // an NV to both source integers.
+                    if matches!(op.as_str(), "/" | "*") && matches!(result, Some(Number::Float(_)))
+                    {
                         for (atom, value) in [(a.as_ref(), &x), (b.as_ref(), &y)] {
                             if let (Self::Field(k, create), Value::Number(Number::Int(i))) =
                                 (atom, value)

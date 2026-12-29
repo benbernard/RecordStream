@@ -1996,6 +1996,25 @@ def cases(Case, tmp):
                               ["chain", "recs-totable", "--bogus"],
                               ["multiplex", "-k", "g", "recs-tocsv", "--NOHEADER", "-k", "g,n"])):
         yield case(args, stages, f"review fifty four invalid stage flag {i}")
+    # Below 2^53, XS can cache an integer on an integral floating
+    # operand. Grouping distinguishes this from its exponent spelling.
+    for order in range(2):
+        rows = ('{"v":3000000000000000,"w":1}\n', '{"v":3e15,"w":2}\n')
+        keys = "".join(rows[::-1] if order else rows)
+        for i, expression in enumerate(("{{v}} * 1.0", "3.0 * {{v}}", "{{v}} / 1.0",
+                                        "{{v}} == {{v}} / 1.5")):
+            yield case(["chain", "recs-xform", "{{o}} = " + expression, "|",
+                        "recs-collate", "-k", "v", "-a", "ct", "-a", "sum,w"],
+                       keys, f"review fifty five integral float keys {order} {i}")
+        yield case(["grep", "{{v}} == 3e15 or {{v}} > 1.0"], keys,
+                   f"review fifty five exponent comparison {order}")
+    operands = '{"v":3e15,"u":7000000000000000}\n{"v":6000000000000000,"u":7e15}\n'
+    for i, expression in enumerate(("{{v}} < {{u}}", "{{v}} - {{u}}", "{{v}} * {{u}}")):
+        yield case(["xform", "{{o}} = " + expression], operands,
+                   f"review fifty five mixed numeric fields {i}")
+    for i, args in enumerate((["recs-xform", "1"], ["recs-totable"], ["recs-tocsv"])):
+        yield case(["chain", *args, "|", "recs-unavailable-stage-55"], pair,
+                   f"review fifty five missing program {i}")
     yield case(["tocsv", "--nope"], pair, "review forty two csv unknown operand")
     yield case(["chain", "recs-stream2table", "--field", "kind", "|", "recs-xform", "{{x}}=$r->{a}; {{y}}={{kind}}"],
                '{"kind":"a","q":1}\n{"kind":"kinder","q":2}\n', "review forty two pivot key")
