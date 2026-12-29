@@ -111,6 +111,7 @@ pub enum Destination {
     Template(String),
 }
 pub struct Factory {
+    bindings: crate::groups::Bindings,
     args: Vec<String>,
     line_key: Option<String>,
     filename: Option<String>,
@@ -136,6 +137,7 @@ impl Factory {
         ) && (args[0] != "toptable"
             || args.iter().any(|s| s == "--records" || s == "--recs"));
         Some(Self {
+            bindings: Default::default(),
             args,
             line_key,
             filename,
@@ -227,18 +229,21 @@ impl Factory {
         out: &mut impl Write,
     ) -> io::Result<()> {
         let mut buf = vec![];
-        if let Some(k) = &self.line_key {
-            let line = lookup(row, k).map(Value::text).unwrap_or_default();
-            stage.feed(line.as_bytes(), &mut buf)?;
-        } else if let Stage::Bulk(b) = stage {
-            b.push_row(row, &mut buf)?;
-        } else if let Stage::Script(s) = stage {
-            s.push(row.clone(), &mut buf)?;
-        } else {
-            let mut line = vec![];
-            crate::value::write_operands(&mut line, row)?;
-            stage.feed(&line, &mut buf)?;
-        }
+        self.bindings.with(|| -> io::Result<()> {
+            if let Some(k) = &self.line_key {
+                let line = lookup(row, k).map(Value::text).unwrap_or_default();
+                stage.feed(line.as_bytes(), &mut buf)?;
+            } else if let Stage::Bulk(b) = stage {
+                b.push_row(row, &mut buf)?;
+            } else if let Stage::Script(s) = stage {
+                s.push(row.clone(), &mut buf)?;
+            } else {
+                let mut line = vec![];
+                crate::value::write_operands(&mut line, row)?;
+                stage.feed(&line, &mut buf)?;
+            }
+            Ok(())
+        })?;
         self.forward(&buf, keys, out)
     }
     pub fn finish(&self, stage: Stage, keys: &Row, out: &mut impl Write) -> io::Result<()> {

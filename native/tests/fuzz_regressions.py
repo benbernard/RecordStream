@@ -120,6 +120,12 @@ def cases(Case, tmp):
         yield case(["annotate", "-k", "id", expr], holes, "read absent parent " + expr)
     for pre in ("{{z}} = 9", 'print "abc"; die "oops"', "exit 255", "exit 4"):
         yield case(["xform", "--pre-snippet", pre, "1"], pair, "pre-hook " + pre)
+    split_groups = ('{"k":"a","n":{"x":1},"v":1}\n{"k":"b","v":10}\n'
+                    '{"k":"b","n":{"x":2},"v":20}\n')
+    for opts in (["recs-collate", "-k", "n/x", "-a", "sum,v"],
+                 ["recs-topn", "-k", "n/x", "-n", "1"],
+                 ["recs-tocsv", "-k", "v,n/x"]):
+        yield case(["multiplex", "-k", "k", *opts], split_groups, "shared child lookup " + opts[0])
     epoch = '{"t":1700000000.123456,"g":"x"}\n{"t":1700000000.123459,"g":"x"}\n'
     for label, argv in [
         ("compare", ["grep", "my $c=1700000000.123457; {{t}} > $c"]),

@@ -1,7 +1,7 @@
 //! Expand key groups only when their binding record becomes available.
 use crate::expr::fuzzy;
 use crate::value::{Row, Value};
-use std::{io, sync::OnceLock};
+use std::{cell::RefCell, collections::HashMap, io, rc::Rc, sync::OnceLock};
 // Set once at dispatch, before any workers bind a pattern to the first row.
 pub static TYPESCRIPT: OnceLock<bool> = OnceLock::new();
 
@@ -197,7 +197,45 @@ pub fn expand(spec: &str, row: &Row) -> io::Result<Vec<String>> {
 
 // Perl checks that intermediate containers exist when binding a key group.
 // A missing final leaf is still selectable. A scalar cannot be traversed.
+// Children of one multiplex operation share successful Perl KeySpec
+// lookups. Accumulators and regex expansion still belong to each child.
+// Keep the binding scope local to the factory, including nested multiplex.
+#[derive(Clone, Default)]
+pub struct Bindings(Rc<RefCell<HashMap<String, String>>>);
+thread_local! {
+    static BINDINGS: RefCell<Option<Bindings>> = const { RefCell::new(None) };
+}
+impl Bindings {
+    pub fn with<T>(&self, run: impl FnOnce() -> T) -> T {
+        let outer = BINDINGS.replace(Some(self.clone()));
+        let result = run();
+        BINDINGS.replace(outer);
+        result
+    }
+}
+
 pub fn available(spec: &str, row: &Row) -> io::Result<Vec<String>> {
+    let bindings = BINDINGS.with_borrow(Clone::clone);
+    if let Some(cache) = bindings.filter(|_| !TYPESCRIPT.get().copied().unwrap_or_default()) {
+        let mut keys = Vec::new();
+        for part in spec.split(',') {
+            let bound = cache.0.borrow().get(part).cloned();
+            if part.starts_with('!') {
+                keys.extend(available_unbound(part, row)?);
+            } else if let Some(name) = bound {
+                container_exists(row, &name)?;
+                keys.push(name);
+            } else if let Some(name) = available_unbound(part, row)?.pop() {
+                cache.0.borrow_mut().insert(part.to_owned(), name.clone());
+                keys.push(name);
+            }
+        }
+        return Ok(keys);
+    }
+    available_unbound(spec, row)
+}
+
+fn available_unbound(spec: &str, row: &Row) -> io::Result<Vec<String>> {
     let mut fields = expand(spec, row)?;
     if TYPESCRIPT.get().copied().unwrap_or_default() {
         return Ok(fields);
