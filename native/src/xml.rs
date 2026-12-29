@@ -91,6 +91,10 @@ fn invalid(e: impl std::fmt::Display) -> io::Error {
 }
 
 impl Xml {
+    pub(crate) fn input_sources(self) -> impl Iterator<Item = String> {
+        self.sources.into_iter()
+    }
+
     pub fn parse(args: &[String]) -> Option<Self> {
         let atom = match args[0].as_str() {
             "fromxml" => false,

@@ -46,6 +46,20 @@ jobs:
       - name: Unit tests
         run: |
           cargo test --release --locked --manifest-path native/Cargo.toml
+      - name: Drive the native Explorer in tmux
+        if: matrix.platform == 'linux-x64'
+        run: |
+          if ! command -v tmux; then
+            sudo apt-get update -qq
+            sudo apt-get install --no-install-recommends -y tmux
+          fi
+          python native/tests/explorer_tmux.py --large --captures explorer-frames
+      - uses: actions/upload-artifact@v4
+        if: matrix.platform == 'linux-x64' && always()
+        with:
+          name: explorer-frames
+          path: explorer-frames/
+          if-no-files-found: warn
       - name: Differential suite and short benchmark
         if: matrix.platform == 'linux-x64'
         run: |

@@ -85,6 +85,13 @@ fn fields(list: &str) -> Option<Vec<(String, String)>> {
     (depth == 0).then_some(pairs)
 }
 impl Database {
+    // Discover the files a stage reads without opening a connection.
+    pub(crate) fn input_files(self) -> (Vec<String>, Option<String>) {
+        let db = (self.driver == "sqlite" && self.sql.is_some() && self.path != ":memory:")
+            .then_some(self.path);
+        (self.inputs, db)
+    }
+
     // An upstream operation supplies all records, even when the DB
     // option parser left trailing arguments for the file reader.
     pub(crate) fn use_chain_input(&mut self) {

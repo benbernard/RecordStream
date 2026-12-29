@@ -393,7 +393,13 @@ impl Chart<'_> {
         w.flush()
     }
 }
-pub fn run(flags: &[String], out: &mut dyn Write) -> io::Result<i32> {
+struct Parsed<'a> {
+    chart: Chart<'a>,
+    specs: Vec<&'a str>,
+    files: Vec<String>,
+}
+
+fn parse(flags: &[String]) -> io::Result<Parsed<'_>> {
     let mut c = Chart {
         kind: "bar",
         title: "",
@@ -455,6 +461,23 @@ pub fn run(flags: &[String], out: &mut dyn Write) -> io::Result<i32> {
     if c.w > 1_000_000 || c.h > 1_000_000 || c.w.saturating_mul(c.h) > 16_000_000 {
         return Err(io::Error::other("Chart dimensions too large"));
     }
+    Ok(Parsed {
+        chart: c,
+        specs,
+        files,
+    })
+}
+
+pub(crate) fn input_files(flags: &[String]) -> io::Result<Vec<String>> {
+    Ok(parse(flags)?.files)
+}
+
+pub fn run(flags: &[String], out: &mut dyn Write) -> io::Result<i32> {
+    let Parsed {
+        chart: mut c,
+        specs,
+        files,
+    } = parse(flags)?;
     if c.dump {
         writeln!(out, "type: {}\nwidth: {}\nheight: {}", c.kind, c.w, c.h)?;
         if !c.title.is_empty() {

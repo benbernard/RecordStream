@@ -34,6 +34,10 @@ pub struct Graph {
 }
 
 impl Graph {
+    pub(crate) fn input_files(self) -> Vec<String> {
+        self.inputs
+    }
+
     pub fn parse(cmd: &str, args: &[String]) -> Option<Self> {
         let gd = cmd == "togdgraph";
         let mut g = Self {

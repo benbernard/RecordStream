@@ -177,6 +177,10 @@ pub struct Import {
     filename: Option<String>,
 }
 impl Import {
+    pub(crate) fn input_files(self) -> Vec<String> {
+        self.files
+    }
+
     pub fn parse(args: &[String]) -> Option<Self> {
         if args[0] != "fromjsonarray" {
             return None;

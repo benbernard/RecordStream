@@ -1698,6 +1698,16 @@ pub struct Runner {
     stopped: bool,
 }
 impl Runner {
+    // Explorer tracks the program and the input records separately. Listing
+    // a saved stage must never open a script file or consume a named pipe.
+    pub(crate) fn input_files(args: &[String], scripts: &mut Vec<String>) -> Option<Vec<String>> {
+        let options = Options::parse_args(args, |path| {
+            scripts.push(path.to_owned());
+            Some(String::new())
+        })?;
+        Some(options.files)
+    }
+
     // Do not open an -E script twice. It can be a FIFO.
     pub fn stage_files(args: &[String]) -> Option<Vec<String>> {
         Some(Options::parse_args(args, |_| Some(String::new()))?.files)

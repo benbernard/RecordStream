@@ -316,13 +316,17 @@ builds, which applied the zone offset at the input date.
 
 ## Explorer
 
-`recs explorer events.jsonl` opens a terminal inspector. Press `?` to
-see shortcuts and `X` to save or copy the pipeline. The copy keys use
-OSC 52 if the terminal supports it. Press `v` to quit and open a temporary
-copy of the visible stage in your editor. This is the only action that
-launches an editor. [Export tests and limits](review.md#explorer-exports)
-describe the terminal requirements. Inspector records and intermediate
-stage results must fit in memory.
+`recs explorer events.jsonl` opens the [pipeline builder](../explorer/index.md).
+Press `a` or `A` to insert a stage, `e` to edit and `Tab` to inspect the
+selected output. Press `?` for shortcuts. The inspector pages through
+stage files and indexes large inputs in the background. Individual
+operations still have their own memory requirements. `q` saves and exits.
+Reopen Explorer to pick a session or use `--list` and `--session ID`.
+
+`X` saves or copies a runnable pipeline. The copy keys use OSC 52 if the
+terminal supports it. `v` opens a private copy of the current result
+in your editor, then returns to Explorer. See the [walkthrough](../explorer/getting-started.md)
+and [export checks](review.md#explorer-exports).
 
 ## Help
 

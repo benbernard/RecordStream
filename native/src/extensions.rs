@@ -6,6 +6,52 @@ use regex::Regex;
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Write};
 
+// With arbitrary-precision numbers serde_json uses a private map key when
+// deserializing numbers. A user may have a literal field of that name,
+// even in a nested record. In that case parse the keys as plain strings
+// and copy number tokens directly. Keep the normal path for other inputs.
+pub(crate) fn json_value(bytes: &[u8]) -> serde_json::Result<Value> {
+    fn copy(node: &sonic_rs::Value, depth: usize) -> Option<Value> {
+        use sonic_rs::{JsonContainerTrait, JsonValueTrait};
+        let next = depth.checked_sub(1)?;
+        if let Some(object) = node.as_object() {
+            let mut map = serde_json::Map::new();
+            for (key, child) in object {
+                map.insert(key.to_owned(), copy(child, next)?);
+            }
+            Some(Value::Object(map))
+        } else if let Some(array) = node.as_array() {
+            array
+                .iter()
+                .map(|item| copy(item, next))
+                .collect::<Option<_>>()
+                .map(Value::Array)
+        } else if let Some(raw) = node.as_raw_number() {
+            raw.as_str().parse().ok().map(Value::Number)
+        } else if let Some(s) = node.as_str() {
+            Some(s.into())
+        } else if let Some(b) = node.as_bool() {
+            Some(b.into())
+        } else {
+            node.is_null().then_some(Value::Null)
+        }
+    }
+    if memchr::memchr2(b'$', b'\\', bytes).is_some()
+        && (memchr::memmem::find(bytes, b"$serde_json::private::Number").is_some()
+            || memchr::memmem::find(bytes, b"\\u").is_some())
+    {
+        let mut de = sonic_rs::Deserializer::from_slice(bytes).use_rawnumber();
+        if let Ok(node) = de.deserialize::<sonic_rs::Value>() {
+            if de.end().is_ok() {
+                if let Some(value) = copy(&node, 128) {
+                    return Ok(value);
+                }
+            }
+        }
+    }
+    serde_json::from_slice(bytes)
+}
+
 fn error(s: impl ToString) -> io::Error {
     io::Error::other(s.to_string())
 }
@@ -44,7 +90,12 @@ fn emit(v: &Value, w: &mut dyn Write) -> io::Result<()> {
             }
             w.write_all(b"}")
         }
-        Value::Number(n) => write!(w, "{}", js(n.as_f64().unwrap())),
+        // An unrelated expansion or date conversion must not round an ID.
+        Value::Number(n) if !n.as_str().contains(['.', 'e', 'E']) => write!(w, "{n}"),
+        Value::Number(n) => match n.as_f64() {
+            Some(value) => write!(w, "{}", js(value)),
+            None => write!(w, "{n}"),
+        },
         _ => Ok(serde_json::to_writer(w, v)?),
     }
 }
@@ -132,7 +183,7 @@ fn expand(v: &mut Value, recurse: bool, depth: usize) {
         if !(s.starts_with(['{', '[', '"']) || matches!(s, "true" | "false" | "null")) {
             return;
         }
-        let Ok(new) = serde_json::from_str(s) else {
+        let Ok(new) = json_value(s.as_bytes()) else {
             return;
         };
         *v = new;
@@ -375,14 +426,14 @@ pub fn records(
             Box::new(io::BufReader::new(std::fs::File::open(path)?))
         };
         for line in input.lines() {
-            if let Ok(v @ Value::Object(_)) = serde_json::from_str(&line?) {
+            if let Ok(v @ Value::Object(_)) = json_value(line?.as_bytes()) {
                 process(v)?;
             }
         }
     }
     Ok(())
 }
-pub fn run(cmd: &str, flags: &[String], out: &mut dyn Write) -> io::Result<i32> {
+fn parse_options(cmd: &str, flags: &[String]) -> io::Result<Options> {
     let mut o = Options::default();
     let mut args = flags.iter();
     while let Some(arg) = args.next() {
@@ -420,6 +471,15 @@ pub fn run(cmd: &str, flags: &[String], out: &mut dyn Write) -> io::Result<i32> 
             _ => o.files.push(arg.clone()),
         }
     }
+    Ok(o)
+}
+
+pub(crate) fn input_files(cmd: &str, flags: &[String]) -> io::Result<Vec<String>> {
+    Ok(parse_options(cmd, flags)?.files)
+}
+
+pub fn run(cmd: &str, flags: &[String], out: &mut dyn Write) -> io::Result<i32> {
+    let o = parse_options(cmd, flags)?;
     if cmd == "fromxls" {
         xls(&o, out)?;
         return Ok(0);
