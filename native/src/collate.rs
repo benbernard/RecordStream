@@ -116,8 +116,13 @@ impl Input {
                 Borrowed(value.unwrap_or(&Value::Null))
             }
             Input::Expression(e) => {
-                e.bind(row);
-                Owned(e.json_result(&mut row.clone()).unwrap_or_default())
+                // Missing values are already represented by Value::Null.
+                // None signals a failed evaluation, e.g. a path through
+                // a scalar. Coercing that failure to zero corrupts totals.
+                Owned(e.json_result(&mut row.clone()).ok_or_else(|| {
+                    eprintln!("Invalid field path or operation in aggregate expression");
+                    crate::status_error(255)
+                })?)
             }
             Input::Record => Owned(row.clone().into()),
             Input::Constant(v) => Owned(v.clone()),

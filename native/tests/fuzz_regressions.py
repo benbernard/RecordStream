@@ -234,11 +234,16 @@ def cases(Case, tmp):
         ("scalar in worker", ["xform", "{{nest/new}} = {{v}} if {{v}}"]),
         ("scalar in worker array", ["xform", "{{list/#1}}++"]),
         ("scalar in aggregate", ["collate", "-a", "sum,nest/p"]),
+        ("scalar in valuation", ["collate", "-A", "x=sum(snip(<<{{nest/p}}*2>>))"]),
+        ("scalar in split", ["decollate", "-d", "split,nest/p,1,part"]),
         ("scalar in group", ["collate", "-k", "nest/p", "-a", "ct"]),
         ("scalar in end", ["substream", "-b", "1", "-e", "{{nest/p}} == 3"]),
     ]:
         data = '{"list":[1,2]}\n{"list":42}\n' if "array" in description else mixed
         yield case(args, data, "late container " + description)
+    for parent in ("[]", "null", "{}"):
+        yield case(["collate", "-A", "x=sum(snip(<<{{nest/p}}*2>>))"],
+                   mixed.replace("100", parent), "late container valuation " + parent)
     yield case(["toprettyprint", "-k", "n/a,n,n/l,n/l/#0"],
                '{"n":{"l":[]}}\n', "late container referenced leaves")
 

@@ -615,7 +615,7 @@ fn pivot(args: &[String]) -> Option<Operation> {
 
 fn decollate(args: &[String]) -> Option<Operation> {
     enum Step {
-        Split(String, regex::Regex, String),
+        Split(crate::collate::Input, regex::Regex, String),
         Array(crate::collate::Input, String),
         Hash(crate::collate::Input, String, Option<String>),
     }
@@ -673,7 +673,7 @@ fn decollate(args: &[String]) -> Option<Operation> {
                         regex::escape(delim)
                     };
                     Step::Split(
-                        src.to_string(),
+                        crate::collate::Input::Key(src.to_string()),
                         regex::Regex::new(&pat).ok()?,
                         dst.to_string(),
                     )
@@ -702,9 +702,20 @@ fn decollate(args: &[String]) -> Option<Operation> {
             }
             apply(rest, &child, out, only)
         };
+        let source = match op {
+            Step::Array(src, _) | Step::Hash(src, ..) | Step::Split(src, ..) => src,
+        };
+        let value = match source.get(row) {
+            Ok(value) => value,
+            Err(err) => {
+                if crate::exit_code(&err).is_none() {
+                    eprintln!("{err}");
+                }
+                return Some(Flow::Exit(crate::exit_code(&err).unwrap_or(255)));
+            }
+        };
         match op {
-            Step::Array(src, dst) => {
-                let value = src.get(row).ok()?;
+            Step::Array(_, dst) => {
                 if !value.is_null() {
                     let Some(a) = value.as_array() else {
                         if crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
@@ -720,8 +731,7 @@ fn decollate(args: &[String]) -> Option<Operation> {
                     }
                 }
             }
-            Step::Hash(src, key, val) => {
-                let value = src.get(row).ok()?;
+            Step::Hash(_, key, val) => {
                 if !value.is_null() {
                     let Some(map) = value.as_object() else {
                         if crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
@@ -739,14 +749,12 @@ fn decollate(args: &[String]) -> Option<Operation> {
                     }
                 }
             }
-            Step::Split(src, pat, dst) => {
-                let value = crate::expr::lookup(row, src);
-                if value.is_none_or(Value::is_null)
-                    && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default()
+            Step::Split(_, pat, dst) => {
+                if value.is_null() && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default()
                 {
                     eprintln!("Use of uninitialized value $values in split");
                 }
-                let text = value.map(Value::text).unwrap_or_default();
+                let text = value.text();
                 if !text.is_empty() {
                     // Perl split with a negative limit retains the trailing
                     // empty field, but suppresses a zero-width start match.
