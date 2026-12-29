@@ -733,3 +733,14 @@ def cases(Case, tmp):
     yield case(["stream2table","--field","@n"], early + late, "review thirteen stream key")
     yield case(["collate","-k","user/name","--no-bucket","-a","ct"],
                '{"user":{"name":"ann"},"host/n":"h1"}\n', "review thirteen no bucket")
+
+    for n, expr in enumerate([
+        'xform(recs(), <<scalar @$r>>)', 'xform(recs(), <<join ",", map { $_->{a} } @$r>>)',
+        'xform(array("a"), <<[sort { $b <=> $a } @$r]>>)', 'xform(array("a"), <<$#$r>>)',
+        'xform(vk("a","b"), <<join ",", sort keys %$r>>)', 'xform(recs(), <<{{#1/a}} - {{#0/a}}>>)',
+        'xform(ct(), <<"n=$r">>)', 'subset_agg(<<{{a}}>1>>, xform(recs(), <<scalar @$r>>))',
+        '$f=2; sum(<<f|{{a}} * $f>>)', 'my $f=3; sum(<<f|{{a}}+$f>>)',
+        '$f=2;$g=1; sum(<<f,g|{{a}}*$f+$g>>)', '$a1=sum("a"); $a1',
+        '$f=2; uconcat(",", <<f|{{a}} * $f>>)',
+    ]):
+        yield case(["collate", "-A", "res=" + expr], pair, f"review thirteen aggregate {n}")

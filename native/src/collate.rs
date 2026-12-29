@@ -172,6 +172,10 @@ fn unquoted_key(text: &str) -> bool {
 }
 
 fn arguments(s: &str) -> Vec<&str> {
+    split_terms(s, ',')
+}
+
+fn split_terms(s: &str, separator: char) -> Vec<&str> {
     let mut result = vec![];
     let mut start = 0;
     let mut depth = 0i32;
@@ -217,7 +221,7 @@ fn arguments(s: &str) -> Vec<&str> {
             '\'' | '"' => quote = Some(ch),
             '(' | '{' | '[' => depth += 1,
             ')' | '}' | ']' => depth -= 1,
-            ',' if depth == 0 => {
+            c if c == separator && depth == 0 => {
                 result.push(s[start..i].trim());
                 start = i + 1;
             }
@@ -400,12 +404,24 @@ impl Function {
                 spec,
             )
         };
-        let (init, s) = if dl && s.trim_start().starts_with(['$', '@', '%']) {
-            let pos = regex::Regex::new(r";\s*(?:mr_|ii_|inject_into_|map_reduce_)")
-                .ok()?
-                .find(s)?
-                .start();
-            s.split_at(pos + 1)
+        let (init, s) = if dl
+            && (s.trim_start().starts_with(['$', '@', '%']) || s.trim_start().starts_with("my "))
+        {
+            let program = s.trim().trim_end_matches(';').trim_end();
+            let parts = split_terms(program, ';');
+            let body = *parts.last()?;
+            let init = program.strip_suffix(body)?.trim_end();
+            if init.is_empty() {
+                return None;
+            }
+            if let Some((var, expr)) = init.trim_end_matches(';').split_once('=') {
+                // A final reference to an aggregator assigned to a variable
+                // names the aggregator itself, not a per-record operation.
+                if var.trim().trim_start_matches("my ").trim() == body && body.starts_with('$') {
+                    return Self::parse(&format!("{name}={}", expr.trim()), true, js);
+                }
+            }
+            (init, body)
         } else {
             ("", s)
         };
@@ -491,9 +507,17 @@ impl Function {
                     let code = if js {
                         snippet_text(expr).replace("$a", "{{__result}}")
                     } else {
-                        snippet_text(expr)
-                            .replace("{{", "{{__result/")
-                            .replace("$r", "$r->{__result}")
+                        let body = snippet_text(expr);
+                        // Binding the actual value keeps @$r, %$r, $#$r,
+                        // string interpolation and lexical shadowing valid.
+                        // Substituting a hash access for each occurrence of
+                        // $r changes how Perl parses those expressions.
+                        let direct = body.replace("{{", "{{__result/");
+                        if !body.contains("$r") && Expr::parse(&direct, false).is_some() {
+                            direct
+                        } else {
+                            format!("do {{ my $r = $r->{{__result}}; {body}\n }}")
+                        }
                     };
                     (
                         Composite::Transform(Input::snippet(&code, js)?),
@@ -632,6 +656,35 @@ impl Function {
                     .is_some_and(|body| body.trim_start().starts_with('{') && body.ends_with('}'))
             {
                 return Some(Input::Empty);
+            }
+            if dl && !js {
+                if let Some((capture, body)) = raw
+                    .strip_prefix("<<")
+                    .and_then(|s| s.strip_suffix(">>"))
+                    .and_then(|s| s.split_once('|'))
+                {
+                    let names: Vec<_> = capture.split(',').collect();
+                    if names.iter().all(|n| {
+                        !n.is_empty()
+                            && !n.as_bytes()[0].is_ascii_digit()
+                            && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                    }) {
+                        let mut vm = Evaluator::aggregate("", body, "", false, "code").ok()?;
+                        if !init.is_empty() {
+                            // Lexicals declared in the initialization block
+                            // must outlive that eval. Capture references once
+                            // for the persistent snippet package.
+                            let mut setup = init.to_owned();
+                            for name in names {
+                                for sigil in ['$', '@', '%'] {
+                                    setup.push_str(&format!(r"*main::{name} = \{sigil}{name};"));
+                                }
+                            }
+                            vm.initialize(&setup).ok()?;
+                        }
+                        return Some(Input::Snippet(Box::new(RefCell::new(vm))));
+                    }
+                }
             }
             Input::parse(raw, dl, js)
         };
