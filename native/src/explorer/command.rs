@@ -289,6 +289,82 @@ pub fn argv(cfg: &V) -> Vec<String> {
     command
 }
 
+/// Identify stage-local file operands without treating a mistyped option
+/// as a filename. Otherwise even a preview can read the wrong data.
+pub fn file_operands(cfg: &V) -> io::Result<Vec<String>> {
+    if cfg["external"] == true {
+        return Ok(vec![]);
+    }
+    let (op, args) = leaf_operation(cfg, |_, _| {});
+    // Avoid normalizing programs here. The CLI can read a snippet file
+    // while resolving -E, including when we only want an export preview.
+    if !local_child(op)
+        && !matches!(
+            op,
+            "frommultire"
+                | "fromkv"
+                | "flatten"
+                | "decollate"
+                | "delta"
+                | "fromcsv"
+                | "fromsplit"
+                | "fromre"
+                | "fromapache"
+                | "fromxferlog"
+                | "normalizetime"
+                | "stream2table"
+        )
+    {
+        return Ok(vec![]);
+    }
+    let mut words = vec![op.to_owned()];
+    words.extend(args.iter().map(|a| text(a).to_owned()));
+    let bad_args = || {
+        invalid(format!(
+            "recs: invalid arguments for {op}\n{} {}",
+            name(cfg),
+            arguments(cfg)
+        ))
+    };
+    // The compatibility parser inserts `--` before rejected options.
+    // Normalization can split --key=-- into two words. Count literal
+    // separators on both sides, including values, not word positions.
+    let markers = |words: &[String]| {
+        words
+            .iter()
+            .flat_map(|s| s.split('='))
+            .filter(|s| *s == "--")
+            .count()
+    };
+    let before = markers(&words);
+    crate::arguments::normalize(&mut words);
+    if markers(&words) > before {
+        return Err(bad_args());
+    }
+    if cfg["operationName"] == "multiplex" {
+        // The child sees a group, not the stage's original input stream.
+        return Ok(vec![]);
+    }
+    if op == "fromcsv" {
+        // files::delimited accepts the first unrecognized token as a path
+        // without inserting a separator. A literal file can use ./-name.
+        let mut rest = &words[1..];
+        while let Some((flag, tail)) = rest.split_first() {
+            rest = match flag.as_str() {
+                "--header" | "--strict" => tail,
+                "-f" | "--field" | "--keys" | "--key" | "-k" | "-d" | "--delim" | "--quote"
+                | "--escape" | "--filename-key" | "--fk" => tail.get(1..).ok_or_else(bad_args)?,
+                s if s.starts_with('-') && s != "-" => return Err(bad_args()),
+                _ => return Ok(rest.to_vec()),
+            };
+        }
+        return Ok(vec![]);
+    }
+    Ok(crate::arguments::sources(&words)
+        .map(|(_, files, _)| files)
+        .unwrap_or_default())
+}
+
 pub fn match_args(args: &[String]) -> io::Result<(&str, V)> {
     if let [flag, key, value] = args {
         if flag == "--match-json" {
@@ -427,8 +503,11 @@ pub fn export(s: &V, mode: &str) -> io::Result<String> {
             continue;
         }
         valid(cfg)?;
+        let files = file_operands(cfg)?;
+        let files_only = !files.is_empty() && !files.iter().any(|file| file == "-");
+        cfg["discardPrevious"] = json!(enabled > 0 && (independent(cfg) || files_only));
         if enabled == 0 {
-            if independent(cfg) {
+            if independent(cfg) || (files_only && !file_argument(cfg)) {
                 input = json!({});
             } else if input["source"]["kind"] == "file" {
                 input["source"]["redirect"] = json!(!file_argument(cfg));
@@ -436,6 +515,7 @@ pub fn export(s: &V, mode: &str) -> io::Result<String> {
         }
         if mode == "chain"
             && (cfg["external"] == true
+                || !files.is_empty()
                 || file_argument(cfg)
                 || list(&cfg["args"]).iter().any(|v| v == "|")
                 || matches!(
@@ -611,6 +691,38 @@ mod tests {
             ["multiplex", "-k", "x", "--", "recs", "tocsv"]
         );
         assert!(!text_output(&program[0]));
+    }
+
+    #[test]
+    fn reject_implicit_option_files_but_keep_quoted_values_and_paths() {
+        let files = |line: &str| file_operands(&parse_stage(line).unwrap());
+        for line in [
+            "sort --bad",
+            "sort -k",
+            "topn --topn=oops",
+            "tocsv -k a --bad",
+            "collate --lang js -a count --bad",
+            "fromcsv --header --bad",
+            "fromcsv -d",
+            "multiplex -k thread recs-topn -n nope",
+        ] {
+            assert!(files(line).is_err(), "{line}");
+        }
+        for line in [
+            "sort -k --bad",
+            "sort --key=-- --reverse",
+            "fromcsv --keys --bad --delim=-",
+            "multiplex -k --bad recs-sort -k --",
+            "!sort --bad",
+        ] {
+            assert!(files(line).unwrap().is_empty(), "{line}");
+        }
+        assert_eq!(files("sort -k -- -- --bad").unwrap(), ["--bad"]);
+        assert_eq!(files("fromcsv --header ./--bad").unwrap(), ["./--bad"]);
+        assert_eq!(
+            files("sort -k name - second.jsonl").unwrap(),
+            ["-", "second.jsonl"]
+        );
     }
 
     #[test]

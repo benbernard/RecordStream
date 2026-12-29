@@ -1899,6 +1899,53 @@ class Explorer(unittest.TestCase):
         self.start("-p", "sort --not-a-sort-flag | totable", "orders.csv")
         self.see("broken", "ERROR at stage 2", "blocked", r"│.*--not-a-sort-flag")
 
+    def test_option_as_file(self):
+        # Native option compatibility can turn an unknown switch into a
+        # filename, even when stdin is a valid upstream result.
+        (self.d / "--actual").write_text('{"name":"Different file"}\n')
+        self.start("-p", "sort --actual | totable", "orders.csv")
+        self.see("typo", "2 sort.*ERROR", "3 totable.*blocked", "--actual",
+                 absent=("Different file",))
+        self.keys("X")
+        self.see("no-script", "Copy pipe script", "invalid arguments for sort", absent=("#!/usr",))
+        self.keys("Escape", "k", "e")
+        self.see("preview", "Edit: sort", "invalid arguments", "Input · 3 rows",
+                 absent=("Different file",))
+        self.keys("C-u", "-k --actual", "Enter", "End")
+        self.see("field-name", "sort.*3 cached", "5 lines", "Paris", absent=("Different file",))
+        self.keys("k", "e", "C-u", "-- --actual", "Enter", "End")
+        self.see("file-name", "sort.*1 cached", "3 lines", "Different file", absent=("Paris",))
+        self.assertIn("> /dev/null", self.compare_exports(chain=False))
+        self.keys("k", "e", "C-u", "-- - --actual", "Enter", "End")
+        self.see("both", "sort.*4 cached", "6 lines", "Different file", "Paris")
+        self.assertNotIn("> /dev/null", self.compare_exports(chain=False))
+
+    def test_malformed_option_operands(self):
+        self.start("-p", "topn --topn=oops | totable", "events.jsonl")
+        self.see("invalid-count", "1 topn.*ERROR", "2 totable.*blocked", "--topn=oops")
+        self.keys("k", "e", "C-u", "--topn", "Enter")
+        self.see("missing-count", "1 topn.*ERROR", "blocked", "topn --topn",
+                 absent=("oops",))
+        self.keys("e", "C-u", "--topn=2", "Enter", "End")
+        self.see("valid-count", "topn.*2 cached", "4 lines", absent=("ERROR", "blocked"))
+
+    def test_csv_option_as_file(self):
+        (self.d / "--extra").write_text("name,price\nMargate,8\n")
+        self.csv()
+        self.keys("e", "C-u", "--header --extra")
+        self.see("preview-error", "invalid arguments for fromcsv", absent=("Margate",))
+        self.keys("Enter")
+        self.see("stage-error", "ERROR at stage 1", "--extra", absent=("Margate",))
+        self.keys("e", "C-u", "--header ./--extra", "Enter")
+        self.see("explicit-file", "1 record", "Margate", absent=("Paris",))
+        self.compare_exports(chain=False)
+
+    def test_named_input_after_empty_filter(self):
+        self.start("-p", "grep --lang fast '{{price}} > 99' | sort -k city events.jsonl | totable",
+                   "orders.csv")
+        self.see("other-file", "grep.*0 cached", "sort.*3 cached", "5 lines", "東京")
+        self.compare_exports(chain=False)
+
     def test_follow_preview_status(self):
         self.csv()
         self.keys("a")

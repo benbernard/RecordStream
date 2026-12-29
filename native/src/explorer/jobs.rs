@@ -188,6 +188,7 @@ impl Worker {
     ) -> io::Result<Option<String>> {
         command::valid(cfg)?;
         self.check()?;
+        command::file_operands(cfg)?;
         let args = command::argv(cfg);
         let mut cmd = if cfg["external"] == true {
             let mut cmd = Command::new(&args[0]);

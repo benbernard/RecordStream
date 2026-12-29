@@ -526,7 +526,7 @@ pub fn export(s: &V, input: &V, mode: &str) -> String {
     } else {
         input
     };
-    let mut lines = vec![];
+    let mut lines: Vec<String> = vec![];
     for id in path(s) {
         let cfg = &s["stages"][text(id)]["config"];
         if cfg["enabled"] != true {
@@ -548,7 +548,20 @@ pub fn export(s: &V, input: &V, mode: &str) -> String {
             }
             args.push(escape(path))
         }
-        lines.push(args.join(" "));
+        let line = args.join(" ");
+        // A stage reading its own files won't consume a pipe. Finish the
+        // previous section first to avoid SIGPIPE. A grep with no matches
+        // returns 1, but must not suppress the next independent command.
+        if let Some(previous) = lines.last_mut().filter(|_| cfg["discardPrevious"] == true) {
+            previous.push_str(if mode == "script" {
+                " > /dev/null\n"
+            } else {
+                " > /dev/null; "
+            });
+            previous.push_str(&line);
+        } else {
+            lines.push(line);
+        }
     }
     match mode {
         "chain" if lines.is_empty() => "recs chain".into(),

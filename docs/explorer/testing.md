@@ -134,6 +134,12 @@ The thirteenth review found that adding `--lang js` before a grouping expression
 
 In a manual run on 2,118 parcel scans, changing the delay threshold after resuming left a simple grouping stage paused. `resume_plain_groups` and `resume_plain_pivot` check automatic updates. `multiplex_script_confirmation` checks that a saved snippet still waits for approval. `runtime_missing_direct` and `runtime_missing_in_group` start with only the binary on `PATH`, check the interpreter diagnostics and fix the pipeline using native operations. The fourteenth review led to `multiplex_child_equals`, which runs `--option=value` on nested top, count and sort operations and verifies all their exports.
 
+## File arguments and invalid options
+
+Run `--filter 'option_as_file|malformed_option_operands|named_input_after_empty_filter|third_warning'`. The driver puts a real file named `--actual` next to the input. It checks that `sort --actual` fails in the preview, pipeline and export picker, while `sort -k --actual` uses the field and `sort -- --actual` uses the file. It repeats the collision with a CSV reader, repairs missing and nonnumeric limits, and checks that ordinary warnings remain visible.
+
+The script and one-line command must match the cached output when a stage reads its own file, with or without standard input. A filter with no matches must not prevent an independent file reader from running. Native chain mode can ignore file operands on later stages, so the export picker directs these pipelines to the pipe script.
+
 ## Compatibility choices
 
 - **Saving** uses atomic snapshots before an acknowledged change reaches the screen. An additional idle 30-second rewrite would not capture any newer pipeline state. In-progress form text stays private to the dialog.
