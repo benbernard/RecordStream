@@ -17859,3 +17859,146 @@ id,command,at_review,replay,classification,reason
 52/ke/2,chain,out,match,fixed,matches on replay
 52/ke/3,chain,out,match,fixed,matches on replay
 52/ke/4,chain,out,out,open bug,a literal key missing after fuzzy assignment is not materialized as null on a retained record
+53/a/23,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/a/33,sort,out,out,open bug,all values survive but the position of NaN in numeric sort differs from Perl
+53/a/37,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/a/38,totable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/a/39,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/a/40,grep,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/a/41,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/a/43,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/a/44,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/a/48,xform,out+rc+err,out+rc+err,intended,reject malformed UTF-8 instead of passing invalid bytes
+53/a/49,sort,out+rc+err,out+rc+err,intended,reject malformed UTF-8 instead of passing invalid bytes
+53/a/51,fromcsv,out+rc+err,out+rc+err,intended,reject malformed UTF-8 instead of passing invalid bytes
+53/a/52,fromsplit,out+rc+err,out+rc+err,intended,reject malformed UTF-8 instead of passing invalid bytes
+53/a/53,SH,out+err,out+err,intended,reject malformed UTF-8 instead of passing invalid bytes
+53/a/54,chain,out+rc+err,out+rc+err,intended,reject malformed UTF-8 instead of passing invalid bytes
+53/a/56,tocsv,out+rc+err,out+rc+err,intended,reject malformed UTF-8 instead of passing invalid bytes
+53/a/57,topn,rc+err,rc+err,intended,reject malformed UTF-8 instead of passing invalid bytes
+53/a/58,fromkv,out+rc+err,out+rc+err,intended,reject malformed UTF-8 instead of passing invalid bytes
+53/a/59,xform,out+err,out+err,intended,valid UTF-8 output or Unicode character semantics
+53/a/60,xform,out+rc+err,out+rc+err,intended,reject malformed UTF-8 instead of passing invalid bytes
+53/a/63,join,out+rc+err,out+rc+err,intended,reject malformed UTF-8 instead of passing invalid bytes
+53/b/12,xform,out,out,open bug,whole number or signed zero spelling changes after numeric or string coercion
+53/b/16,grep,out,out,open bug,whole number or signed zero spelling changes after numeric or string coercion
+53/b/28,xform,out,out,open bug,whole number or signed zero spelling changes after numeric or string coercion
+53/b/65,xform,out,out,open bug,whole number or signed zero spelling changes after numeric or string coercion
+53/b/68,grep,out,out,open bug,whole number or signed zero spelling changes after numeric or string coercion
+53/b/83,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/c/6,eval,out,out,intended,retain exact integer digits instead of rounding when calculating a result
+53/c/9,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/c/11,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/c/15,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/c/23,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/c/25,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/c/27,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/c/34,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/c/35,grep,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/c/36,grep,out,out,open bug,whole number or signed zero spelling changes after numeric or string coercion
+53/c/47,grep,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/c/50,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/c/51,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/c/52,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/c/63,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/c/64,xform,out,out,intended,"process-specific reference addresses, including fuzzy matches on an address"
+53/c/85,generate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/c/89,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/c/90,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/c/91,xform,out,out,intended,"process-specific reference addresses, including fuzzy matches on an address"
+53/c/93,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/c/95,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/c/96,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/c/97,xform,out,out,open bug,whole number or signed zero spelling changes after numeric or string coercion
+53/d/1,chain,out,out,intended,valid UTF-8 output or Unicode character semantics
+53/d/2,delta,out,out,intended,valid UTF-8 output or Unicode character semantics
+53/d/3,SH,out,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/d/4,multiplex,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/d/5,SH,out,out,intended,valid UTF-8 output or Unicode character semantics
+53/d/6,SH,out,out,intended,valid UTF-8 output or Unicode character semantics
+53/d/7,delta,out,out,intended,valid UTF-8 output or Unicode character semantics
+53/d/8,collate,out,out,intended,valid UTF-8 output or Unicode character semantics
+53/d/10,chain,out+rc,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/d/11,chain,out,out,intended,"process-specific reference addresses, including fuzzy matches on an address"
+53/d/12,collate,out,out,intended,valid UTF-8 output or Unicode character semantics
+53/d/13,delta,out,out,intended,valid UTF-8 output or Unicode character semantics
+53/d/14,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/d/15,multiplex,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/d/16,chain,out,out,intended,"process-specific reference addresses, including fuzzy matches on an address"
+53/d/17,chain,out,out,intended,valid UTF-8 output or Unicode character semantics
+53/d/18,chain,out,out,intended,valid UTF-8 output or Unicode character semantics
+53/d/19,chain,out,out,intended,valid UTF-8 output or Unicode character semantics
+53/d/22,SH,out,out,intended,valid UTF-8 output or Unicode character semantics
+53/d/23,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/d/24,collate,out,out,intended,retain exact integer digits instead of rounding when calculating a result
+53/d/26,chain,out+rc,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/d/27,SH,out,out,intended,valid UTF-8 output or Unicode character semantics
+53/d/29,SH,out,out,intended,valid UTF-8 output or Unicode character semantics
+53/d/30,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/d/31,chain,out+rc,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/d/32,chain,out+rc,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/d/33,collate,out,out,intended,valid UTF-8 output or Unicode character semantics
+53/d/34,SH,out,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/d/35,chain,out,out,intended,valid UTF-8 output or Unicode character semantics
+53/d/36,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/d/37,SH,out,out,intended,valid UTF-8 output or Unicode character semantics
+53/d/39,SH,out,out,intended,valid UTF-8 output or Unicode character semantics
+53/d/42,collate,out,out,intended,valid UTF-8 output or Unicode character semantics
+53/d/43,collate,out,out,intended,valid UTF-8 output or Unicode character semantics
+53/d/44,collate,out,out,intended,valid UTF-8 output or Unicode character semantics
+53/d/45,xform,out+err,out+err,intended,open file names literally rather than trim leading or trailing spaces
+53/d/46,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/d/51,xform,out+err,out+err,intended,open file names literally rather than trim leading or trailing spaces
+53/d/54,SH,errtext,out,open bug,upstream seq exit status varies with pipe timing and missing-file diagnostics differ
+53/d/55,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/e/9,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/e/10,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/e/13,tocsv,out,out,intended,"process-specific reference addresses, including fuzzy matches on an address"
+53/e/14,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/e/21,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/e/22,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/e/23,topn,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/e/24,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/e/26,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/e/40,fromxml,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/e/46,toptable,err,err,open bug,missing warning about an undefined value in toptable
+53/e/49,tocsv,out,out,intended,valid UTF-8 output or Unicode character semantics
+53/e/56,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/ka/1,chain,out+rc+err,match,fixed,matches on replay
+53/ka/2,normalizetime,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/ka/3,chain,out+rc+err,match,fixed,matches on replay
+53/ka/9,chain,out+rc+err,match,fixed,matches on replay
+53/ka/10,chain,out+rc+err,match,fixed,matches on replay
+53/ka/11,multiplex,out+rc+err,match,fixed,matches on replay
+53/ka/12,normalizetime,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/ka/13,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/ka/24,chain,out,out,intended,retain exact integer digits instead of rounding when calculating a result
+53/ka/27,collate,out,match,fixed,matches on replay
+53/kb/2,chain,out+rc+err,match,fixed,matches on replay
+53/kb/4,chain,out+rc+err,match,fixed,matches on replay
+53/kb/5,chain,out+rc+err,match,fixed,matches on replay
+53/kb/6,chain,out+rc+err,match,fixed,matches on replay
+53/kb/7,chain,out+rc+err,match,fixed,matches on replay
+53/kb/9,chain,out+rc+err,match,fixed,matches on replay
+53/kb/10,chain,out+rc+err,match,fixed,matches on replay
+53/kb/12,chain,out,match,fixed,matches on replay
+53/kb/13,chain,out+rc+err,match,fixed,matches on replay
+53/kb/14,chain,out+err,match,fixed,matches on replay
+53/kb/15,multiplex,out+rc+err,match,fixed,matches on replay
+53/kb/16,multiplex,out+rc+err,match,fixed,matches on replay
+53/kb/18,multiplex,out+rc+err,match,fixed,matches on replay
+53/kb/19,SH,out+err+files,match,fixed,matches on replay
+53/kb/20,chain,out+rc+err,match,fixed,matches on replay
+53/kb/21,collate,out,match,fixed,matches on replay
+53/kb/22,collate,out,match,fixed,matches on replay
+53/kb/23,collate,out,match,fixed,matches on replay
+53/kb/24,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+53/kb/25,SH,out,match,fixed,matches on replay
+53/kc/1,chain,out+rc+err,match,fixed,matches on replay
+53/kc/5,multiplex,out+rc+err,match,fixed,matches on replay
+53/kc/6,chain,out+rc+err,match,fixed,matches on replay
+53/kc/7,SH,errtext,match,fixed,matches on replay
+53/kc/14,collate,out,match,fixed,matches on replay
+53/kd/3,chain,out+rc+err,match,fixed,matches on replay
+53/kd/4,SH,out,match,fixed,matches on replay
+53/s/12,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"

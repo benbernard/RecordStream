@@ -2657,6 +2657,48 @@ differ because Perl rounds a separate unquoted integer. The reviewer
 did not test remote services, capture, live process lists, feeds,
 graphs, large files, timing or other platforms.
 
+### Fifty-third independent review
+
+A new reviewer compared
+[969c4e6](https://github.com/benbernard/RecordStream/tree/969c4e6d15aeca766a32db4c96b908399bd7a278)
+(SHA-256 `8b432e8094d6e09493c47f974aebbb6a77d976439ac654d981d2ebfdb576992d`,
+seed 38680930) with Perl and TypeScript in 397 initial cases and 80
+follow-ups. Two invalid argument probes failed in the wrapper. The
+other 475 ran in Rust, including 95 with a Perl snippet worker.
+There were 152 native single-expression probes, including failures.
+No probe timed out. The reviewer counted 411 TypeScript differences
+excluding diagnostics and field order and adapted the TS invocation for
+Perl snippets and pipeline syntax.
+
+**Two medium findings and no high findings.** Fresh probes confirmed the
+round 52 fixes. Twenty-three cases rejected valid flags inside `chain`
+or `multiplex`, including `recs-flatten --1 h`. Two pipelines lost a
+join match after `max` compared a large integer and a floating-point
+number. Five more extrema probes differed in spelling alone.
+
+[6d66218](https://github.com/benbernard/RecordStream/tree/6d662185062e4307fbd6c05abb9b53be2d2a89b1)
+applies the standalone option parser to nested commands. Comparing
+mixed numbers in `min` and `max` now preserves two forms of a winning
+integer. Inside a Perl chain the original integer text remains available
+as a key. On a JSON pipe XS writes the floating-point spelling. We only
+use that spelling if decoding it recovers the same integer. The tests
+exercise both input orders and both ways of connecting the commands.
+
+All 25 medium examples and five related extrema examples now match.
+The broader suite also caught a regression in a small difference between
+large counters. Subtracting `1e18` from `1000000000000000002` must yield
+the exact integer `2`. The reverse order must yield `-2`. Both are tested.
+
+Of 143 disagreements, **32 matched exactly, 44 were intended and 67 remain
+open**. The latter include 57 diagnostic wording differences, one missing
+warning, seven numeric spelling differences, one NaN sort position and
+one pipeline where the upstream writer's exit status varies with timing.
+Perl treats ambiguous `flatten -d` as a file argument and the new reader
+does too. Intended differences include exact arithmetic, Unicode, process
+addresses and reading file names with leading or trailing spaces literally.
+The reviewer did not exercise database servers, capture, live process lists,
+feeds, graphs, XML content, large files, performance or other platforms.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -2673,9 +2715,9 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Reviews ten through fifty-two were replayed on `a4bb344`, `101edf1`,
+Reviews ten through fifty-three were replayed on `a4bb344`, `101edf1`,
 `72326c7`, `a592fda`, `78bd2a7`, `33aa15a`, `c30d2a6`, `a0248a8`, `14fec1b`,
-`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5`, `aedd513`, `0cfb7eb`, `34f135c`, `aa6fd4d`, `8376d97`, `732465a`, `001f91f`, `35a9749`, `f564133`, `b9e0c60`, `8c1d696`, `6e0119f`, `04cc3c6`, `3def844`, `ffc46bd`, `6e7e168`, `1f00b84`, `279c059`, `15a6cac` and `969c4e6` respectively.
+`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5`, `aedd513`, `0cfb7eb`, `34f135c`, `aa6fd4d`, `8376d97`, `732465a`, `001f91f`, `35a9749`, `f564133`, `b9e0c60`, `8c1d696`, `6e0119f`, `04cc3c6`, `3def844`, `ffc46bd`, `6e7e168`, `1f00b84`, `279c059`, `15a6cac`, `969c4e6` and `6d66218` respectively.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -2734,6 +2776,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 50 | 32 | 34 | 81 |
 | 51 | 24 | 48 | 107 |
 | 52 | 38 | 55 | 58 |
+| 53 | 32 | 44 | 67 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes
