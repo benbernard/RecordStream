@@ -1333,6 +1333,15 @@ def cases(Case, tmp):
     ]):
         yield case(["chain", *steps], '{"g":"u","n":3}\n{"g":"v","n":8}\n{"g":"u","n":5}\n',
                    f"review thirty two shared interpreter {i}")
+    for i, steps in enumerate([
+        ["recs-xform", "$main::x+={{n}}", "|", "recs-collate", "-k", "g", "--dla", "m=sum(snip(<<$main::x>>))", "|", "recs-tocsv"],
+        ["recs-collate", "-k", "g", "--mr-agg", "t", "$main::q+={{n}}", "$a+$b", "$a", "|", "recs-xform", "{{q}}=$main::q"],
+        ["recs-xform", "$main::x+={{n}}", "|", "recs-substream", "-b", "$main::x>5"],
+        ["recs-xform", "$main::x+={{n}}", "|", "recs-multiplex", "-k", "g", "recs-xform", "{{x}}=$main::x"],
+        ["recs-multiplex", "-k", "g", "recs-xform", "$main::c++", "|", "recs-xform", "{{c}}=$main::c"],
+    ]):
+        yield case(["chain", *steps], '{"g":"u","n":3}\n{"g":"v","n":8}\n{"g":"u","n":5}\n',
+                   f"review thirty three shared operation state {i}")
     for key in ("u/n=-n", "u/n=n,u/a"):
         yield case(["chain", "recs-stream2table", "--field", "g", "|", "recs-sort", "-k", key,
                     "|", "recs-eval", 'ref({{u}})." ".{{u}}->get("n")'],

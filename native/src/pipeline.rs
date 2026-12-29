@@ -43,9 +43,6 @@ pub enum Stage {
 }
 impl Stage {
     pub(crate) fn parse(args: &[String]) -> Option<Self> {
-        Self::parse_chain(args, &mut ChainPerl::default())
-    }
-    fn parse_chain(args: &[String], perl: &mut ChainPerl) -> Option<Self> {
         if let Some(op) = ordered::stage(args) {
             return Some(Self::Ordered(op));
         }
@@ -56,9 +53,7 @@ impl Stage {
             args[0].as_str(),
             "xform" | "grep" | "eval" | "annotate" | "assert" | "generate"
         ) {
-            return Runner::for_stage(args, perl)
-                .map(Box::new)
-                .map(Self::Script);
+            return Runner::for_stage(args).map(Box::new).map(Self::Script);
         }
         None
     }
@@ -182,6 +177,7 @@ pub struct Factory {
     output: RefCell<linked_hash_map::LinkedHashMap<String, io::BufWriter<File>>>,
     first: RefCell<Option<Stage>>,
     scope: Cell<u64>,
+    perl: Option<ChainPerl>,
 }
 impl Factory {
     pub fn new(
@@ -208,6 +204,7 @@ impl Factory {
             output: Default::default(),
             first: RefCell::new(Some(stage)),
             scope: Cell::new(0),
+            perl: ChainPerl::current(),
         })
     }
     pub fn stage(&self) -> io::Result<Stage> {
@@ -215,11 +212,11 @@ impl Factory {
         if let Some(Stage::Script(template)) = first.as_ref() {
             let id = self.scope.get() + 1;
             self.scope.set(id);
-            return Ok(Stage::Script(Box::new(template.scoped(id))));
+            return Ok(Stage::Script(Box::new(template.scoped(id)?)));
         }
         first
             .take()
-            .or_else(|| Stage::parse(&self.args))
+            .or_else(|| ChainPerl::within(self.perl.clone(), || Stage::parse(&self.args)))
             .ok_or_else(invalid)
     }
     fn forward(&self, data: &[u8], keys: &Row, out: &mut impl Write) -> io::Result<()> {
@@ -632,11 +629,16 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
         if i == 0 && !ts && cmd[0] == "fromcsv" {
             csv_source = Some(cmd.clone());
         }
-        let mut parsed = if !ts && cmd[0] == "substream" {
-            ordered::substream(&cmd[1..], current.clone()).map(Stage::Ordered)
-        } else {
-            Stage::parse_chain(&cmd, &mut perl)
+        let parse = |cmd: &[String]| {
+            ChainPerl::within((!ts).then(|| perl.clone()), || {
+                if !ts && cmd[0] == "substream" {
+                    ordered::substream(&cmd[1..], current.clone()).map(Stage::Ordered)
+                } else {
+                    Stage::parse(cmd)
+                }
+            })
         };
+        let mut parsed = parse(&cmd);
         if i > 0 && !ts && cmd[0] != "join" {
             while cmd.len() > 1
                 && cmd.last().is_some_and(|s| crate::files::is_input(s))
@@ -644,7 +646,7 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
                 && parsed.is_none()
             {
                 cmd.pop();
-                parsed = Stage::parse_chain(&cmd, &mut perl);
+                parsed = parse(&cmd);
             }
         }
         if parsed.is_none() && !ts {

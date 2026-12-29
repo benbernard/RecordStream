@@ -560,7 +560,8 @@ thread_local! {
 pub fn end_status() -> Option<i32> {
     END_STATUS.take()
 }
-pub struct Evaluator {
+struct Worker {
+    next_scope: u64,
     child: Child,
     outstanding: usize,
     input: Option<Box<dyn Write>>,
@@ -577,7 +578,7 @@ pub struct Evaluator {
     chain_size: Option<usize>,
     language: Language,
 }
-impl Evaluator {
+impl Worker {
     fn shutdown(&mut self) -> io::Result<i32> {
         if self.input.take().is_none() {
             return Ok(0);
@@ -603,7 +604,7 @@ impl Evaluator {
         Ok(self.child.wait()?.code().unwrap_or(255))
     }
 }
-impl Drop for Evaluator {
+impl Drop for Worker {
     fn drop(&mut self) {
         let graceful = self.outstanding == 0 && self.language == Language::Perl;
         if let Ok(code) = self.shutdown() {
@@ -613,7 +614,7 @@ impl Drop for Evaluator {
         }
     }
 }
-impl Evaluator {
+impl Worker {
     fn new(o: &Options) -> io::Result<Self> {
         Self::start_worker(o).map(|(vm, _)| vm)
     }
@@ -648,6 +649,7 @@ impl Evaluator {
             (child, writer)
         };
         let mut vm = Self {
+            next_scope: 0,
             input: Some(Box::new(requests)),
             active_stdin: None,
             reopened_stdin: false,
@@ -973,6 +975,41 @@ impl Evaluator {
         self.outstanding = count;
         Ok(())
     }
+    fn register(&mut self, o: &Options) -> io::Result<u64> {
+        let setup = Self::setup(o, &mut Vec::new());
+        self.next_scope += 1;
+        let id = self.next_scope;
+        let response = self.exchange(&Row::from([
+            ("register_stage".into(), setup.into()),
+            ("scope".into(), id.into()),
+        ]))?;
+        if let Some(error) = response.get("error") {
+            return Err(io::Error::other(error.text()));
+        }
+        Ok(id)
+    }
+}
+
+/// A snippet owned by an operation such as join, substream or collate.
+/// The enclosing chain selects the interpreter when the operation is created.
+pub struct Evaluator {
+    vm: Interpreter,
+    scope: u64,
+    language: Language,
+}
+impl Evaluator {
+    fn new(options: &Options) -> io::Result<Self> {
+        let (vm, scope) = ChainPerl::compile(options)?;
+        Ok(Self {
+            vm,
+            scope,
+            language: options.language,
+        })
+    }
+    fn eval(&self, phase: &str, row: &Row, mut context: Row) -> io::Result<Row> {
+        context.insert("scope".into(), self.scope.into());
+        self.vm.borrow_mut().eval(phase, row, context)
+    }
     pub fn join(code: String, js: bool, keys: Vec<Value>) -> io::Result<Self> {
         Self::new(&Options {
             mode: "join".into(),
@@ -1008,7 +1045,10 @@ impl Evaluator {
         })
     }
     pub fn initialize(&mut self, code: &str) -> io::Result<()> {
-        self.exchange(&Row::from([("initialize".into(), code.into())]))?;
+        self.vm.borrow_mut().exchange(&Row::from([
+            ("scope".into(), self.scope.into()),
+            ("initialize".into(), code.into()),
+        ]))?;
         Ok(())
     }
     pub fn apply(&mut self, phase: &str, row: &Row, a: &Value, b: &Value) -> io::Result<Value> {
@@ -1190,13 +1230,46 @@ impl SharedInput {
         Ok(())
     }
 }
-type Interpreter = std::rc::Rc<std::cell::RefCell<Evaluator>>;
+type Interpreter = std::rc::Rc<std::cell::RefCell<Worker>>;
 /// In-process Perl stages have separate snippet packages and counters,
 /// but explicitly qualified variables and subroutines share one interpreter.
-#[derive(Default)]
-pub(crate) struct ChainPerl {
-    vm: Option<Interpreter>,
-    next: u64,
+#[derive(Default, Clone)]
+pub(crate) struct ChainPerl(std::rc::Rc<std::cell::RefCell<Option<Interpreter>>>);
+thread_local! {
+    static SEGMENT: std::cell::RefCell<Option<ChainPerl>>=const { std::cell::RefCell::new(None) };
+}
+impl ChainPerl {
+    pub fn current() -> Option<Self> {
+        SEGMENT.with_borrow(Clone::clone)
+    }
+    // Parsing may itself construct nested operations. Share this segment
+    // during construction only, including lazily opened multiplex groups.
+    pub fn within<T>(segment: Option<Self>, f: impl FnOnce() -> T) -> T {
+        let prior = SEGMENT.replace(segment);
+        let result = f();
+        SEGMENT.set(prior);
+        result
+    }
+    fn compile(o: &Options) -> io::Result<(Interpreter, u64)> {
+        if o.language == Language::Perl && !o.typescript {
+            if let Some(segment) = Self::current() {
+                let mut slot = segment.0.borrow_mut();
+                let mut setup = o.clone();
+                setup.stage = true;
+                if let Some(vm) = slot.as_ref() {
+                    let scope = vm.borrow_mut().register(&setup)?;
+                    return Ok((vm.clone(), scope));
+                }
+                let vm = std::rc::Rc::new(std::cell::RefCell::new(Worker::new(&setup)?));
+                *slot = Some(vm.clone());
+                return Ok((vm, 0));
+            }
+        }
+        Ok((
+            std::rc::Rc::new(std::cell::RefCell::new(Worker::new(o)?)),
+            0,
+        ))
+    }
 }
 pub struct Runner {
     pub(crate) source: Option<std::rc::Rc<std::cell::RefCell<String>>>,
@@ -1217,30 +1290,11 @@ impl Runner {
     pub fn stage_files(args: &[String]) -> Option<Vec<String>> {
         Some(Options::parse_args(args, |_| Some(String::new()))?.files)
     }
-    pub(crate) fn for_stage(args: &[String], chain: &mut ChainPerl) -> Option<Self> {
+    pub(crate) fn for_stage(args: &[String]) -> Option<Self> {
         let mut options = Options::parse(args).ok()??;
         options.stage = true;
-        if options.language != Language::Perl || options.typescript {
-            return Self::create(options).ok();
-        }
-        if let Some(vm) = &chain.vm {
-            chain.next += 1;
-            let setup = Evaluator::setup(&options, &mut Vec::new());
-            let reply = vm
-                .borrow_mut()
-                .exchange(&Row::from([
-                    ("register_stage".into(), setup.into()),
-                    ("scope".into(), chain.next.into()),
-                ]))
-                .ok()?;
-            if reply.contains_key("error") {
-                return None;
-            }
-            return Some(Self::with_interpreter(options, vm.clone(), chain.next));
-        }
-        let runner = Self::create(options).ok()?;
-        chain.vm = Some(runner.vm.clone());
-        Some(runner)
+        let (vm, scope) = ChainPerl::compile(&options).ok()?;
+        Some(Self::with_interpreter(options, vm, scope))
     }
     pub fn plugin(path: String, args: &[String]) -> io::Result<Self> {
         Self::create(Options {
@@ -1253,7 +1307,7 @@ impl Runner {
         })
     }
     fn create(options: Options) -> io::Result<Self> {
-        let vm = std::rc::Rc::new(std::cell::RefCell::new(Evaluator::new(&options)?));
+        let vm = std::rc::Rc::new(std::cell::RefCell::new(Worker::new(&options)?));
         Ok(Self::with_interpreter(options, vm, 0))
     }
     fn with_interpreter(options: Options, vm: Interpreter, scope: u64) -> Self {
@@ -1272,8 +1326,17 @@ impl Runner {
             stopped: false,
         }
     }
-    pub fn scoped(&self, id: u64) -> Self {
-        Self::with_interpreter(self.options.clone(), self.vm.clone(), id)
+    pub fn scoped(&self, id: u64) -> io::Result<Self> {
+        let id = if self.options.language == Language::Perl {
+            self.vm.borrow_mut().register(&self.options)?
+        } else {
+            id
+        };
+        Ok(Self::with_interpreter(
+            self.options.clone(),
+            self.vm.clone(),
+            id,
+        ))
     }
     pub fn chain_pre(&mut self, out: &mut Vec<u8>) -> io::Result<()> {
         if !self.options.pre.is_empty() && self.options.language == Language::Perl {
@@ -1851,7 +1914,7 @@ pub fn discover() -> io::Result<serde_json::Value> {
             else {
                 continue;
             };
-            let (_, info) = Evaluator::start_worker(&Options {
+            let (_, info) = Worker::start_worker(&Options {
                 mode: "inspect".into(),
                 imports,
                 language: Language::Javascript,
@@ -1918,7 +1981,7 @@ pub fn script(args: &[String]) -> io::Result<i32> {
         eprintln!("Couldn't read file {}", args[0]);
         return Ok(2);
     }
-    let mut vm = Evaluator::new(&Options {
+    let mut vm = Worker::new(&Options {
         mode: "script".into(),
         ..Default::default()
     })?;
@@ -1953,7 +2016,7 @@ pub fn test_session(params: &serde_json::Value) -> serde_json::Value {
     if !matches!(mode, "grep" | "xform" | "eval" | "generate") {
         return json!([{"type":"error","message":format!("Invalid mode: {mode}")}]);
     }
-    let mut vm = match Evaluator::new(&Options {
+    let mut vm = match Worker::new(&Options {
         language,
         mode: mode.into(),
         code: messages[0]["code"].as_str().unwrap().into(),

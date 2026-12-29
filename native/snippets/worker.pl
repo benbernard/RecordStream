@@ -500,7 +500,7 @@ sub compile_snippet {
         $src =~ s/^sub /sub $name /;
         $src .= '; \\&'.$name;
     }
-    if($scope || (!$sdk && $mode =~ /^(?:grep|eval|assert|annotate|generate|xform)$/)){
+    if(($scope && $mode ne 'aggregate' && $mode ne 'join') || (!$sdk && $mode =~ /^(?:grep|eval|assert|annotate|generate|xform)$/)){
         my $pkg="__MY__SafeCompartment_".($scope||0);
         unless ($installed{$pkg}++) {
             for my $method (qw(push_input push_output push_record)){
@@ -590,16 +590,11 @@ while(1){
         send_result({printed=>take_output()});
         next;
     }
-    if(exists $q->{initialize} && $mode eq 'aggregate'){
-        compile_domain_source($q->{initialize});
-        die $@ if $@;
-        send_result({});
-        next;
-    }
     if(my $id=$q->{release}){
         delete $scopes{$id};
         delete $programs{$id};
-        delete $main::{"RecsGroup${id}::"};
+        delete $main::{"__MY__SafeCompartment_${id}::"};
+        delete $installed{"__MY__SafeCompartment_${id}"};
         send_result({});
         next;
     }
@@ -607,7 +602,8 @@ while(1){
     if (my $program=$q->{register_stage}) {
         $init=$program;
         $mode=$init->{mode};
-        $suffix=$mode eq 'xform'||$mode eq 'annotate' ? '$r' : '';
+        $suffix=$mode eq 'join'?'$d':$mode eq 'xform'||$mode eq 'annotate' ? '$r' : '';
+        $compiled_path{$_}=1 for map { s/^\@//r } @{$init->{join_keys} || []};
         configure_encoding();
         $init->{static_keys}=transport_text({},1,$init->{static_keys}) if $octets && $init->{static_keys};
         $programs{$scope}=[$init,$mode,$suffix,$octets,$json_utf8,$round_trip,$external];
@@ -619,6 +615,12 @@ while(1){
     if ($active_program != $scope && $programs{$scope}) {
         ($init,$mode,$suffix,$octets,$json_utf8,$round_trip,$external)=@{$programs{$scope}};
         $active_program=$scope;
+    }
+    if(exists $q->{initialize} && $mode eq 'aggregate'){
+        compile_domain_source($q->{initialize});
+        die $@ if $@;
+        send_result({});
+        next;
     }
     my $functions=$scopes{$scope} //= {map {$_=>compile_snippet($init->{$_},$_ eq 'code'?$suffix:'',$scope)} qw(pre code post)};
     # Re-key before installing annotation ties so conversion is not
