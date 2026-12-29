@@ -2032,6 +2032,63 @@ after counting one record out of three. Use `pipefail` to propagate
 the reader's error. An interrupted JSON array can lack its closing
 bracket and a rolled-back SQLite import can leave an empty file.
 
+### Forty-first independent review
+
+A fresh read-only reviewer ran 399 initial cases and 80 follow-ups on
+[35a9749](https://github.com/benbernard/RecordStream/tree/35a9749970dea2a02d8414ed56fab6cc2c9c5061)
+(SHA-256 `a11c35f666869b0a3f67b0dd41c9353b7166ac4f32f2691246ce68e852deb325`,
+seed 918273645). The reviewer saw the previous report and five recent
+commit subjects and tested the binary without reading the implementation.
+All 479 native calls traced to Rust. Of those, 273 also ran a Perl
+snippet. Output, status or files differed from Perl in 121 cases and
+another 71 differed only on stderr. Both engines failed in 53 cases,
+including several invalid probes. TypeScript differed from Perl on 456
+cases, including diagnostics. It returned zero with no output on all
+233 direct chain probes.
+
+The reviewer reported **no high and three medium findings**. All three
+changed output in connected stages. The 63 examples include variants
+of the same failures.
+
+* In 46 cases a snippet edited an earlier record, then dropped the
+  last reference during the same callback. For example, the sum of
+  gaps between consecutive IDs became null instead of 7. Buffered
+  callbacks now collect the final value when the Perl record is
+  released. Plain arrays and hashes have no destructor, so the worker
+  temporarily holds surviving nested references across the next call.
+* In 16 cases an intervening `flatten` or `decollate` hid later edits.
+  The chain preserves references across those stages. Flattening
+  also updates the record in Perl and keeps a downstream lookahead
+  active. The added tests exercise Perl's lookup cache when the two
+  paths `h/v` and `h-v` collide and when a different separator avoids
+  the collision.
+* Two overlapping `collate -c window,2` results could disagree about
+  an edit to the same input record. The worker now keeps the last
+  batch alive until it resolves the references in the next one.
+
+On [f564133](https://github.com/benbernard/RecordStream/tree/f5641333eab5db921127673894b93b93aa81e111)
+all 63 matched on stdout, files, status and diagnostic presence.
+Five still differed in diagnostic text or repetition. The replay also
+covers missing keys on the first tied record of each annotation group,
+a repeated reference in `stream2table`, argument handling in a connected
+sort and the exit code for malformed SQL in a newly created SQLite file.
+
+Across the 192 disagreements, **59 matched exactly, 37 were intended
+differences and 96 remain open**. Of those 96, 90 concern diagnostic
+wording, locations or repetition. Two named-file snippet errors and two
+invalid multiplex commands returned 255 where Perl returned 25 and 2,
+respectively. The last two concern numeric output. A correlation printed
+as `-1.0` instead of `-1` and a computed percentile printed as `0.0`
+instead of `0`. The intended differences concern Unicode, malformed
+input, exact arithmetic, reference addresses, Perl hash order and the
+floating-point type of a percentile selected from the input `1e2`.
+
+All 14 malformed UTF-8 probes stopped the native reader with status 2.
+In one pipeline the final count was 2 instead of Perl's 4, and the
+consumer returned zero. Use `pipefail` to detect a reader failure.
+The error did not identify the file and line. Even `topn -n 1` read
+enough input to encounter an invalid later record.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -2048,9 +2105,9 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Reviews ten through forty were replayed on `a4bb344`, `101edf1`,
+Reviews ten through forty-one were replayed on `a4bb344`, `101edf1`,
 `72326c7`, `a592fda`, `78bd2a7`, `33aa15a`, `c30d2a6`, `a0248a8`, `14fec1b`,
-`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5`, `aedd513`, `0cfb7eb`, `34f135c`, `aa6fd4d`, `8376d97`, `732465a`, `001f91f` and `35a9749` respectively.
+`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5`, `aedd513`, `0cfb7eb`, `34f135c`, `aa6fd4d`, `8376d97`, `732465a`, `001f91f`, `35a9749` and `f564133` respectively.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -2097,6 +2154,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 38 | 45 | 66 | 68 |
 | 39 | 48 | 27 | 86 |
 | 40 | 40 | 29 | 87 |
+| 41 | 59 | 37 | 96 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes
