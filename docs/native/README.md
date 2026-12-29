@@ -202,6 +202,19 @@ to user snippets as `Record.sdk`. Run only trusted snippets, generated commands 
 shell stages. Set `RECS_TRACE_BACKEND=1` to see `recs-backend=rust` plus a
 `recs-snippet` line whenever an interpreter is launched.
 
+In a Perl `chain`, connected `xform`, `grep` and `eval` snippets share
+one interpreter. Each has its own package and line counter. Use a
+qualified name such as `$main::sum` to share a variable. A shell stage
+starts a separate segment. Aggregator callbacks and the explicit
+`--lang perl` SDK use separate evaluators.
+
+Record methods survive on nested records from `collate`,
+`stream2table` and snippet windows. Stage boundaries can still copy
+shared references. For example, if `firstrec` and `lastrec` refer to
+the same input, mutating one need not change the other. Arbitrary
+blessed classes, regular expressions and scalar references can lose
+their type or fail to serialize at a stage boundary.
+
 On Unix the evaluator reads requests on a dedicated file descriptor.
 A command run by a snippet can still read standard input. With redirected
 input, such a command can consume subsequent records. With a pipe,
