@@ -403,6 +403,19 @@ impl Number {
             "*" => a * b,
             "/" if b != 0. => a / b,
             "%" if b.trunc() != 0. => {
+                // Perl uses floating remainder when either magnitude
+                // exceeds the unsigned integer range. Saturating to i128
+                // would produce a different result or a spurious error.
+                if a.abs() >= 18446744073709551616. || b.abs() >= 18446744073709551616. {
+                    let r = a % b;
+                    return Some(Self::Float(
+                        if r != 0. && r.is_sign_negative() != b.is_sign_negative() {
+                            r + b
+                        } else {
+                            r
+                        },
+                    ));
+                }
                 let (x, y) = (
                     self.integral().unwrap_or(a as i128),
                     other.integral().unwrap_or(b as i128),

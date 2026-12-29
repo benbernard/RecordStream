@@ -194,7 +194,7 @@ fn input(args: &[String], csv: bool) -> Option<Operation> {
 
 // Text::CSV's binary mode uses escape + '0' for an embedded NUL.
 pub fn csv_field(out: &mut Vec<u8>, s: &str, sep: char) {
-    if s.contains(sep) || s.bytes().any(|b| b <= b' ' || b == 127 || b == b'"') {
+    if s.contains(sep) || s.bytes().any(|b| b <= b' ' || b >= 127 || b == b'"') {
         out.push(b'"');
         for b in s.bytes() {
             match b {

@@ -88,6 +88,9 @@ pub fn run(args: &[String], out: &mut impl Write) -> io::Result<Option<i32>> {
     for name in names {
         let mut single = args[..args.len() - names.len()].to_vec();
         if name != "-" {
+            if Path::new(name).is_dir() {
+                continue;
+            }
             if !is_input(name) {
                 eprintln!("Can't open {name}: No such file or directory");
                 continue;
@@ -172,6 +175,7 @@ pub fn delimited(args: &[String], out: &mut impl Write) -> io::Result<Option<i32
             resume(op, args, out, io::stdin())?
         } else {
             match File::open(&path) {
+                Ok(f) if f.metadata().is_ok_and(|m| m.is_dir()) => continue,
                 Ok(f) => resume(op, args, out, f)?,
                 Err(e) => {
                     if args[0] == "fromcsv" {
@@ -275,6 +279,7 @@ pub fn operations(args: &[String], out: &mut impl Write) -> io::Result<Option<i3
             Box::new(io::stdin())
         } else {
             match File::open(&path) {
+                Ok(f) if f.metadata().is_ok_and(|m| m.is_dir()) => continue,
                 Ok(f) => Box::new(f),
                 Err(e) => {
                     eprintln!("Can't open {path}: {e}");

@@ -182,6 +182,16 @@ impl<'a> Parser<'a> {
     }
 }
 pub fn decode(line: &[u8], fast: bool) -> Option<Row> {
+    record(line, fast, false)
+}
+
+/// Array items have already passed the JSON decoder's top-level container
+/// check. Record->new treats any non-hash item as a lone hash key.
+pub fn array_item(line: &[u8]) -> Option<Row> {
+    record(line, false, true)
+}
+
+fn record(line: &[u8], fast: bool, item: bool) -> Option<Row> {
     let mut p = Parser {
         rest: simdutf8::basic::from_utf8(line).ok()?,
         fast,
@@ -201,7 +211,8 @@ pub fn decode(line: &[u8], fast: bool) -> Option<Row> {
     let v = p.value(0)?;
     p.space();
     if !p.rest.is_empty()
-        || !(matches!(v, Value::Array(_))
+        || !(item
+            || matches!(v, Value::Array(_))
             || *crate::value::JSON_XS
             || (*PURE && matches!(v, Value::Bool(_))))
     {
@@ -217,11 +228,14 @@ pub fn driver(line: &[u8]) -> Option<Row> {
     decode(line, false)
 }
 thread_local! {
-    // Only the failing record is evaluated on the reporting thread.
+    // Parallel readers transfer this diagnostic with the failing record.
     static OPERAND_ERROR:std::cell::Cell<Option<&'static str>>=const{std::cell::Cell::new(None)};
 }
 pub fn operand_error(message: &'static str) {
     OPERAND_ERROR.set(Some(message))
+}
+pub fn take_operand_error() -> Option<&'static str> {
+    OPERAND_ERROR.take()
 }
 pub fn invalid(line: &[u8], fast: bool) -> i32 {
     if let Some(message) = OPERAND_ERROR.take() {

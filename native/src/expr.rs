@@ -102,7 +102,10 @@ impl<'a> Parser<'a> {
         }
         if !self.fast && self.s.starts_with("not") && !self.s[3..].starts_with(key_char) {
             self.s = &self.s[3..];
-            return Some(Atom::Not(Box::new(self.expression(1, depth + 1)?)));
+            if self.s.starts_with('(') {
+                return Some(Atom::Not(Box::new(self.atom(depth + 1)?)));
+            }
+            return Some(Atom::Not(Box::new(self.expression(2, depth + 1)?)));
         }
         if self.line && self.take("$line") {
             return Some(Atom::Field("$line".into(), false));
@@ -170,6 +173,42 @@ impl<'a> Parser<'a> {
                         self.s[..i].into()
                     };
                     self.s = &self.s[i + 1..];
+                    if !self.fast && s.contains("{{") {
+                        // RecordStream expands key specs before the Perl
+                        // compiler parses double-quoted strings.
+                        if first != '"' {
+                            return None;
+                        }
+                        let mut rest = s.as_str();
+                        let mut result = Atom::Literal("".into());
+                        for _ in 0..48 {
+                            let Some((prefix, suffix)) = rest.split_once("{{") else {
+                                return Some(Atom::Binary(
+                                    Box::new(result),
+                                    ".".into(),
+                                    Box::new(Atom::Literal(rest.into())),
+                                ));
+                            };
+                            let (key, tail) = suffix.split_once("}}")?;
+                            if !valid_path(key) {
+                                return None;
+                            }
+                            if !prefix.is_empty() {
+                                result = Atom::Binary(
+                                    Box::new(result),
+                                    ".".into(),
+                                    Box::new(Atom::Literal(prefix.into())),
+                                );
+                            }
+                            result = Atom::Binary(
+                                Box::new(result),
+                                ".".into(),
+                                Box::new(Atom::Field(key.into(), true)),
+                            );
+                            rest = tail;
+                        }
+                        return None;
+                    }
                     return Some(Atom::Literal(s.into()));
                 }
             }
@@ -195,6 +234,10 @@ impl<'a> Parser<'a> {
                     self.s = &self.s[1..];
                 }
                 self.s = self.s.trim_start_matches(|c: char| c.is_ascii_digit());
+            }
+            if !self.fast && self.s.starts_with('.') {
+                // A version literal (1.2.3) or range (1..3) requires Perl.
+                return None;
             }
             let raw = &orig[..orig.len() - self.s.len()];
             if let Some(n) = raw.parse().ok().and_then(Number::integer) {
@@ -318,7 +361,11 @@ impl<'a> Parser<'a> {
                 })?;
                 let p = &self.s[..end];
                 self.s = &self.s[end + 1..];
-                if !self.fast && (p.contains('@') || p.trim_end_matches('$').contains('$')) {
+                if !self.fast
+                    && (p.contains("{{")
+                        || p.contains('@')
+                        || p.trim_end_matches('$').contains('$'))
+                {
                     return None;
                 }
                 let mut b = pattern();
@@ -479,6 +526,7 @@ impl Atom {
                     "uc" | "upper" => s.to_uppercase().into(),
                     "lc" | "lower" => s.to_lowercase().into(),
                     "trim" => s.trim().into(),
+                    "abs" if v.is_null() => 0.into(),
                     "abs" => {
                         if v.num().float() < 0. {
                             Number::Int(0).math(numeric(&v), "-")?.into()
@@ -581,6 +629,24 @@ impl Atom {
                     }
                     return Some(numeric(&x).math(rhs, op)?.into());
                 }
+                // Cpanel::JSON::XS overloads eq/ne for booleans. An
+                // empty string or "false" can compare equal to false.
+                if !*PURE && matches!(op.as_str(), "eq" | "ne") {
+                    if let Value::Bool(b) = x {
+                        let s = y.text();
+                        let eq = if !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit()) {
+                            s.trim_start_matches('0') == if b { "1" } else { "" }
+                        } else if b {
+                            s == "true"
+                        } else {
+                            s.is_empty() || s == "false"
+                        };
+                        return Some(flag(eq == (op == "eq")));
+                    }
+                    if let Value::Bool(b) = y {
+                        return Some(flag((truth(&x) == b) == (op == "eq")));
+                    }
+                }
                 let same_reference = matches!((&**a,&**b),(Self::Field(k,_),Self::Field(j,_)) if k==j)
                     && matches!(x, Value::Array(_) | Value::Object(_));
                 let cmp = if same_reference {
@@ -655,6 +721,10 @@ impl Expr {
         let mut dest = None;
         let mut fuzzy_dest = false;
         if p.take("=") {
+            if !fast && s.starts_with('(') {
+                // Parenthesized lvalues impose list context on the RHS.
+                return None;
+            }
             let Atom::Field(name, fuzzy) = root else {
                 return None;
             };
@@ -777,8 +847,18 @@ impl Expr {
         self.run_at(row, 0)
     }
     pub fn run_at(&self, row: &mut Row, line: u64) -> Option<Value> {
+        self.run_in(row, line, false)
+    }
+
+    /// Values emitted as aggregate fields keep the comparison's JSON
+    /// type. Filters and eval use its scalar truth or text instead.
+    pub fn json_result(&self, row: &mut Row) -> Option<Value> {
+        self.run_in(row, 0, true)
+    }
+
+    fn run_in(&self, row: &mut Row, line: u64, json: bool) -> Option<Value> {
         self.bind(row);
-        let v = self.result(&mut |k, create, context| {
+        let mut read = |k: &str, create: bool, context: Context| {
             let k = if create { self.resolution(k) } else { k };
             if k == "$line" {
                 return Some(line.into());
@@ -819,8 +899,27 @@ impl Expr {
                 }
             }
             Some(v.clone())
-        })?;
+        };
+        let v = if json {
+            self.root.assigned(&mut read)?
+        } else {
+            self.result(&mut read)?
+        };
         if let Some(name) = self.dest() {
+            if !self.fast && matches!(v, Value::Array(_) | Value::Object(_)) {
+                if let Atom::Field(k, fuzzy) = &self.root {
+                    let source = if *fuzzy { self.resolution(k) } else { k };
+                    if name
+                        .strip_prefix(source)
+                        .is_some_and(|rest| rest.starts_with('/'))
+                    {
+                        crate::json::operand_error(
+                            "json text or perl structure exceeds maximum nesting level",
+                        );
+                        return None;
+                    }
+                }
+            }
             *path_mut(row, name)? = v.clone();
         }
         Some(v)

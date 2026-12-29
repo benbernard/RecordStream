@@ -16,8 +16,11 @@ Records are JSON objects, one per line. RecordStream provides 40+ composable CLI
 commands that pipe together to build data processing pipelines — Unix philosophy
 meets structured data.
 
-The [native Rust implementation](docs/native/README.md) is available on the draft
-branch. Its report covers installation, compatibility checks and measured performance.
+The [native Rust CLI](docs/native/README.md) is opt-in. The default installer
+still selects the TypeScript release. [Database verification](docs/native/README.md#database-verification)
+covers SQLite, PostgreSQL and MariaDB. Oracle execution, MongoDB authentication
+and remote TLS are unverified. Tests use disposable local servers or protocol
+fixtures without an Oracle instance, authenticated MongoDB or remote endpoints.
 
 ## Install
 

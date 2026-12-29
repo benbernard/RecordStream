@@ -52,6 +52,8 @@ pub struct Sort {
     fields: Vec<Field>,
     first: Option<Row>,
     numeric: bool,
+    lazy_columns: bool,
+    invalid: Option<String>,
     reverse: bool,
     records: Vec<Entry>,
     runs: Vec<File>,
@@ -65,12 +67,19 @@ impl Sort {
         let mut it = args.iter();
         let mut reverse = false;
         let mut fields = vec![];
+        let mut invalid = None;
         while let Some(arg) = it.next() {
             match arg.as_str() {
                 "-r" | "--reverse" => reverse = true,
                 "--key" | "-k" => {
-                    for spec in it.next()?.split(',') {
-                        let (name, kind) = spec.split_once('=').unwrap_or((spec, ""));
+                    for spec in it
+                        .next()?
+                        .trim_end_matches(',')
+                        .split(',')
+                        .filter(|k| !k.is_empty())
+                    {
+                        let (name, kind) = spec.rsplit_once('=').unwrap_or((spec, ""));
+                        let name = crate::groups::canonical_key(name);
                         if name.is_empty() {
                             return None;
                         }
@@ -80,7 +89,10 @@ impl Sort {
                         let numeric = match kind.strip_suffix('*').unwrap_or(kind) {
                             "n" | "num" | "nat" | "natural" | "numeric" => true,
                             "" | "l" | "lex" | "lexical" => false,
-                            _ => return None,
+                            other => {
+                                invalid.get_or_insert_with(|| other.to_owned());
+                                false
+                            }
                         };
                         fields.push(Field {
                             name: name.into(),
@@ -93,12 +105,13 @@ impl Sort {
                 _ => return None,
             }
         }
-        let first = fields.first()?;
-        let numeric = fields.len() == 1 && first.numeric && !first.descending && !first.all;
+        let numeric = matches!(fields.as_slice(), [f] if f.numeric && !f.descending && !f.all);
         Some(Self {
             fields,
             first: None,
             numeric,
+            lazy_columns: false,
+            invalid,
             reverse,
             records: vec![],
             runs: vec![],
@@ -116,7 +129,21 @@ impl Sort {
     pub fn push_line(&mut self, line: &[u8]) -> io::Result<bool> {
         // Perl does not evaluate the comparator for a singleton. Delay
         // resolving absent paths until we actually have a second record.
+        if (self.seq != 0 || self.first.is_some()) && self.invalid.is_some() {
+            eprintln!(
+                "Not a valid comparator: {}",
+                self.invalid.as_deref().unwrap_or_default()
+            );
+            return Err(crate::status_error(255));
+        }
         if let Some(first) = self.first.take() {
+            if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+                for field in &mut self.fields {
+                    if let Some(spec) = field.name.strip_prefix('@') {
+                        field.name = crate::expr::fuzzy(&first, spec);
+                    }
+                }
+            }
             self.comparable(first)?;
         }
         if let Some(flat) = crate::flat::Flat::parse(line).filter(|r| {
@@ -141,7 +168,19 @@ impl Sort {
         self.comparable(row)
     }
     fn comparable(&mut self, mut row: Row) -> io::Result<bool> {
-        for field in &self.fields {
+        // A later key is only read if the preceding keys tie. It is
+        // safe to sort with missing inputs represented by null, but
+        // creating those paths eagerly would change the emitted records.
+        if self.fields.len() > 1
+            && self
+                .fields
+                .iter()
+                .skip(1)
+                .any(|f| lookup(&row, &f.name).is_none_or(|v| v.is_null()))
+        {
+            self.lazy_columns = true;
+        }
+        for field in self.fields.iter().take(1) {
             let name = field
                 .name
                 .strip_prefix('@')
@@ -282,6 +321,65 @@ impl Sort {
         if let Some(single) = self.first.take() {
             crate::value::write_row(out, &single)?;
             return writeln!(out);
+        }
+        if self.lazy_columns {
+            // No run needs to fit in memory. Each row in a tie group
+            // has an equal neighbour in the final merge order, even
+            // if that neighbour was spilled to another temporary file.
+            let fields = std::mem::take(&mut self.fields);
+            let mut previous: Option<Row> = None;
+            let mut visit = |entry: &Entry| -> io::Result<()> {
+                let mut row = crate::json::decode(&entry.2, false)
+                    .ok_or_else(|| io::Error::other("invalid sorted record"))?;
+                if let Some(mut last) = previous.take() {
+                    for (i, field) in fields.iter().enumerate() {
+                        let get = |row: &mut Row| -> io::Result<crate::value::Value> {
+                            let key = field
+                                .name
+                                .strip_prefix('@')
+                                .map(|s| crate::expr::fuzzy(row, s));
+                            let name = key.as_deref().unwrap_or(&field.name);
+                            crate::groups::container_exists(row, name)?;
+                            let v = path_mut(row, name).cloned().unwrap_or_default();
+                            if i > 0 && v.is_null() {
+                                eprintln!("Use of uninitialized value in comparison");
+                            }
+                            Ok(v)
+                        };
+                        let (a, b) = (get(&mut last)?, get(&mut row)?);
+                        let equal = if field.all
+                            && (a.as_str() == Some("ALL") || b.as_str() == Some("ALL"))
+                        {
+                            a == b
+                        } else if field.numeric {
+                            a.num().cmp_numeric(b.num()) == Some(Ordering::Equal)
+                        } else {
+                            a.text() == b.text()
+                        };
+                        if !equal {
+                            break;
+                        }
+                    }
+                    crate::value::write_row(out, &last)?;
+                    writeln!(out)?;
+                }
+                previous = Some(row);
+                Ok(())
+            };
+            if self.runs.is_empty() {
+                self.order();
+                self.records.iter().try_for_each(visit)?;
+            } else {
+                if !self.records.is_empty() {
+                    self.spill()?;
+                }
+                self.merge(&mut visit)?;
+            }
+            if let Some(last) = previous {
+                crate::value::write_row(out, &last)?;
+                writeln!(out)?;
+            }
+            return Ok(());
         }
         if self.runs.is_empty() {
             self.order();

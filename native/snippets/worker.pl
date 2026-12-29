@@ -52,19 +52,69 @@ my (@inputs,@outputs,$suppress,$paths);
 sub push_input {push @inputs,@_;return}
 sub push_output {$suppress=1;push @outputs,@_;return}
 sub push_record {push_output(@_)}
+my %bound;
 sub slot {
     my ($node,$index)=@_;
     my $ref=\$node;
-    for my $part (@{$paths->[$index]}) {
-        if(ref($part)) { $ref=\($$ref->[$part->[0]]) }
-        else { $ref=\($$ref->{$part}) }
+    my $path=ref($index) ? $index : $paths->[$index];
+    if (!defined $node) {
+        die "Cannot look for $path->[0] in scalar: undef\n";
+    }
+    my $prefix='';
+    for my $part (@$path) {
+        if(ref($part)) {
+            $prefix.="/#$part->[0]";
+            $ref=\($$ref->[$part->[0]]);
+        } else {
+            my $key=$part;
+            if (!$sdk) {
+                $prefix.='/'.length($part).":$part";
+                if (!exists $bound{$prefix}) {
+                    my $value=$$ref;
+                    if (defined $value && (reftype($value)||'') eq 'ARRAY') {
+                        die "Cannot select non-numeric index: $part\n";
+                    }
+                    if (defined $value && (reftype($value)||'') ne 'HASH') {
+                        die "Cannot look for $part in scalar\n";
+                    }
+                    if (defined $value && !defined $value->{$part}) {
+                        my @names=reverse sort keys %$value;
+                        my ($first)=grep { /^\Q$part\E/i } @names;
+                        ($first)=grep { /$part/i } @names unless defined $first;
+                        $key=$first if defined $first;
+                    }
+                    $bound{$prefix}=$key;
+                }
+                $key=$bound{$prefix};
+            }
+            $ref=\($$ref->{$key});
+        }
     }
     return $ref;
+}
+# Default Perl code expands {{...}} into this call before compilation.
+# Evaluate qq{} in the user's lexical scope, then split the resulting
+# string. This also leaves the original expansion visible in single quotes.
+my %compiled_path;
+sub App::RecordStream::KeySpec::find_key {
+    my ($row,$spec)=@_;
+    $spec =~ s/^\@//;
+    my @parts=split m{(?<!\\)/}, $spec;
+    for (@parts) {
+        s{\\/}{/}g;
+        $_=[0+$1] if /^#(\d+)$/;
+    }
+    # Once a spec has compiled, a later access in a hook follows the
+    # cached path even when there is no current input record.
+    $row={} if !defined($row) && $compiled_path{$spec};
+    my $value=slot($row,\@parts);
+    $compiled_path{$spec}=1;
+    return $value;
 }
 sub compile_snippet {
     my ($code,$suffix,$scope)=@_;
     my $src='sub { my ($r,$filename,$B,$A,$line)=@_; my $d=$r; '.
-            ($mode eq "join" ? 'my $i=$_[5];' : "").
+            ($mode eq "join" ? 'my $i=$_[5]; $r=undef;' : "").
             ($mode eq "aggregate" ? 'local ($a,$b)=@_[6,7];' : "").
             $init->{imports}."\n".$code."\n;".$suffix."\n}";
     if($scope){
@@ -127,16 +177,22 @@ while(1){
     my $functions=$scopes{$scope} //= {map {$_=>compile_snippet($init->{$_},$_ eq 'code'?$suffix:'',$scope)} qw(pre code post)};
     $paths=$q->{paths} if exists $q->{paths};
     my $r=$sdk ? RecsSDK->new($q->{r}) : App::RecordStream::Record->new($q->{r});
+    # Pre/post hooks have no current input record in the original CLI.
+    $r=undef if !$sdk && $mode eq 'xform' && $q->{phase} ne 'code';
     @inputs=();@outputs=();$suppress=0;
     my ($result,$printed,$failure)= (undef,'',undef);
     {
         local *STDOUT;
         open STDOUT,'>',\$printed or die $!;
         binmode STDOUT,':utf8';
+        # The protocol's setup message and batches have their own physical
+        # line numbers. Scalar range operators use the input record number.
+        local $. = $q->{line} if defined $q->{line};
         $result=eval { $functions->{$q->{phase}}->($r,$q->{filename},$q->{before},$q->{after},$q->{line},$q->{other},$q->{a},$q->{b}) };
         if ($@) {
             my $error=$@;
             if ($sdk) { $failure="Runtime error in $mode snippet: $error" }
+            elsif ($mode eq 'join') { warn "Code died with $error\n"; $result=$r }
             elsif ($mode eq 'aggregate') { $result={__exception=>$error} }
             else { print STDERR $error; exit 255 }
         }
@@ -154,5 +210,8 @@ while(1){
     $reply->{input}=\@inputs if @inputs;
     $reply->{suppress}=1 if $suppress;
     $reply->{printed}=$printed if length $printed;
+    # Do not let an unrelated errno from a pipe operation determine the
+    # status of a failed JSON encoding.
+    local $! = 0;
     send_result($reply);
 }

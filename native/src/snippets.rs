@@ -193,7 +193,18 @@ impl Options {
                     rest.extend(opts.map(str::to_owned));
                     break;
                 }
-                s if !s.starts_with('-') || s == "-" => rest.push(arg.into()),
+                s if !s.starts_with('-')
+                    || s == "-"
+                    || (o.language == Language::Perl
+                        && (!s.starts_with("--")
+                            || s.starts_with("--{{")
+                            || s.starts_with("--$"))
+                        && matches!(o.mode.as_str(), "eval" | "grep" | "xform" | "assert")
+                        && rest.is_empty()
+                        && code.is_empty()) =>
+                {
+                    rest.push(arg.into())
+                }
                 _ => return None,
             }
         }
@@ -207,6 +218,14 @@ impl Options {
             return None;
         }
         o.code = code.join(";\n");
+        // The default Perl executor increments its line counter before
+        // the snippet. In an empty expression this is the return value.
+        if o.language == Language::Perl
+            && o.code.trim().is_empty()
+            && matches!(o.mode.as_str(), "eval" | "grep")
+        {
+            o.code = "$line - 1".into();
+        }
         o.files = rest;
         Some(o)
     }
@@ -454,6 +473,14 @@ impl Evaluator {
         ]);
         for (name, code) in [("code", &o.code), ("pre", &o.pre), ("post", &o.post)] {
             let rewritten = spec.replace_all(code, |m: &regex::Captures| {
+                if o.language == Language::Perl {
+                    // As in Executor::transform_code, expand before Perl
+                    // quoting. qq{} also permits lexical variables in keys.
+                    return format!(
+                        r"${{App::RecordStream::KeySpec::find_key($r, qq{{\@{}}})}}",
+                        &m[1]
+                    );
+                }
                 let i = vm.keys.len();
                 vm.keys.push(m[1].to_owned());
                 match o.language {
@@ -526,10 +553,9 @@ impl Evaluator {
         if !self.bound || context.contains_key("scope") {
             let mut paths = vec![];
             for name in &self.keys {
-                let k = if matches!(self.language, Language::Perl | Language::Javascript) {
-                    fuzzy(row, name)
-                } else {
-                    name.clone()
+                let k = match self.language {
+                    Language::Javascript => fuzzy(row, name),
+                    _ => name.clone(),
                 };
                 let mut parts = vec![];
                 for part in crate::expr::components(&k) {
@@ -709,6 +735,21 @@ fn emit(out: &mut impl Write, row: &Row, filename: &str, field: &Option<String>)
         write_row(out, row)?
     }
     writeln!(out)
+}
+/// Perl xform flattens one outer array. A snippet is also allowed to
+/// replace $r with a scalar, including undef, which serializes as null.
+fn emit_perl(
+    out: &mut impl Write,
+    value: Value,
+    filename: &str,
+    field: &Option<String>,
+) -> io::Result<()> {
+    if let Value::Object(row) = value {
+        emit(out, &row, filename, field)
+    } else {
+        value.write(out)?;
+        writeln!(out)
+    }
 }
 fn objects(value: Option<Value>) -> Vec<Row> {
     match value {
@@ -890,14 +931,27 @@ impl Runner {
                         )?;
                     } else {
                         if o.before != 0 {
-                            self.before.push_back(row.clone());
+                            self.before.push_back(if o.language == Language::Perl {
+                                mutated.clone()
+                            } else {
+                                row.clone()
+                            });
                             if self.before.len() > o.before {
                                 self.before.pop_front();
                             }
                         }
                         if self.forced > 0 {
                             self.forced -= 1;
-                            emit(out, row, filename, &o.filename)?;
+                            emit(
+                                out,
+                                if o.language == Language::Perl {
+                                    &mutated
+                                } else {
+                                    row
+                                },
+                                filename,
+                                &o.filename,
+                            )?;
                         }
                     }
                 }
@@ -964,6 +1018,18 @@ impl Runner {
                             .ok_or_else(|| io::Error::other("invalid chain key"))? =
                             row.clone().into();
                         emit(out, &generated, filename, &o.filename)?;
+                    }
+                }
+                "xform" if o.language == Language::Perl => {
+                    if !result.get("suppress").is_some_and(truth) {
+                        match value.unwrap_or_default() {
+                            Value::Array(rows) => {
+                                for v in rows {
+                                    emit_perl(out, v, filename, &o.filename)?;
+                                }
+                            }
+                            v => emit_perl(out, v, filename, &o.filename)?,
+                        }
                     }
                 }
                 _ => {
@@ -1033,6 +1099,7 @@ impl Runner {
                 Box::new(io::stdin())
             } else {
                 match File::open(&name) {
+                    Ok(f) if f.metadata().is_ok_and(|m| m.is_dir()) => continue,
                     Ok(f) => Box::new(f),
                     Err(e) => {
                         eprintln!("Can't open {name}: {e}");
@@ -1148,8 +1215,12 @@ pub fn run(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<Option
     let runner = match Runner::create(options) {
         Ok(r) => r,
         Err(e) if original && e.to_string().starts_with("Compilation error:") => {
-            eprintln!("{e}");
-            crate::help::show(&[args[0].clone(), "--help".into()])?;
+            if args[0] == "xform" {
+                eprintln!("FATAL: Problem compiling a snippet: {e}");
+            } else {
+                eprintln!("{e}");
+                crate::help::show(&[args[0].clone(), "--help".into()])?;
+            }
             return Ok(Some(1));
         }
         Err(e) => {

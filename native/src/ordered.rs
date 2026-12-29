@@ -167,7 +167,7 @@ fn transform(args: &[String]) -> Option<Operation> {
         if bound.is_none() {
             let mut specs = Vec::new();
             for (k, depth) in &fields {
-                for field in crate::groups::available(k, &row).ok()? {
+                for field in crate::groups::select(k, &mut row).ok()? {
                     specs.push((field, *depth));
                 }
             }
@@ -220,20 +220,13 @@ fn top(args: &[String]) -> Option<Operation> {
             fields = if spec.is_empty() {
                 vec![]
             } else {
-                let selected = match crate::groups::available(&spec, &row) {
+                let selected = match crate::groups::select(&spec, &mut row) {
                     Ok(keys) => keys,
                     Err(e) => {
                         eprintln!("{e}");
                         return Some(Flow::Exit(255));
                     }
                 };
-                for k in &fields {
-                    if let Some((parent, _)) =
-                        k.split_once('/').filter(|_| !k.starts_with(['!', '@']))
-                    {
-                        row.entry(parent.into()).or_default();
-                    }
-                }
                 selected
             };
             bound = true;
@@ -268,7 +261,7 @@ fn delta(args: &[String]) -> Option<Operation> {
     let mut previous: Option<Row> = None;
     Some(records(move |mut row, out| {
         if previous.is_none() {
-            fields = crate::groups::expand(&fields.join(","), &row).ok()?;
+            fields = crate::groups::select(&fields.join(","), &mut row).ok()?;
         }
         if let Some(mut last) = previous.take() {
             for k in &fields {
@@ -357,17 +350,21 @@ fn normalize(args: &[String]) -> Option<Operation> {
             "-e" | "--epoch" => epoch = true,
             "-s" | "--strict" => strict = true,
             "-k" | "--key" => field = Some(it.next()?.clone()),
-            "-n" | "--n" | "--threshold" => threshold = Some(duration(it.next()?)?),
+            "-n" | "--n" | "--threshold" => {
+                let raw = it.next()?;
+                threshold = Some((duration(raw)?, raw.parse::<i64>().is_err()));
+            }
             _ => return None,
         }
     }
-    let (k, t) = (field?, threshold?);
+    let (k, (t, fractional)) = (field?, threshold?);
     if t <= 0 {
         return None;
     }
     let mut prior = None;
     Some(records(move |mut row, out| {
-        let v = crate::expr::lookup(&row, &k).unwrap_or(&Value::Null);
+        let name = k.strip_prefix('@').map(|key| crate::expr::fuzzy(&row, key));
+        let v = crate::expr::path_mut(&mut row, name.as_deref().unwrap_or(&k))?;
         let time = if epoch {
             v.num().float() as i64
         } else if let Some(n) = timestamp(&v.text()) {
@@ -380,7 +377,12 @@ fn normalize(args: &[String]) -> Option<Operation> {
         if strict || prior.is_none() || prior != current.checked_sub(t) {
             prior = Some(current);
         }
-        row.insert(format!("n_{}", k.replacen('/', "_", 1)), prior?.into());
+        let value = if fractional {
+            Value::from(prior? as f64)
+        } else {
+            prior?.into()
+        };
+        row.insert(format!("n_{}", k.replacen('/', "_", 1)), value);
         json(out, &row)
     }))
 }
@@ -499,13 +501,14 @@ fn pivot(args: &[String]) -> Option<Operation> {
     if !matches!(flag.as_str(), "-f" | "--field") || k.is_empty() {
         return None;
     }
-    let k = k.clone();
+    let is_spec = k.contains(['/', '@']);
+    let k = crate::groups::canonical_key(k).to_owned();
     let mut columns: HashMap<String, usize> = HashMap::new();
     let mut rows = vec![];
     Some(Box::new(move |line, out| {
         if let Some(data) = line {
             let mut row = decode(data, false)?;
-            let name = if k.contains(['/', '@']) {
+            let name = if is_spec {
                 let key = k.strip_prefix('@').map(|n| crate::expr::fuzzy(&row, n));
                 scalar(crate::expr::path_mut(
                     &mut row,
@@ -590,7 +593,7 @@ fn decollate(args: &[String]) -> Option<Operation> {
         let Some((op, rest)) = steps.split_first() else {
             return json(out, row);
         };
-        let mut emit = |k: &String, v: Value, more: Option<(&String, &Value)>| -> Option<()> {
+        let mut emit = |k: &String, v: Value, more: Option<(&String, &Value)>| -> Option<Flow> {
             let mut child = row.clone();
             child.insert(k.clone(), v);
             if let Some((key, value)) = more {
@@ -604,8 +607,7 @@ fn decollate(args: &[String]) -> Option<Operation> {
                         || row.get(key) != Some(value)
                 });
             }
-            apply(rest, &child, out, only)?;
-            Some(())
+            apply(rest, &child, out, only)
         };
         match op {
             Step::Array(src, dst) => {
@@ -618,24 +620,43 @@ fn decollate(args: &[String]) -> Option<Operation> {
                         return Some(Flow::Exit(255));
                     };
                     for v in a {
-                        emit(dst, v.clone(), None)?
+                        if let exit @ Flow::Exit(_) = emit(dst, v.clone(), None)? {
+                            return Some(exit);
+                        }
                     }
                 }
             }
             Step::Hash(src, key, val) => {
-                if let Some(map) = crate::expr::lookup(row, src).and_then(Value::as_object) {
+                if let Some(value) = crate::expr::lookup(row, src).filter(|v| !v.is_null()) {
+                    let Some(map) = value.as_object() else {
+                        if crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+                            return Some(Flow::Next);
+                        }
+                        eprintln!("Can't use scalar as a HASH ref");
+                        return Some(Flow::Exit(255));
+                    };
                     for (k, v) in map {
-                        emit(key, k.clone().into(), val.as_ref().map(|name| (name, v)))?
+                        if let exit @ Flow::Exit(_) =
+                            emit(key, k.clone().into(), val.as_ref().map(|name| (name, v)))?
+                        {
+                            return Some(exit);
+                        }
                     }
                 }
             }
             Step::Split(src, pat, dst) => {
-                let text = crate::expr::lookup(row, src)
-                    .map(Value::text)
-                    .unwrap_or_default();
+                let value = crate::expr::lookup(row, src);
+                if value.is_none_or(Value::is_null)
+                    && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default()
+                {
+                    eprintln!("Use of uninitialized value $values in split");
+                }
+                let text = value.map(Value::text).unwrap_or_default();
                 if !text.is_empty() {
                     for part in pat.split(&text) {
-                        emit(dst, part.into(), None)?
+                        if let exit @ Flow::Exit(_) = emit(dst, part.into(), None)? {
+                            return Some(exit);
+                        }
                     }
                 }
             }

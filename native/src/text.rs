@@ -168,15 +168,7 @@ pub fn multi(args: &[String], ts: bool) -> Option<Operation> {
         let fields = if names.is_empty() {
             vec![]
         } else {
-            names
-                .split(',')
-                .map(|s| {
-                    (!s.starts_with('$')
-                        || s.strip_prefix('$')
-                            .is_some_and(|n| n.parse::<usize>().is_ok()))
-                    .then(|| s.to_owned())
-                })
-                .collect::<Option<Vec<_>>>()?
+            names.split(',').map(str::to_owned).collect()
         };
         rules.push((re, fields, before, after));
     }
@@ -201,11 +193,15 @@ pub fn multi(args: &[String], ts: bool) -> Option<Operation> {
             let mut used = vec![false; caps.len()];
             let mut fields = vec![];
             for name in names {
-                if let Some(n) = name.strip_prefix('$') {
-                    let n = n.parse::<usize>().ok()?;
-                    *used.get_mut(n)? = true;
-                    let field = caps.get(n)?.text();
-                    fields.push(field.to_owned());
+                if let Some(n) = name.strip_prefix('$').and_then(|s| s.parse::<usize>().ok()) {
+                    if let Some(slot) = used.get_mut(n) {
+                        *slot = true;
+                    }
+                    let field = caps.get(n).unwrap_or(&Value::Null);
+                    if field.is_null() {
+                        eprintln!("Use of uninitialized value $spec in exists");
+                    }
+                    fields.push(field.text());
                 } else {
                     fields.push(name.clone())
                 }
@@ -336,7 +332,7 @@ fn html(args: &[String]) -> Option<Operation> {
             if fields.is_empty() {
                 fields.extend(row.keys().cloned())
             } else {
-                fields = crate::groups::expand(&fields.join(","), &row).ok()?;
+                fields = crate::groups::available(&fields.join(","), &row).ok()?;
             }
             if header {
                 writeln!(out, "  <tr {tr}>").ok()?;
@@ -348,6 +344,10 @@ fn html(args: &[String]) -> Option<Operation> {
         }
         writeln!(out, "  <tr {tr}>").ok()?;
         for k in &fields {
+            if let Err(error) = crate::groups::check_index(k, &row) {
+                eprintln!("{error}");
+                return Some(Flow::Exit(255));
+            }
             let v = crate::expr::lookup(&row, k).unwrap_or(&Value::Null);
             let text = if truth(v) { scalar(v)? } else { String::new() };
             writeln!(out, "    <td {td}>{text}</td>").ok()?;
@@ -447,6 +447,10 @@ fn pretty(args: &[String]) -> Option<Operation> {
         }
         writeln!(out, "{:-<70}", "").ok()?;
         for k in &names {
+            if let Err(error) = crate::groups::check_index(k, &row) {
+                eprintln!("{error}");
+                return Some(Flow::Exit(255));
+            }
             fmt.print(
                 out,
                 0,

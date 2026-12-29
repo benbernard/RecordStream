@@ -61,6 +61,15 @@ pub fn normalize(args: &mut Vec<String>) {
             out.extend(it.cloned());
             break;
         }
+        let perl = !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default();
+        if perl && cmd == "decollate" && matches!(word.as_str(), "-D" | "-o" | "--only") {
+            // These are TS options. Getopt::Long pass_through leaves
+            // unknown operands in Perl's input file list.
+            out.push("--".into());
+            out.push(word.clone());
+            out.extend(it.cloned());
+            break;
+        }
         let raw = word.trim_start_matches('-');
         let (key, value) = raw
             .split_once('=')
@@ -101,6 +110,31 @@ pub fn normalize(args: &mut Vec<String>) {
             continue;
         }
         let n = count(spec);
+        if perl
+            && value.is_none()
+            && n > it.len()
+            && matches!(
+                cmd.as_str(),
+                "sort"
+                    | "toprettyprint"
+                    | "frommultire"
+                    | "decollate"
+                    | "collate"
+                    | "topn"
+                    | "totable"
+                    | "tocsv"
+                    | "delta"
+                    | "flatten"
+                    | "grep"
+                    | "xform"
+                    | "eval"
+            )
+        {
+            out.push("--".into());
+            out.push(word.clone());
+            out.extend(it.cloned());
+            break;
+        }
         if value.is_some() && n == 0 {
             out.push(word.clone());
             continue;
@@ -218,4 +252,92 @@ pub fn fast_options(opts: &[String]) -> Option<Vec<String>> {
         return Some(rest);
     }
     None
+}
+
+/// Perl prints the registry entry's own usage on a bad arity. Unknown
+/// clumpers go through Getopt's callback and use the enclosing command's
+/// help. The TS aliases are validated by the TS parser instead.
+pub fn registry_error(cmd: &str, flags: &[String]) -> std::io::Result<Option<i32>> {
+    if !matches!(cmd, "collate" | "decollate") {
+        return Ok(None);
+    }
+    let mut it = flags.iter();
+    while let Some(arg) = it.next() {
+        if !arg.starts_with('-') || arg == "--" {
+            break;
+        }
+        let flag = arg.trim_start_matches('-');
+        let Some((_, spec)) = resolve(cmd, flag) else {
+            continue;
+        };
+        let n = count(spec);
+        if n == 0 {
+            continue;
+        }
+        let Some(value) = it.next() else { break };
+        for _ in 1..n {
+            it.next();
+        }
+        let kind = match (cmd, flag) {
+            ("collate", "a" | "aggregator") => "aggregator",
+            ("collate", "c" | "clumper") => "clumper",
+            ("decollate", "d" | "deaggregator") => "deaggregator",
+            _ => continue,
+        };
+        let specs = if kind == "deaggregator" {
+            value.split(':').collect::<Vec<_>>()
+        } else {
+            vec![value.as_str()]
+        };
+        for spec in specs {
+            let spec = if kind == "aggregator" {
+                spec.rsplit_once('=').map_or(spec, |(_, s)| s)
+            } else {
+                spec
+            };
+            let mut parts = spec.trim_end_matches(',').split(',');
+            let name = parts.next().unwrap_or("");
+            let got = parts.count();
+            let valid = match (kind, name) {
+                ("deaggregator", "unhash") => (2..=3).contains(&got),
+                ("deaggregator", "unarray") | ("clumper", "keylru") => got == 2,
+                ("deaggregator", "split") => got == 3,
+                ("clumper", "window" | "keyperfect" | "cubekeyperfect") => got == 1,
+                (
+                    "aggregator",
+                    "count" | "ct" | "records" | "recs" | "firstrec" | "firstrecord" | "lastrec"
+                    | "lastrecord",
+                ) => got == 0,
+                (
+                    "aggregator",
+                    "concat" | "concatenate" | "uconcat" | "uconcatenate" | "perc" | "percentile"
+                    | "percmap" | "percentilemap" | "correlation" | "corr" | "correl"
+                    | "covariance" | "cov" | "covar" | "linearregression" | "linreg" | "vk"
+                    | "valuestokeys",
+                ) => got == 2,
+                (
+                    "aggregator",
+                    "sum" | "average" | "avg" | "array" | "countby" | "cb" | "distinctcount"
+                    | "distinctct" | "dcount" | "dct" | "first" | "last" | "min" | "minimum"
+                    | "max" | "maximum" | "mode" | "recformax" | "recformaximum" | "recordformax"
+                    | "recordformaximum" | "recformin" | "recforminimum" | "recordformin"
+                    | "recordforminimum" | "var" | "variance" | "stddev" | "uarray",
+                ) => got == 1,
+                _ if kind == "deaggregator" => continue,
+                _ => {
+                    eprintln!("Bad {kind}: {name}");
+                    if kind == "aggregator" {
+                        return Ok(Some(255));
+                    }
+                    crate::help::show(&[cmd.to_owned(), "--help".into()])?;
+                    return Ok(Some(1));
+                }
+            };
+            if !valid {
+                crate::help::show(&[cmd.to_owned(), format!("--show-{kind}"), name.to_owned()])?;
+                return Ok(Some(1));
+            }
+        }
+    }
+    Ok(None)
 }

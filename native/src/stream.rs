@@ -22,6 +22,27 @@ enum Action {
     Array,
 }
 
+// Keep the valid prefix with the first error. Re-evaluating the block on
+// the reporting thread can change a scalar reference's address and even
+// turn a previously failing expression into a successful one.
+struct Chunk<'a> {
+    bytes: Vec<u8>,
+    failure: Option<(&'a [u8], Option<&'static str>)>,
+}
+impl Chunk<'_> {
+    fn emit(self, out: &mut impl Write, emitted: &mut bool, fast: bool) -> io::Result<Option<i32>> {
+        *emitted |= !self.bytes.is_empty();
+        out.write_all(&self.bytes)?;
+        Ok(self.failure.map(|(line, error)| {
+            crate::json::take_operand_error();
+            if let Some(message) = error {
+                crate::json::operand_error(message);
+            }
+            crate::json::invalid(line, fast)
+        }))
+    }
+}
+
 pub struct Plan {
     actions: Vec<Action>,
     pub(crate) file: Option<String>,
@@ -394,17 +415,29 @@ impl Plan {
         json(out, &row)
     }
 
-    fn chunk(&self, data: &[u8]) -> Option<Vec<u8>> {
-        let mut out = Vec::with_capacity(data.len());
+    fn chunk<'a>(&self, data: &'a [u8]) -> Chunk<'a> {
+        crate::json::take_operand_error();
+        let mut bytes = Vec::with_capacity(data.len());
         let mut start = 0;
-        for end in memchr::memchr_iter(10, data) {
-            self.record(&data[start..end], &mut out)?;
+        for end in memchr::memchr_iter(10, data).chain(std::iter::once(data.len())) {
+            if start == data.len() {
+                break;
+            }
+            let line = &data[start..end];
+            let prefix = bytes.len();
+            if self.record(line, &mut bytes).is_none() {
+                bytes.truncate(prefix);
+                return Chunk {
+                    bytes,
+                    failure: Some((line, crate::json::take_operand_error())),
+                };
+            }
             start = end + 1;
         }
-        if start < data.len() {
-            self.record(&data[start..], &mut out)?;
+        Chunk {
+            bytes,
+            failure: None,
         }
-        Some(out)
     }
 
     // Each worker owns all records between two cuts. A cut is the first LF
@@ -417,7 +450,7 @@ impl Plan {
         f: &mut File,
         out: &mut impl Write,
         emitted: &mut bool,
-    ) -> io::Result<bool> {
+    ) -> io::Result<(bool, Option<i32>)> {
         use std::{
             io::{Seek, SeekFrom},
             os::unix::fs::FileExt,
@@ -426,7 +459,7 @@ impl Plan {
         const OVERLAP: usize = 4096;
         let metadata = f.metadata()?;
         if !metadata.is_file() || metadata.len() < 2 * STRIDE as u64 {
-            return Ok(false);
+            return Ok((false, None));
         }
         let mut base = f.stream_position()?;
         let mut prefix = [0; 3];
@@ -445,7 +478,7 @@ impl Plan {
         }
         if !self.bound() {
             f.seek(SeekFrom::Start(base))?;
-            return Ok(true);
+            return Ok((true, None));
         }
         let workers = rayon::current_num_threads().min(32);
         let mut buffers: Vec<_> = (0..workers).map(|_| vec![0; STRIDE + OVERLAP]).collect();
@@ -467,19 +500,24 @@ impl Plan {
                 })
                 .collect();
             let Some(ranges) = ranges else { break };
-            let process = |(end, bytes): &(usize, &[u8])| Some((*end, self.chunk(bytes)?));
-            let output: Option<Vec<_>> = ranges.par_iter().map(process).collect();
-            let Some(output) = output else {
-                break;
-            };
-            base += ((n - 1) * STRIDE + output[n - 1].0) as u64;
-            for (_, block) in output {
-                *emitted |= !block.is_empty();
-                out.write_all(&block)?;
+            let output: Vec<_> = ranges
+                .par_iter()
+                .map(|(_, bytes)| self.chunk(bytes))
+                .collect();
+            if matches!(self.actions[0], Action::Input { .. })
+                && output.iter().any(|c| c.failure.is_some())
+            {
+                break; // Quoted CSV can cross a physical line boundary.
+            }
+            base += ((n - 1) * STRIDE + ranges[n - 1].0) as u64;
+            for chunk in output {
+                if let Some(status) = chunk.emit(out, emitted, self.fast)? {
+                    return Ok((true, Some(status)));
+                }
             }
         }
         f.seek(SeekFrom::Start(base))?;
-        Ok(true)
+        Ok((true, None))
     }
 
     pub fn run(&self, args: &[String], out: &mut impl Write) -> io::Result<i32> {
@@ -499,7 +537,11 @@ impl Plan {
                 self.actions[0],
                 Action::Grep(..) | Action::Eval(..) | Action::Xform(..) | Action::Input { .. }
             ) {
-                self.parallel_file(&mut f, out, &mut emitted)?
+                let (checked, status) = self.parallel_file(&mut f, out, &mut emitted)?;
+                if let Some(status) = status {
+                    return Ok(status);
+                }
+                checked
             } else {
                 false
             };
@@ -558,49 +600,46 @@ impl Plan {
             if !rest.is_empty() {
                 parts.push(rest);
             }
-            let result: Option<Vec<_>> = if parts.len() == 1 {
-                self.chunk(block).map(|v| vec![v])
+            let result: Vec<_> = if parts.len() == 1 {
+                vec![self.chunk(block)]
             } else {
                 parts.par_iter().map(|part| self.chunk(part)).collect()
             };
-            let Some(result) = result else {
-                if matches!(self.actions[0], Action::Input { .. }) {
-                    // Continue the uncommitted block in the stateful Rust
-                    // CSV scanner when quoted records span physical lines.
-                    let opts = &args[..args.len() - usize::from(self.file.is_some())];
-                    if let Some(op) = crate::ordered::parse(opts) {
-                        if consumed != 0 {
-                            extra.clear();
-                        }
-                        return crate::ordered::resume(
-                            op,
-                            opts,
-                            out,
-                            io::Cursor::new(extra).chain(reader),
-                        );
+            if matches!(self.actions[0], Action::Input { .. })
+                && result.iter().any(|c| c.failure.is_some())
+            {
+                // Continue the uncommitted block in the stateful Rust
+                // CSV scanner when quoted records span physical lines.
+                let opts = &args[..args.len() - usize::from(self.file.is_some())];
+                if let Some(op) = crate::ordered::parse(opts) {
+                    if consumed != 0 {
+                        extra.clear();
                     }
+                    return crate::ordered::resume(
+                        op,
+                        opts,
+                        out,
+                        io::Cursor::new(extra).chain(reader),
+                    );
                 }
-                // Locate the first invalid line in this uncommitted batch.
-                // Earlier batches are never rewound or sent to a subprocess.
-                let mut v = vec![];
-                for line in block.split_inclusive(|&b| b == 10) {
-                    let line = line.strip_suffix(b"\n").unwrap_or(line);
-                    v.clear();
-                    if self.record(line, &mut v).is_none() {
-                        return Ok(crate::json::invalid(line, self.fast));
-                    }
-                    out.write_all(&v)?;
-                }
-                unreachable!();
-            };
+            }
             if let Action::Csv(keys, sep, true) = &self.actions[0] {
                 if !emitted {
-                    writeln!(out, "{}", keys.join(&(*sep as char).to_string()))?;
+                    let mut header = Vec::new();
+                    for (i, name) in keys.iter().enumerate() {
+                        if i != 0 {
+                            header.push(*sep);
+                        }
+                        crate::delimited::csv_field(&mut header, name, char::from(*sep));
+                    }
+                    header.push(b'\n');
+                    out.write_all(&header)?;
                 }
             }
             for chunk in result {
-                emitted |= !chunk.is_empty();
-                out.write_all(&chunk)?;
+                if let Some(status) = chunk.emit(out, &mut emitted, self.fast)? {
+                    return Ok(status);
+                }
             }
             reader.consume(consumed);
         }

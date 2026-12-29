@@ -16,6 +16,7 @@ enum Input {
     Expression(Box<Expr>),
     Snippet(Box<RefCell<Evaluator>>),
     Record,
+    Constant(Value),
     Empty,
 }
 impl Input {
@@ -28,10 +29,10 @@ impl Input {
         ))))
     }
     fn parse(s: &str, dl: bool, js: bool) -> Option<Self> {
-        let s = s.trim();
         if !dl {
             return Some(Self::Key(s.into()));
         }
+        let s = s.trim();
         // In the domain language bare rec is a valuation of the entire
         // record. A quoted 'rec' is still a field. Reject aggregators in
         // scalar and valuation positions before compiling any inner code.
@@ -105,9 +106,10 @@ impl Input {
             Input::Key(k) => Borrowed(lookup(row, k).unwrap_or(&Value::Null)),
             Input::Expression(e) => {
                 e.bind(row);
-                Owned(e.run(&mut row.clone()).unwrap_or_default())
+                Owned(e.json_result(&mut row.clone()).unwrap_or_default())
             }
             Input::Record => Owned(row.clone().into()),
+            Input::Constant(v) => Owned(v.clone()),
             Input::Empty => Borrowed(&Value::Null),
         })
     }
@@ -194,6 +196,7 @@ pub fn call(s: &str, dl: bool) -> Option<(&str, Vec<&str>)> {
 #[derive(Clone, Copy, PartialEq)]
 enum Op {
     Count,
+    Constant,
     Sum,
     Min,
     Max,
@@ -333,11 +336,70 @@ impl Function {
         } else {
             ("", s)
         };
-        let mut s = s.trim();
+        let mut s = if dl {
+            s.trim()
+        } else {
+            s.trim_end_matches(',')
+        };
+        if dl && !js {
+            if !s.contains("<<") && s.contains("{{") {
+                return None;
+            }
+            if let Some((expr, _)) = s.split_once(") #") {
+                s = &s[..expr.len() + 1];
+            }
+            while let Some(inner) = s.strip_prefix('(').and_then(|s| s.strip_suffix(')')) {
+                s = inner.trim();
+            }
+        }
         while dl && s.starts_with("type_agg(") {
             s = s.strip_prefix("type_agg(")?.strip_suffix(')')?.trim();
         }
+        if dl && !js {
+            // The Perl domain language promotes scalar literals to constant
+            // aggregators. A trailing expression supplies the return value.
+            let literal = s
+                .strip_prefix("type_scalar(")
+                .and_then(|s| s.strip_suffix(')'))
+                .map(str::trim)
+                .or_else(|| {
+                    s.rsplit_once(");")
+                        .map(|(_, tail)| tail.trim())
+                        .filter(|tail| !tail.is_empty())
+                })
+                .unwrap_or(s);
+            let constant = if literal.is_empty() || literal == "undef" {
+                Some(Value::Null)
+            } else if literal.starts_with('\'') && literal.ends_with('\'') && literal.len() >= 2 {
+                Some(Value::String(unquote(literal).into()))
+            } else if literal.starts_with('"') && literal.ends_with('"') {
+                serde_json::from_str::<String>(literal)
+                    .ok()
+                    .map(Value::String)
+            } else if literal.parse::<f64>().is_ok() {
+                Some(Value::Number(Number::coerce(literal)))
+            } else {
+                None
+            };
+            if let Some(value) = constant {
+                return Some(Self {
+                    name,
+                    op: Constant,
+                    x: Input::Constant(value),
+                    y: Input::Empty,
+                    param: String::new(),
+                    reduce: None,
+                    script: None,
+                    inner: None,
+                });
+            }
+        }
         let (op, args) = call(s, dl)?;
+        // A bare s in Perl source begins a substitution. A literal column
+        // of that name can be supplied as 's' or via val('s').
+        if dl && !js && args.contains(&"s") {
+            return None;
+        }
         let op = if dl {
             op.strip_prefix('_').unwrap_or(op)
         } else {
@@ -368,6 +430,10 @@ impl Function {
                     Self::parse(child, true, js)?,
                 ),
                 ("for_field", [patterns @ .., template]) if (1..=2).contains(&patterns.len()) => {
+                    if !js && patterns.iter().any(|pattern| pattern.starts_with('/')) {
+                        // /.../ executes a match. qr/.../ constructs a regex.
+                        return None;
+                    }
                     let first = field_regex(patterns[0], js)?;
                     let second = if patterns.len() == 2 {
                         Some(field_regex(patterns[1], js)?)
@@ -481,6 +547,7 @@ impl Function {
         let mut y = Input::Empty;
         let x = match kind {
             Count if args.is_empty() => Input::Empty,
+            Count => return None,
             _ if matches!(
                 op,
                 "records" | "recs" | "firstrec" | "firstrecord" | "lastrec" | "lastrecord"
@@ -489,7 +556,18 @@ impl Function {
                 Input::Record
             }
             Concat | UniqueConcat | Percentile | Percentiles if args.len() == 2 => {
-                param = unquote(args[0]).into();
+                if dl && args[0].starts_with("<<") {
+                    return None;
+                }
+                param = if !dl {
+                    args[0].into()
+                } else if kind == Percentiles && args[0].starts_with('[') {
+                    arguments(args[0].strip_prefix('[')?.strip_suffix(']')?).join(" ")
+                } else if args[0].starts_with('"') {
+                    serde_json::from_str(args[0]).ok()?
+                } else {
+                    unquote(args[0]).into()
+                };
                 Input::parse(args[1], dl, js)?
             }
             Biv | Correlation | Covariance | Regression | ToKeys if args.len() == 2 => {
@@ -638,7 +716,27 @@ impl Cell {
             self.value = vm.apply("code", row, &self.value, &mapped)?;
             return Ok(());
         }
+        if f.op == Constant {
+            return Ok(());
+        }
         let x = f.x.get(row)?;
+        if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+            // These aggregators put the scalar into a hash, compare it or
+            // stringify it. Unlike sum/count they warn for a missing value.
+            if x.is_null() {
+                match f.op {
+                    Distinct | Unique | UniqueConcat => {
+                        eprintln!("Use of uninitialized value $value in hash element")
+                    }
+                    ToKeys => eprintln!("Use of uninitialized value $key in anonymous hash"),
+                    Concat => eprintln!("Use of uninitialized value in join or string"),
+                    _ => (),
+                }
+            }
+            if matches!(f.op, MinRow | MaxRow) && n > 1 && (self.value.is_null() || x.is_null()) {
+                eprintln!("Use of uninitialized value in numeric comparison");
+            }
+        }
         match f.op {
             Sum if !x.is_null() => {
                 self.value = if self.value.is_null() {
@@ -712,7 +810,11 @@ impl Cell {
                 if x.is_null() {
                     eprintln!("Use of uninitialized value $x in multiplication (*)");
                 }
-                let [x, y] = self.sample(n, x.num(), f.y.get(row)?.num());
+                let y = f.y.get(row)?;
+                if matches!(f.op, Covariance | Correlation | Regression) && y.is_null() {
+                    eprintln!("Use of uninitialized value $y in multiplication (*)");
+                }
+                let [x, y] = self.sample(n, x.num(), y.num());
                 for (s, v) in self.sums.iter_mut().zip([x, y, x * x, y * y, x * y]) {
                     *s += v;
                 }
@@ -778,7 +880,11 @@ impl Cell {
                 .borrow_mut()
                 .apply("post", &Row::new(), &self.value, &Value::Null);
         }
+        if f.op == Mode && self.counts.is_empty() {
+            eprintln!("Use of uninitialized value $max_key in hash element");
+        }
         Ok(match f.op {
+            Constant => f.x.get(&Row::new())?.into_owned(),
             Count if n > 0 => n.into(),
             MaxRow | MinRow => self.chosen.clone(),
             Array if n > 0 => Value::Array(self.values.clone()),
@@ -949,7 +1055,7 @@ impl Level {
             return None;
         }
         match (op, args.as_slice()) {
-            ("window", [n]) => Some(Self::Window(n.parse().ok()?)),
+            ("window", [n]) => Some(Self::Window(n.trim().parse().ok()?)),
             ("keyperfect" | "key" | "cubekeyperfect" | "cubekey", [k]) => {
                 let source = Input::parse(k, dl, js)?;
                 let Input::Key(name) = &source else {
@@ -963,9 +1069,9 @@ impl Level {
                 })
             }
             ("keylru" | "key", [k, n]) if !dl => Some(Self::Key {
-                name: unquote(k).into(),
+                name: (*k).into(),
                 source: Input::parse(k, dl, js)?,
-                capacity: Some(n.parse().ok()?),
+                capacity: Some(n.trim().parse().ok()?),
                 cube: false,
             }),
             _ => None,
@@ -991,15 +1097,22 @@ struct Bucket {
 impl Bucket {
     fn emit(&mut self, plan: &Plan, out: &mut impl Write) -> io::Result<()> {
         self.state.resize_with(plan.functions.len(), Cell::default);
-        let mut result = Row::new();
+        let mut result = Vec::with_capacity(plan.functions.len());
         for (f, cell) in plan.functions.iter().zip(&mut self.state) {
-            if let Some(slot) = path_mut(&mut result, &f.name) {
-                *slot = cell.result(f, self.count)?
-            }
+            result.push((&f.name, cell.result(f, self.count)?));
         }
         let mut emit = |base: &Row| -> io::Result<()> {
             let mut row = base.clone();
-            row.extend(result.clone());
+            // Assign into the group or original row. Replacing the
+            // parent object would erase siblings of a nested output.
+            for (name, value) in &result {
+                let Some(slot) = path_mut(&mut row, name) else {
+                    return Err(io::Error::other(format!(
+                        "Cannot look for {name} in scalar"
+                    )));
+                };
+                *slot = value.clone();
+            }
             write_row(out, &row)?;
             writeln!(out)
         };
@@ -1203,6 +1316,9 @@ impl Aggregate {
                 "-k" | "--key" | "--k" => a.levels.push(Level::Keys(it.next()?.into())),
                 "-K" | "--dlkey" => {
                     let (name, code) = it.next()?.split_once('=')?;
+                    if !js && code.contains("{{") && !code.contains("<<") {
+                        return None;
+                    }
                     a.levels.push(Level::Key {
                         name: name.into(),
                         source: Input::parse(code, true, js)?,
@@ -1211,8 +1327,12 @@ impl Aggregate {
                     });
                 }
                 "-a" | "--a" | "--aggregator" | "-A" | "--dlaggregator" => {
-                    let f =
-                        Function::parse(it.next()?, matches!(opt, "-A" | "--dlaggregator"), js)?;
+                    let spec = it.next()?;
+                    let dl = matches!(opt, "-A" | "--dlaggregator");
+                    if dl && !js && !spec.contains('=') {
+                        return None;
+                    }
+                    let f = Function::parse(spec, dl, js)?;
                     a.plan.functions.retain(|v| v.name != f.name);
                     a.plan.functions.push(f);
                 }
@@ -1239,9 +1359,6 @@ impl Aggregate {
                 _ => return None,
             }
         }
-        if a.cube && a.size.is_some() {
-            return None;
-        }
         Some(a)
     }
     pub fn push(&mut self, row: &Row, out: &mut impl Write) -> io::Result<()> {
@@ -1260,6 +1377,29 @@ impl Aggregate {
                         }
                     }
                     level => self.levels.push(level),
+                }
+            }
+            // The Perl CLI rejects incompatible key options when it
+            // actually constructs a grouping level on the first row.
+            if self.cube
+                && self.size.is_some()
+                && self.levels.iter().any(|v| matches!(v, Level::Key { .. }))
+            {
+                eprintln!("--cube with --size (or --adjacent) is no longer a thing (and it never made sense)");
+                return Err(crate::status_error(255));
+            }
+            if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+                for f in &mut self.plan.functions {
+                    for value in [&mut f.x, &mut f.y] {
+                        if let Input::Key(k) = value {
+                            let key = crate::groups::canonical_key(k);
+                            if let Some(spec) = key.strip_prefix('@') {
+                                *k = crate::expr::fuzzy(row, spec);
+                            } else if key.len() != k.len() {
+                                k.pop();
+                            }
+                        }
+                    }
                 }
             }
             // Scalar lookups in the Perl aggregate take references. Only

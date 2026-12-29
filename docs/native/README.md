@@ -1,6 +1,6 @@
 # Native recs
 
-**Draft implementation.** The release build produces a
+**Opt-in implementation.** The release build produces a
 single Rust executable. Neither the Perl nor the TypeScript recs CLI is
 bundled or invoked. There is no input replay. The reference implementations
 are required for the differential tests.
@@ -97,8 +97,58 @@ to use the existing release path unless a successful push run is selected.
 Use a run ID from the Native recs workflow and an authenticated GitHub CLI.
 
 ```sh
-NATIVE_RUN=RUN_ID INSTALL_DIR="$HOME/.local/bin" bash install.sh
+NATIVE_RUN=RUN_ID INSTALL_DIR="$PWD/.native-bin" bash install.sh
 ```
+
+## What changes for existing installations
+
+Merging changes no files on a user's machine. A push to master triggers
+the existing [release workflow](../../.github/workflows/release.yml).
+If its checks and builds succeed, that workflow tags the next patch
+version and publishes four **Bun-compiled TypeScript** binaries on GitHub.
+The [documentation workflow](../../.github/workflows/docs.yml) also
+runs on these documentation changes. Native CI builds artifacts on
+pushes to `fast-recs`. It does not publish a Rust release.
+
+* **Perl** keeps the CPAN distribution `App-RecordStream`, its
+  `App::RecordStream` modules, `perl/recs` and its installed `recs` and
+  `recs-*` scripts. The Perl installation prefix and defaults are unchanged.
+* **TypeScript** keeps the private package `recs`, the `bun run build`
+  target `bin/recs`, JavaScript snippet default and the existing update
+  channel. A new build honors an explicit `RECS_RUNTIME` directory for
+  examples, story and snippet helpers and suppresses background update
+  checks when it is set. The TS Perl SDK's `to_hash` now returns the
+  record itself as its tests specify. Writes through that reference
+  modify the record. Previously they modified a shallow copy.
+* **Rust** is a separate, non-publishable Cargo package named `recs`.
+  Its binary defaults to Perl syntax. `--ts` selects TS behavior. It
+  does not auto-update. Neither the npm nor the CPAN package changes
+  ownership or names. This repository does not install a package on merge.
+
+Without `NATIVE_RUN`, `install.sh` keeps downloading a TS release, latest
+unless `VERSION` is specified. Both paths target `INSTALL_DIR/recs`, or
+`/usr/local/bin/recs` when writable, otherwise `~/.local/bin/recs`.
+**Using the same directory replaces the existing command.** The native
+installer creates a symlink to a versioned directory inside that target.
+Use a separate directory as above, then call `.native-bin/recs` explicitly
+to leave the existing command and shell search order alone. The shell
+installer covers Linux and macOS. Windows users extract the CI archive.
+
+## Database verification
+
+The [driver tests](databases.md) ran against temporary SQLite files,
+local PostgreSQL 16 and MariaDB 11.4. MariaDB exercises the MySQL
+protocol. Three boundaries remain unverified.
+
+* **Oracle execution** needs an Oracle Client installation and a disposable
+  Oracle service. No such service was provisioned. The tests check argument
+  parsing, bind parameters and SQL generation only.
+* **MongoDB authentication** needs a server with authentication enabled.
+  The local MockupDB fixture checks the wire conversation and cursor
+  behavior. It does not validate a real server's credential exchange.
+* **Remote TLS** needs an endpoint and a certificate chain for its host.
+  The disposable servers were bound to loopback. The checks did not connect
+  to remote databases or verify their certificates.
 
 ## Dispatch and snippets
 

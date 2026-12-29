@@ -167,7 +167,21 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
             return Ok(1);
         }
     }
-    if command == "collate" {
+    if !ts
+        && command == "multiplex"
+        && flags
+            .iter()
+            .take_while(|arg| !arg.starts_with("recs-"))
+            .any(|arg| arg == "--")
+    {
+        eprintln!("Script not named recs-*: --");
+        return Ok(255);
+    }
+    if !ts {
+        if let Some(code) = arguments::registry_error(command, flags)? {
+            return Ok(code);
+        }
+    } else if command == "collate" {
         for option in flags.windows(2) {
             if !matches!(option[0].as_str(), "-a" | "--aggregator" | "--a") {
                 continue;

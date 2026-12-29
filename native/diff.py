@@ -453,7 +453,7 @@ def unicode_cases(tmp):
     yield fixture("regex", ["fromre","-k","語","^名=(.+)$"], "名=Åsa🌙\n", '{"語":"Åsa🌙"}\n')
     yield fixture("CSV header", ["fromcsv","--header"], "姓名,都市\nAda,東京\n", '{"姓名":"Ada","都市":"東京"}\n')
     yield fixture("CSV quoted", ["fromcsv","-k","名,x"], '"é,🌙",中\n', '{"x":"中","名":"é,🌙"}\n')
-    yield fixture("CSV output", ["tocsv","-k","名,x"], '{"名":"東京","x":"é"}\n', "名,x\n東京,é\n")
+    yield fixture("CSV output", ["tocsv","-k","名,x"], '{"名":"東京","x":"é"}\n', '"名",x\n"東京","é"\n')
     yield fixture("split", ["fromsplit","-k","名,x"], '東京,🌙\n', '{"x":"🌙","名":"東京"}\n')
     yield fixture("table cells", ["totable","-k","x,y"], '{"x":"自🌙","y":1}\n{"x":"é","y":4}\n',
                   "x      y\n----   -\n自🌙   1\né      4\n")
@@ -606,7 +606,7 @@ def check(case):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--group", choices=["help","data","unicode","drivers","properties","keys","review","all"], default="all")
+    parser.add_argument("--group", choices=["help","data","unicode","drivers","properties","keys","review","fuzz","all"], default="all")
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--seed", type=int, default=786129)
     parser.add_argument("--report")
@@ -682,6 +682,11 @@ def main():
             from tests.review import cases as review_cases
             for case in review_cases(tmp, Case):
                 case.group = "review"
+                cases.append(case)
+        if opts.group == "fuzz":
+            from tests.fuzz_regressions import cases as reduced_cases
+            for case in reduced_cases(Case):
+                case.group = "fuzz"
                 cases.append(case)
         with ThreadPoolExecutor(opts.jobs) as pool:
             results = list(pool.map(check, cases))

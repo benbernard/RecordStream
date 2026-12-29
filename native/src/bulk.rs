@@ -27,7 +27,10 @@ struct Table {
 }
 impl Table {
     fn push(&mut self, row: &Row) -> io::Result<bool> {
-        for pattern in &self.patterns {
+        for pattern in &mut self.patterns {
+            if let Some(k) = pattern.strip_prefix('@') {
+                *pattern = crate::expr::fuzzy(row, k);
+            }
             let new_names = if pattern == "!.!returnrefs!sort" {
                 row.keys().filter(|k| !k.is_empty()).cloned().collect()
             } else {
@@ -174,9 +177,11 @@ impl Bulk {
                 let mut it = opts.iter();
                 while let Some(flag) = it.next() {
                     match flag.as_str() {
-                        "-k" | "--k" | "--key" | "-f" | "--field" => {
-                            patterns.push(it.next()?.clone())
-                        }
+                        "-k" | "--k" | "--key" | "-f" | "--field" => patterns.extend(
+                            it.next()?
+                                .split(',')
+                                .map(|k| crate::groups::canonical_key(k).to_owned()),
+                        ),
                         "-n" | "--no-header" => header = false,
                         "-s" | "--spreadsheet" => spreadsheet = true,
                         "-d" | "--delim" => delim = it.next()?.clone(),

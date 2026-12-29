@@ -159,6 +159,37 @@ the Python SDK took 32.431 ms through the Rust host
 and 147.633 ms through TS. The Perl SDK took
 26.492 ms and 176.775 ms respectively.
 
+### Retesting the independent reviewer's snippets
+
+The [replay script](../../native/bench/review_snippets.py) regenerates the
+reviewer's seed-3 stream of integers, fractions, quoted numbers, exponents,
+negative values and nulls. It checks parsed records against the appropriate
+CLI before timing each command with a file argument. The table gives
+seven-run medians in milliseconds at `ddb3cdb`, pinned to the same eight
+physical cores as the throughput matrix. See [traces, CPU, peak RSS and
+dispersion](results/review-snippets.csv). As with the matrix, the Python
+parent sets a floor on reported RSS.
+
+| Command | Rust engine | 20k Rust | 20k reference | 100k Rust | 100k reference |
+|---|---|---:|---:|---:|---:|
+| `grep '{{x}} > 2'` | Rust | 5.439 | 139.830 Perl | 15.159 | 510.166 Perl |
+| `grep '{{x}} > 2 and 1'` | Rust | 5.609 | 136.795 Perl | 15.319 | 513.599 Perl |
+| `grep '1; {{x}} > 2'` | Rust | 5.501 | 141.038 Perl | 14.928 | 514.204 Perl |
+| `xform '{{q}} = 1; 1'` | Rust | 5.445 | 165.748 Perl | 15.445 | 646.083 Perl |
+| `xform --lang js 'r.q = 1'` | Rust + Node | 243.006 | 130.935 TS | 902.911 | 213.103 TS |
+
+For the `and` test with JSON::PP at 20,000 records, Rust took 6.293 ms
+versus Perl's 788.788 ms. The first four commands no longer launch an
+interpreter. The explicit JS assignment still took **1.86×** the TS time
+at 20,000 rows and **4.24×** at 100,000. The JS filter above took **2.36×**
+the TS time. The larger 100,000-row JS assignment exchanges complete
+records with Node over pipes. Do not generalize the compiled filter
+speedup to arbitrary user programs.
+
+```sh
+python3 native/bench/review_snippets.py --output review-snippets.csv
+```
+
 ## Arithmetic and parser experiments
 
 [Seven interleaved trials](results/arithmetic.csv) on the same 1 GB input

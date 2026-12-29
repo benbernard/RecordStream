@@ -28,8 +28,15 @@ impl Axis {
             let v = if k == "FIELD" {
                 field.into()
             } else {
-                lookup(row, k).cloned().unwrap_or_else(|| "".into())
+                if crate::groups::container_exists(row, k).unwrap_or(false) {
+                    lookup(row, k).cloned().unwrap_or_default()
+                } else {
+                    "".into()
+                }
             };
+            if v.is_null() {
+                eprintln!("Use of uninitialized value $key in hash element");
+            }
             node = &mut node
                 .children
                 .entry(v.text())
@@ -111,13 +118,13 @@ fn fields(specs: &[String], rows: &[Row]) -> Option<Vec<String>> {
     let mut names = vec![];
     for row in rows {
         for spec in specs {
-            for name in crate::groups::expand(spec, row).ok()? {
+            for name in crate::groups::available(spec, row).ok()? {
                 if !names.contains(&name) {
                     names.push(name)
                 }
             }
         }
-        if specs.iter().all(|s| !s.contains(['!', '@'])) {
+        if specs.iter().all(|s| !s.contains(['!', '@', '/'])) {
             break;
         }
     }
@@ -254,7 +261,10 @@ pub fn parse(args: &[String]) -> Option<Operation> {
                 if pins.get("FIELD").is_some_and(|v| v != k) {
                     continue;
                 }
-                let v = lookup(&row, k).cloned().unwrap_or_else(|| "".into());
+                if !crate::groups::container_exists(&row, k).ok()? {
+                    continue;
+                }
+                let v = lookup(&row, k).cloned().unwrap_or_default();
                 cells.insert((x.touch(&row, k), y.touch(&row, k)), v);
             }
         }
@@ -263,6 +273,10 @@ pub fn parse(args: &[String]) -> Option<Operation> {
         if records {
             for (j, tuple) in &lines {
                 let mut r: Row = y.names.iter().cloned().zip(tuple.iter().cloned()).collect();
+                if x.names.is_empty() {
+                    eprintln!("Use of uninitialized value $last_x_value in hash element");
+                    r.insert(String::new(), "".into());
+                }
                 for (i, t) in &cols {
                     place(
                         &mut r,

@@ -5,6 +5,25 @@ use crate::{
 };
 use regex::Regex;
 
+fn formats_list(value: &str) -> Option<Vec<String>> {
+    if let Ok(formats) = serde_json::from_str(value) {
+        return Some(formats);
+    }
+    let names = value.strip_prefix('[')?.strip_suffix(']')?.trim();
+    names
+        .trim_end_matches(',')
+        .split(',')
+        .map(|item| {
+            let item = item.trim();
+            let q = item.chars().next().filter(|c| matches!(c, '\'' | '"'))?;
+            let name = item.strip_prefix(q)?.strip_suffix(q)?;
+            name.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_')
+                .then(|| name.to_string())
+        })
+        .collect()
+}
+
 pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
     let mut strict = false;
     let mut verbose = false;
@@ -31,7 +50,10 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
                     value
                 };
                 if value.starts_with('[') {
-                    let Ok(parsed) = serde_json::from_str::<Vec<String>>(value) else {
+                    // The Perl CLI accepts a Perl array literal, including
+                    // single-quoted format names. Decode the literal subset
+                    // directly, without evaluating arbitrary option text.
+                    let Some(parsed) = formats_list(value) else {
                         let name = flag.trim_start_matches('-').to_string();
                         return Some(Box::new(move |_, _| {
                             eprintln!("eval of option {name} failed. syntax error at input");
@@ -51,6 +73,7 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
             if strict && fast {
                 return Some(Box::new(move |_, _| {
                     eprintln!("only one option from 'strict' or 'fast' required");
+                    crate::help::show(&["fromapache".into(), "--help".into()]).ok()?;
                     Some(Flow::Exit(1))
                 }));
             }
@@ -68,6 +91,10 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
             return Some(Flow::Next);
         };
         let text = std::str::from_utf8(line).ok()?;
+        if ftp && text.is_empty() {
+            eprintln!("must supply xferlog line");
+            return Some(Flow::Exit(255));
+        }
         let mut row = Row::new();
         let Some(caps) = re.captures(text) else {
             if ftp {

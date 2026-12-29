@@ -6,6 +6,15 @@ use std::{io, sync::OnceLock};
 pub static TYPESCRIPT: OnceLock<bool> = OnceLock::new();
 
 pub fn check_index(name: &str, row: &Row) -> io::Result<()> {
+    if !TYPESCRIPT.get().copied().unwrap_or_default()
+        && name
+            .split('/')
+            .next()
+            .and_then(|key| key.strip_prefix('#'))
+            .is_some_and(|i| !i.is_empty() && i.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return Err(io::Error::other("Not an ARRAY reference"));
+    }
     if name.split_once("/#index").is_some_and(|(before, after)| {
         (after.is_empty() || after.starts_with('/'))
             && matches!(crate::expr::lookup(row, before), Some(Value::Array(_)))
@@ -53,10 +62,45 @@ pub fn parse(spec: &str) -> io::Result<Row> {
     ]))
 }
 
+/// Perl drops a trailing separator during keyspec parsing, except
+/// when it is itself the quoted last character of the field name.
+pub fn canonical_key(key: &str) -> &str {
+    if TYPESCRIPT.get().copied().unwrap_or_default() || key.ends_with(r"\/") {
+        key
+    } else {
+        key.strip_suffix('/').unwrap_or(key)
+    }
+}
+
+/// Probing a missing container in has_key_spec leaves an undef entry
+/// for the first absent part. It does not construct the rest of the path.
+pub fn select(spec: &str, row: &mut Row) -> io::Result<Vec<String>> {
+    let fields = available(spec, row)?;
+    if !TYPESCRIPT.get().copied().unwrap_or_default() {
+        for key in spec.split(',').filter(|key| !key.starts_with('!')) {
+            let key = canonical_key(key);
+            let resolved = key.strip_prefix('@').map(|s| fuzzy(row, s));
+            let name = resolved.as_deref().unwrap_or(key);
+            for (i, _) in name.match_indices('/') {
+                let prefix = &name[..i];
+                if prefix.ends_with('\\') {
+                    continue;
+                }
+                if crate::expr::lookup(row, prefix).is_none_or(|v| v.is_null()) {
+                    crate::expr::path_mut(row, prefix);
+                    break;
+                }
+            }
+        }
+    }
+    Ok(fields)
+}
+
 pub fn expand(spec: &str, row: &Row) -> io::Result<Vec<String>> {
     let mut result = vec![];
     for key in spec.split(',') {
         if !key.starts_with('!') {
+            let key = canonical_key(key);
             result.push(
                 key.strip_prefix('@')
                     .map(|s| fuzzy(row, s))
@@ -138,7 +182,10 @@ pub fn available(spec: &str, row: &Row) -> io::Result<Vec<String>> {
     for field in fields.drain(..) {
         // A regex walk already found its containers, also for the
         // literal #index path that Perl rejects only on access.
-        if field.contains("/#index/") || container_exists(row, &field)? {
+        if field.ends_with("/#index")
+            || field.contains("/#index/")
+            || container_exists(row, &field)?
+        {
             kept.push(field);
         }
     }
@@ -157,10 +204,14 @@ pub fn container_exists(row: &Row, spec: &str) -> io::Result<bool> {
         node = match node {
             None | Some(Value::Null) => return Ok(false),
             Some(Value::Object(map)) => map.get(part.as_ref()),
-            Some(Value::Array(arr)) => part
-                .strip_prefix('#')
-                .and_then(|i| i.parse::<usize>().ok())
-                .and_then(|i| arr.get(i)),
+            Some(Value::Array(arr)) => {
+                let Some(i) = part.strip_prefix('#').and_then(|i| i.parse::<usize>().ok()) else {
+                    return Err(io::Error::other(format!(
+                        "Cannot select non-numeric index: {part}"
+                    )));
+                };
+                arr.get(i)
+            }
             _ => {
                 return Err(io::Error::other(format!(
                     "Cannot look for {part} in scalar"

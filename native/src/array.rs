@@ -2,7 +2,7 @@
 //! preserves Perl's all-or-nothing behavior on invalid arrays and lets us
 //! validate without retaining a file-sized DOM.
 use crate::value::Value;
-use crate::{expr::Row, flat::Flat, stream::decode};
+use crate::{expr::Row, flat::Flat};
 use std::io::{self, BufRead, BufReader, BufWriter, Read, Seek, Write};
 use tempfile::spooled_tempfile;
 
@@ -12,6 +12,7 @@ enum State {
     First,
     Next,
     Object,
+    Other,
     Separator,
 }
 
@@ -39,7 +40,7 @@ fn arrays(
         }
         let mut pos = 0;
         while pos < buf.len() {
-            if state != Object {
+            if !matches!(state, Object | Other) {
                 let c = buf[pos];
                 pos += 1;
                 state = match (&state, c) {
@@ -55,11 +56,36 @@ fn arrays(
                         depth = 1;
                         Object
                     }
+                    (First | Next, b'[' | b'"' | b'-' | b'0'..=b'9' | b't' | b'f' | b'n') => {
+                        pos -= 1;
+                        Other
+                    }
                     _ => return Ok(false),
                 };
                 continue;
             }
             let start = pos;
+            if state == Other {
+                // A delimiter outside an inner array ends a scalar or a
+                // nested array. Leave that delimiter for Separator.
+                while pos < buf.len() {
+                    match buf[pos] {
+                        _ if escaped => escaped = false,
+                        b'\\' if quoted => escaped = true,
+                        b'"' => quoted = !quoted,
+                        _ if quoted => (),
+                        b'[' => depth += 1,
+                        b',' | b']' if depth == 0 => break,
+                        b']' => depth -= 1,
+                        _ => (),
+                    }
+                    pos += 1;
+                }
+                if pos == buf.len() {
+                    raw.extend_from_slice(&buf[start..pos]);
+                    continue;
+                }
+            }
             while pos < buf.len() && depth != 0 {
                 if escaped {
                     pos += 1;
@@ -93,7 +119,7 @@ fn arrays(
             if let Some(flat) = fields.is_empty().then(|| Flat::parse(&raw)).flatten() {
                 flat.write(&mut encoded, None);
             } else {
-                let Some(mut row) = decode(&raw, false) else {
+                let Some(mut row) = crate::json::array_item(&raw) else {
                     return Ok(false);
                 };
                 if !fields.is_empty() {
@@ -151,9 +177,13 @@ impl Import {
             return self.one(io::stdin(), "NONE", out);
         }
         for path in &self.files {
-            let Ok(file) = std::fs::File::open(path) else {
-                eprintln!("Could not open file: {path}");
-                return Ok(255);
+            let file = match std::fs::File::open(path) {
+                Ok(f) if f.metadata().is_ok_and(|m| m.is_dir()) => continue,
+                Ok(f) => f,
+                Err(e) => {
+                    eprintln!("Could not open file: {e}");
+                    return Ok(e.raw_os_error().unwrap_or(255));
+                }
             };
             let status = self.one(file, path, out)?;
             if status != 0 {
@@ -210,7 +240,22 @@ fn split_in_any_byte() {
                 .clone()
         );
     }
-    for bad in ["[{},]", "[{}{}]", "[1]", "[{}]??"] {
+    let mixed = r#"[1,"a,]\\",null,{"v":2}]"#;
+    for cap in 1..mixed.len() {
+        let mut rows = Vec::new();
+        assert!(arrays(
+            BufReader::with_capacity(cap, mixed.as_bytes()),
+            &[],
+            &mut rows,
+            &mut 0
+        )
+        .unwrap());
+        assert_eq!(
+            rows,
+            b"{\"1\":null}\n{\"a,]\\\\\":null}\n{\"\":null}\n{\"v\":2}\n"
+        );
+    }
+    for bad in ["[{},]", "[{}{}]", "[1x]", "[{}]??"] {
         assert!(
             !arrays(bad.as_bytes(), &[], io::sink(), &mut 0).unwrap(),
             "{bad}"

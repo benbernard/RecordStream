@@ -55,6 +55,7 @@ jobs:
           python native/tests/exports.py
           python native/tests/literals.py --report literals.json
           python native/diff.py --report differences.json
+          python native/diff.py --group fuzz --report fuzz.json
           python native/bench/run.py --sizes empty,ten,short --cases grep,xform,eval,sort,collate,fromcsv --runs 3 --require-native
       - name: Exercise local file and database drivers
         if: matrix.platform == 'linux-x64'
@@ -75,6 +76,7 @@ jobs:
           python native/coverage.py differences.json drivers.json > coverage.md
           python native/tests/literals.py --report literals-xs.json
           python native/diff.py --group data --report xs.json
+          python native/diff.py --group fuzz --report fuzz-xs.json
       - uses: actions/upload-artifact@v4
         if: matrix.platform == 'linux-x64' && always()
         with:

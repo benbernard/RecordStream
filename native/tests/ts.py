@@ -74,6 +74,10 @@ def adapt(c):
             if not args[n].startswith("recs-"):
                 args[n]="recs-"+args[n]
             if args[n]=="recs-xform":args[n+1:n+1]=["--lang","js"]
+    # Second-moment accumulators are public registry aliases in TS
+    # only. Perl's registry rejects the same command line with exit 255.
+    if k=="collate" and "ord2" in " ".join(args):
+        args.insert(0,"--ts")
     # TS skips scalar inputs to unarray. Perl rejects them.
     if k in ("grep","xform","assert","eval","annotate","generate","join","substream","decollate") and "--shell" not in args:
         args.insert(0,"--ts")
@@ -132,7 +136,7 @@ def verify(c,work,exe,env):
                 if lines!=[f"{row['name']},{row['score']}" for row in rows]:return "fail","wrong CSV group"
             elif list(map(json.loads,lines))!=rows:return "fail","wrong JSON group"
     if expected==actual:return "pass",""
-    if args[0]=="collate" and "ord2" in " ".join(args):
+    if c["args"][0]=="collate" and "ord2" in " ".join(args):
         a,b=actual[0]["result"],expected[0]["result"]
         if isinstance(a,dict) and a.keys()==b.keys() and all(
                 a[k]==b[k] or math.isclose(a[k],b[k],rel_tol=1e-13,abs_tol=1e-14) for k in a):return "pass",""

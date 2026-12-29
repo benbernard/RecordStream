@@ -282,11 +282,24 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
         [key, _, tail @ ..] if matches!(key.as_str(), "--fk" | "--filename-key") => tail,
         _ => args,
     };
-    let dry = args
-        .first()
-        .is_some_and(|s| s == "-n" || s == "--n" || (ts && s == "--dry-run"));
-    let show = dry || args.first().is_some_and(|s| s == "--show-chain");
-    let args = &args[usize::from(show)..];
+    let mut dry = false;
+    let mut show = false;
+    let mut args = args;
+    while let Some((flag, rest)) = args.split_first() {
+        match flag.as_str() {
+            "-n" | "--n" => dry = true,
+            "--dry-run" if ts => dry = true,
+            "--show-chain" => (),
+            _ => break,
+        }
+        show = true;
+        args = rest;
+    }
+    if !ts && args.first().is_some_and(|name| !name.starts_with("recs-")) {
+        eprintln!("First chained command must be standard recs command not shell command!");
+        crate::help::show(&["chain".into(), "--help".into()])?;
+        return Ok(1);
+    }
     let mut stages = vec![];
     let mut files = vec![];
     let mut indent = 1;
@@ -312,11 +325,6 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
                 && include_str!("../options.tsv")
                     .lines()
                     .any(|s| s.split('\t').next() == Some(name));
-        if i == 0 && !recs && !ts {
-            return Err(io::Error::other(
-                "First chained command must be standard recs command not shell command!",
-            ));
-        }
         if show && ts {
             let kind = if recs && !name.starts_with("recs-") {
                 "recs"
