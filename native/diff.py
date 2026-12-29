@@ -595,7 +595,7 @@ def check(case):
         # JSON::XS walks tied hashes in iterator order. These fixtures
         # have one such two-key object. Only accept the swapped order,
         # leaving every other byte, the diagnostic and the status intact.
-        ordered = re.sub(rb'"h":\{"w":2,"q":(\d+)\}', rb'"h":{"q":\1,"w":2}', perl[0])
+        ordered = re.sub(rb'"h":\{"w":(\d+),"q":(\d+)\}', rb'"h":{"q":\2,"w":\1}', perl[0])
         if ordered != perl[0]:
             expected = (ordered, *perl[1:])
             reason = "JSON::XS tied hash enumeration order in annotate"

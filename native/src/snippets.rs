@@ -795,6 +795,7 @@ pub struct Runner {
     group_keys: crate::groups::RecordKeys,
     seen: bool,
     forced: usize,
+    stopped: bool,
 }
 impl Runner {
     pub fn for_stage(args: &[String]) -> Option<Self> {
@@ -823,6 +824,7 @@ impl Runner {
             group_keys: Default::default(),
             seen: false,
             forced: 0,
+            stopped: false,
         })
     }
     pub fn scoped(&self, id: u64) -> Self {
@@ -837,9 +839,13 @@ impl Runner {
             group_keys: Default::default(),
             seen: false,
             forced: 0,
+            stopped: false,
         }
     }
     pub fn push(&mut self, row: Row, out: &mut Vec<u8>) -> io::Result<()> {
+        if self.stopped {
+            return Ok(());
+        }
         if self.line == 0 && self.pending.is_empty() && !self.options.pre.is_empty() {
             self.evaluate(&Row::new(), "-", "pre", out)?;
         }
@@ -945,6 +951,13 @@ impl Runner {
             .unwrap_or_else(|| row.clone());
         if let Some(Value::String(text)) = result.remove("printed") {
             out.write_all(text.as_bytes())?
+        }
+        if let Some(Value::String(control)) = result.remove("control") {
+            if control == "last" {
+                self.stopped = true;
+                self.pending.clear();
+            }
+            return Ok(0);
         }
         let value = result.remove("value");
         if phase == "code" {
@@ -1128,6 +1141,7 @@ impl Runner {
             && o.post.is_empty()
             && ![
                 "push_input",
+                "last",
                 "STDIN",
                 "readline",
                 "<>",
@@ -1140,7 +1154,7 @@ impl Runner {
             ]
             .iter()
             .any(|s| o.code.contains(s));
-        for name in std::mem::take(&mut self.options.files) {
+        'files: for name in std::mem::take(&mut self.options.files) {
             let source: Box<dyn Read> = if name == "-" {
                 Box::new(io::stdin())
             } else {
@@ -1201,6 +1215,9 @@ impl Runner {
                 };
                 if code != 0 {
                     return Ok(code);
+                }
+                if self.stopped {
+                    break 'files;
                 }
             }
         }

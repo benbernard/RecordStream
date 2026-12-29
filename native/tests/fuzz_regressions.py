@@ -92,6 +92,10 @@ def cases(Case):
     yield case(["collate", "-k", "a/#-1", "-a", "count"], '{"a":[5]}\n', "invalid array index")
     for key in ("h/q", "l/#0"):
         yield case(["multiplex", "-k", key, "recs-xform", "{{z}}=1"], grouped, "multiplex nested " + key)
+    for op in ("grep", "xform", "eval"):
+        for control in ("last", "next", "return undef"):
+            yield case([op, control + " if {{a}}==2; {{z}}=1"], '{"a":1}\n{"a":2}\n{"a":3}\n', op + " " + control)
+    yield case(["xform", "--post-snippet", 'print "post\\n"', "last if {{a}}==1"], pair, "last followed by post hook")
     for j, opts in enumerate((["-k", "h"], ["-k", "h/q"], ["-k", "x", "--no-bucket"])):
         yield case(["collate", *opts, "-a", "h/z=count"], grouped, f"colliding parent {j}")
     yield case(["collate", "-k", "h", "-a", "h/z=count"], '{"h":"a"}\n', "scalar parent")

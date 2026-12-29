@@ -261,6 +261,10 @@ while(1){
     $r=undef if !$sdk && $mode eq 'xform' && $q->{phase} ne 'code';
     @inputs=();@outputs=();$suppress=0;
     my ($result,$printed,$failure)= (undef,'',undef);
+    # Perl snippets can transfer control to the surrounding input loop.
+    # A bare block supplies that target. Only next runs its continue
+    # block, and an ordinary return (even undef) reaches the assignment.
+    my $control = "last";
     {
         local *STDOUT;
         open STDOUT,'>',\$printed or die $!;
@@ -279,6 +283,9 @@ while(1){
             elsif ($mode eq 'aggregate') { $result={__exception=>$error} }
             else { print STDERR $error; exit 255 }
         }
+        $control = undef;
+    } continue {
+        $control = "next" if defined $control;
     }
     if(defined $failure){print $codec->encode({error=>$failure}),"\n";next}
     utf8::decode($printed);
@@ -287,6 +294,7 @@ while(1){
     if($mode eq 'grep'||$mode eq 'assert'){$result=undef}
     # For xform the return value is the same record. Send it just once.
     my $reply={truth=>$truth};
+    $reply->{control}=$control if defined $control;
     $reply->{changes}=$changes if defined $changes;
     $reply->{r}=$r if $mode ne 'xform' && !defined $changes;
     $reply->{value}=$result if defined($result);
