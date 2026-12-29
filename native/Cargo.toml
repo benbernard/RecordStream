@@ -7,7 +7,8 @@ publish = false
 [dependencies]
 base64 = "0.22"
 memchr = "2"
-serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+num-bigint = "0.4"
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip", "arbitrary_precision"] }
 rayon = "1"
 tempfile = "3"
 

@@ -571,7 +571,7 @@ impl View {
         if let Some(job) = self.running.take() {
             if job.legacy.is_null()
                 && job.config["enabled"] == true
-                && !command::previewable(&job.config)
+                && !command::replayable(&job.config)
             {
                 let key = format!("{}:{}", job.input, job.stage);
                 self.paused.insert(job.stage);
@@ -592,7 +592,7 @@ impl View {
     }
 
     fn stopped(&mut self, stage: &str, message: &str, cancelled: bool) {
-        if !stage.is_empty() && !command::previewable(&self.s["stages"][stage]["config"]) {
+        if !stage.is_empty() && !command::replayable(&self.s["stages"][stage]["config"]) {
             // An explicit change at or above a failed command (including
             // re-enabling it) can retry the original command on this input.
             // The failure blocks ordinary navigation. A cancellation revokes
@@ -627,13 +627,40 @@ impl View {
 
     fn stage_input_change(&self) -> Option<StageInputChange> {
         let ids = path(&self.s);
-        let inputs = ids
-            .iter()
-            .rev()
-            .find_map(|id| output(&self.s, text(id))["stageInputs"].as_object())?;
+        let last = self.saved_boundary()?;
+        let latest = output(&self.s, text(&ids[last]));
+        let inputs = latest["stageInputs"].as_object();
         let mut first_changed = None;
         let mut last_missing = None;
-        for (file, dependency) in inputs {
+        if latest["checkedFiles"] != true {
+            // A result from an older release may never have recorded the
+            // lookup table. A timestamp taken now cannot verify that result.
+            // Protect the offline copy, otherwise recompute from the first
+            // unverified read with the usual saved-command guard.
+            for (i, id) in ids[..=last].iter().enumerate() {
+                let cfg = &self.s["stages"][text(id)]["config"];
+                if cfg["enabled"] != true {
+                    continue;
+                }
+                let Ok(files) = command::file_operands(cfg) else {
+                    continue;
+                };
+                for file in files.paths() {
+                    if inputs.is_some_and(|m| {
+                        m.get(file)
+                            .is_some_and(|d| num(&d["index"]) <= i && num(&d["lastIndex"]) >= i)
+                    }) {
+                        continue;
+                    }
+                    if Path::new(file).is_file() {
+                        first_changed.get_or_insert(i);
+                    } else {
+                        last_missing = Some(i);
+                    }
+                }
+            }
+        }
+        for (file, dependency) in inputs.into_iter().flatten() {
             let index = num(&dependency["index"]);
             if index >= ids.len() {
                 continue;
@@ -788,7 +815,7 @@ impl View {
         if self.gated(&job.stage)
             && job.config["enabled"] == true
             && !legacy
-            && !command::previewable(&job.config)
+            && !command::replayable(&job.config)
             && self
                 .consent
                 .get(&self.approval_key(&job.stage))
@@ -801,7 +828,13 @@ impl View {
                 // Re-evaluate its availability even though it did not run.
                 self.form.due = Some(Instant::now());
             } else if self.modal == Main {
-                self.message = "Command paused · press r to run on this input".into();
+                self.message = match self.input_notice {
+                    Some(notice) => format!(
+                        "{notice} · press r to run saved {}",
+                        command::name(&job.config)
+                    ),
+                    None => "Command paused · press r to run on this input".into(),
+                };
             }
             return;
         }

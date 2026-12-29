@@ -167,7 +167,7 @@ fn decode(line: &[u8], number: usize) -> io::Result<Option<V>> {
     if line.iter().all(u8::is_ascii_whitespace) {
         return Ok(None);
     }
-    let row: V = serde_json::from_slice(line).map_err(|e| {
+    let row: V = crate::extensions::json_value(line).map_err(|e| {
         if let Err(utf8) = std::str::from_utf8(line) {
             return io::Error::other(format!(
                 "Invalid UTF-8 on line {number}, byte {}",
@@ -214,21 +214,63 @@ pub fn check_records(path: &Path, mut check: impl FnMut() -> io::Result<()>) -> 
     Ok(())
 }
 
-// Compare by JSON value, independently of numeric spelling. Preserve integer
-// keys exactly, including adjacent IDs above the precision of f64.
+// Compare decimal values without converting them to f64. A float cast can
+// merge adjacent large IDs even when the source spells both as integers.
+fn decimal_key(n: &Number) -> Number {
+    let raw = n.as_str();
+    let unsigned = raw.trim_start_matches('-');
+    if !unsigned.contains(['.', 'e', 'E'])
+        && (unsigned.len() <= 129 || unsigned.len() - unsigned.trim_end_matches('0').len() <= 128)
+    {
+        return if raw == "-0" {
+            Number::from(0)
+        } else {
+            n.clone()
+        };
+    }
+    let (mantissa, exponent) = unsigned.split_once(['e', 'E']).unwrap_or((unsigned, "0"));
+    let Ok(exp) = exponent.parse::<i64>() else {
+        return n.clone();
+    };
+    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let digits = format!("{whole}{fraction}");
+    let nonzero = digits.trim_start_matches('0');
+    if nonzero.is_empty() {
+        return Number::from(0);
+    }
+    let coeff = nonzero.trim_end_matches('0');
+    let power = i128::from(exp) - fraction.len() as i128 + (nonzero.len() - coeff.len()) as i128;
+    let mut result = if raw.starts_with('-') {
+        "-".to_owned()
+    } else {
+        String::new()
+    };
+    // Bound any expansion caused by an exponent in an untrusted input.
+    if (0..=128).contains(&power) {
+        result.push_str(coeff);
+        result.extend(std::iter::repeat_n('0', power as usize));
+    } else if (-128..0).contains(&power) {
+        let point = coeff.len() as i128 + power;
+        if point > 0 {
+            let (head, tail) = coeff.split_at(point as usize);
+            result.push_str(head);
+            result.push('.');
+            result.push_str(tail);
+        } else {
+            result.push_str("0.");
+            result.extend(std::iter::repeat_n('0', (-point) as usize));
+            result.push_str(coeff);
+        }
+    } else {
+        result.push_str(&format!("{coeff}e{power}"));
+    }
+    result.parse().unwrap_or_else(|_| n.clone())
+}
+
 fn comparison_key(mut value: V) -> V {
     fn normalize(value: &mut V) {
         match value {
-            V::Number(n) if n.is_f64() => {
-                let f = n.as_f64().unwrap();
-                if f.fract() == 0.0 && f >= i64::MIN as f64 && f < u64::MAX as f64 {
-                    *value = if f < 0.0 {
-                        (f as i64).into()
-                    } else {
-                        (f as u64).into()
-                    };
-                }
-            }
+            V::Number(n) => *n = decimal_key(n),
             V::Array(a) => a.iter_mut().for_each(normalize),
             V::Object(obj) => obj.values_mut().for_each(normalize),
             _ => {}
@@ -369,92 +411,96 @@ impl Page {
     }
 }
 
-fn integer_mean(sum: i128, n: usize) -> String {
-    let n = n as u128;
-    let abs = sum.unsigned_abs();
-    let mut whole = abs / n;
-    let mut part = ((abs % n) * 1000 + n / 2) / n;
-    if part == 1000 {
-        whole += 1;
-        part = 0;
-    }
-    let sign = if sum < 0 && whole + part > 0 { "-" } else { "" };
-    format!("{sign}{whole}.{part:03}")
-}
-
-// Use the histogram to find both middle ranks. Retaining every repeated
-// value just to compute the median would defeat paged inspection.
+// Use the histogram rather than holding every row for the median. Put
+// decimal values on a common scale so adjacent IDs stay ordered and adding
+// two central ranks cannot overflow. Display the mean to three places.
 fn numeric_summary(counts: &HashMap<Option<V>, usize>) -> V {
-    // Readers such as fromcsv produce strings. For a mixed JSON column
-    // honor actual numbers and keep strings out of the arithmetic.
+    use num_bigint::BigInt;
+
+    fn formatted(units: &BigInt, places: usize) -> String {
+        let mut digits = units.magnitude().to_string();
+        if digits.len() <= places {
+            digits.insert_str(0, &"0".repeat(places + 1 - digits.len()));
+        }
+        digits.insert(digits.len() - places, '.');
+        if units.sign() == num_bigint::Sign::Minus {
+            digits.insert(0, '-');
+        }
+        digits
+    }
+
+    // CSV columns are strings. In a mixed column keep text out of the
+    // arithmetic and count only JSON numbers.
     let text_column = !counts.keys().flatten().any(V::is_number);
-    let mut numbers = vec![];
+    let mut numbers = Vec::new();
     let mut total = 0;
+    let mut scale = 0;
     for (value, &count) in counts {
         let n = match value {
             Some(V::Number(n)) => n.clone(),
             Some(V::String(s)) if text_column => {
                 let s = s.trim();
-                if let Ok(i) = s.parse::<i64>() {
-                    Number::from(i)
-                } else if let Ok(u) = s.parse::<u64>() {
-                    Number::from(u)
-                } else if let Some(f) = s.parse().ok().and_then(Number::from_f64) {
-                    f
+                if let Ok(n) = s.parse::<Number>() {
+                    decimal_key(&n)
+                } else if let Ok(n) = s.parse::<i128>() {
+                    Number::from_i128(n).unwrap()
+                } else if let Some(n) = s.parse().ok().and_then(Number::from_f64) {
+                    decimal_key(&n)
                 } else {
                     continue;
                 }
             }
             _ => continue,
         };
-        numbers.push((n, count));
+        // Do not allocate a power of ten specified by an unbounded exponent.
+        // Frequencies and filters are still exact outside this display limit.
+        let raw = n.as_str();
+        if raw.len() > 1024 || raw.contains(['e', 'E']) {
+            return V::Null;
+        }
+        let places = raw
+            .split_once('.')
+            .map_or(0, |(_, fraction)| fraction.len());
+        scale = scale.max(places);
+        let Ok(units) = raw.replace('.', "").parse::<BigInt>() else {
+            return V::Null;
+        };
+        numbers.push((units, places, count, n));
         total += count;
     }
     if total == 0 {
         return V::Null;
     }
-    let float = |n: &Number| n.as_f64().unwrap();
-    numbers.sort_by(|(a, _), (b, _)| match (a.as_i128(), b.as_i128()) {
-        (Some(x), Some(y)) => x.cmp(&y),
-        _ => float(a).total_cmp(&float(b)),
-    });
+    let ten = BigInt::from(10u8);
+    let mut sum = BigInt::default();
+    for (units, places, count, _) in &mut numbers {
+        if *places < scale {
+            *units *= ten.pow((scale - *places) as u32);
+        }
+        sum += &*units * *count;
+    }
+    numbers.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     let rank = |mut k: usize| {
-        for (n, count) in &numbers {
+        for (units, _, count, _) in &numbers {
             if k < *count {
-                return n;
+                return units;
             }
             k -= count;
         }
         unreachable!()
     };
-    let (low, high) = (rank((total - 1) / 2), rank(total / 2));
-    let median = if low == high {
-        low.to_string()
-    } else if let (Some(a), Some(b)) = (low.as_i128(), high.as_i128()) {
-        integer_mean(a + b, 2)
-            .trim_end_matches('0')
-            .trim_end_matches('.')
-            .to_owned()
+    let middle = (rank((total - 1) / 2) + rank(total / 2)) * 5u8;
+    let midpoint = formatted(&middle, scale + 1);
+    let median = midpoint.trim_end_matches('0').trim_end_matches('.');
+    let divisor = ten.pow(scale as u32) * total;
+    let half = &divisor / 2u8;
+    let bias = if sum.sign() == num_bigint::Sign::Minus {
+        -half
     } else {
-        float(low).midpoint(float(high)).to_string()
+        half
     };
-    let sum = numbers.iter().try_fold(0i128, |s, (n, count)| {
-        s.checked_add(n.as_i128()?.checked_mul(*count as i128)?)
-    });
-    let mean = if let Some(sum) = sum {
-        integer_mean(sum, total)
-    } else {
-        let x: f64 = numbers
-            .iter()
-            .map(|(n, count)| float(n) * (*count as f64 / total as f64))
-            .sum();
-        if x.abs() > 1e20 {
-            format!("{x:.3e}")
-        } else {
-            format!("{x:.3}")
-        }
-    };
-    json!({"min": numbers[0].0, "max": numbers.last().unwrap().0,
+    let mean = formatted(&((sum * 1000u16 + bias) / divisor), 3);
+    json!({"min": numbers[0].3, "max": numbers.last().unwrap().3,
         "mean":mean, "median":median})
 }
 
@@ -573,6 +619,45 @@ mod tests {
     }
 
     #[test]
+    fn decimal_equivalence_keeps_ids_exact_and_limits_exponent_expansion() {
+        let key = |s: &str| decimal_key(&s.parse().unwrap());
+        for (left, right) in [
+            ("-0.0", "0"),
+            (
+                "0.10000000000000000000000000000001",
+                "10000000000000000000000000000001e-32",
+            ),
+            ("12.3000e1", "123"),
+            ("18446744073709551617", "1844674407370955161.7e1"),
+            ("-0.030000", "-3e-2"),
+            ("1e-10000", "10e-10001"),
+        ] {
+            assert_eq!(key(left), key(right), "{left} and {right}");
+        }
+        assert_ne!(key("18446744073709551617"), key("18446744073709551616.0"));
+        assert_eq!(key(&format!("1{}", "0".repeat(129))), key("1e129"));
+        let huge = key("1e-10000");
+        assert!(huge.as_str().len() < 16);
+        let counts = HashMap::from([(Some(V::Number(huge)), 1)]);
+        assert!(numeric_summary(&counts).is_null());
+    }
+
+    #[test]
+    fn a_reserved_looking_field_is_still_an_ordinary_key() {
+        for key in [
+            "$serde_json::private::Number",
+            r"\u0024serde_json::private::Number",
+        ] {
+            let input = format!(r#"{{"x":{{"{key}":"42","n":18446744073709551617}}}}"#);
+            let row = decode(input.as_bytes(), 1).unwrap().unwrap();
+            assert_eq!(row["x"]["$serde_json::private::Number"], "42");
+            assert_eq!(row["x"]["n"].to_string(), "18446744073709551617");
+            let row = crate::extensions::json_value(&serde_json::to_vec(&row).unwrap()).unwrap();
+            assert!(row["x"].is_object());
+        }
+    }
+
+    #[test]
     fn spotlight_uses_both_middle_ranks_and_exact_integer_totals() {
         let counts = HashMap::from([
             (Some(json!(-4)), 2),
@@ -588,6 +673,11 @@ mod tests {
         let stats = numeric_summary(&large);
         assert_eq!(stats["median"], "18446744073709551614.5");
         assert_eq!(stats["mean"], "18446744073709551614.500");
-        assert_eq!(integer_mean(1999, 2000), "1.000");
+        let rounded = HashMap::from([(Some(json!(1)), 1999), (Some(json!(0)), 1)]);
+        assert_eq!(numeric_summary(&rounded)["mean"], "1.000");
+        let fraction = HashMap::from([(Some(json!(-1.001)), 1), (Some(json!(-1)), 1)]);
+        let stats = numeric_summary(&fraction);
+        assert_eq!(stats["median"], "-1.0005");
+        assert_eq!(stats["mean"], "-1.001");
     }
 }

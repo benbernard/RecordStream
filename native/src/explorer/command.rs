@@ -91,6 +91,9 @@ pub fn parse_stage(segment: &str) -> io::Result<V> {
     if name.is_empty() || name == "!" || name.starts_with('-') {
         return Err(invalid("Expected an operation name"));
     }
+    if name == "explorer" && args.first().is_some_and(|v| v == "--render") {
+        return render::config_from_args(&args[1..]);
+    }
     Ok(config(name, args))
 }
 
@@ -289,100 +292,15 @@ pub fn argv(cfg: &V) -> Vec<String> {
     command
 }
 
-/// Identify stage-local file operands without treating a mistyped option
-/// as a filename. Otherwise even a preview can read the wrong data.
-pub fn file_operands(cfg: &V) -> io::Result<Vec<String>> {
-    if cfg["external"] == true {
-        return Ok(vec![]);
-    }
-    if matches!(
-        text(&cfg["operationName"]),
-        "grep" | "xform" | "eval" | "assert" | "annotate" | "generate"
-    ) {
-        // Use the parser's no-I/O path. The fast evaluator handles its
-        // language switch before parsing the regular positional operands.
-        let mut words = argv(cfg);
-        if let Some(rest) = crate::arguments::fast_options(&words[1..]) {
-            words.truncate(1);
-            words.extend(rest);
-        }
-        return Ok(crate::snippets::Runner::stage_files(&words).unwrap_or_default());
-    }
-    let (op, args) = leaf_operation(cfg, |_, _| {});
-    // Avoid normalizing programs here. The CLI can read a snippet file
-    // while resolving -E, including when we only want an export preview.
-    if !local_child(op)
-        && !matches!(
-            op,
-            "frommultire"
-                | "fromkv"
-                | "flatten"
-                | "decollate"
-                | "delta"
-                | "fromcsv"
-                | "fromsplit"
-                | "fromre"
-                | "fromapache"
-                | "fromxferlog"
-                | "normalizetime"
-                | "stream2table"
-        )
-    {
-        return Ok(vec![]);
-    }
-    let mut words = vec![op.to_owned()];
-    words.extend(args.iter().map(|a| text(a).to_owned()));
-    let bad_args = || {
-        invalid(format!(
-            "recs: invalid arguments for {op}\n{} {}",
-            name(cfg),
-            arguments(cfg)
-        ))
-    };
-    // The compatibility parser inserts `--` before rejected options.
-    // Normalization can split --key=-- into two words. Count literal
-    // separators on both sides, including values, not word positions.
-    let markers = |words: &[String]| {
-        words
-            .iter()
-            .flat_map(|s| s.split('='))
-            .filter(|s| *s == "--")
-            .count()
-    };
-    let before = markers(&words);
-    crate::arguments::normalize(&mut words);
-    if markers(&words) > before {
-        return Err(bad_args());
-    }
-    if cfg["operationName"] == "multiplex" {
-        // The child sees a group, not the stage's original input stream.
-        return Ok(vec![]);
-    }
-    if op == "fromcsv" {
-        // files::delimited accepts the first unrecognized token as a path
-        // without inserting a separator. A literal file can use ./-name.
-        let mut rest = &words[1..];
-        while let Some((flag, tail)) = rest.split_first() {
-            rest = match flag.as_str() {
-                "--header" | "--strict" => tail,
-                "-f" | "--field" | "--keys" | "--key" | "-k" | "-d" | "--delim" | "--quote"
-                | "--escape" | "--filename-key" | "--fk" => tail.get(1..).ok_or_else(bad_args)?,
-                s if s.starts_with('-') && s != "-" => return Err(bad_args()),
-                _ => return Ok(rest.to_vec()),
-            };
-        }
-        return Ok(vec![]);
-    }
-    Ok(crate::arguments::sources(&words)
-        .map(|(_, files, _)| files)
-        .unwrap_or_default())
-}
+mod inputs;
+pub mod render;
+pub use inputs::file_operands;
 
 pub fn match_args(args: &[String]) -> io::Result<(&str, Option<V>)> {
     match args {
         [flag, key] if flag == "--match-missing" => Ok((key, None)),
         [flag, key, value] if flag == "--match-json" => {
-            let value = serde_json::from_str(value)
+            let value = crate::extensions::json_value(value.as_bytes())
                 .map_err(|e| invalid(format!("Expected a JSON value: {e}")))?;
             Ok((key, Some(value)))
         }
@@ -470,19 +388,20 @@ pub fn previewable(cfg: &V) -> bool {
     let name = text(&cfg["operationName"]);
     let args = list(&cfg["args"]);
     if args.iter().any(|a| {
-        matches!(
-            text(a).split('=').next(),
-            Some(
-                "--output-file"
-                    | "--output"
-                    | "--filename"
-                    | "--dlaggregator"
-                    | "--dldeaggregator"
-                    | "--snippet-file"
-                    | "-E"
-                    | "--shell"
+        let option = text(a).split('=').next();
+        // parsedate writes --output into a record field, not a file.
+        (matches!(option, Some("--output" | "-E")) && name != "parsedate")
+            || matches!(
+                option,
+                Some(
+                    "--output-file"
+                        | "--filename"
+                        | "--dlaggregator"
+                        | "--dldeaggregator"
+                        | "--snippet-file"
+                        | "--shell"
+                )
             )
-        )
     }) {
         return false;
     }
@@ -507,6 +426,31 @@ pub fn previewable(cfg: &V) -> bool {
     }
 }
 
+// A plain join needs no interpreter and can refresh a stale lookup.
+// Keep sampling opt-in because a preview has to read the entire table.
+// Only accept known bare switches here, never --operation or an alias.
+pub fn replayable(cfg: &V) -> bool {
+    if cfg["external"] != true && cfg["operationName"] == "join" {
+        return list(&cfg["args"]).iter().map(text).all(|arg| {
+            !arg.starts_with('-')
+                || matches!(
+                    arg,
+                    "-" | "--"
+                        | "--inner"
+                        | "--outer"
+                        | "--left"
+                        | "--right"
+                        | "--accumulate-right"
+                        | "--filename-key"
+                        | "--fk"
+                        | "--lang"
+                        | "-l"
+                )
+        });
+    }
+    previewable(cfg)
+}
+
 /// Export a runnable command from a compact projection of the current branch.
 /// No history, UI state or cache payload is cloned.
 pub fn export(s: &V, mode: &str) -> io::Result<String> {
@@ -515,6 +459,7 @@ pub fn export(s: &V, mode: &str) -> io::Result<String> {
     let mut input = s["inputs"][text(&s["activeInputId"])].clone();
     let mut required = Vec::new();
     let mut enabled = 0;
+    let mut xml_filename = false;
     for id in path(s) {
         let cfg = &mut plan["stages"][text(id)]["config"];
         if cfg["enabled"] != true {
@@ -522,24 +467,21 @@ pub fn export(s: &V, mode: &str) -> io::Result<String> {
         }
         valid(cfg)?;
         let files = file_operands(cfg)?;
-        required.extend(
-            files
-                .iter()
-                .filter(|f| f.as_str() != "-")
-                .map(|f| escape(f)),
-        );
-        let files_only = !files.is_empty() && !files.iter().any(|file| file == "-");
+        required.extend(files.paths().map(|f| escape(f)));
+        let files_only = !files.reads_stream();
         cfg["discardPrevious"] = json!(enabled > 0 && (independent(cfg) || files_only));
         if enabled == 0 {
             if independent(cfg) || (files_only && !file_argument(cfg)) {
                 input = json!({});
             } else if input["source"]["kind"] == "file" {
                 input["source"]["redirect"] = json!(!file_argument(cfg));
+                xml_filename = file_argument(cfg) && cfg["operationName"] == "fromxml";
             }
         }
         if mode == "chain"
             && (cfg["external"] == true
-                || !files.is_empty()
+                || files.paths().next().is_some()
+                || files_only
                 || file_argument(cfg)
                 || list(&cfg["args"]).iter().any(|v| v == "|")
                 || matches!(
@@ -565,7 +507,9 @@ pub fn export(s: &V, mode: &str) -> io::Result<String> {
                 "Use the pipe script for this pipeline. A stage needs the standalone CLI.",
             ));
         }
-        cfg["args"] = json!(&argv(cfg)[1..]);
+        let args = render::invocation(cfg, mode == "chain");
+        cfg["operationName"] = json!(args[0]);
+        cfg["args"] = json!(args[1..]);
         if mode == "chain" {
             // The native chain parser treats bare names as external commands.
             // Keep the legacy model serializer usable for TS session callers.
@@ -582,6 +526,19 @@ pub fn export(s: &V, mode: &str) -> io::Result<String> {
                 cmd
             });
         }
+    }
+    // A redirect on the first command alone can fail while a later
+    // collate still prints a count and returns success in a plain shell.
+    // Check the main input together with any named stage inputs.
+    if mode != "chain" && (enabled > 1 || input["source"]["redirect"] == false) {
+        if let Some(file) = input["source"]["path"].as_str() {
+            required.insert(0, escape(file));
+        }
+    }
+    if xml_filename {
+        // The XML reader's positional inputs are URIs, including when
+        // Explorer passes the original filename for --filename-key.
+        input["source"]["path"] = format!("file:{}", text(&input["source"]["path"])).into();
     }
     let mut pipeline = super::model::export(&plan, &input, mode);
     if let Some(records) = input["source"]["records"].as_array() {
@@ -734,7 +691,7 @@ mod tests {
 
     #[test]
     fn reject_implicit_option_files_but_keep_quoted_values_and_paths() {
-        let files = |line: &str| file_operands(&parse_stage(line).unwrap());
+        let files = |line: &str| file_operands(&parse_stage(line).unwrap()).map(|f| f.sources);
         for line in [
             "sort --bad",
             "sort -k",
@@ -834,6 +791,54 @@ mod tests {
             let cfg = parse_stage(&format!("multiplex {bad}")).unwrap();
             assert!(group_args(list(&cfg["args"])).is_none());
         }
+    }
+
+    #[test]
+    fn replay_only_plain_joins() {
+        for args in [
+            "city city places",
+            "--left --fk src a b db - late",
+            "--lang js --outer a b lookup",
+        ] {
+            let cfg = parse_stage(&format!("join {args}")).unwrap();
+            assert!(replayable(&cfg), "{args}");
+            assert!(!previewable(&cfg));
+        }
+        for cmd in [
+            "join --operation fn a b db",
+            "join --op=fn a b db",
+            "join -o fn a b db",
+            "!join a b db",
+        ] {
+            assert!(!replayable(&parse_stage(cmd).unwrap()), "{cmd}");
+        }
+    }
+
+    #[test]
+    fn only_output_operations_can_use_the_standalone_renderer() {
+        for bad in [
+            "explorer",
+            "sort",
+            "!tocsv",
+            "multiplex -k city recs-xform r",
+        ] {
+            assert!(parse_stage(&format!("recs explorer --render {bad}")).is_err());
+        }
+        for op in [
+            "tocsv -k address",
+            "multiplex -k city recs-tohtml",
+            "toprettyprint",
+        ] {
+            let cfg = parse_stage(op).unwrap();
+            let script = parse_stage(&format!("recs explorer --render {op}")).unwrap();
+            assert_eq!(cfg, script);
+            assert!(text_output(&script));
+        }
+        let cfg = parse_stage("explorer --match-json id 18446744073709551617").unwrap();
+        let args = argv(&cfg);
+        let (field, value) = match_args(&args[1..]).unwrap();
+        assert_eq!(field, "id");
+        assert_eq!(value.unwrap().to_string(), "18446744073709551617");
     }
 
     #[test]

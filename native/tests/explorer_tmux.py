@@ -2573,6 +2573,287 @@ class Explorer(unittest.TestCase):
         self.start("-s", self.active()["sessionId"])
         self.see("resumed", "4 lines", "Paris", "東京")
 
+    def assert_export_stops(self, script, file):
+        # Run without pipefail too. A successful downstream collate would
+        # otherwise obscure the reader's failure in an ordinary shell.
+        run = subprocess.run(["bash", "-c", script + '\necho "return=$?"'], cwd=self.d, env=self.env,
+                             stdin=subprocess.DEVNULL, text=True, capture_output=True, timeout=10)
+        self.assertEqual(run.stdout, "return=1\n")
+        self.assertIn(file, run.stderr)
+
+    def test_join_lookup_change_and_offline(self):
+        table = self.d / "city sizes.jsonl"
+        table.write_text(jsonlines([dict(name="Paris", pop=1), dict(name="東京", pop=2)]))
+        self.start("-p", "join name name 'city sizes.jsonl' | collate -a residents=sum,pop", "orders.csv")
+        self.see("joined", "join.*3 cached", "collate.*1 cached", "residents", r"› 1 +4")
+        before = self.tokens()
+        reader, join, last = [s["id"] for s in self.active_stages()]
+        self.quit()
+        table.write_text(jsonlines([dict(name="Paris", pop=5000), dict(name="東京", pop=2)]))
+        self.start("-s", self.active()["sessionId"])
+        self.see("changed", "Stage input changed", "join.*3 cached", "residents", "10002")
+        changed = self.tokens()
+        self.assertEqual(before[reader], changed[reader])
+        for stage in (join, last):
+            self.assertNotEqual(before[stage], changed[stage])
+        script = self.compare_exports(chain=False)
+        table.write_text(jsonlines([dict(name="Paris", pop=90), dict(name="東京", pop=3)]))
+        self.keys("X")
+        self.see("notice", "Stage input changed", "press r")
+        self.keys("Escape", "k", "r", "End")
+        self.see("rebuilt", "183", "residents", absent=("10002",))
+        self.quit()
+        old = self.tokens()
+        table.unlink()
+        self.start("-s", self.active()["sessionId"])
+        self.see("protected", "Stage input unavailable", "saved output", "183")
+        self.keys("k", "r")
+        self.see("held", "keeping saved output", "90", absent=("ERROR",))
+        self.assertEqual(old, self.tokens())
+        self.assert_export_stops(script, table.name)
+
+    def test_join_missing_extra_blocks_partial_total(self):
+        (self.d / "db.jsonl").write_text(jsonlines([dict(city="Paris", population=2), dict(city="東京", population=3)]))
+        self.start("-p", "join --left city city db.jsonl - missing.jsonl | collate -a count", "events.jsonl")
+        self.see("blocked", "join.*ERROR", "collate.*blocked", "Cannot open.*missing.jsonl")
+        for key in ("x", "c"):
+            self.assert_export_stops(self.copied("blocked-" + key, key), "missing.jsonl")
+        (self.d / "missing.jsonl").write_text(jsonlines([dict(city="Paris")]))
+        self.keys("Home", "r", "End")
+        self.see("fixed", "join.*4 cached", "collate.*1 cached", "count", r"› 1 +4")
+        self.compare_exports(chain=False)
+
+    def test_join_needs_main_input_and_lookup(self):
+        (self.d / "db.jsonl").write_text(jsonlines([dict(city="Paris", code=55)]))
+        self.start("-p", "join city city db.jsonl | tocsv -k city,code", "events.jsonl")
+        self.see("main", "join.*2 cached", "3 lines", "Paris,55")
+        script = self.compare_exports(chain=False)
+        self.assertIn("events.jsonl", script)
+        (self.d / "db.jsonl").unlink()
+        self.assert_export_stops(script, "db.jsonl")
+
+    def test_explicit_reader_files_and_chart(self):
+        for name, cmd, first, more, initial, changed in [
+            ("array", "fromjsonarray extra.json | sort -k city",
+             '[{"city":"Madrid"}]', '[{"city":"Madrid"},{"city":"Athens"}]', "1 record", "2 records"),
+            ("expand", "expandjson -k info - extra.json | collate -a count",
+             '{"info":"{}"}\n', '{"info":"{}"}\n'*2, r"› 1 +4", r"› 1 +5"),
+            ("chart", "tochart --key=price --label-key city --width 30 --no-color extra.json",
+             '{"city":"Madrid","price":1}\n', '{"city":"Athens","price":7}\n', "Madrid", "Athens"),
+            ("dates", "parsedate --key=when --epoch --output=day --output-format=%Y extra.json",
+             '{"when":0}\n', '{"when":1735689600}\n', "1970", "2025"),
+        ]:
+            with self.subTest(op=name):
+                extra = self.d / "extra.json"
+                extra.write_text(first)
+                self.start("-p", cmd, "events.jsonl")
+                self.see(name + "-before", initial, "cached")
+                self.quit()
+                extra.write_text(more)
+                self.start("-s", self.active()["sessionId"])
+                self.see(name + "-new", "Stage input changed", changed, "cached", absent=("rebuilding",))
+                script = self.compare_exports(chain=False)
+                extra.unlink()
+                self.assert_export_stops(script, extra.name)
+                self.quit()
+
+    def test_substream_input_offline(self):
+        extra = self.d / "tail.jsonl"
+        extra.write_text('{"city":"London"}\n')
+        self.start("-p", "substream - tail.jsonl | collate -a count", "events.jsonl")
+        self.see("ready", "substream.*4 cached", "count", r"› 1 +4")
+        script = self.copied("script", "x")
+        extra.unlink()
+        self.assert_export_stops(script, extra.name)
+        self.keys("Home", "r")
+        self.see("offline", "keeping saved output", "London")
+
+    def test_missing_primary_input_stops_export(self):
+        self.start("-p", "sort -k city | collate -a count", "events.jsonl")
+        self.see("ok", "sort.*3 cached", "count", r"› 1 +3")
+        script = self.copied("script", "x")
+        one = self.copied("one", "c")
+        (self.d / "events.jsonl").unlink()
+        for export in (script, one):
+            self.assert_export_stops(export, "events.jsonl")
+
+    def test_xml_file_uri_changes(self):
+        source = self.d / "details.xml"
+        source.write_text('<cities><item><name>Madrid</name></item></cities>')
+        self.start("-p", "fromxml --element item file:details.xml | totable", "events.jsonl")
+        self.see("before", "Madrid", "3 lines")
+        self.quit()
+        source.write_text('<cities><item><name>New York</name></item></cities>')
+        self.start("-s", self.active()["sessionId"])
+        self.see("noticed", "press r", "stale", absent=("Madrid",))
+        self.keys("Home", "r", "End")
+        self.see("changed", "New York", "3 lines")
+        script = self.compare_exports(chain=False)
+        source.unlink()
+        self.assert_export_stops(script, source.name)
+
+    def test_snippet_program_file_changes(self):
+        program = self.d / "selection.js"
+        program.write_text('r.get("price") > 4')
+        self.start("-p", "grep -E selection.js | collate -a count", "events.jsonl")
+        self.see("first", "grep.*2 cached", r"› 1 +2")
+        self.quit()
+        program.write_text('r.get("price") >= 9')
+        self.start("-s", self.active()["sessionId"])
+        self.see("changed", "press r", "stale", absent=("2 cached",))
+        self.keys("Home", "r", "End")
+        self.see("applied", "grep.*1 cached", r"› 1 +1")
+        script = self.compare_exports(chain=False)
+        program.unlink()
+        self.assert_export_stops(script, program.name)
+
+    def test_join_untracked_older_cache(self):
+        lookup = self.d / "other.jsonl"
+        lookup.write_text('{"city":"Paris","code":"old"}\n')
+        self.start("-p", "join city city other.jsonl | tocsv -k code", "events.jsonl")
+        self.see("old", "3 lines", "old")
+        self.quit()
+        saved = self.active()
+        # Paged caches written before join acquired dependency stamps.
+        for entry in saved["cacheManifest"]:
+            entry.pop("stageInputs", None)
+            entry.pop("checkedFiles", None)
+        path = self.sessions / saved["sessionId"] / "session.json"
+        path.write_text(json.dumps(saved))
+        lookup.unlink()
+        self.start("-s", saved["sessionId"])
+        self.see("offline", "Stage input unavailable", "saved output", "old")
+        self.keys("Home", "r")
+        self.see("no-overwrite", "keeping saved output", "old")
+        self.quit()
+        lookup.write_text('{"city":"Paris","code":"corrected"}\n')
+        self.start("-s", saved["sessionId"])
+        # Home was the last navigation before the offline quit.
+        self.see("refreshed", "Stage input changed", "join · 2 records", "corrected", absent=("old",))
+        self.keys("End")
+        self.see("csv", "3 lines", "corrected", absent=("old",))
+        self.compare_exports(chain=False)
+
+    def test_wide_ids_and_literal_field_names(self):
+        # A valid user field can have the same spelling as a deserializer's
+        # internal number tag. It must still be visible and filterable.
+        key = "$serde_json::private::Number"
+        high = 2**64 + 1
+        rows = [{key: high, "nested": {key: high}}, {key: high - 1, "nested": {key: "1"}}]
+        (self.d / "literal.jsonl").write_text(jsonlines(rows))
+        self.start("literal.jsonl", size=(132, 32), env=dict(PATH=str(self.d)))
+        self.see("input", "2 records", str(high), str(high - 1))
+        self.keys("Tab", "l", "g")
+        self.see("filter", re.escape(key), str(high), "Output preview · 1 row")
+        self.keys("Enter")
+        self.see("selected", r"1 cached", str(high))
+        script = self.compare_exports(chain=False)
+        self.assertEqual(self.run_export(script), jsonlines(rows[:1]).encode())
+        self.quit()
+        self.start("-s", self.active()["sessionId"])
+        self.see("resume", "1 cached", str(high))
+        self.keys("u", "Tab")
+        self.see("undone", "2 records", str(high), str(high - 1))
+
+    def test_wide_id_statistics_and_filter(self):
+        # Above the signed 128-bit range, adjacent integers can have the
+        # same floating-point encoding. The mean and median still differ
+        # from either individual value by exactly one half.
+        n = 2**128
+        rows = [{"id": n}, {"id": n + 1}]
+        (self.d / "numbers.jsonl").write_text(jsonlines(rows))
+        self.start("numbers.jsonl", size=(154, 40))
+        self.see("first", "2 records")
+        self.keys("Tab", "l", "F")
+        self.see("exact", "2 unique", f"Min {n}", f"Max {n+1}", f"Mean {n}\\.500", f"Median {n}\\.5")
+        self.keys("End", "Enter", "Enter")
+        self.see("selected", "1 cached")
+        script = self.compare_exports(chain=False)
+        self.assertEqual(self.run_export(script), jsonlines(rows[1:]).encode())
+
+    def test_unchanged_id_through_expandjson(self):
+        n = 2**64 + 1
+        rows = [{"id": n, "item": '{"sku":"67"}'}]
+        (self.d / "encoded.jsonl").write_text(jsonlines(rows))
+        self.start("-p", "expandjson -k item | explorer --match-json id " + str(n), "encoded.jsonl")
+        self.see("number", "expandjson.*1 cached", "explorer.*1 cached", "sku", str(n))
+        script = self.compare_exports(chain=False)
+        self.assertEqual(json.loads(self.run_export(script)), {"id": n, "item": {"sku": "67"}})
+
+    def test_nested_csv_cells(self):
+        # A row may select a whole object, its array and an element of it.
+        # They must be resolved before converting any selection into text.
+        self.start("-p", "tocsv -d ';' -k who,who/tags,who/tags/#0", "events.jsonl", size=(126, 28))
+        self.see("cells", "赤", "青", "4 lines", absent=("HASH\\(0x", "ARRAY\\(0x"))
+        script = self.compare_exports()
+        rows = list(csv.reader(self.run_export(script).decode().splitlines(), delimiter=";"))
+        self.assertEqual(rows[0], ["who", "who/tags", "who/tags/#0"])
+        self.assertEqual(json.loads(rows[1][0]), EVENTS[0]["who"])
+        self.assertEqual(json.loads(rows[1][1]), ["赤", "青"])
+        self.assertEqual(rows[1][2], "赤")
+        self.assertEqual(rows[2][1:], ["", ""])
+
+    def test_nested_chain_inline_options(self):
+        self.start("-p", "tocsv --delim=';' --key=city,who", "events.jsonl", size=(115, 24))
+        self.see("cells", "city;who", "Paris", "赤", "青")
+        self.compare_exports()
+
+    def test_nested_out_of_range_id(self):
+        row = {"parcel": {"id": 2**64 + 1}, "flag": False}
+        (self.d / "parcel.jsonl").write_text(jsonlines([row]))
+        self.start("-p", "tocsv -k parcel,flag", "parcel.jsonl", size=(136, 24))
+        self.see("cells", str(row["parcel"]["id"]), "false", "2 lines")
+        script = self.compare_exports()
+        cells = list(csv.reader(self.run_export(script).decode().splitlines()))[1]
+        self.assertEqual(json.loads(cells[0]), row["parcel"])
+        self.assertEqual(cells[1], "false")
+
+    def test_nested_output_from_files(self):
+        row = {"x": [3, 2, 1], "next": {"id": 1}}
+        (self.d / "late.jsonl").write_text(jsonlines([row]))
+        self.start("-p", "tocsv --nh -k x,next late.jsonl")
+        self.see("cells", "3,2,1", "id", "1 line")
+        script = self.compare_exports(chain=False)
+        cells, = csv.reader(self.run_export(script).decode().splitlines())
+        self.assertEqual([json.loads(cell) for cell in cells], list(row.values()))
+
+    def test_nested_html_cells(self):
+        (self.d / "data.jsonl").write_text(jsonlines([{"team": "A&B", "orders": [12, 1], "n": 0, "ok": False}]))
+        self.start("-p", "tohtml -k team,orders,n,ok", "data.jsonl", size=(115, 33))
+        self.see("cells", "A&amp;B", r"\[12,1\]", ">0</td>", ">false</td>")
+        self.compare_exports()
+
+    def test_pretty_array_indices(self):
+        (self.d / "steps.jsonl").write_text(jsonlines([{"steps": ["start", "end"], "empty": []}]))
+        self.start("-p", "toprettyprint", "steps.jsonl")
+        self.see("indices", '0 = "start"', '1 = "end"', "EMPTY ARRAY")
+        self.compare_exports()
+
+    def test_group_nested_csv(self):
+        self.start("-p", "multiplex -k city recs-tocsv -k who", "events.jsonl")
+        self.see("groups", "赤", "青", "5 lines", absent=("HASH\\(0x", "ARRAY\\(0x"))
+        self.compare_exports()
+
+    def test_xml_reader_with_filename(self):
+        (self.d / "cities.data").write_text('<towns><city><name>Seoul</name></city></towns>')
+        self.start("-p", "fromxml --element city --fk file | tocsv -k name,file", "cities.data")
+        # Use an explicit reader on a non-inferred extension.
+        self.see("name", "Seoul", "cities.data", "2 lines")
+        self.compare_exports(chain=False)
+
+    def test_spotlight_beyond_u64(self):
+        n = 2**64
+        rows = [{"id": n}, {"id": n + 1}, {"id": n}]
+        (self.d / "wide.jsonl").write_text(jsonlines(rows))
+        self.start("wide.jsonl", env=dict(PATH=str(self.d)))
+        self.see("input", "3 records", str(n), str(n + 1))
+        self.keys("Tab", "l", "F")
+        self.see("stats", "2 unique", "Max " + str(n + 1), "Median " + str(n))
+        self.keys("End", "Enter", "Enter")
+        self.see("selected", "1 cached", str(n + 1), absent=(str(n),))
+        script = self.compare_exports(chain=False)
+        self.assertEqual(self.run_export(script), jsonlines(rows[1:2]).encode())
+
     def test_repeated_stage_input(self):
         extra = self.d / "events2.jsonl"
         extra.write_text('{"name":"Pisa","price":5}\n')

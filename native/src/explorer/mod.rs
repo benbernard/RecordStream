@@ -26,6 +26,7 @@ Options:
   --pipeline, -p <cmd>   Start with an initial pipeline command
   --list                 List saved sessions
   --clean                Remove sessions older than 7 days
+  --render OP [args]     Render tocsv, tohtml or toprettyprint in an export
   --match-json KEY JSON  Filter stdin by a literal field and JSON value
   --match-missing KEY    Filter stdin for records without that field
 
@@ -86,6 +87,9 @@ pub fn input_action(path: &str) -> V {
 }
 
 pub fn run(args: &[String]) -> io::Result<i32> {
+    if args.first().is_some_and(|arg| arg == "--render") {
+        return command::render::run(&args[1..]);
+    }
     if matches!(
         args.first().map(String::as_str),
         Some("--match-json" | "--match-missing")

@@ -332,30 +332,82 @@ fn kv(args: &[String]) -> Option<Operation> {
     }))
 }
 
-fn html(args: &[String]) -> Option<Operation> {
+// Explorer renders cells as data, so a replay in a new process must never
+// depend on reference identities. Keep nested values intact until after
+// key selection (a row can select both an array and one of its members).
+fn cell(value: &Value) -> Option<String> {
+    match value.inner() {
+        Value::Null => Some(String::new()),
+        Value::String(s) => Some(s.clone()),
+        _ => {
+            let mut bytes = Vec::new();
+            value.write(&mut bytes).ok()?;
+            String::from_utf8(bytes).ok()
+        }
+    }
+}
+
+fn escape_html(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum TableFormat {
+    Html,
+    JsonHtml,
+    JsonCsv,
+}
+
+fn table(args: &[String], format: TableFormat) -> Option<Operation> {
+    let csv = format == TableFormat::JsonCsv;
+    let literal = format != TableFormat::Html;
+    let mut sep = ',';
     let (mut fields, mut header, mut tr, mut td) = (vec![], true, String::new(), String::new());
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
-            "--key" | "--keys" | "-k" | "--fields" | "--field" | "-f" => {
+            "--key" | "-k" if csv => {
+                let spec = crate::groups::key_list(it.next()?);
+                if !spec.is_empty() {
+                    fields.extend(spec.split(',').map(str::to_owned))
+                }
+            }
+            "-d" | "--delim" if csv => {
+                let mut chars = it.next()?.chars();
+                sep = chars.next()?;
+                if sep == '"' || chars.next().is_some() {
+                    return None;
+                }
+            }
+            "--nh" if csv => header = false,
+            "--key" | "--keys" | "-k" | "--fields" | "--field" | "-f" if !csv => {
                 fields.extend(it.next()?.split(',').map(str::to_owned))
             }
             "--noheader" => header = false,
-            "--rowattributes" | "--row" => tr = it.next()?.clone(),
-            "--cellattributes" | "--cell" => td = it.next()?.clone(),
+            "--rowattributes" | "--row" if !csv => tr = it.next()?.clone(),
+            "--cellattributes" | "--cell" if !csv => td = it.next()?.clone(),
             _ => return None,
         }
     }
     let mut first = true;
     Some(Box::new(move |data, out| {
         let Some(data) = data else {
-            out.extend_from_slice(b"</table>\n");
+            if !csv {
+                if first && literal {
+                    out.extend_from_slice(b"<table>\n");
+                }
+                out.extend_from_slice(b"</table>\n");
+            }
             return Some(Flow::Next);
         };
-        let row = decode(data, false)?;
+        let row = decode(data, literal)?;
         if first {
             first = false;
-            out.extend_from_slice(b"<table>\n");
+            if !csv {
+                out.extend_from_slice(b"<table>\n");
+            }
             if !fields.is_empty() && crate::json::unblessed(data) {
                 eprintln!("Can't call method on unblessed reference");
                 return Some(Flow::Exit(255));
@@ -364,23 +416,40 @@ fn html(args: &[String]) -> Option<Operation> {
             if fields.is_empty() {
                 fields.extend(row.keys().cloned())
             } else {
-                fields = crate::groups::available(&fields.join(","), &row).ok()?;
+                fields = match crate::groups::available(&fields.join(","), &row) {
+                    Ok(fields) => fields,
+                    Err(err) => {
+                        eprintln!("{err}");
+                        return Some(Flow::Exit(2));
+                    }
+                };
                 crate::groups::annotation_keys(&row, &mut fields, crate::json::row_id(data));
             }
-            if header {
+            if header && csv {
+                for (i, k) in fields.iter().enumerate() {
+                    if i > 0 {
+                        write!(out, "{sep}").ok()?;
+                    }
+                    crate::delimited::csv_field(out, k, sep);
+                }
+                out.push(b'\n');
+            } else if header {
                 writeln!(out, "  <tr {tr}>").ok()?;
                 for k in &fields {
+                    let k = if literal { escape_html(k) } else { k.clone() };
                     writeln!(out, "    <th {td}>{k}</th>").ok()?;
                 }
                 out.extend_from_slice(b"  </tr>\n");
             }
         }
-        writeln!(out, "  <tr {tr}>").ok()?;
+        if !csv {
+            writeln!(out, "  <tr {tr}>").ok()?;
+        }
         if !fields.is_empty() && crate::json::unblessed(data) {
             eprintln!("Can't call method on unblessed reference");
             return Some(Flow::Exit(255));
         }
-        for k in &fields {
+        for (i, k) in fields.iter().enumerate() {
             if let Err(error) = crate::groups::check_index(k, &row) {
                 eprintln!("{error}");
                 return Some(Flow::Exit(255));
@@ -392,10 +461,27 @@ fn html(args: &[String]) -> Option<Operation> {
                 }
             }
             let v = crate::expr::lookup(&row, k).unwrap_or(&Value::Null);
-            let text = if truth(v) { scalar(v)? } else { String::new() };
-            writeln!(out, "    <td {td}>{text}</td>").ok()?;
+            if csv {
+                if i > 0 {
+                    write!(out, "{sep}").ok()?;
+                }
+                crate::delimited::csv_field(out, &cell(v)?, sep);
+            } else {
+                let text = if literal {
+                    escape_html(&cell(v)?)
+                } else if truth(v) {
+                    scalar(v)?
+                } else {
+                    String::new()
+                };
+                writeln!(out, "    <td {td}>{text}</td>").ok()?;
+            }
         }
-        out.extend_from_slice(b"  </tr>\n");
+        if csv {
+            out.push(b'\n');
+        } else {
+            out.extend_from_slice(b"  </tr>\n");
+        }
         Some(Flow::Next)
     }))
 }
@@ -404,6 +490,7 @@ struct Pretty {
     width: usize,
     left: bool,
     nested: bool,
+    literal: bool,
 }
 impl Pretty {
     fn print(&self, out: &mut Vec<u8>, level: usize, k: &str, v: &Value) -> Option<()> {
@@ -418,7 +505,22 @@ impl Pretty {
                     self.print(out, level + 1, k, v)?;
                 }
             }
-            Value::Array(a) => {
+            Value::Array(a) if self.literal && self.nested => {
+                writeln!(
+                    out,
+                    "{}",
+                    if a.is_empty() {
+                        "EMPTY ARRAY"
+                    } else {
+                        "ARRAY:"
+                    }
+                )
+                .ok()?;
+                for (i, item) in a.iter().enumerate() {
+                    self.print(out, level + 1, &i.to_string(), item)?;
+                }
+            }
+            Value::Array(a) if !self.literal => {
                 writeln!(
                     out,
                     "{}",
@@ -448,7 +550,7 @@ impl Pretty {
         Some(())
     }
 }
-fn pretty(args: &[String]) -> Option<Operation> {
+fn pretty(args: &[String], literal: bool) -> Option<Operation> {
     let (mut limit, mut fields, mut align) = (i64::MAX, vec![], false);
     // Perl stores the signed printf width between records. A negative
     // width is replaced by the next key, even if that key is shorter.
@@ -457,6 +559,7 @@ fn pretty(args: &[String]) -> Option<Operation> {
         width: 0,
         left: false,
         nested: true,
+        literal,
     };
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -482,7 +585,7 @@ fn pretty(args: &[String]) -> Option<Operation> {
             return Some(Flow::Next);
         };
         limit -= 1;
-        let mut row = decode(data, false)?;
+        let mut row = decode(data, literal)?;
 
         if crate::json::unblessed(data) && (!fields.is_empty() || !row.is_empty()) {
             if fields.is_empty() {
@@ -502,7 +605,10 @@ fn pretty(args: &[String]) -> Option<Operation> {
                 }
             }
         };
-        if fields.is_empty() && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+        if !literal
+            && fields.is_empty()
+            && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default()
+        {
             names.retain(|key| !key.is_empty());
         }
         crate::groups::annotation_keys(&row, &mut names, crate::json::row_id(data));
@@ -510,7 +616,7 @@ fn pretty(args: &[String]) -> Option<Operation> {
         // KeyGroups takes a reference for each selected leaf before
         // printing any parent. A selected missing array element or hash
         // entry must therefore appear as null inside the parent too.
-        if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+        if !literal && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
             for name in &names {
                 // A regex walk can yield the literal #index marker.
                 // Perl fails on access after printing preceding leaves.
@@ -534,7 +640,8 @@ fn pretty(args: &[String]) -> Option<Operation> {
             fmt.width = fmt
                 .width
                 .max(names.iter().map(|k| k.width()).max().unwrap_or(0));
-            if fmt.left && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+            if fmt.left && !literal && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default()
+            {
                 negative_width = !negative_width && fmt.width != 0;
             }
         }
@@ -555,13 +662,24 @@ fn pretty(args: &[String]) -> Option<Operation> {
     }))
 }
 
+pub(crate) fn render(args: &[String]) -> Option<Operation> {
+    let (name, opts) = args.split_first()?;
+    match name.as_str() {
+        "tocsv" => table(opts, TableFormat::JsonCsv),
+        "tohtml" => table(opts, TableFormat::JsonHtml),
+        "toprettyprint" => pretty(opts, true),
+        _ => None,
+    }
+}
+
 pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
     match cmd {
         "fromre" => fromre(args),
         "frommultire" => multi(args, false),
         "fromkv" => kv(args),
-        "tohtml" => html(args),
-        "toprettyprint" => pretty(args),
+        "tohtml" => table(args, TableFormat::Html),
+        "toprettyprint" if args.first().is_some_and(|v| v == "--render") => render(&args[1..]),
+        "toprettyprint" => pretty(args, false),
         _ => None,
     }
 }

@@ -199,7 +199,7 @@ impl Worker {
             && !command::independent(cfg)
             && !command::is_reader(cfg)
             && cfg["external"] != true
-            && (files.is_empty() || files.iter().any(|f| f == "-"))
+            && files.reads_stream()
         {
             return Err(io::Error::other(
                 "No input. Press i to open a file or add an input stage.",
@@ -208,7 +208,7 @@ impl Worker {
         let mut execution = Execution::default();
         // A missing file must not turn a partial stream into a cached total.
         // Check here, not on session load, so offline results remain usable.
-        for path in files.iter().filter(|f| f.as_str() != "-") {
+        for path in files.paths() {
             match std::fs::metadata(path) {
                 Ok(meta) if meta.is_file() => {
                     execution
@@ -220,7 +220,7 @@ impl Worker {
                 Err(e) => return Err(command::invalid(format!("Cannot open {path}: {e}"))),
             }
         }
-        let args = command::argv(cfg);
+        let args = command::render::invocation(cfg, false);
         let mut cmd = if cfg["external"] == true {
             let mut cmd = Command::new(&args[0]);
             cmd.args(&args[1..]);
@@ -246,7 +246,12 @@ impl Worker {
             // A cached stage represents a pipe. Exposing its temporary
             // path to --filename-key would change the records on export.
             if matches!(mode, RunMode::File | RunMode::PreviewFile) && command::file_argument(cfg) {
-                cmd.arg(path).stdin(Stdio::null());
+                if cfg["operationName"] == "fromxml" {
+                    cmd.arg(format!("file:{}", path.display()));
+                } else {
+                    cmd.arg(path);
+                }
+                cmd.stdin(Stdio::null());
             } else {
                 let input = File::open(path)?;
                 // A duplicate file handle shares the child's read offset.
@@ -346,14 +351,13 @@ impl Worker {
                 .iter()
                 .any(|msg| diagnostic.contains(msg))
         {
-            let reads_source = files.is_empty()
-                || files.iter().any(|f| f == "-")
+            let reads_source = files.reads_stream()
                 || (matches!(mode, RunMode::File | RunMode::PreviewFile)
                     && command::file_argument(cfg));
             if let Some(path) = source.filter(|_| reads_source) {
                 data::check_records(path, || self.check())?;
             }
-            for file in files.iter().filter(|f| f.as_str() != "-") {
+            for file in files.records() {
                 data::check_records(Path::new(file), || self.check())
                     .map_err(|e| io::Error::other(format!("{e}\nInput file {file}")))?;
             }
@@ -397,7 +401,7 @@ impl Worker {
         let diagnostics = String::from_utf8_lossy(&bytes);
         // Catch read failures after the preflight too. Some native commands
         // continue past an unreadable path and return success.
-        if !files.is_empty() {
+        if files.paths().next().is_some() {
             if let Some(error) = diagnostics
                 .lines()
                 .find(|line| line.starts_with("Can't open "))
@@ -436,6 +440,13 @@ impl Plan {
         meta["stageId"] = json!(step.id);
         meta["inputId"] = json!(self.input_id);
         meta["sourceStamp"] = self.stamp.clone();
+        // An older, unverified prefix may be used while a file is offline.
+        // Extending it must not certify the missing lookup as up to date.
+        if step.cached["legacy"] != true
+            && (self.upstream.is_null() || self.upstream["checkedFiles"] == true)
+        {
+            meta["checkedFiles"] = true.into();
+        }
         if let Some(token) = token {
             meta["token"] = json!(token);
             meta["file"] = json!(format!("cache/{token}"));
@@ -694,7 +705,7 @@ fn sample(file: &Path, out: &mut NamedTempFile, text: bool) -> io::Result<Vec<V>
         let row = if text {
             None
         } else {
-            serde_json::from_str(&line).ok()
+            crate::extensions::json_value(line.as_bytes()).ok()
         };
         rows.push(row.unwrap_or_else(|| V::String(line.trim_end().to_owned())));
     }

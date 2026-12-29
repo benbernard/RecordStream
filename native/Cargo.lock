@@ -2258,6 +2258,7 @@ dependencies = [
  "miniz_oxide",
  "mongodb",
  "mysql",
+ "num-bigint",
  "oracle",
  "pcre2",
  "quick-xml 0.43.0",

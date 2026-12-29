@@ -152,7 +152,7 @@ fn put(path: &Path, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 fn read(path: &Path) -> io::Result<V> {
-    Ok(serde_json::from_slice(&fs::read(path)?)?)
+    Ok(crate::extensions::json_value(&fs::read(path)?)?)
 }
 fn write(path: &Path, data: &V) -> io::Result<()> {
     put(path, &serde_json::to_vec(data)?)
@@ -307,7 +307,7 @@ pub fn cache_read(dir: &Path, entry: &V) -> io::Result<V> {
     let file = cache_path(dir, input, stage)?;
     let rows: Vec<V> = fs::read_to_string(file)?
         .lines()
-        .filter_map(|s| serde_json::from_str(s).ok())
+        .filter_map(|s| crate::extensions::json_value(s.as_bytes()).ok())
         .collect();
     let mut item = json!({"key":key,"inputId":input,"stageId":stage,"records":rows,"lines":[],"spillFile":null});
     if entry["lines"].is_array() {
