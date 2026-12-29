@@ -318,6 +318,20 @@ impl Factory {
     }
 }
 fn feed(stages: &mut [Stage], line: &[u8], out: &mut impl Write, typed: bool) -> io::Result<Flow> {
+    feed_record(stages, line, out, typed, None)
+}
+
+// A Perl generate --passthrough pushes the original record synchronously.
+// If a following operation edits that record in place, both the command
+// expression and its keychain see the edited fields. Track a single row
+// only along that path. A pipe or a buffering stage ends the alias.
+fn feed_record(
+    stages: &mut [Stage],
+    line: &[u8],
+    out: &mut impl Write,
+    typed: bool,
+    mut source: Option<&mut crate::value::Row>,
+) -> io::Result<Flow> {
     let Some((head, tail)) = stages.split_first_mut() else {
         out.write_all(line)?;
         writeln!(out)?;
@@ -325,9 +339,29 @@ fn feed(stages: &mut [Stage], line: &[u8], out: &mut impl Write, typed: bool) ->
     };
     let mut buf = vec![];
     let internal = !matches!(tail.first(), None | Some(Stage::Program(..)));
-    let flow = crate::json::internal_input(typed, || {
-        crate::value::intermediate(internal, || head.feed(line, &mut buf))
-    });
+    let flow = match head {
+        Stage::Script(generator) if internal && generator.passes_source() => {
+            let mut row = crate::json::internal_input(typed, || decode(line, false))
+                .ok_or_else(|| crate::status_error(crate::json::invalid(line, false)))?;
+            feed_record(tail, line, out, typed, Some(&mut row))?;
+            crate::value::intermediate(true, || generator.push_after_pass(row, &mut buf))
+                .map(|_| Flow::Next)
+        }
+        _ => crate::json::internal_input(typed, || {
+            crate::value::intermediate(internal, || head.feed(line, &mut buf))
+        }),
+    };
+    if let Some(row) = source.as_deref_mut() {
+        let one = buf.strip_suffix(b"\n").filter(|v| !v.contains(&10));
+        let changed = one
+            .filter(|_| matches!(head,Stage::Script(script) if script.edits_source()))
+            .and_then(|s| crate::json::internal_input(internal, || decode(s, false)));
+        if let Some(changed) = changed {
+            *row = changed;
+        } else {
+            source = None;
+        }
+    }
     // A stage may emit a record and then encounter an error (notably
     // when substream tests its end predicate). Forward the prefix first.
     if tail.is_empty() {
@@ -335,11 +369,12 @@ fn feed(stages: &mut [Stage], line: &[u8], out: &mut impl Write, typed: bool) ->
         return flow;
     }
     for next in buf.split_inclusive(|b| *b == 10) {
-        feed(
+        feed_record(
             tail,
             next.strip_suffix(b"\n").unwrap_or(next),
             out,
             !matches!(head, Stage::Program(..)),
+            source.as_deref_mut(),
         )?;
     }
     flow

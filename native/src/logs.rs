@@ -481,7 +481,16 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
                     extra.push(value);
                     tail = rest;
                 }
-                let Some(fields) = formats.iter().find(|fields| fields.len() <= extra.len()) else {
+                // A candidate must add one distinct field per capture.
+                // A duplicate name or a collision with the common prefix
+                // leaves the result short, so try the next layout.
+                let Some(fields) = formats.iter().find(|fields| {
+                    fields.len() <= extra.len()
+                        && fields
+                            .iter()
+                            .enumerate()
+                            .all(|(i, k)| !row.contains_key(k) && !fields[..i].contains(k))
+                }) else {
                     return reject();
                 };
                 for (name, value) in fields.iter().zip(extra) {

@@ -82,7 +82,7 @@ $|=1;
     our @ISA = ('JSON::PP');
     sub object_to_json {
         my ($self,$v)=@_;
-        # Cpanel::JSON::XS prefers TO_JSON, then an explicit string
+        # Cpanel::JSON::XS prefers TO_JSON, then a string-compatible
         # overload. Only a returned string scalar qualifies. In particular
         # Math::BigInt can return either a string or an integer here.
         if (Scalar::Util::blessed($v) && ref($v) ne 'JSON::PP::Boolean' &&
@@ -94,12 +94,20 @@ $|=1;
             if (Scalar::Util::reftype($v) =~ /^(?:SCALAR|REF)$/ && overload::Overloaded($v)) {
                 return $self->SUPER::value_to_json("$v");
             }
-            if (my $method=overload::Method($v,'""')) {
+            # Perl can use a numeric or boolean conversion when a class
+            # has no explicit string conversion. Keep the returned scalar's
+            # flags until we know whether it is eligible for JSON text.
+            my $method=overload::Method($v,'""') || overload::Method($v,'0+')
+                || overload::Method($v,'bool');
+            if ($method) {
                 require B;
                 my $str=$method->($v,undef,'');
                 return 'null' unless B::svref_2object(\$str)->FLAGS & B::SVf_POK();
-                return $self->SUPER::value_to_json($str);
+                return $self->SUPER::value_to_json("$str");
             }
+            # No fallback and no conversion is a Perl error. With fallback
+            # the default address string is not a JSON representation.
+            my $ignored="$v" if overload::Overloaded($v);
         }
         return $self->SUPER::object_to_json($v);
     }
@@ -702,6 +710,7 @@ while(1){
         $$slot=RecsStageJSON::restore($$slot);
     }
     if (my $op=$q->{operand}) {
+        local $!=0;
         my ($a,$b)=@{$q}{qw(a b)};
         my $value=eval {
             use warnings 'numeric';

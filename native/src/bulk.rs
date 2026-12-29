@@ -26,11 +26,21 @@ struct Table {
     separator: Option<String>,
     clear: bool,
 }
-fn table_text(row: &Row, key: &str) -> String {
+fn table_text(row: &Row, key: &str) -> io::Result<String> {
     let v = crate::expr::lookup(row, key).unwrap_or(&Value::Null);
     match v {
-        Value::Bool(_) | Value::Object(_) | Value::Array(_) | Value::PerlRef(_) => v.to_string(),
-        _ => scalar(v).unwrap(),
+        // totable JSON-encodes all references, including nested recs
+        // records. A user object can throw while being serialized.
+        Value::Bool(_)
+        | Value::Object(_)
+        | Value::Record(_)
+        | Value::Array(_)
+        | Value::PerlRef(_) => {
+            let mut text = Vec::new();
+            v.write(&mut text)?;
+            String::from_utf8(text).map_err(io::Error::other)
+        }
+        _ => Ok(scalar(v).unwrap()),
     }
 }
 
@@ -57,7 +67,7 @@ impl Table {
                 }
                 if self.dynamic {
                     let i = self.names.iter().position(|k| k == &name).unwrap();
-                    self.widths[i] = self.widths[i].max(table_text(row, &name).width());
+                    self.widths[i] = self.widths[i].max(table_text(row, &name)?.width());
                 }
             }
         }
@@ -74,7 +84,7 @@ impl Table {
         self.lines
             .write_all(&(self.names.len() as u64).to_le_bytes())?;
         for (k, w) in self.names.iter().zip(&mut self.widths) {
-            let text = table_text(row, k);
+            let text = table_text(row, k)?;
             *w = (*w).max(text.width());
             self.lines.write_all(&(text.len() as u64).to_le_bytes())?;
             self.lines.write_all(text.as_bytes())?;
@@ -145,7 +155,7 @@ impl Table {
             let count = u64::from_le_bytes(size) as usize;
             for i in 0..self.names.len() {
                 if let Some(row) = &row {
-                    storage = table_text(row, &self.names[i]).into_bytes();
+                    storage = table_text(row, &self.names[i])?.into_bytes();
                 } else if i < count {
                     buf.read_exact(&mut size)?;
                     storage.resize(u64::from_le_bytes(size) as usize, 0);

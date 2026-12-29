@@ -1353,6 +1353,20 @@ def cases(Case, tmp):
     ]):
         yield case(["chain", *steps], '{"s":"aa","n":8,"g":"x"}\n{"s":"bb","n":2,"g":"y"}\n{"s":"cc","n":6,"g":"x"}\n',
                    f"review thirty three live references {i}")
+    for i, args in enumerate([
+        ["generate", "--fk", "source/file", '"echo {}"', str(fk_data)],
+        ["generate", "--filename-key", "fn", "--passthrough", '{{n}}=$filename; "echo {}"', str(fk_data)],
+        ["chain", "recs-generate", "--passthrough", '{{t}}.="!"; "echo {}"', "|", "recs-xform", "{{w}}=$line"],
+    ]):
+        yield case(args, pair, f"review thirty six generator filename and passthrough {i}")
+    for i, steps in enumerate([
+        ["recs-xform", 'package Flag{use overload "bool"=>sub{$_[0]{v}>2}} {{o}}=bless {v=>{{a}}},"Flag"',
+         "|", "recs-collate", "-a", "array,o"],
+        ["recs-collate", "-a", "lastrec", "|", "recs-totable", "--spreadsheet"],
+        ["recs-collate", "-a", "recformax,a", "-a", "records", "|", "recs-totable"],
+        ["recs-stream2table", "--field", "s", "|", "recs-totable"],
+    ]):
+        yield case(["chain", *steps], pair, f"review thirty six nested table and boolean overload {i}")
     yield case(["generate", "--passthrough", '{{d}}=5; {{l}}=[1,{{a}}]; "echo {}"'], pair,
                "review thirty five generate mutated record")
     yield case(["chain", "recs-xform", "-MTime::Seconds", "{{b}}=Time::Seconds->new({{a}})"], pair,
@@ -1582,6 +1596,9 @@ def cases(Case, tmp):
         yield case(["fromapache", "--strict", '[[qr/;/,[qw(rhost logname user datetime request status bytes vhost)],sub{1}]]'],
                    'a;-;amy;[11/Mar/2026:08:15:02 +0000];"GET /x HTTP/1.1";200;5;web\n',
                    "review thirty four qr Apache separator")
+        yield case(["fromapache", "--fast", '[[qw(refer path agent duration)], "combined", "common"]'],
+                   '1.1.1.1 - u [10/Oct/2000:13:55:36 -0700] "GET /k HTTP/1.0" 200 5 "r" "UA x" "a" "1"\n',
+                   "review thirty six Apache layout overwrites path")
         yield case(["fromapache", "--fast", '"combined"'],
                    '1.1.1.1 - u [10/Oct/2000:13:55:36 -0700] "GET /k HTTP/1.0" 200 5 "r" "UA x"\n',
                    "review thirty five scalar Apache option")

@@ -61,7 +61,7 @@ impl Generator {
         })
     }
     pub fn run(self, _args: &[String], out: &mut impl Write) -> io::Result<i32> {
-        let out = &mut crate::files::Output::new(out, self.filename, "-");
+        let out = &mut crate::files::Output::new(out, self.filename.clone(), "-");
         let mut shared =
             crate::snippets::SharedInput::new(matches!(self.expr, Program::Expression(_)));
         let mut input = BufReader::new(shared.reader()?);
@@ -81,6 +81,10 @@ impl Generator {
                 return Ok(crate::json::invalid(&line, false));
             };
             if self.passthrough {
+                if let Some(key) = &self.filename {
+                    crate::files::set_filename(&mut row, key, "-")
+                        .ok_or_else(|| io::Error::other("invalid filename key"))?;
+                }
                 crate::value::write_row(out, &row)?;
                 out.write_all(b"\n")?;
             }
@@ -162,6 +166,9 @@ fn run_shell(
             if line.iter().all(u8::is_ascii_whitespace) {
                 continue;
             }
+            if simdutf8::basic::from_utf8(&line).is_err() {
+                return Ok(crate::json::invalid(&line, false));
+            }
             if let Some(mut generated) = driver(&line) {
                 *crate::expr::path_mut(&mut generated, key)
                     .ok_or_else(|| io::Error::other("invalid chain key"))? = row.clone().into();
@@ -196,6 +203,9 @@ fn run_shell(
             first = false;
             let Some(mut generated) = driver(&data) else {
                 out.flush()?;
+                if simdutf8::basic::from_utf8(&data).is_err() {
+                    return Ok(crate::json::invalid(&data, false));
+                }
                 eprintln!("malformed JSON from generator");
                 return Ok(29);
             };

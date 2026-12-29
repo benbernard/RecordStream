@@ -333,6 +333,16 @@ def main():
         # A failed upstream stage still closes the pipe on its valid prefix.
         cat = shutil.which("cat")
         assert cat is not None
+        # A generator reads another record stream. Reject invalid bytes
+        # from its child just as we do on the main input.
+        (d / "generated.json").write_bytes(b'{"a":1}\n{"s":"\xff"}\n{"a":2}\n')
+        r = sp.run(
+            [binary, "generate", "{{cmd}}"],
+            input=('{"cmd":"' + cat + ' generated.json"}\n').encode(),
+            cwd=d, env=env, capture_output=True, timeout=15,
+        )
+        assert r.returncode == 2 and r.stderr == TRACE + b"recs: input is not valid UTF-8\n", r
+        assert r.stdout == ('{"_chain":{"cmd":"' + cat + ' generated.json"},"a":1}\n').encode(), r
         for tail, expected in [
             ([], b'{"a":1}\n{"a":2}\n'),
             (["|", "recs-collate", "-a", "ct"], b'{"ct":2}\n'),

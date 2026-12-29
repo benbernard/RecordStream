@@ -1427,6 +1427,23 @@ impl Runner {
         }
         Ok(())
     }
+    pub(crate) fn passes_source(&self) -> bool {
+        self.options.mode == "generate"
+            && self.options.pass
+            && self.options.language == Language::Perl
+            && !self.has_window()
+    }
+    pub(crate) fn edits_source(&self) -> bool {
+        self.options.language == Language::Perl
+            && !self.has_window()
+            && matches!(self.options.mode.as_str(), "xform" | "grep" | "annotate")
+    }
+    pub(crate) fn push_after_pass(&mut self, row: Row, out: &mut Vec<u8>) -> io::Result<()> {
+        self.options.pass = false;
+        let result = self.push(row, out);
+        self.options.pass = true;
+        result
+    }
     pub fn push(&mut self, row: Row, out: &mut Vec<u8>) -> io::Result<()> {
         if self.stopped {
             return Ok(());
@@ -1474,7 +1491,16 @@ impl Runner {
         let mut reference = false;
         let mut annotated;
         let mut row = row;
-        if o.mode == "annotate" {
+        if o.mode == "generate" && o.language == Language::Perl && o.pass {
+            if let Some(field) = &o.filename {
+                // Perl pushes the source before invoking the generator.
+                // The filename is attached directly to that same record.
+                annotated = row.clone();
+                crate::files::set_filename(&mut annotated, field, filename)
+                    .ok_or_else(|| io::Error::other("invalid filename key"))?;
+                row = &annotated;
+            }
+        } else if o.mode == "annotate" {
             annotated = row.clone();
             let fields = self.group_keys.select(&o.group, &mut annotated)?;
             for k in fields {
@@ -1691,7 +1717,7 @@ impl Runner {
                         &value.unwrap_or_default().text(),
                         &o.key,
                         &mutated,
-                        out,
+                        &mut crate::files::Output::new(out, o.filename.clone(), filename),
                     )? {
                         0 => Ok(()),
                         code => Err(crate::status_error(code)),
