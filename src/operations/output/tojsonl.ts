@@ -58,15 +58,22 @@ async function* lines(): AsyncGenerator<Buffer> {
   }
 }
 
-// Keep the same nesting limit as serde_json, and reject escaped lone
-// surrogates which JSON.parse otherwise accepts as JavaScript strings.
-function validate(value: unknown, depth = 0): void {
-  if (typeof value === "string" && /[\ud800-\udfff]/u.test(value)) throw new Error("Invalid Unicode");
-  if (value && typeof value === "object") {
-    if (depth >= 127) throw new Error("JSON record too deep");
-    for (const [key, child] of Object.entries(value)) {
-      validate(key, depth + 1);
-      validate(child, depth + 1);
+// JSON.parse verifies syntax but discards shadowed duplicate keys. Check
+// every token in the original line for limits shared with the other CLIs.
+function validate(text: string): void {
+  const value: unknown = JSON.parse(text);
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected a JSON object");
+  let depth = 0;
+  for (const match of text.matchAll(/"(?:[^"\\]|\\.)*"|[[\]{}]|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g)) {
+    const token = match[0];
+    if (token.startsWith('"')) {
+      if (token.includes("\\u") && /[\ud800-\udfff]/u.test(JSON.parse(token))) throw new Error("Invalid Unicode");
+    } else if (token === "[" || token === "{") {
+      if (++depth > 127) throw new Error("JSON record too deep");
+    } else if (token === "]" || token === "}") {
+      depth--;
+    } else if (!Number.isFinite(Number(token))) {
+      throw new Error("JSON number out of range");
     }
   }
 }
@@ -94,7 +101,7 @@ export class ToJsonl extends Operation {
       } },
     ]);
     if (paths.length !== 1 || !paths[0]) throw new Error("Expected one output directory");
-    this.dir = paths[0].replace(/\/+$/, "") || "/";
+    this.dir = paths[0].replace(/(?:\/\.?)+$/, "") || "/";
   }
 
   override async finish(): Promise<void> {
@@ -119,9 +126,7 @@ export class ToJsonl extends Operation {
       const hash = createHash("sha256");
       const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
       for await (const line of lines()) {
-        const value: unknown = JSON.parse(decoder.decode(line));
-        if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected a JSON object");
-        validate(value);
+        validate(decoder.decode(line));
         hash.update(line).update("\n");
         if (previous) continue;
         if (!writer || shards.at(-1)!.rows === this.rows) {

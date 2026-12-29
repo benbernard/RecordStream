@@ -44,7 +44,7 @@ def exercise(engine, d):
         assert all(f.stat().st_mode & 0o077 == 0 for f in d.iterdir())
     for other in engines:
         write(other, d, "--batch-id", "day7", raw=normalized[:-1] + b"\r")
-    for bad in [b"\f{}", br'{"a":"\ud800"}', b'{"a":' + b'[' * 127 + b']' * 127 + b'}', b"bad", b"[]", b"\n", b'{"x":"\xff"}']:
+    for bad in [br'{"a":"\ud800","a":1}', b'{"a":1e999}', b"\f{}", br'{"a":"\ud800"}', b'{"a":' + b'[' * 127 + b']' * 127 + b'}', b"bad", b"[]", b"\n", b'{"x":"\xff"}']:
         write(engine, d, "--rows", "1", raw=normalized + bad, fail=True)
         assert snapshot(d) == before, (engine, list(d.iterdir()))
     for name in [".recs-lock", "0003.jsonl"]:
@@ -74,6 +74,7 @@ for engine in engines:
         link = Path(temp) / "link"
         link.symlink_to(real)
         write(engine, str(link) + "/", fail=True)
+        write(engine, str(link) + "/.", fail=True)
         assert not list(real.iterdir())
         if engine[0] != "perl":
             name = "recs-tojsonl" if engine == [native] else "tojsonl"

@@ -18,7 +18,8 @@ Read one UTF-8 JSON object per physical line from stdin. Store the original
 bytes, normalizing CRLF, a final bare CR and a missing final newline to LF.
 Use the command directly on stdin. In TypeScript and native recs use a shell
 pipe to feed this sink, since chain and multiplex cannot preserve raw bytes.
-Input must contain Unicode scalar values and at most 127 nested containers.
+Input must contain Unicode scalar values, finite double-precision numbers
+and at most 127 nested containers. Check every token, even for duplicate keys.
 Preserve key
 order and number spelling. Blank lines and invalid records fail. Print
 nothing on success. Row limits range from 1 to 2147483647. Batch IDs

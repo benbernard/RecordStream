@@ -4,6 +4,7 @@ use strict;
 use warnings;
 use base qw(App::RecordStream::Operation);
 use Digest::SHA;
+use POSIX ();
 use JSON::PP ();
 use IO::Compress::Gzip ();
 use File::Path qw(make_path);
@@ -22,7 +23,8 @@ sub init {
     && $self->{rows} =~ /\A[0-9]+\z/ && $self->{rows} > 0 && $self->{rows} <= 2147483647
     && (!defined($self->{id}) || $self->{id} =~ /\A[0-9A-Za-z._-]{1,128}\z/);
   my $dir = shift @$args;
-  $dir =~ s{/+\z}{} unless $dir =~ m{\A/+\z};
+  $dir =~ s{(?:/\.?)+\z}{};
+  $dir = '/' unless length $dir;
   $self->{dir} = $dir;
   make_path($dir);
   die "Expected a real directory\n" if -l $dir || !-d $dir;
@@ -69,6 +71,9 @@ sub accept_line {
   $line =~ s/\r\z//;
   die "Invalid JSON whitespace\n" if $line =~ /[\x00-\x08\x0b\x0c\x0e-\x1f]/;
   die "Expected a JSON object\n" unless ref($self->{json}->decode($line)) eq 'HASH';
+  while ($line =~ /"(?:[^"\\]|\\.)*"|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g) {
+    die "JSON number out of range\n" if defined($1) && !POSIX::isfinite(0 + $1);
+  }
   $line .= "\n";
   $self->{sha}->add($line);
   return 1 if defined $self->{old};
