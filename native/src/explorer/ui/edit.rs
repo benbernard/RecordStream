@@ -301,6 +301,7 @@ impl View {
                 K::End => self.form.row = n.saturating_sub(1),
                 K::Enter if n > 0 => {
                     self.form.zoom = Some(self.form.row);
+                    self.form.choice = self.selected;
                     self.selected = 0;
                     self.collapsed.clear();
                 }

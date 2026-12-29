@@ -714,7 +714,7 @@ class Explorer(unittest.TestCase):
         self.see("upstream", "fromcsv.*3 cached", "東京", "running")
         self.keys("l")
         self.see("running", "Running", "Esc cancels", absent=("東京",))
-        child = int((self.d / "child").read_text())
+        child = int(self.wait_file("child"))
         self.keys("Escape")
         self.see("stopped", "Cancelled", "wait-data.*stale")
         with self.assertRaises(ProcessLookupError):
@@ -1137,6 +1137,264 @@ class Explorer(unittest.TestCase):
         self.assertEqual(self.copied("city", "y"), "東京")
         self.assertEqual(self.copied("price", "j", "y"), "10")
         self.assertEqual(json.loads(self.copied("nested", "j", "y")), EVENTS[0]["who"])
+
+
+    def test_xml_reader(self):
+        (self.d / "cities.xml").write_text(
+            '<?xml version="1.0"?>\n<!-- a catalog -->\n<cities>'
+            '<city name="Tokyo" /><city name="Paris" /></cities>\n')
+        self.start("cities.xml")
+        self.see("xml", "fromxml", "--element city", "2 records", "Tokyo", "Paris")
+        self.compare_exports(chain=False)
+
+    def test_no_interpreters(self):
+        # The tmux server still has its normal PATH. The app and all stages
+        # have only the standalone recs executable.
+        self.start("orders.csv", env=dict(PATH=str(self.d)))
+        self.see("input", "fromcsv", "東京")
+        self.keys("Tab", "j", "l", "g")
+        self.see("draft", "--lang fast", "Paris")
+        self.keys("Enter")
+        self.see("filtered", "2 records", "Paris")
+        self.keys("Tab", "l", "c", "Enter")
+        self.see("grouped", "1 record", "count", "Paris", absent=("ERROR",))
+        self.keys("a", "totable", "Enter", "Enter")
+        self.see("table", "3 lines", "count", "Paris", absent=("ERROR",))
+
+    def test_missing_metadata(self):
+        self.pipeline()
+        self.keys("S", "recovered", "Enter")
+        self.see("name", "Saved session recovered")
+        self.quit()
+        key = self.active()["sessionId"]
+        meta = self.sessions / key / "meta.json"
+        meta.unlink()  # interrupted between publishing the session and metadata
+        self.start()
+        self.see("recovered", "Recent sessions", "recovered", "fromcsv", "totable")
+        self.keys("Enter")
+        self.see("output", "5 lines", "Paris")
+        self.quit()
+        self.assertEqual(json.loads(meta.read_text())["sessionId"], key)
+
+    def test_no_implicit_external(self):
+        stage = self.d / "counter"
+        stage.write_text('#!/bin/sh\necho run >> calls\ncat\n')
+        stage.chmod(0o700)
+        self.start("-p", "!counter | totable", "orders.csv")
+        self.see("completed", "5 lines", "Paris")
+        self.quit()
+        saved = self.active()
+        for token in self.tokens().values():
+            (self.sessions / saved["sessionId"] / "cache" / token).unlink()
+        self.start("-s", saved["sessionId"])
+        self.see("prompt", "press r", "counter.*stale")
+        self.keys("Home")
+        self.see("reader", "1/3", "press r", "fromcsv")
+        self.keys("j")
+        self.see("command", "2/3", "press r", "counter.*stale")
+        self.keys("End", "?", "Escape")
+        self.see("still-deferred", "3/3", "press r", "counter.*stale")
+        self.assertEqual((self.d / "calls").read_text(), "run\n")
+        self.keys("r")
+        self.see("ran", "5 lines", "Paris")
+        self.assertEqual((self.d / "calls").read_text(), "run\nrun\n")
+
+    def test_picked_operation_survives_preview(self):
+        self.csv()
+        self.keys("a", "Down", "Down")
+        self.see("chosen", "› in  fromcsv", "Input sample.*3 rows")
+        self.keys("Tab", "Enter")
+        self.see("zoom", "Record #1")
+        self.keys("Escape", "Escape")
+        self.see("still-chosen", "› in  fromcsv")
+        self.keys("Enter")
+        self.see("correct", "Edit: fromcsv")
+        self.keys("Escape", "Escape", "?", "Escape", "b")
+        self.see("forks", "Forks", "main", absent=("Keyboard Help",))
+
+    def test_long_arguments_and_export(self):
+        self.start("-p", " | ".join(["sort -k price=numeric"] * 22 + ["tocsv -k city,price"]), "events.jsonl")
+        self.see("tail", "23/23", "4 lines", "Paris", timeout=35)
+        self.keys("Home")
+        self.see("first", "1/23", "1 sort")
+        self.keys("PageDown")
+        self.see("page", "10/23")
+        self.keys("PageUp", "e", "C-u")
+        self.type("-k " + "a" * 115 + "last")
+        self.see("tail-of-arg", r"\[insert\] …", "last▏")
+        self.keys("C-a")
+        self.see("head-of-arg", r"▏-k a+…", absent=("last",))
+        self.keys("Escape", "Escape", "X")
+        self.see("top", "Copy pipe script", "#!/usr/bin/env bash", "PgUp/PgDn", absent=("tocsv",))
+        self.keys("PageDown", "PageDown")
+        self.see("bottom", "tocsv -k city,price", absent=("#!/usr/bin/env bash",))
+        self.keys("PageUp", "PageUp")
+        self.see("top-again", "#!/usr/bin/env bash")
+        self.keys("Escape", "End")
+        self.see("finish", "23/23", "4 lines", "Paris")
+
+
+    def test_walkthrough(self):
+        shutil.copy(ROOT / "docs/explorer/orders.csv", self.d / "orders.csv")
+        self.start("orders.csv")
+        self.see("orders-input", "8 records", "東京", "Boston", "Paris", "Montréal")
+        self.keys("Tab", "j", "Enter")
+        self.see("orders-detail", "Record #2", "returned")
+        self.keys("Left", "Right", "Escape", "Home", "h", "F")
+        self.see("orders-spotlight", "paid", "62.5%", "returned", "pending")
+        self.keys("Enter")
+        self.see("orders-filter", "Edit: grep", "Output preview · 5 rows", "paid")
+        self.keys("Enter")
+        self.see("orders-paid", "5 records", "paid", absent=("pending", "returned"))
+        self.add("totable")
+        self.see("orders-before", "7 lines", "東京", "Paris")
+        self.add("sort", "-k amount=-n", key="A")
+        self.see("orders-sort", "3 sort.*5 cached", "4 totable.*7L cached", "82", "Paris")
+        self.keys("j")
+        s = self.see("orders-table", "7 lines", "Paris", "Boston", "東京")
+        amounts = re.findall(r"│\s+(\d+)\s+\S+\s+\d+\s+paid", s)
+        self.assertEqual(amounts, ["82", "60", "44", "35", "27"])
+        self.keys("k", "e", "C-u", "--not-a-flag", "Enter")
+        self.see("orders-error", "3 sort.*ERROR", "4 totable.*blocked", "ERROR at stage 3")
+        self.keys("e", "C-u", "-k amount=-n", "Enter")
+        self.see("orders-fix", "sort.*5 cached", "totable.*7L cached")
+        self.keys("S", "paid orders", "Enter", "j")
+        self.see("orders-name", "paid orders", "7 lines", "82")
+        self.quit()
+        self.start("-s", "paid orders")
+        self.see("orders-resume", "paid orders", "7 lines", "4/4", "cached")
+        self.compare_exports()
+        self.keys("k", "k", "f")
+        self.see("orders-fork", "fork-1", "5 records", "2/2")
+        self.add("collate", "-k city -a count")
+        self.see("orders-grouped", "4 records", "count", "Paris")
+        self.keys("b", "Up", "Enter", "End")
+        self.see("orders-main", "7 lines", "4/4", "82")
+
+
+    def wait_file(self, name):
+        path = self.d / name
+        end = time.monotonic() + ARGS.timeout
+        while time.monotonic() < end:
+            if path.exists() and path.stat().st_size:
+                return path.read_text()
+            time.sleep(.04)
+        self.fail(f"{name} not written\n{self.capture('missing-file', self.pane())}")
+
+    @unittest.skipUnless(Path("/proc/self/exe").exists(), "Linux process lifecycle")
+    def test_terminal_killed_with_running_child(self):
+        program = self.d / "waiting"
+        program.write_text('#!/bin/sh\necho $$ > active-pid\necho partial\n'
+                           'while test -f running; do sleep .05; done\n')
+        program.chmod(0o700)
+        flag = self.d / "running"
+        flag.touch()
+        self.addCleanup(flag.unlink, missing_ok=True)
+        self.start("-p", "!waiting | totable", "orders.csv")
+        self.see("working", "fromcsv.*cached", "waiting.*running", "totable.*stale")
+        child = int(self.wait_file("active-pid"))
+        recovery = self.active()
+        parent = int(self.tmux("display-message", "-p", "-t", "ui", "#{pane_pid}"))
+        os.kill(parent, signal.SIGKILL)
+        self.log("SIGKILL", parent)
+        until = time.monotonic() + 4
+        while time.monotonic() < until:
+            try:
+                state = Path(f"/proc/{child}/stat").read_text().split(") ")[1].split()[0]
+            except FileNotFoundError:
+                break
+            if state == "Z":
+                break
+            time.sleep(.05)
+        else:
+            self.fail("Stage process outlived the killed Explorer")
+        self.start("-s", recovery["sessionId"])
+        self.see("recovered", "fromcsv.*cached", "waiting.*stale", "press r")
+        cache = self.sessions / recovery["sessionId"] / "cache"
+        self.assertEqual({p.name for p in cache.glob("data-*.jsonl")}, set(self.tokens().values()))
+
+    @unittest.skipUnless(Path("/proc/self/exe").exists(), "Linux executable replacement")
+    def test_replaced_executable(self):
+        (self.d / "recs").unlink()
+        shutil.copy2(BINARY, self.d / "recs")
+        self.csv()
+        # A package update replaces the executable under a long-lived TUI.
+        (self.d / "recs").unlink()
+        self.keys("a", "sort", "Enter", "-k name", "Enter")
+        self.see("still-works", "sort.*3 cached", "東京", "Paris", absent=("ERROR",))
+
+    def test_rapid_preview_and_cancel(self):
+        self.csv()
+        self.keys("a", "grep", "Enter", "--lang fast '{{price}} > 9'")
+        self.see("first", "Output preview · 1 row", "東京")
+        self.keys("C-u", "--lang fast '{{price}} < 4'", "C-u", "--lang fast '{{price}} < 10'")
+        self.see("last", "Output preview · 2 rows", "price.*10")
+        self.keys("Tab", "Tab", "Enter")
+        self.see("last-zoom", "Record #1 of 2", "Paris", absent=("東京",))
+        self.keys("Escape", "Escape", "C-c")
+        self.see("cancel", "3 records", "東京", absent=("grep",))
+        self.keys("a", "grep", "Enter", "--lang fast '{{price}} > 5'", "|", "sort", "Enter", "-k name")
+        self.see("piped-preview", "Edit: sort", "Output preview · 2 rows")
+        self.keys("C-c")
+        self.see("previous-only", "2 grep", "2 records", absent=("sort",))
+
+    def test_spotlight_high_cardinality(self):
+        rows = [{"value": f"label-{i:03}", "id": i} for i in range(80)]
+        (self.d / "labels.jsonl").write_text(jsonlines(rows))
+        self.start("labels.jsonl")
+        self.see("loaded", "80 records", "label-000")
+        self.keys("Tab", "l", "F")
+        self.see("list", "80 unique", "label-000")
+        self.keys("End")
+        self.see("last", "›.*label-079")
+        self.keys("Enter", "Enter")
+        self.see("filtered", "grep.*1 cached", "label-079", absent=("label-000",))
+
+    def test_quick_special_values(self):
+        rows = [{"note": "x \" | ' $", "ok": True, "n": None},
+                {"note": "different", "ok": False, "n": 0}]
+        (self.d / "types.jsonl").write_text(jsonlines(rows))
+        self.start("types.jsonl")
+        self.see("loaded", "2 records", "different")
+        for n, label in enumerate(("note", "ok", "n"), 1):
+            with self.subTest(field=label):
+                self.keys("Tab", *(["l"] * n), "g")
+                self.see("draft-" + label, "Edit: grep")
+                self.keys("Enter")
+                self.see("value-" + label, "grep.*1 cached", "true", absent=("different", "ERROR"))
+                self.keys("u")
+                self.see("reset-" + label, "2 records", "different", "▸ Pipeline")
+
+    def test_script_exit_and_stderr(self):
+        cmd = self.d / "problem"
+        cmd.write_text("#!/bin/sh\nprintf 'bad request\\033[2J at row 3\\n' >&2\nexit 9\n")
+        cmd.chmod(0o700)
+        self.start("-p", "!problem | totable", "orders.csv")
+        self.see("error", "ERROR at stage 2", "bad request at row 3", "blocked")
+        self.keys("k", "Space")
+        self.see("disabled", "problem.*disabled", "totable.*5L cached", "Paris", absent=("ERROR",))
+        self.keys("Space")
+        self.see("failed-again", "ERROR at stage 2", "bad request")
+        self.keys("d", "y")
+        self.see("removed", "totable.*5L cached", "東京", absent=("problem", "ERROR"))
+
+    def test_clean_and_list(self):
+        self.csv()
+        self.quit()
+        saved = self.active()
+        path = self.sessions / saved["sessionId"]
+        meta = json.loads((path / "meta.json").read_text())
+        meta["lastAccessedAt"] = 1
+        (path / "meta.json").write_text(json.dumps(meta))
+        self.start("events.jsonl")
+        self.see("keep", "3 records", "東京")
+        self.quit()
+        cleaned = subprocess.check_output(["./recs", "explorer", "--clean"], cwd=self.d, env=self.env, text=True)
+        self.capture("clean", cleaned)
+        self.assertIn("Removed 1 session", cleaned)
+        self.assertFalse(path.exists())
+        self.assertEqual(len(self.stored()), 1)
+        self.assertEqual((self.d / "orders.csv").read_text(), ORDERS)
 
 
 if __name__ == "__main__":

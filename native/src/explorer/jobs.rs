@@ -378,12 +378,13 @@ fn seems_text(file: &Path) -> io::Result<bool> {
         .is_some_and(|b| *b != b'{'))
 }
 
-pub fn pipeline(s: &V, dir: PathBuf) -> Job {
+pub fn pipeline(s: &V, dir: PathBuf, limit: Option<usize>) -> Job {
     let input_id = text(&s["activeInputId"]).to_owned();
     let input = s["inputs"][&input_id].clone();
     let stamp = input["stamp"].clone();
     let mut steps: Vec<_> = path(s)
         .iter()
+        .take(limit.unwrap_or(usize::MAX))
         .map(|id| Step {
             id: text(id).to_owned(),
             cfg: s["stages"][text(id)]["config"].clone(),
@@ -394,7 +395,7 @@ pub fn pipeline(s: &V, dir: PathBuf) -> Job {
             },
         })
         .collect();
-    if steps.is_empty() && !input.is_null() {
+    if path(s).is_empty() && !input.is_null() {
         steps.push(Step {
             id: String::new(),
             cfg: V::Null,

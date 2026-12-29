@@ -107,10 +107,23 @@ pub fn sessions(base: &Path) -> Vec<V> {
             if !e.file_type().ok()?.is_dir() {
                 return None;
             }
-            let mut meta = read(&safe(&e.path(), "meta.json").ok()?).ok()?;
-            if !meta.is_object() {
-                return None;
-            }
+            let mut meta = read(&safe(&e.path(), "meta.json").ok()?)
+                .ok()
+                .filter(V::is_object)
+                .or_else(|| {
+                    // The process may have stopped after the atomic session
+                    // rename but before replacing its picker summary.
+                    let data = read(&safe(&e.path(), "session.json").ok()?).ok()?;
+                    if data["version"] != 1
+                        || data["sessionId"] != e.file_name().to_str()?
+                        || !data["pipeline"].is_object()
+                    {
+                        return None;
+                    }
+                    let state = hydrate(base, &data).ok()?;
+                    validate(&state).ok()?;
+                    Some(metadata(&state, &data))
+                })?;
             meta["sessionId"] = json!(e.file_name().to_str()?);
             Some(meta)
         })
@@ -238,35 +251,15 @@ fn file_paths(s: &V) -> Vec<&str> {
         .filter_map(|v| v["source"]["path"].as_str())
         .collect()
 }
-pub fn save(base: &Path, s: &V) -> io::Result<()> {
-    let dir = directory(base, s)?;
-    let mut cache = Vec::new();
-    for item in s["cache"].as_object().into_iter().flat_map(|m| m.values()) {
-        if item["paged"] != true || super::cache::retain(&s["cacheConfig"], &item["stageId"]) {
-            cache.push(cache_write(&dir, item)?);
-        }
+fn metadata(s: &V, session: &V) -> V {
+    let mut meta = json!({"sessionId":session["sessionId"],"createdAt":session["createdAt"],"lastAccessedAt":session["lastAccessedAt"]});
+    if session["name"].is_string() {
+        meta["name"] = session["name"].clone();
     }
-    let size = cache
+    let size = list(&session["cacheManifest"])
         .iter()
         .map(|x| x["sizeBytes"].as_u64().unwrap_or_default())
         .fold(0u64, u64::saturating_add);
-    let mut pipeline = snapshot(s);
-    maps(&mut pipeline, true);
-    let mut session = json!({"sessionId":s["sessionId"],"createdAt":s["createdAt"].as_i64().unwrap_or_else(now),"lastAccessedAt":now()});
-    if s["sessionName"].is_string() {
-        session["name"] = s["sessionName"].clone();
-    }
-    let mut meta = session.clone();
-    session["version"] = 1.into();
-    session["pipeline"] = pipeline;
-    for k in ["focusedPanel", "inspector", "lastError"] {
-        session[k] = s[k].clone();
-    }
-    session["cacheConfig"] = s["cacheConfig"].clone();
-    session["cacheManifest"] = cache.into();
-    for k in ["undoStack", "redoStack"] {
-        session[k] = history(&s[k], true);
-    }
     let ids = path(s);
     let mut summary = ids
         .iter()
@@ -284,6 +277,34 @@ pub fn save(base: &Path, s: &V) -> io::Result<()> {
     meta["stageCount"] = ids.len().into();
     meta["inputPaths"] = json!(file_paths(s));
     meta["cacheSizeBytes"] = size.into();
+    meta
+}
+
+pub fn save(base: &Path, s: &V) -> io::Result<()> {
+    let dir = directory(base, s)?;
+    let mut cache = Vec::new();
+    for item in s["cache"].as_object().into_iter().flat_map(|m| m.values()) {
+        if item["paged"] != true || super::cache::retain(&s["cacheConfig"], &item["stageId"]) {
+            cache.push(cache_write(&dir, item)?);
+        }
+    }
+    let mut pipeline = snapshot(s);
+    maps(&mut pipeline, true);
+    let mut session = json!({"sessionId":s["sessionId"],"createdAt":s["createdAt"].as_i64().unwrap_or_else(now),"lastAccessedAt":now()});
+    if s["sessionName"].is_string() {
+        session["name"] = s["sessionName"].clone();
+    }
+    session["version"] = 1.into();
+    session["pipeline"] = pipeline;
+    for k in ["focusedPanel", "inspector", "lastError"] {
+        session[k] = s[k].clone();
+    }
+    session["cacheConfig"] = s["cacheConfig"].clone();
+    session["cacheManifest"] = cache.into();
+    for k in ["undoStack", "redoStack"] {
+        session[k] = history(&s[k], true);
+    }
+    let meta = metadata(s, &session);
     write(&dir.join("session.json"), &session)?;
     write(&dir.join("meta.json"), &meta)
 }

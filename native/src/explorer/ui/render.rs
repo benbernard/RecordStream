@@ -423,6 +423,8 @@ impl View {
                     "  running {}  ",
                     if name.is_empty() { "input" } else { name }
                 )
+            } else if self.deferred {
+                "  Saved command paused · press r to run  ".into()
             } else if !m.is_null() {
                 format!(
                     "  {} · {:.0} ms  ",
@@ -465,9 +467,21 @@ impl View {
         let before = clean(&form.query.chars().take(cursor).collect::<String>());
         let after = clean(&form.query.chars().skip(cursor).collect::<String>());
         let marker = if form.tab == 0 { "▏" } else { "" };
-        let start = (width(&before) + 2).saturating_sub(room);
-        let visible = slice(&format!("{before}{marker}{after}"), start, room);
-        format!("{prompt}{visible}")
+        let contents = format!("{before}{marker}{after}");
+        let start = if width(&contents) <= room {
+            0
+        } else {
+            (width(&before) + 3).saturating_sub(room)
+        };
+        let left = if start > 0 { "…" } else { "" };
+        let room = room.saturating_sub(width(left));
+        let right = if width(&contents) > start + room {
+            "…"
+        } else {
+            ""
+        };
+        let visible = slice(&contents, start, room.saturating_sub(width(right)));
+        format!("{prompt}{left}{visible}{right}")
     }
 
     fn samples(&self, w: usize, h: usize) -> Vec<String> {
@@ -777,11 +791,14 @@ impl View {
                     lines.push("─".repeat(w));
                     match command::export(&self.s, if selected == 1 { "chain" } else { "script" }) {
                         Ok(script) => {
-                            for line in script.lines() {
-                                lines.push(format!(
-                                    " {}",
-                                    slice(&clean(line), self.modal_pan, w - 1)
-                                ));
+                            let available = h.saturating_sub(lines.len() + 2).max(1);
+                            let start = self
+                                .export_top
+                                .min(script.lines().count().saturating_sub(available));
+                            for line in script.lines().skip(start).take(available) {
+                                let line = clean(line);
+                                let clipped = slice(&line, self.modal_pan, w);
+                                lines.push(format!(" {}", pad(&clipped, w - 1)));
                             }
                         }
                         Err(e) => lines.push(format!(" {e}")),
@@ -862,7 +879,7 @@ impl View {
             Spotlight => " j/k value   Enter filter   s sort   c collate   Esc back",
             Help => " j/k scroll   PgUp/PgDn page   Esc, ? or q close",
             Name | CopyName | Fork | FilePath => " Enter confirm   Esc normal   Esc twice cancel",
-            Export => " j/k choose   [ ] pan   Enter export   Esc cancel",
+            Export => " j/k choose   [ ] pan   PgUp/PgDn scroll   Enter export   Esc cancel",
             _ => " ↑/↓ choose   Enter confirm   Esc back",
         }
     }

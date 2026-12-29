@@ -106,6 +106,7 @@ struct Form {
     doc: usize,
     row: usize,
     zoom: Option<usize>,
+    choice: usize,
     opt_in: bool,
     due: Option<Instant>,
     sample: Option<Preview>,
@@ -119,6 +120,9 @@ struct View {
     form: Form,
     selected: usize,
     modal_pan: usize,
+    export_top: usize,
+    guard_saved: bool,
+    deferred: bool,
     sessions: Vec<V>,
     from_welcome: bool,
     pending_file: Option<String>,
@@ -150,6 +154,9 @@ impl View {
             form: Form::default(),
             selected: 0,
             modal_pan: 0,
+            export_top: 0,
+            guard_saved: false,
+            deferred: false,
             sessions: vec![],
             from_welcome: false,
             pending_file: None,
@@ -175,6 +182,7 @@ impl View {
         self.modal = modal;
         self.selected = 0;
         self.modal_pan = 0;
+        self.export_top = 0;
         self.collapsed.clear();
         self.form.tab = 0;
         self.form.zoom = None;
@@ -304,7 +312,14 @@ impl View {
     }
 
     fn edit(&mut self, action: V) -> io::Result<()> {
+        let committed = matches!(
+            text(&action["type"]),
+            "ADD_STAGE" | "INSERT_STAGE_BEFORE" | "UPDATE_STAGE_ARGS"
+        );
         if self.action(action) {
+            if committed && !self.deferred {
+                self.guard_saved = false;
+            }
             self.s["focusedPanel"] = "pipeline".into();
             self.reset_scroll();
             self.refresh(false)?;
@@ -328,6 +343,8 @@ impl View {
 
     fn refresh(&mut self, resume: bool) -> io::Result<()> {
         self.stop();
+        self.guard_saved |= resume;
+        self.deferred = false;
         self.page = Page::default();
         self.page_error.clear();
         self.dirty = true;
@@ -387,19 +404,28 @@ impl View {
         } else if !path(&self.s).iter().any(needs) {
             return Ok(());
         }
-        if resume
-            && path(&self.s).iter().any(|id| {
+        // Restoring a session may load local, read-only stages. Navigation
+        // (including switching to an uncached branch) cannot opt into running
+        // an external program or snippet. Run the safe prefix up to that point.
+        let limit = if self.guard_saved {
+            path(&self.s).iter().position(|id| {
                 let cfg = &self.s["stages"][text(id)]["config"];
                 needs(id)
                     && output(&self.s, text(id))["legacy"] != true
                     && cfg["enabled"] == true
                     && !command::previewable(cfg)
             })
-        {
+        } else {
+            None
+        };
+        if let Some(stop) = limit {
+            self.deferred = true;
             self.message = "Uncached commands · press r to run this saved pipeline".into();
-            return Ok(());
+            if !path(&self.s)[..stop].iter().any(needs) {
+                return Ok(());
+            }
         }
-        self.worker = Some(jobs::pipeline(&self.s, self.dir.clone()));
+        self.worker = Some(jobs::pipeline(&self.s, self.dir.clone(), limit));
         Ok(())
     }
 

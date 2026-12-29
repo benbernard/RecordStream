@@ -249,7 +249,8 @@ impl View {
             K::Esc | K::Char('q') => {
                 if let Some(i) = self.form.zoom.take() {
                     self.form.row = i;
-                    self.selected = 0;
+                    self.selected = self.form.choice;
+                    self.modal_pan = 0;
                 } else {
                     self.open(Main);
                 }
@@ -379,6 +380,23 @@ impl View {
             }
             Save => self.navigate(code, 2),
             Export if code == K::Enter => self.export()?,
+            Export if matches!(code, K::PageUp | K::PageDown) => {
+                let page = self.height.saturating_sub(8).max(1);
+                let n = command::export(
+                    &self.s,
+                    if self.selected == 1 {
+                        "chain"
+                    } else {
+                        "script"
+                    },
+                )
+                .map_or(1, |s| s.lines().count());
+                self.export_top = if code == K::PageUp {
+                    self.export_top.saturating_sub(page)
+                } else {
+                    (self.export_top + page).min(n.saturating_sub(page))
+                };
+            }
             Export if matches!(code, K::Char('x' | 'X')) => self.selected = (self.selected + 1) % 3,
             Export => self.navigate(code, 3),
             Large if code == K::Enter => self.large()?,
@@ -524,7 +542,8 @@ impl View {
         }
         self.action(json!({"type":"SET_CURSOR","stageId":ids[next]}));
         self.reset_scroll();
-        if self.worker.is_none()
+        if !self.deferred
+            && self.worker.is_none()
             && self.s["lastError"].is_null()
             && (self.meta().is_null()
                 || !cache::retain(&self.s["cacheConfig"], &self.s["cursorStageId"]))
@@ -535,6 +554,7 @@ impl View {
     }
 
     fn rerun(&mut self) -> io::Result<()> {
+        self.guard_saved = false;
         let cursor = self.s["cursorStageId"].clone();
         if cursor.is_null() {
             let key = format!("{}:", text(&self.s["activeInputId"]));
@@ -547,6 +567,15 @@ impl View {
     }
     pub(super) fn key(&mut self, key: KeyEvent, screen: &mut screen::Screen) -> io::Result<bool> {
         let code = key.code;
+        if key.modifiers.contains(KeyModifiers::ALT)
+            && matches!(code, K::Char('b' | 'f'))
+            && !(self.text_form() && self.form.tab == 0 && self.form.vim["mode"] == "insert")
+        {
+            if !self.key(K::Esc.into(), screen)? {
+                return Ok(false);
+            }
+            return self.key(code.into(), screen);
+        }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         self.message.clear();
         if ctrl && code == K::Char('c') {

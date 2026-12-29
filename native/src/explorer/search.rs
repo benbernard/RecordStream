@@ -12,9 +12,39 @@ pub fn detect(path: &str) -> V {
         "tsv" => {
             json!({"operationName":"fromcsv","args":["--header","--delim","\t"],"enabled":true})
         }
-        "xml" => json!({"operationName":"fromxml","args":[],"enabled":true}),
+        "xml" => {
+            let args =
+                xml_child(path).map_or_else(Vec::new, |name| vec!["--element".to_owned(), name]);
+            json!({"operationName":"fromxml","args":args,"enabled":true})
+        }
         "jsonl" | "json" | "ndjson" => json!(true),
         _ => V::Null,
+    }
+}
+
+// Native fromxml needs a selector. Suggest the first direct child and
+// expose it as an ordinary editable argument. Bound the probe even on a
+// malformed document or a very long preamble.
+fn xml_child(path: &str) -> Option<String> {
+    use quick_xml::{events::Event, Reader};
+    use std::io::{BufReader, Read};
+    if !std::path::Path::new(path).is_file() {
+        return None;
+    }
+    let file = std::fs::File::open(path).ok()?;
+    let mut reader = Reader::from_reader(BufReader::new(file.take(128 * 1024)));
+    let mut root = false;
+    let mut buf = vec![];
+    loop {
+        match reader.read_event_into(&mut buf).ok()? {
+            Event::Start(e) | Event::Empty(e) if root => {
+                return Some(e.name().as_ref().to_owned());
+            }
+            Event::Start(_) => root = true,
+            Event::End(_) | Event::Eof => return None,
+            _ => {}
+        }
+        buf.clear();
     }
 }
 pub fn score(query: &str, target: &str) -> u32 {
