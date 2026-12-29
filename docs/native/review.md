@@ -479,6 +479,59 @@ program. Check the pipeline status before using that total.
 The reviewer exceeded the suggested 200–400 probes. This run did not
 exercise remote services, interactive interfaces or other platforms.
 
+### Ninth independent review
+
+A fresh Claude Opus 5.6 session tested
+[c725719](https://github.com/benbernard/RecordStream/tree/c725719f3cc60f56e9efb881d70b154af025a3b5)
+on Linux x86-64 and verified the executable's SHA-256
+`5964068b5f61d0ac382d63bd38ee8bf39fa51b113237e4fb982d3ef253ed364c`.
+The reviewer found one high and two medium problems. The run compared
+1,624 cases. There were 1,035 matching successes, 209 matching failures
+and 380 disagreements on stdout, generated files, diagnostic presence
+or exit status. In 352 of the matches stderr wording differed. The
+ledger includes those 352 as separate open diagnostic differences.
+
+| Severity | Examples | Failure and correction |
+|---|---:|---|
+| High | 21 | In `grep '{{error_count}}>5 \|\| {{error}}>5'` a true first condition skips the first read of `error`. Binding that name early could silently discard later matches. Bind each operand on its first executed read, in order, before parallel processing. |
+| Medium | 52 | Reading an absent `cpu_sys` can create the key before `cpu` is read in the same expression. A subsequent `{{cpu_sys}}+{{cpu}}` can therefore add `cpu_sys` twice. Use the live row when each read executes, including nested fields and key groups. |
+| Medium | 11 | `fromjsonarray -k a/b` silently returned null when `a` was a scalar. Validate each path. Stop at incompatible containers and publish the valid prefix of a complete array. |
+
+Follow-up tests used
+[0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
+All 84 high and medium examples matched on the review criteria, with
+72 byte matches and 12 differences in diagnostic text. One additional
+multi-key example was initially counted as medium and ultimately
+classified as hash order by the reviewer. It matched too. The
+[late-read test](../../native/tests/pipes.py) skips the second operand
+for more than 4 MB. Perl and native agreed on all nine combinations
+of three filters and three input methods on 8,714,152 bytes.
+
+Within an in-memory chain a prior literal lookup can constrain a later
+abbreviation, and a prior abbreviation can redirect a later literal.
+Share these bindings across stages up to an external program boundary.
+Although the reviewer treated 65 differences as chain history, all 65
+now match on the review criteria. In 19 cases diagnostics still differ
+in wording. Other fixes distinguish undefined `$A` and `$B` from empty
+context arrays and drop trailing empty aggregator arguments before
+deriving the output name.
+
+Of the original 380 differences, 136 matched on replay including stderr,
+171 were intended and 73 were still open, including wording differences.
+The 200 stream checks covered 3,000 mixed Unicode rows or 1,500 ASCII
+rows per seed (2718 and 5150). Replaying 113 saved stream differences
+against the original executable reproduced all but one broken-pipe
+status race. TypeScript differed from Perl on 1,187 of 1,366 comparisons,
+plus 21 wording differences. All native probes used the Rust engine,
+309 with a Perl snippet helper.
+
+The review exceeded its suggested case count, included repeated
+follow-ups and exercised some invalid options. Both programs rejected
+32 invalid `multiplex` invocations. Corrected small examples ran, but
+no valid streaming `multiplex` comparison was made in this round.
+The reviewer did not test real graph generation, remote databases or
+other operating systems.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -490,25 +543,26 @@ result on a previously nondeterministic probe does not establish that it
 will always match. `at_review` and `replay` give the differing dimensions.
 `out` is stdout, `fmt` means the JSON parsed equally but differed in bytes,
 `rc` is exit status, `warn`, `diagnostic` and `err` describe stderr, and
-`files` covers generated files. The second reviewer compared diagnostic
+`files` covers generated files. `errtext` marks differing diagnostic text even when both processes wrote to stderr. The second reviewer compared diagnostic
 classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
-reviews two and four through eight on [c725719](https://github.com/benbernard/RecordStream/tree/c725719f3cc60f56e9efb881d70b154af025a3b5).
+reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
 
 | Review | Fixed | Intended | Open bug |
 |---|---:|---:|---:|
-| 1 | 2,359 | 409 | 453 |
-| 2 | 3,188 | 553 | 909 |
-| 3 | 273 | 251 | 76 |
-| 4 | 137 | 142 | 41 |
+| 1 | 2,365 | 409 | 447 |
+| 2 | 3,190 | 553 | 907 |
+| 3 | 279 | 251 | 70 |
+| 4 | 141 | 142 | 37 |
 | 5 | 81 | 99 | 20 |
 | 6 | 56 | 81 | 20 |
-| 7 | 71 | 159 | 18 |
-| 8 | 69 | 87 | 48 |
+| 7 | 72 | 159 | 17 |
+| 8 | 74 | 87 | 43 |
+| 9 | 136 | 171 | 425 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes

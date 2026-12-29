@@ -425,3 +425,37 @@ def review_eight(seed, rows, kind):
     elif kind == "bad8":
         lines[int(rows * 0.7)] = '{"id":7,"s":"\udce9"}'
     return ("\n".join(lines) + "\n").encode("utf-8", "surrogateescape")
+
+
+def review_nine(seed, rows, kind):
+    """Recreate JSON or CSV from the ninth review, preserving RNG call order."""
+    rng = random.Random(seed)
+    alphabet = 'abc "\\/\t' if kind.startswith("ascii") else 'abc é"\\/\t€'
+    lines = []
+    for i in range(rows):
+        row = {
+            "id": i,
+            "host": f"h{rng.randint(0, 40)}",
+            "ms": rng.choice([
+                rng.randint(0, 5000), round(rng.random() * 100, 3),
+                str(rng.randint(0, 99)),
+            ]),
+            "net": {
+                "in": rng.randint(0, 99),
+                "q": [rng.randint(0, 3) for _ in range(rng.randint(0, 3))],
+            },
+            "msg": "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 12))),
+        }
+        if rng.random() < 0.2:
+            row["ms_total"] = rng.randint(0, 9)
+        if rng.random() < 0.1:
+            del row["ms"]
+        if rng.random() < 0.05:
+            row["net"] = None
+        lines.append(json.dumps(row, ensure_ascii=rng.random() < 0.5, separators=(",", ":")))
+    if kind.endswith("-csv"):
+        lines = [
+            f'{rng.randint(0, 99)},"v{rng.randint(0, 9)}, x",{rng.random():.4f}'
+            for _ in range(rows)
+        ]
+    return ("\n".join(lines) + "\n").encode()
