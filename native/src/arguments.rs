@@ -326,7 +326,7 @@ pub fn registry_error(cmd: &str, flags: &[String]) -> std::io::Result<Option<i32
             }
         }
     }
-    if !matches!(cmd, "collate" | "decollate") {
+    if !matches!(cmd, "collate" | "decollate" | "toprettyprint" | "totable") {
         return Ok(None);
     }
     let mut it = flags.iter();
@@ -353,6 +353,16 @@ pub fn registry_error(cmd: &str, flags: &[String]) -> std::io::Result<Option<i32
             it.next();
         }
         let kind = match (cmd, flag) {
+            ("toprettyprint" | "totable", "k" | "keys" | "key" | "f" | "field") => {
+                for pattern in value.split(',').filter(|s| s.starts_with('!')) {
+                    if let Err(e) = crate::groups::parse(pattern) {
+                        eprintln!("{e}");
+                        crate::help::show(&[cmd.into(), "--help".into()])?;
+                        return Ok(Some(1));
+                    }
+                }
+                continue;
+            }
             ("collate", "a" | "aggregator") => "aggregator",
             ("collate", "c" | "clumper") => "clumper",
             ("decollate", "d" | "deaggregator") => "deaggregator",

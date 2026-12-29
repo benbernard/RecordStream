@@ -404,7 +404,22 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
             continue;
         }
         if !recs {
-            stages.push(Stage::Program(stage.to_vec(), tempfile::tempfile()?));
+            // Perl uses exec LIST. A single argument can be a complete
+            // shell command, but separate arguments must stay literal.
+            let command = if !ts
+                && stage.len() == 1
+                && name.contains(|c: char| {
+                    c.is_ascii_whitespace() || r#"$&*(){}[]'";\|?<>~`"#.contains(c)
+                }) {
+                #[cfg(unix)]
+                let shell = vec!["/bin/sh".into(), "-c".into(), name.clone()];
+                #[cfg(not(unix))]
+                let shell = vec!["cmd".into(), "/D".into(), "/C".into(), name.clone()];
+                shell
+            } else {
+                stage.to_vec()
+            };
+            stages.push(Stage::Program(command, tempfile::tempfile()?));
             continue;
         }
         let mut cmd = normal(stage).ok_or_else(invalid)?;

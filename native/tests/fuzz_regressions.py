@@ -347,6 +347,12 @@ def cases(Case, tmp):
             ("group", ["multiplex", "-k", "id", *assertion]),
         ]:
             yield case(args, checks, f"review seven assertion {label} {test}")
+    for n, stage in enumerate([["tail -n 1"], ["sort -r", "|", "recs-xform", "{{c}}=$line"],
+                               ["grep 2 | cat"], ["grep", "-F", "$var | cat"]]):
+        yield case(["chain", "recs-xform", "{{b}}=1", "|", *stage], checks,
+                   f"review seven shell stage {n}")
+    for cmd in ["toprettyprint", "totable"]:
+        yield case([cmd, "-k", "!m!d2!"], checks, f"review seven invalid key group {cmd}")
     fk_data = tmp / "review-seven.json"
     fk_data.write_text(pair)
     for cmd in [["annotate", "-k", "a"], ["xform"], ["grep"], ["eval"]]:
