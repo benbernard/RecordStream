@@ -1197,7 +1197,15 @@ impl Cell {
                     self.value.warn_numeric("numeric comparison");
                     x.warn_numeric("numeric comparison");
                 }
-                let cmp = self.value.num().cmp_numeric(x.num());
+                // rec() denotes the same reference across all the field
+                // aggregators for this row. A clone's address changes as
+                // it moves into the cell. Order whole-record references
+                // by arrival, as for the synthetic labels in group_label.
+                let cmp = if matches!(f.x, Input::Record) {
+                    Some(Ordering::Less)
+                } else {
+                    self.value.num().cmp_numeric(x.num())
+                };
                 let better = if matches!(f.op, Max | MaxRow) {
                     Ordering::Less
                 } else {
@@ -2054,5 +2062,32 @@ impl Aggregate {
             factory.flush()?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whole_record_extrema_follow_reference_order_across_fields() {
+        for (expr, expected) in [("min(rec())", 1u64), ("max(rec())", 3)] {
+            let plan = Function::parse(expr, true, false).unwrap();
+            for key in ["ta", "tb"] {
+                let mut cell = Cell::default();
+                for n in 1..=3 {
+                    let row = Row::from([
+                        ("ta".into(), Value::from(n)),
+                        ("tb".into(), Value::from(4 - n)),
+                    ]);
+                    cell.update(&plan, &row, n, [Some(key), None]).unwrap();
+                }
+                let wanted = Row::from([
+                    ("ta".into(), Value::from(expected)),
+                    ("tb".into(), Value::from(4 - expected)),
+                ]);
+                assert_eq!(cell.value, Value::from(wanted));
+            }
+        }
     }
 }
