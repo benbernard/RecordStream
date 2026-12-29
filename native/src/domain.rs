@@ -8,7 +8,7 @@ use crate::{
 use regex::Regex;
 use std::{borrow::Cow, cell::RefCell, io, rc::Rc, sync::LazyLock};
 
-const CALLS: &str = "count ct sum ord2uni ord2univariate ord2biv ord2bivariate avg average var variance stddev correlation corr correl covariance cov covar linearregression linreg max maximum min minimum first firstrec firstrecord _last lastrec lastrecord recformax recordformax recformaximum recordformaximum recformin recordformin recforminimum recordforminimum array records recs uarray concat concatenate uconcat uconcatenate mode countby cb dcount dct distinctcount distinctct valuestokeys vk percentile perc percentilemap percmap xform subset_agg subset_aggregator val valuation snip key field rec record unarray unhash _split window";
+const CALLS: &str = "count ct sum ord2uni ord2univariate ord2biv ord2bivariate avg average var variance stddev correlation corr correl covariance cov covar linearregression linreg max maximum min minimum first firstrec firstrecord _last lastrec lastrecord recformax recordformax recformaximum recordformaximum recformin recordformin recforminimum recordforminimum array records recs uarray concat concatenate uconcat uconcatenate mode countby cb dcount dct distinctcount distinctct valuestokeys vk percentile perc percentilemap percmap xform subset_agg subset_aggregator val valuation snip key field rec record unarray unhash _split window mr_agg mr_aggregator map_reduce_agg map_reduce_aggregator ii_agg ii_aggregator inject_into_agg inject_into_aggregator";
 
 fn render(value: &Value, snippets: &[&str]) -> Option<String> {
     match value {
@@ -212,7 +212,7 @@ pub fn expression(body: &str) -> Option<Cow<'_, str>> {
 }
 
 fn plan_source(program: &str) -> String {
-    let mut code = String::from("package RecsPlan; use re ();\n");
+    let mut code = String::from("package RecsPlan; use re (); sub type_scalar { $_[0] }\n");
     for op in CALLS.split_whitespace() {
         code.push_str(&format!("sub {op} {{ ['__call','{op}', map {{ ref($_) eq 'Regexp' ? ['__regexp', re::regexp_pattern($_)] : $_ }} @_] }}\n"));
     }
@@ -222,6 +222,69 @@ fn plan_source(program: &str) -> String {
 
 fn plan_worker(program: &str) -> Option<Evaluator> {
     Evaluator::aggregate("", &plan_source(program), "", false, "code").ok()
+}
+
+// A window argument is a scalar setup expression. Avoid starting an
+// interpreter for the common literal case, including quoted integers.
+pub(crate) fn window(body: &str) -> Option<usize> {
+    let body = body.trim().trim_end_matches(';').trim_end();
+    if let Some(("window", [arg])) = crate::collate::call(body, true)
+        .as_ref()
+        .map(|(op, args)| (*op, args.as_slice()))
+    {
+        if let Ok(n) = arg.trim_matches(['\'', '"']).parse() {
+            return Some(n);
+        }
+    }
+    let mut vm = plan_worker(body)?;
+    let value = vm
+        .apply("code", &Row::new(), &Value::Null, &Value::Null)
+        .ok()?;
+    let Value::Array(plan) = value else {
+        return None;
+    };
+    let [_, op, n] = plan.as_slice() else {
+        return None;
+    };
+    if op.as_str()? != "window" {
+        return None;
+    }
+    n.num().integral()?.try_into().ok()
+}
+
+// When Perl computes the surrounding aggregate, its snippets must stay
+// attached to the setup environment. Return references to the callbacks
+// in the plan instead of rendering their source with unresolved variables.
+pub(crate) fn deferred_plan(body: &str) -> Option<String> {
+    static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<<(.+?)>>").unwrap());
+    if !body.contains("<<")
+        || !body.contains(';')
+        || ["for_field", "subset_agg", "xform(", "snip("]
+            .iter()
+            .any(|s| body.contains(s))
+    {
+        return None;
+    }
+    // Literal plans are parsed directly. This path covers computed
+    // scalar parameters and aggregate factories returned by Perl code.
+    let setup = crate::collate::split_terms(body, ';');
+    let result = setup.last()?.trim();
+    if !body.contains("sub ")
+        && !body.contains("sub{")
+        && !body.contains("->(")
+        && !result.starts_with("perc")
+        && !result.starts_with("concat")
+        && !result.starts_with("uconcat")
+    {
+        return None;
+    }
+    let mut invalid = false;
+    let plan = CODE.replace_all(body, |m: &regex::Captures| {
+        let code = crate::collate::captured_body(&m[1]);
+        invalid |= code.contains("<<") || code.contains('\'');
+        format!("val(sub {{ my ($r,$a,$b)=splice(@_,0,3); {code}\n }})")
+    });
+    (!invalid).then(|| plan.into_owned())
 }
 
 // A for_field factory gets the names as values, never as interpolated
@@ -252,7 +315,7 @@ $plan"#
         );
         let vm = Evaluator::aggregate(
             &plan_source(&program),
-            "my $id=$_[6]; local ($a,$b); $RecsPlan::closures{$id}->($r)",
+            "my $id=$_[6]; local ($a,$b); $RecsPlan::closures{$id}->($r, @{$_[7] // []})",
             "delete $RecsPlan::closures{$_[6]}; 1",
             false,
             "code",
@@ -288,6 +351,14 @@ $plan"#
 
 pub(crate) struct FieldClosure(Rc<RefCell<Evaluator>>, Value);
 impl FieldClosure {
+    pub(crate) fn fold(&self, row: &Row, a: &Value, b: &Value) -> io::Result<Value> {
+        self.0.borrow_mut().apply(
+            "code",
+            row,
+            &self.1,
+            &Value::Array(vec![a.clone(), b.clone()]),
+        )
+    }
     pub(crate) fn get(&self, row: &Row) -> io::Result<Value> {
         self.0
             .borrow_mut()

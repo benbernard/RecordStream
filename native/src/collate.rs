@@ -229,7 +229,7 @@ fn split_capture(s: &str) -> Option<(&str, &str)> {
     })
 }
 
-fn captured_body(s: &str) -> &str {
+pub(crate) fn captured_body(s: &str) -> &str {
     split_capture(s).map_or(s, |(_, body)| body)
 }
 
@@ -253,6 +253,10 @@ fn fold_phase<'a>(arg: &'a str, init: &mut String, js: bool) -> Option<std::borr
             *init = capture_setup(init, names, "RecsCapture");
             let mut scoped = String::new();
             for name in names.split(',') {
+                // Fold operands take precedence over captured variables.
+                if matches!(name, "a" | "b") {
+                    continue;
+                }
                 scoped.push_str(&format!("local *main::{name} = *RecsCapture::{name};"));
             }
             scoped.push_str(&code);
@@ -481,6 +485,7 @@ struct Function {
     percentiles: Vec<String>,
     reduce: Option<Box<[Expr; 2]>>,
     script: Option<Box<RefCell<Evaluator>>>,
+    callbacks: Option<Box<[crate::domain::FieldClosure]>>,
     inner: Option<Box<(Composite, Child)>>,
 }
 fn expression_error() -> io::Error {
@@ -524,6 +529,7 @@ impl Function {
                 percentiles: Vec::new(),
                 reduce: Some(Box::new([combine, end])),
                 script: None,
+                callbacks: None,
                 inner: None,
             });
         }
@@ -538,6 +544,7 @@ impl Function {
             percentiles: Vec::new(),
             reduce: None,
             script: Some(Box::new(RefCell::new(vm))),
+            callbacks: None,
             inner: None,
         })
     }
@@ -551,6 +558,7 @@ impl Function {
             percentiles: Vec::new(),
             reduce: None,
             script: None,
+            callbacks: None,
             inner: None,
         }
     }
@@ -566,6 +574,42 @@ impl Function {
             && split_terms(body, '-').len() == 1
         {
             return Some(Self::constant(name.into(), crate::domain::container(body)?));
+        }
+        if let Some(source) = crate::domain::deferred_plan(body) {
+            let factory = crate::domain::FieldFactory::new(&source)?;
+            let plan = factory.instantiate("", None)?;
+            if let Some((op, args)) = call(&plan, true) {
+                if matches!(
+                    op,
+                    "mr_agg"
+                        | "mr_aggregator"
+                        | "map_reduce_agg"
+                        | "map_reduce_aggregator"
+                        | "ii_agg"
+                        | "ii_aggregator"
+                        | "inject_into_agg"
+                        | "inject_into_aggregator"
+                ) {
+                    if !(2..=3).contains(&args.len()) {
+                        return None;
+                    }
+                    let callbacks = args
+                        .iter()
+                        .map(|arg| factory.closure(unquote(arg)))
+                        .collect::<Option<Vec<_>>>()?;
+                    let mut f = Self::constant(name.into(), Value::Null);
+                    f.op = if op.starts_with('i') {
+                        Op::Inject
+                    } else {
+                        Op::Reduce
+                    };
+                    f.callbacks = Some(callbacks.into_boxed_slice());
+                    return Some(f);
+                }
+            }
+            let mut child = Self::parse(&format!("{name}={plan}"), true, false)?;
+            child.bind_closures(&factory);
+            return Some(child);
         }
         if crate::domain::has_valuation(body) {
             // A top-level valuation can close over setup variables in the
@@ -622,7 +666,9 @@ impl Function {
             )
         };
         let (init, s) = if dl
-            && (s.trim_start().starts_with(['$', '@', '%']) || s.trim_start().starts_with("my "))
+            && (s.trim_start().starts_with(['$', '@', '%'])
+                || s.trim_start().starts_with("my ")
+                || s.trim_start().starts_with("our "))
         {
             let program = s.trim().trim_end_matches(';').trim_end();
             let parts = split_terms(program, ';');
@@ -844,6 +890,7 @@ impl Function {
                 percentiles: Vec::new(),
                 reduce: None,
                 script: None,
+                callbacks: None,
                 inner: Some(Box::new((wrapper, child))),
             });
         }
@@ -1036,6 +1083,7 @@ impl Function {
             param,
             reduce: None,
             script: None,
+            callbacks: None,
             inner: None,
         })
     }
@@ -1210,6 +1258,23 @@ impl Cell {
             );
         }
         if f.op == Count {
+            return Ok(());
+        }
+        if let Some(callbacks) = &f.callbacks {
+            let map = |row| callbacks[0].fold(row, &Value::Null, &Value::Null);
+            if f.op == Reduce {
+                let mapped = map(row)?;
+                self.value = if n == 1 {
+                    mapped
+                } else {
+                    callbacks[1].fold(&Row::new(), &self.value, &mapped)?
+                };
+            } else {
+                if n == 1 {
+                    self.value = map(&Row::new())?;
+                }
+                self.value = callbacks[1].fold(row, &self.value, &Value::Null)?;
+            }
             return Ok(());
         }
         if let Some(vm) = &f.script {
@@ -1422,6 +1487,12 @@ impl Cell {
                 "Can't use an undefined value as an ARRAY reference",
             ));
         }
+        if let Some(callbacks) = &f.callbacks {
+            return match callbacks.get(2) {
+                Some(end) => end.fold(&Row::new(), &self.value, &Value::Null),
+                None => Ok(self.value.clone()),
+            };
+        }
         if let Some(vm) = &f.script {
             return vm
                 .borrow_mut()
@@ -1619,13 +1690,9 @@ enum Level {
 }
 impl Level {
     fn parse(s: &str, dl: bool, js: bool) -> Option<Self> {
-        let plan;
-        let s = if dl && !js {
-            plan = crate::domain::expression(s)?;
-            &plan
-        } else {
-            s
-        };
+        if dl && !js {
+            return crate::domain::window(s).map(Self::Window);
+        }
         let (op, args) = call(s, dl)?;
         // Only window is callable as a typed clumper in Perl's registry.
         // The key family works through -c (comma syntax) and -k.
@@ -1633,9 +1700,7 @@ impl Level {
             return None;
         }
         match (op, args.as_slice()) {
-            ("window", [n]) => Some(Self::Window(
-                if dl && !js { unquote(n) } else { n.trim() }.parse().ok()?,
-            )),
+            ("window", [n]) => Some(Self::Window(n.trim().parse().ok()?)),
             ("keyperfect" | "key" | "cubekeyperfect" | "cubekey", [k]) => {
                 let source = Input::parse(k, dl, js)?;
                 let Input::Key(name) = &source else {

@@ -1110,6 +1110,21 @@ def cases(Case, tmp):
                    f"review twenty five typed inputs {i}")
     yield case(["decollate", "--dldeaggregator", '$d="-"; _split(<<d|join $d,{{a}},{{b}}>>,qr/-/,"part")'],
                '{"a":"q","b":"z"}\n', "review twenty five split capture")
+    for i, code in enumerate([
+        'our $g=5; sum(<<g|{{qty}}+$g>>)',
+        'my $a=7; ii_agg(<<0>>, <<a|$a+{{qty}}>>)',
+        'my $c=2; my $x=sub { my $q=shift; mr_agg(<<c|{{qty}}+$c>>,<<$a>$b?$a:$b>>) }; $x->(1)',
+        'my $c=3; my $x=sub { ii_agg(<<0>>,<<c|$a+{{qty}}*$c>>,<<$a+1>>) }; $x->()',
+        'my $k=3; percmap([50,$k*30],<<k|{{qty}}*$k>>)',
+        'my $q="crew"; concat(type_scalar("tip"),$q)',
+        'my $m=2; my $d=join(",",qw(a b)); concat($d,<<m|{{qty}}*$m>>)',
+    ]):
+        yield case(["collate", "-A", "r="+code],
+                   '{"qty":4,"crew":"n"}\n{"qty":9,"crew":"s"}\n{"qty":-2,"crew":"n"}\n',
+                   f"review twenty six computed calls {i}")
+    for i, code in enumerate(["window(type_scalar(2))","window(sqrt(4))","my $w=3; window($w-1)"]):
+        yield case(["collate", "--dlclumper", code, "-A", 'r=concat(",",n)'],
+                   '{"n":3}\n{"n":1}\n{"n":4}\n', f"review twenty six window {i}")
     for i, (pattern, data) in enumerate([("(a", "a\n"), ("(a", ""), ("", "x\n0\n")]):
         yield case(["fromre", pattern], data, f"review twenty one fromre {i}")
     for i, data in enumerate(['a,""', 'a, """"', 'a,"""', 'a","', 'a""', 'a",x', 'a",x\n']):
