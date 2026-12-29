@@ -581,17 +581,9 @@ def check(case):
     if case.reference == "integer":
         expected = case.expected
         reason = REASON
-    elif case.reference in ("wide-decimal", "timestamp-variance"):
-        # Perl 5.38 can vary the spelling of equal whole results. Require
-        # one exact native output, including *all* of the matched rows.
-        stable, legacy = case.expected
-        expected = (stable, "silent", 0)
-        if perl != expected:
-            assert perl == (legacy, "silent", 0), (case.name, perl)
-            if case.reference == "wide-decimal":
-                reason = "Exact integer arithmetic with stable decimal keys across Perl versions"
-            else:
-                reason = "Perl 5.40 XS retains .0 after a fractional second moment"
+    elif case.reference == "timestamp-variance":
+        expected = case.expected
+        reason = "Population variance and standard deviation from exact timestamp offsets"
     elif (adjusted := generated(case, perl)) is not None and adjusted != perl:
         expected = adjusted
         reason = REASON
@@ -690,7 +682,7 @@ def check(case):
         native_diffs = ["address"]
     result = (case.name, expected == native, differences, reason, case.backend, case.args[0] if case.args else "(bare)",
               case.group, native[2], native_diffs)
-    if case.reference in ("utf8","integer","wide-decimal","timestamp-variance","date-error","reference-columns"):
+    if case.reference in ("utf8","integer","timestamp-variance","date-error","reference-columns"):
         result += ({k: [v[0].decode("utf-8", "backslashreplace"), *v[1:]]
                     for k, v in zip(["perl", "ts", "native"], (perl, ts, native))},)
     return result

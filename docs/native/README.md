@@ -5,6 +5,8 @@ single Rust executable. Neither the Perl nor the TypeScript recs CLI is
 bundled or invoked. There is no input replay. The reference implementations
 are required for the differential tests.
 
+* [Intentional differences from Perl](intentional-differences.md) explain
+  numeric accuracy, join keys, Unicode and process-dependent behavior.
 * [Database commands](databases.md) include SQLite creation with
   `recs todb sales.db`, PostgreSQL and MySQL.
 * [Command examples and three-way differences](coverage.md) cover 44 Perl

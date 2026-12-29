@@ -2,6 +2,7 @@
 
 import json
 import os
+import statistics
 import shutil
 import subprocess
 import sys
@@ -1754,20 +1755,21 @@ def cases(Case, tmp):
                    '{"req/s":1}\n{"req/s":2}\n', f"review forty seven slash group {cmd}")
     yield case(["collate", "-A", "m=perc(50,snip(<<{{v}}+{{w}}>>))"], observations,
                "review forty seven numeric percentile")
+    # Population moments must be invariant under translation and reversal.
+    # Derive them from exact integer offsets, never from a Perl version's
+    # subtraction of two rounded squares.
     for i, offsets in enumerate([[1, 2, 4], [8, 272], [154, 300, 338, 119, 198, 284, 351]]):
-        dates = "".join(json.dumps({"t": 1700000000 + offset}) + "\n" for offset in offsets)
-        args = ["collate", "-a", "var,t", "-a", "stddev,t"]
-        label = f"review forty seven timestamp moments {i}"
-        if i == 1 or os.environ.get("RECS_JSON_BACKEND") not in ("XS", "XS37"):
-            yield case(args, dates, label)
-            continue
-        # The same Cpanel::JSON::XS 4.37 prints var_t with .0 on Perl
-        # 5.40 and without it on 5.38. Keep the raw-moment values and
-        # every digit of stddev locked to the reference in both versions.
-        variance = {0: 512, 2: 7680}[i]
-        prefix = '{"stddev_t":%.15g,"var_t":%d' % (variance ** 0.5, variance)
-        yield Case("review replay " + label, args, dates.encode(), "timestamp-variance",
-                   ((prefix + ".0}\n").encode(), (prefix + "}\n").encode()))
+        variance = statistics.pvariance(offsets)
+        deviation = format(statistics.pstdev(offsets), ".15g")
+        if "." not in deviation and os.environ.get("RECS_JSON_BACKEND") in ("XS", "XS37"):
+            deviation += ".0"
+        expected = '{"stddev_t":%s,"var_t":%.15g}\n' % (deviation, variance)
+        for base in (1_700_000_000, 10**18):
+            for order in (offsets, offsets[::-1]):
+                dates = "".join(json.dumps({"t": base + v}) + "\n" for v in order)
+                name = f"review replay review forty seven timestamp moments {i} {base} {order[0]}"
+                yield Case(name, ["collate", "-a", "var,t", "-a", "stddev,t"], dates.encode(),
+                           "timestamp-variance", (expected.encode(), "silent", 0))
     # A compiled lookup for h/v affects where flatten writes h-v.
     # A different path h/u can still refer to the flat h-u column.
     sibling = ('{"id":"x","h":{"v":"r","u":100}}\n{"id":"x","h":{"v":"w","u":130}}\n'

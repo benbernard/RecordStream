@@ -1250,7 +1250,6 @@ struct Cell {
     integer_sum: Option<i128>,
     decimal_operand: bool,
     quoted_extremum: bool,
-    integer_squares: Option<u64>,
     overloaded_moments: Option<Box<Value>>,
     origin: [i128; 2],
     observations: u64,
@@ -1279,9 +1278,10 @@ fn exact(x: f64) -> Value {
         .into()
 }
 impl Cell {
-    // At 10^18 two neighboring integer samples round to the same double.
-    // Subtract the first wide sample as an integer before forming moments.
-    // For small numbers keep the order of operations of the Perl routines.
+    // Shift large coordinates before squaring. Even second-resolution
+    // timestamps fit exactly in a double while their squares do not.
+    // Subtract integer coordinates before conversion so adjacent counters
+    // beyond 2^53 remain distinct.
     fn sample(&mut self, n: u64, x: Number, y: Number) -> [f64; 2] {
         self.integer_sum = if n == 1 { Some(0) } else { self.integer_sum }
             .zip(x.integral())
@@ -1289,10 +1289,10 @@ impl Cell {
         let mut pair = [0.; 2];
         for (i, v) in [x, y].into_iter().enumerate() {
             if n == 1 {
-                self.origin[i] = v
-                    .integral()
-                    .filter(|n| n.unsigned_abs() >= 1 << 53)
-                    .unwrap_or(0);
+                let anchor = v.integral().unwrap_or_else(|| v.float().trunc() as i128);
+                if anchor.unsigned_abs() >= 1 << 26 && anchor.unsigned_abs() <= u64::MAX as u128 {
+                    self.origin[i] = anchor;
+                }
             }
             pair[i] = if self.origin[i] == 0 {
                 v.float()
@@ -1674,28 +1674,8 @@ impl Cell {
                     eprintln!("Use of uninitialized value $y in multiplication (*)");
                 }
                 self.decimal_operand |= x.wide_decimal();
-                let integer = x.num().integral();
                 let [x, y] = self.sample(n, x.num(), y.num());
-                let mut square = x * x;
-                if matches!(f.op, Variance | Stddev) && self.origin[0] == 0 {
-                    // Perl accumulates integer products in a UV until
-                    // overflow. Losing low bits before subtracting the
-                    // squared mean can change timestamp variance by 10%.
-                    let before = if n == 1 {
-                        Some(0)
-                    } else {
-                        self.integer_squares
-                    };
-                    let product = integer
-                        .and_then(|x| u64::try_from(x.unsigned_abs()).ok())
-                        .and_then(|x| x.checked_mul(x));
-                    self.integer_squares = before.zip(product).and_then(|(a, b)| a.checked_add(b));
-                    if let Some(sum) = self.integer_squares {
-                        self.sums[2] = sum as f64;
-                        square = 0.;
-                    }
-                }
-                for (s, v) in self.sums.iter_mut().zip([x, y, square, y * y, x * y]) {
+                for (s, v) in self.sums.iter_mut().zip([x, y, x * x, y * y, x * y]) {
                     *s += v;
                 }
             }
@@ -1954,33 +1934,21 @@ impl Cell {
             Variance | Stddev | Covariance | Correlation | Regression => {
                 let [x, y, xx, yy, xy] = self.sums;
                 let n = n as f64;
-                let var = self
-                    .integer_squares
-                    .zip(self.integer_sum)
-                    .and_then(|(xx, x)| {
-                        let n = n as i128;
-                        let xx = i128::from(xx);
-                        if xx % n != 0 || x % n != 0 {
-                            return None;
-                        }
-                        Some((xx / n - (x / n).pow(2)) as f64)
-                    })
-                    .unwrap_or_else(|| xx / n - (x / n).powi(2));
+                // Integer offsets keep both sums exact for ordinary timestamps.
+                // Divide only after subtracting so a fractional mean is
+                // not rounded twice. A variance cannot be negative.
                 let sx = xx * n - x * x;
+                let var = if sx < 0.0 && sx.is_finite() {
+                    0.0
+                } else {
+                    sx / (n * n)
+                };
                 let sy = yy * n - y * y;
                 let sxy = xy * n - x * y;
                 match f.op {
                     // Fractional means of squares retain the floating
                     // slot even if subtracting the squared mean gives 0.
-                    Variance
-                        if (xx / n).fract() != 0.0
-                            || xx >= 18_446_744_073_709_551_616.0
-                            || self.integer_squares.is_some_and(|sum| {
-                                sum > (1 << 53) && !sum.is_multiple_of(n as u64)
-                            }) =>
-                    {
-                        var.into()
-                    }
+                    Variance if (xx / n).fract() != 0.0 => var.into(),
                     Variance => exact(var),
                     Stddev => var.sqrt().into(),
                     Covariance => {

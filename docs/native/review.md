@@ -1,5 +1,9 @@
 # Compatibility review
 
+See [Intentional differences from Perl](intentional-differences.md) for the
+current correctness rules. Older rounds below record the behavior at the
+time of each review, including changes that were later superseded.
+
 ## Independent review
 
 The [latest review](#fifty-seventh-independent-review) found **no high
@@ -2902,17 +2906,17 @@ These are **intended arithmetic differences**. Perl 5.40.1 with XS and
 the reviewed executable use the exponent spelling consistently and
 return all three matches. The [regression checks](../../native/tests/arithmetic.py)
 derive expected sums, means, deltas and joined rows with Python Decimal.
-They record the exact older Perl outputs separately. The native result
-must match the stable bytes, silent stderr and status 0. With JSON::PP
-the original integer representation is checked directly against Perl.
+The native check requires all three matches and the correct values.
+It does not assert that older Perl must lose the first row.
 
-The second decoder on Ubuntu also exposed two **version-specific
-spelling differences** in round 47. Cpanel::JSON::XS 4.37 on Perl
-5.38.2 prints timestamp variances of `512` and `7680`. The same encoder
-on 5.40.1 prints `512.0` and `7680.0`. Native follows 5.40.1. The
-checks require the entire line, including the standard deviation.
-Both versions still use the raw second moment as described in round 47.
-The arithmetic and variance changes affect the tests and report only.
+The Ubuntu checks also revealed that Cpanel::JSON::XS 4.37 printed
+timestamp variances as `512` and `7680` with Perl 5.38.2 and as
+`512.0` and `7680.0` with 5.40.1. **Both values were wrong.** This
+supersedes the raw-moment compatibility choice in round 47. Native now
+centers large coordinates before squaring. The regression uses population
+variance and standard deviation computed from the offsets, under both
+input orders at two different epochs. It no longer requires either
+Perl spelling or either inaccurate value.
 
 The same environment exposed a separate **JSON type bug** in the Perl
 snippet worker. A record containing `[1e18,"1e+18"]` can cross the
