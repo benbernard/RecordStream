@@ -365,6 +365,7 @@ impl Bulk {
             r.consume(3);
         }
         let mut extra = Vec::new();
+        let mut line_number = 0_u64;
         loop {
             // A pipe can have complete rows available without reaching EOF
             // or filling an entire batch. Only wait for a partial record.
@@ -393,8 +394,9 @@ impl Bulk {
             }
             if let Kind::Sort(s) = &mut self.kind {
                 for line in lines {
+                    line_number += 1;
                     if !s.push_line(line)? {
-                        return Ok(crate::json::invalid(line, false));
+                        return Ok(crate::json::invalid_at(line, false, line_number));
                     }
                 }
                 r.consume(consumed);
@@ -408,19 +410,21 @@ impl Bulk {
             };
             if let Some(rows) = rows {
                 for (line, row) in lines.iter().zip(rows) {
+                    line_number += 1;
                     if !self.accept(row, out)? {
-                        return Ok(crate::json::invalid(line, false));
+                        return Ok(crate::json::invalid_at(line, false, line_number));
                     }
                 }
             } else {
                 // Preserve the output from incremental groups up to the first
                 // invalid line. No row in this batch has been applied yet.
                 for line in lines {
+                    line_number += 1;
                     let Some(row) = decode(line, false) else {
-                        return Ok(crate::json::invalid(line, false));
+                        return Ok(crate::json::invalid_at(line, false, line_number));
                     };
                     if !self.accept(row, out)? {
-                        return Ok(crate::json::invalid(line, false));
+                        return Ok(crate::json::invalid_at(line, false, line_number));
                     }
                 }
             }

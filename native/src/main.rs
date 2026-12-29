@@ -396,6 +396,20 @@ fn exit_code(err: &io::Error) -> Option<i32> {
     err.get_ref()?.downcast_ref::<Exit>().map(|s| s.0)
 }
 
+// Keep the originating reader's status when a key error propagates past
+// the end of the named input scope, even across nested pipeline stages.
+#[derive(Debug)]
+struct KeyError(i32, String);
+impl std::fmt::Display for KeyError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.1)
+    }
+}
+impl std::error::Error for KeyError {}
+fn key_error(message: impl Into<String>) -> io::Error {
+    io::Error::other(KeyError(json::record_error(), message.into()))
+}
+
 fn main() {
     if env::var_os("RECS_TRACE_BACKEND").is_some() {
         eprintln!("recs-backend=rust");
@@ -428,15 +442,19 @@ fn main() {
                 || e.to_string().starts_with("Not a HASH reference")
                 || e.to_string().starts_with("Can't use string (")
                 || e.to_string().starts_with("Cannot select non-numeric index")
-                || e.to_string().starts_with("Cannot look for ")
                 || e.to_string().starts_with("Illegal division by zero") =>
         {
             eprintln!("{e}");
             255
         }
         Err(e) => {
-            eprintln!("recs: {e}");
-            1
+            if let Some(key) = e.get_ref().and_then(|e| e.downcast_ref::<KeyError>()) {
+                eprintln!("{key}");
+                key.0
+            } else {
+                eprintln!("recs: {e}");
+                1
+            }
         }
     };
     std::process::exit(snippets::end_status().unwrap_or(status));

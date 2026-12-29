@@ -1795,6 +1795,46 @@ def cases(Case, tmp):
             ["grep", "{{m/a}}", str(broken)], ["topn", "-n", "2", "-k", "m/a", str(broken)],
         ]):
             yield case(args, "", f"review forty eight named input status {i}")
+    nested = '{"p":{"a":{"x":1,"y":5}},"i":1}\n{"p":{"a":{"x":4,"y":6}},"i":2}\n'
+    access = ["chain", "recs-grep", "{{p/a/x}}", "|", "recs-flatten", "-k", "p/a", "|"]
+    for i, command in enumerate([
+        ["recs-delta", "-k", "p/a/y"], ["recs-delta", "-k", "p/a-y"],
+        ["recs-collate", "-k", "p/a/x", "-a", "sum,p/a/y"], ["recs-eval", "{{p/a/y}}"],
+        ["recs-sort", "-k", "p/a/y=-n"], ["recs-tocsv", "-k", "i,p/a/y"],
+        ["recs-stream2table", "--field", "p/a/y"],
+    ]):
+        yield case([*access, *command], nested, f"review forty nine nested flatten {i}")
+    yield case([*access[:-2], "p,p/a", "|", "recs-tocsv", "-k", "p/a/y,i"], nested,
+               "review forty nine overlapping paths")
+    yield case(["collate", "-n", "abc", "-k", "host", "-a", "ct"], pair, "review forty nine bad count")
+    yield case(["chain", "recs-multiplex", "-k", "host", "recs-collate", "-a", "ct", "extra.json"],
+               pair, "review forty nine multiplex trailing operand")
+    if sys.platform.startswith("linux"):
+        for i, args in enumerate([
+            ["chain", "recs-annotate", "-k", "m/a", "{{note}}=$line", str(broken)],
+            ["chain", "recs-xform", "-B", "1", "{{prev}}=$B->[0]{m}", str(broken),
+             "|", "recs-topn", "-n", "7", "|", "recs-collate", "-k", "@m/a", "-a", "ct"],
+        ]):
+            yield case(args, "", f"review forty nine file status {i}")
+    ticks = '{"s":1700000000.123456}\n{"s":1700000000.123461}\n{"s":1700000000.123458}\n'
+    micros = ["chain", "recs-xform", "{{us}} = {{s}} * 1e6", "|", "recs-grep", "{{us}} > 0"]
+    reference = tmp / "micros.json"
+    reference.write_text('{"us":1700000000123456,"hit":1}\n{"us":1700000000123458,"hit":2}\n')
+    for i, command in enumerate([
+        ["recs-tocsv"], ["recs-topn", "-n", "1", "-k", "us"],
+        ["recs-collate", "-k", "us", "-a", "ct"], ["recs-collate", "-a", "dct,us", "-a", "max,us"],
+        ["recs-join", "us", "us", str(reference)], ["recs-eval", '"$r->{us}"'],
+    ]):
+        yield case([*micros, "|", *command], ticks, f"review forty nine microseconds {i}")
+    yield case(micros, ticks, "review forty nine microseconds json")
+    yield case(["chain", "recs-xform", "-B", "1", "{{prev}}=$B->[0]{id}", "|", "recs-grep", "{{n}}>3",
+                "|", "recs-tohtml", "-k", "n"], '{"n":1000000000000000.0,"id":9}\n',
+               "review forty nine lookbehind html")
+    if subprocess.run(["perl", "-MDBD::SQLite", "-e1"], capture_output=True).returncode == 0:
+        db = tmp / "micros.sqlite"
+        yield Case("review replay review forty nine microseconds SQLite",
+                   [*micros, "|", "recs-todb", "--table", "sample", "-k", "us=TEXT", "--dbfile", str(db)],
+                   ticks.encode(), artifact=db)
     yield case(["tocsv", "--nope"], pair, "review forty two csv unknown operand")
     yield case(["chain", "recs-stream2table", "--field", "kind", "|", "recs-xform", "{{x}}=$r->{a}; {{y}}={{kind}}"],
                '{"kind":"a","q":1}\n{"kind":"kinder","q":2}\n', "review forty two pivot key")

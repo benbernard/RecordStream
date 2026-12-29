@@ -616,6 +616,7 @@ impl Database {
                     Value::Number(Number::Int(i)) => i64::try_from(*i)
                         .map(SqlValue::Integer)
                         .unwrap_or_else(|_| SqlValue::Text(i.to_string())),
+                    Value::Compared(i) => SqlValue::Integer(*i),
                     Value::Number(n) => SqlValue::Real(n.float()),
                     Value::Literal(pair) => {
                         match pair.0.integral().and_then(|i| i64::try_from(i).ok()) {

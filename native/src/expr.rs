@@ -483,7 +483,7 @@ fn flag(v: bool) -> Value {
 }
 pub fn numeric(v: &Value) -> Number {
     let n = v.num();
-    if matches!(v, Value::Number(_) | Value::Literal(_)) {
+    if matches!(v, Value::Number(_) | Value::Compared(_) | Value::Literal(_)) {
         if let Some(i) = n.integral() {
             return Number::Int(i);
         }
@@ -947,6 +947,20 @@ impl Expr {
             if context == Context::Text && *PURE && matches!(v, Value::Number(Number::Int(_))) {
                 *v = v.text().into();
             }
+            if context == Context::Numeric {
+                if let Value::Number(n @ Number::Float(_)) = v {
+                    // These whole NVs still fit into binary64, but %.15g
+                    // can conflate distinct microsecond keys. JSON::PP
+                    // also uses the integer spelling in JSON itself.
+                    if let Some(i) = n.integral().filter(|i| i.abs() >= 1_000_000_000_000_000) {
+                        *v = if *PURE && !*crate::value::JSON_XS {
+                            Number::Int(i).into()
+                        } else {
+                            Value::Compared(i as i64)
+                        };
+                    }
+                }
+            }
             if context.numeric() && !*PURE {
                 match v {
                     Value::String(s) => {
@@ -962,9 +976,7 @@ impl Expr {
                     }
                     // Coercion depends on this operand only. Never let
                     // a previous record change an expression's type.
-                    Value::Number(n @ Number::Float(_))
-                        if context == Context::Numeric && n.float().abs() < 1e15 =>
-                    {
+                    Value::Number(n @ Number::Float(_)) if context == Context::Numeric => {
                         if let Some(i) = n.integral() {
                             *n = if n.float().is_sign_negative() && i == 0 {
                                 Number::NegativeZero
@@ -1018,6 +1030,7 @@ pub fn truth(v: &Value) -> bool {
         Value::PerlRef(_) => v.reference_truth(),
         Value::Bool(b) | Value::Comparison(b) => *b,
         Value::Number(n) => n.float() != 0.,
+        Value::Compared(i) => *i != 0,
         Value::Literal(pair) => pair.0.float() != 0.,
         Value::String(s) => !s.is_empty() && s != "0",
         _ => true,
@@ -1193,7 +1206,10 @@ pub fn register_nested_key(spec: &str) {
 pub fn flattened_name(name: String) -> String {
     CHAIN_KEYS.with_borrow_mut(|keys| {
         let Some(keys) = keys else { return name };
-        if let Some(specs) = keys.nested.get(&name) {
+        // A flattened child of a nested field still contains its parent's
+        // slashes (a/b-c). Perl indexes both a/b-c and a/b/c as a-b-c.
+        let key = name.contains('/').then(|| name.replace('/', "-"));
+        if let Some(specs) = keys.nested.get(key.as_ref().unwrap_or(&name)) {
             for spec in specs {
                 if let Some(bound) = keys.readers.get(spec).cloned() {
                     if bound != name {

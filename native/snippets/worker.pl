@@ -293,6 +293,12 @@ my $init=$codec->decode(read_request());
                 return qq{"$id"\t};
             }
             my $flags=B::svref_2object(\$v)->FLAGS;
+            # A comparison may add an exact integer to an NV. Keep both
+            # forms in the private frame for downstream keys and JSON.
+            if (($flags & B::SVf_NOK()) && ($flags & B::SVf_IOK()) &&
+                !($flags & B::SVf_POK()) && abs($v) >= 1e15 && abs($v) < 2**53) {
+                return sprintf('%d',$v)."\t";
+            }
             if (($flags & B::SVf_NOK()) && !($flags & (B::SVf_POK() | B::SVf_IOK()))) {
                 my $token=sprintf('%.17g',$v);
                 # An integral NV still has a floating representation. The

@@ -1931,7 +1931,7 @@ impl Runner {
                 } else {
                     crate::groups::check_index(&k, &annotated)?;
                     let v = crate::expr::path_mut(&mut annotated, &k).ok_or_else(|| {
-                        io::Error::other(format!("Cannot look for {k} in annotation key"))
+                        crate::key_error(format!("Cannot look for {k} in annotation key"))
                     })?;
                     reference |= v.is_fresh_container();
                     v.text()
@@ -1977,7 +1977,7 @@ impl Runner {
                     // Perl applies the tied stores in its hash iteration order.
                     let mut apply = |key: &str, value: &Value| -> io::Result<()> {
                         *crate::expr::path_mut(&mut result, key).ok_or_else(|| {
-                            io::Error::other(format!("Cannot look for {key} in annotation path"))
+                            crate::key_error(format!("Cannot look for {key} in annotation path"))
                         })? = value.clone();
                         if self.input_id.is_some_and(|id| id & (1 << 49) != 0) {
                             sync_assignment(&mut result, key);
@@ -2450,6 +2450,7 @@ impl Runner {
                 .any(|s| s.contains("ARGV"));
         let mut skipped = 0_u64;
         'files: for name in std::mem::take(&mut self.options.files) {
+            let _file = crate::json::named_input(name != "-");
             skipped += 1;
             let mut shared = SharedInput::new(name == "-" && child_input);
             let source: Box<dyn Read> = if name == "-" {

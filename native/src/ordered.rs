@@ -224,7 +224,7 @@ fn transform(args: &[String]) -> Option<Operation> {
             let binding = bound.is_none();
             if binding {
                 *bound = Some(if spec.contains(['/', '@']) {
-                    crate::groups::select(spec, &mut row).ok()?
+                    crate::groups::select_keys(spec, &mut row, false).ok()?
                 } else {
                     // Flatten deletes a direct key without compiling a
                     // reader. A later fuzzy lookup still resolves anew.
@@ -242,6 +242,12 @@ fn transform(args: &[String]) -> Option<Operation> {
                             eprintln!("{e}");
                             return Some(Flow::Exit(255));
                         }
+                    }
+                    if crate::expr::absent_parent(&row, k).is_some()
+                        && crate::expr::chain_alias(k).is_some_and(|alias| alias != *k)
+                    {
+                        flatten(&mut row, k.clone(), Value::Null, *d, &sep)?;
+                        continue;
                     }
                     let node = crate::expr::path_mut(&mut row, parent)?;
                     if node.is_null() {
@@ -371,7 +377,10 @@ fn top(args: &[String]) -> Option<Operation> {
             reference |= value.is_fresh_container();
             let str_value = value.text();
             group.push_str(&str_value);
-            if *crate::value::PURE && matches!(value, Value::Number(crate::value::Number::Int(_))) {
+            if matches!(value, Value::Compared(_))
+                || *crate::value::PURE
+                    && matches!(value, Value::Number(crate::value::Number::Int(_)))
+            {
                 *value = str_value.into();
             }
             group.push_str(&sep);

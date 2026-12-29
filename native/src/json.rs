@@ -75,8 +75,12 @@ impl<'a> Parser<'a> {
         // Private frames distinguish a computed Perl NV from decimal
         // source digits. Converting its shortest spelling to an integer
         // would corrupt both the low bits and string context.
-        if float && INTERNAL_INPUT.get() && self.take("\t") {
-            return Some(Value::Number(Number::Float(raw.parse().ok()?)));
+        if INTERNAL_INPUT.get() && self.take("\t") {
+            return Some(if float {
+                Value::Number(Number::Float(raw.parse().ok()?))
+            } else {
+                Value::Compared(raw.parse().ok()?)
+            });
         }
         // The new fast language promises lexical round trips for untouched
         // numeric tokens, including -0 and bare integers beyond the UV limit.
@@ -364,6 +368,9 @@ pub(crate) fn record_error() -> i32 {
     }
 }
 pub fn invalid(line: &[u8], fast: bool) -> i32 {
+    invalid_at(line, fast, 0)
+}
+pub fn invalid_at(line: &[u8], fast: bool, line_number: u64) -> i32 {
     if let Some(message) = OPERAND_ERROR.take() {
         eprintln!("{message}");
         return if fast { 2 } else { record_error() };
@@ -404,12 +411,22 @@ pub fn invalid(line: &[u8], fast: bool) -> i32 {
                 .iter()
                 .any(|prefix| reason.starts_with(prefix))
             };
+            // The decoder sees one record, so its own line number is
+            // relative to that record, not the position in the file.
+            let location = if line_number > 0 {
+                reason.replace(
+                    " at line 1 column ",
+                    &format!(" at line {line_number} column "),
+                )
+            } else {
+                reason
+            };
             if format {
-                eprintln!("malformed JSON record: {error}");
-            } else if reason.starts_with("unexpected end of hex escape") {
+                eprintln!("malformed JSON record: {location}");
+            } else if location.starts_with("unexpected end of hex escape") {
                 eprintln!("invalid surrogate pair at column {}", error.column());
             } else {
-                eprintln!("invalid record: {error}");
+                eprintln!("invalid record: {location}");
             }
         }
     }

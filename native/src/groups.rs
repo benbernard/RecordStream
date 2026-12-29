@@ -80,11 +80,17 @@ pub fn canonical_key(key: &str) -> &str {
 /// Probing a missing container in has_key_spec leaves an undef entry
 /// for the first absent part. It does not construct the rest of the path.
 pub fn select(spec: &str, row: &mut Row) -> io::Result<Vec<String>> {
+    select_keys(spec, row, true)
+}
+
+// Flatten only deletes the selected fields. Its first compiled writer
+// belongs to the flattened name, even for overlapping fields like p,p/a.
+pub fn select_keys(spec: &str, row: &mut Row, bind: bool) -> io::Result<Vec<String>> {
     let fields = available(spec, row)?;
     if !TYPESCRIPT.get().copied().unwrap_or_default() {
         for key in spec.split(',').filter(|key| !key.starts_with('!')) {
             let key = canonical_key(key);
-            if !key.starts_with('@') {
+            if bind && !key.starts_with('@') {
                 crate::expr::bind_chain_key(key, key);
             }
             let resolved = key.strip_prefix('@').map(|s| {
@@ -311,7 +317,7 @@ fn available_unbound(spec: &str, row: &Row) -> io::Result<Vec<String>> {
                 && !row.contains_key(&field)
                 && !spec.contains('!')
                 && crate::expr::chain_alias(&field).is_some_and(|key| {
-                    key.contains('/') && crate::expr::selection_cached(&key, false)
+                    key != field && key.contains('/') && crate::expr::selection_cached(&key, false)
                 })
             {
                 eprintln!("Use of uninitialized value $key in hash element");
@@ -361,7 +367,7 @@ pub fn container_exists(row: &Row, spec: &str) -> io::Result<bool> {
                 arr.get(i)
             }
             _ => {
-                return Err(io::Error::other(format!(
+                return Err(crate::key_error(format!(
                     "Cannot look for {part} in scalar"
                 )))
             }

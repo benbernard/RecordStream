@@ -48,6 +48,9 @@ pub enum Value {
     // profile which writes them as JSON false and true.
     Comparison(bool),
     Number(Number),
+    // XS keeps the floating JSON representation after an integer
+    // comparison, but the scalar now has exact integer text for keys.
+    Compared(i64),
     // Only validated number tokens enter here. Their JSON spelling and their
     // arithmetic value live independently so even a nested copy round-trips.
     Literal(Box<(Number, String)>),
@@ -243,6 +246,7 @@ impl Value {
     pub fn num(&self) -> Number {
         match self {
             Self::Number(n) => *n,
+            Self::Compared(i) => Number::Int((*i).into()),
             Self::Literal(pair) => pair.0,
             Self::Bool(b) | Self::Comparison(b) => Number::Int(i128::from(*b)),
             Self::Null => Number::Float(0.),
@@ -292,6 +296,7 @@ impl Value {
             Self::Bool(b) => u8::from(*b).to_string(),
             Self::Comparison(b) => if *b { "1" } else { "" }.into(),
             Self::Number(n) => n.to_string(),
+            Self::Compared(i) => i.to_string(),
             Self::Literal(pair) => pair.0.to_string(),
             Self::String(s) => s.clone(),
             Self::PerlRef(_) => operand("text", self, &Self::Null)
@@ -339,6 +344,8 @@ impl Value {
             Self::Number(Number::Float(x)) if WIRE && x.is_finite() => {
                 Ok(serde_json::to_writer(out, x)?)
             }
+            Self::Compared(i) if WIRE => write!(out, "{i}\t"),
+            Self::Compared(i) => Number::Float(*i as f64).write(out),
             Self::Number(n) => n.write(out),
             Self::Literal(pair) => out.write_all(pair.1.as_bytes()),
             Self::String(s) => Ok(serde_json::to_writer(out, s)?),

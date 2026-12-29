@@ -43,7 +43,7 @@ enum Source {
 // The spool uses the same memory limit as other buffered chain stages.
 type Sink = Box<dyn FnOnce(BufReader<SpooledTempFile>, &mut SpooledTempFile) -> io::Result<i32>>;
 pub enum Stage {
-    Sink(Sink, SpooledTempFile),
+    Sink(Sink, SpooledTempFile, bool),
     Annotated(Box<Stage>, Filename, String),
     Ordered(Operation),
     Substream(Operation, ordered::AfterPush),
@@ -75,7 +75,11 @@ impl Stage {
                 _ => None,
             };
             if let Some(op) = sink {
-                return Ok(Some(Self::Sink(op, spooled_tempfile(SPOOL))));
+                return Ok(Some(Self::Sink(
+                    op,
+                    spooled_tempfile(SPOOL),
+                    connected && args[0] == "todb",
+                )));
             }
         }
         crate::arguments::register_group_paths(args);
@@ -136,7 +140,7 @@ impl Stage {
                 };
             }
             Self::Bulk(b) => b.push(line, out),
-            Self::Deferred(_, input) | Self::Sink(_, input) => {
+            Self::Deferred(_, input) | Self::Sink(_, input, _) => {
                 input.write_all(line)?;
                 writeln!(input)
             }
@@ -173,9 +177,9 @@ impl Stage {
                 }
             }
             Self::Bulk(b) => return b.finish(out).map(|()| 0),
-            Self::Sink(run, mut input) => {
+            Self::Sink(run, mut input, typed) => {
                 input.rewind()?;
-                return run(BufReader::new(input), out);
+                return crate::json::internal_input(typed, || run(BufReader::new(input), out));
             }
             Self::Deferred(mut b, mut input) => {
                 input.rewind()?;
@@ -463,7 +467,7 @@ fn feed_record(
     let mut buf = vec![];
     let internal = !matches!(
         tail.first(),
-        None | Some(Stage::Program(..) | Stage::Sink(..))
+        None | Some(Stage::Program(..) | Stage::Sink(_, _, false))
     );
     let flow = match head {
         Stage::Script(generator) if internal && generator.passes_source() => {
@@ -779,6 +783,10 @@ fn plan_chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32
             if let Some(code) = crate::arguments::multiplex_error(&cmd[1..]) {
                 return Ok(code);
             }
+            // Validate child arguments before extracting the chain's files.
+            if let Some(code) = crate::arguments::registry_error("multiplex", &cmd[1..])? {
+                return Ok(code);
+            }
         }
         if ts
             && !name.starts_with("recs-")
@@ -990,7 +998,7 @@ fn plan_chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32
         if !ts && matches!(cmd[0].as_str(), "stream2table" | "delta" | "toptable") {
             delayed.push(stages.len());
         }
-        // Sink spools contain plain JSON, so the xform must check
+        // A sink requires an object, so the xform must check
         // whether its output is still a record before serialization.
         if let (Some(Stage::Script(runner)), Stage::Sink(..)) = (stages.last_mut(), &stage) {
             runner.sink_record_error = Some(match cmd[0].as_str() {
@@ -1283,7 +1291,7 @@ fn finish_chain(
         parent &= typed;
         let internal = !matches!(
             stages.first(),
-            None | Some(Stage::Program(..) | Stage::Sink(..))
+            None | Some(Stage::Program(..) | Stage::Sink(_, _, false))
         );
         let code = crate::value::intermediate(internal, || stage.close(&mut spool))?;
         if parent {

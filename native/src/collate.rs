@@ -2159,7 +2159,7 @@ impl Bucket {
             }
             for (name, value) in &result {
                 let Some(slot) = path_mut(&mut row, name) else {
-                    return Err(io::Error::other(format!(
+                    return Err(crate::key_error(format!(
                         "Cannot look for {name} in scalar"
                     )));
                 };
@@ -2357,9 +2357,9 @@ impl Bucket {
                             }
                             *slot = if value.is_null() {
                                 "".into()
-                            } else if *PURE
-                                && capacity.is_none()
-                                && matches!(value, Value::Number(Number::Int(_)))
+                            } else if capacity.is_none()
+                                && (matches!(value, Value::Compared(_))
+                                    || *PURE && matches!(value, Value::Number(Number::Int(_))))
                             {
                                 value.text().into()
                             } else {
@@ -2784,7 +2784,7 @@ impl Aggregate {
                     missing.push(path.to_owned());
                 }
                 path_mut(record.to_mut(), path)
-                    .ok_or_else(|| io::Error::other(format!("Cannot look for {key} in scalar")))?;
+                    .ok_or_else(|| crate::key_error(format!("Cannot look for {key} in scalar")))?;
             }
         }
         if let Some(id) = source.filter(|_| !missing.is_empty()) {

@@ -233,7 +233,10 @@ pub fn normalize(args: &mut Vec<String>) {
                     out.extend([flag, cleaned]);
                     continue;
                 }
-                if matches!(cmd.as_str(), "topn" | "toprettyprint" | "flatten") {
+                if matches!(
+                    cmd.as_str(),
+                    "topn" | "toprettyprint" | "flatten" | "collate"
+                ) {
                     out.extend(["--".into(), word.clone()]);
                     out.extend(it.cloned());
                     break;
@@ -390,6 +393,19 @@ pub fn usage_error(cmd: &str, flags: &[String]) -> Option<String> {
             "Must at least specify --topn <value>"
         }
         "xform" | "grep" | "eval" | "assert" if flags.is_empty() => "Missing expression.",
+        "delta" if value(&["-k", "--key", "--keys"]).is_none() => "Must specify --key",
+        "join" if flags.len() >= 3 => {
+            let mut args = vec!["join".to_owned()];
+            args.extend_from_slice(flags);
+            // Make the lookup file visible even when input files follow it.
+            let (options, _, _) = sources(&args).unwrap_or((args, vec![], None));
+            let path = options.last()?;
+            if path.starts_with('-') {
+                return None;
+            }
+            let error = std::fs::metadata(path).err()?;
+            return Some(format!("Cannot open {path}: {error}"));
+        }
         "normalizetime" if !has(&["-k", "--key"]) => "Must specify --key",
         "normalizetime" if !has(&["-n", "--threshold"]) => "Must specify --threshold",
         "collate" if has(&["-K", "--dlkey"]) => {
