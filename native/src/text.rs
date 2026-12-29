@@ -129,6 +129,10 @@ fn fromre(args: &[String]) -> Option<Operation> {
                         .strip_prefix('@')
                         .map(|k| crate::expr::fuzzy(&row, k))
                         .unwrap_or(name);
+                    if let Err(e) = crate::groups::check_index(&name, &row) {
+                        eprintln!("{e}");
+                        return Some(Flow::Exit(255));
+                    }
                     *crate::expr::path_mut(&mut row, &name)? = v;
                 }
                 json(out, &row)?;

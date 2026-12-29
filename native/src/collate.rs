@@ -974,11 +974,15 @@ impl Cell {
                 if x.is_null() && !matches!(f.op, Unique | UniqueConcat | Distinct) {
                     return Ok(());
                 }
-                let slot = self.counts.entry(x.text()).or_insert_with(|| 0.into());
+                let slot = self
+                    .counts
+                    .entry(x.group_label(n))
+                    .or_insert_with(|| 0.into());
                 *slot = slot.num().math(Number::Int(1), "+").unwrap().into();
             }
             ToKeys => {
-                self.counts.insert(x.text(), f.y.get(row)?.into_owned());
+                self.counts
+                    .insert(x.group_label(n), f.y.get(row)?.into_owned());
             }
             Uni | Biv => {
                 let y = f.y.get(row)?;

@@ -581,6 +581,7 @@ fn pivot(args: &[String]) -> Option<Operation> {
     let is_spec = k.contains(['/', '@']);
     let k = crate::groups::canonical_key(k).to_owned();
     let mut columns: HashMap<String, usize> = HashMap::new();
+    let mut ordinal = 0;
     let mut bound = None;
     let mut rows = vec![];
     Some(Box::new(move |line, out| {
@@ -613,7 +614,8 @@ fn pivot(args: &[String]) -> Option<Operation> {
             if value.is_null() && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
                 eprintln!("Use of uninitialized value $key in hash element");
             }
-            let name = scalar(value)?;
+            ordinal += 1;
+            let name = value.group_label(ordinal);
             let n = columns.entry(name.clone()).or_default();
             if *n == rows.len() {
                 rows.push(Row::new());

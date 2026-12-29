@@ -664,6 +664,25 @@ fn run_chain(
     ts: bool,
 ) -> io::Result<i32> {
     let result = (|| {
+        if !ts {
+            // Perl constructs operations from left to right. If a pre-hook
+            // emits a row before its successor exists, PushShim caches the
+            // printer as its destination for the rest of the invocation.
+            let mut pre = Vec::new();
+            for (i, stage) in stages.iter_mut().enumerate() {
+                if matches!(stage, Stage::Program(..)) {
+                    break;
+                }
+                if let Stage::Script(runner) = stage {
+                    runner.chain_pre(&mut pre)?;
+                    if !pre.is_empty() {
+                        out.write_all(&pre)?;
+                        stages.truncate(i + 1);
+                        break;
+                    }
+                }
+            }
+        }
         if let Some(import) = array_source {
             let mut sink = ChainInput {
                 stages: &mut stages,

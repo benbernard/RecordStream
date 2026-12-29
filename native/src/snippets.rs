@@ -958,6 +958,14 @@ impl Runner {
             stopped: false,
         }
     }
+    pub fn chain_pre(&mut self, out: &mut Vec<u8>) -> io::Result<()> {
+        if !self.options.pre.is_empty() && self.options.language == Language::Perl {
+            self.evaluate(&Row::new(), "NONE", "pre", out)?;
+            self.options.pre.clear();
+            self.drain(false, out)?;
+        }
+        Ok(())
+    }
     pub fn push(&mut self, row: Row, out: &mut Vec<u8>) -> io::Result<()> {
         if self.stopped {
             return Ok(());

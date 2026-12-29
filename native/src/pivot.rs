@@ -37,9 +37,16 @@ impl Axis {
             if v.is_null() {
                 eprintln!("Use of uninitialized value $key in hash element");
             }
+            // The cloned value lives in the same stack slot on each call.
+            // Take a reference's identity from the original retained row.
+            let key = if matches!(v, Value::Object(_) | Value::Array(_)) {
+                lookup(row, k).unwrap().text()
+            } else {
+                v.text()
+            };
             node = &mut node
                 .children
-                .entry(v.text())
+                .entry(key)
                 .or_insert_with(|| (v, Node::default()))
                 .1;
         }

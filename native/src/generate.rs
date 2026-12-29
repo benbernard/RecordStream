@@ -32,7 +32,13 @@ impl Generator {
                 "--passthrough" => passthrough = true,
                 "--keychain" => dest = it.next()?,
                 "-e" | "--expr" if expression.is_none() => expression = it.next(),
-                s if !s.starts_with('-') && expression.is_none() => expression = Some(a),
+                s if !s.starts_with('-') && expression.is_none() => {
+                    if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() && it.len() > 0
+                    {
+                        return None;
+                    }
+                    expression = Some(a);
+                }
                 _ => return None,
             }
         }

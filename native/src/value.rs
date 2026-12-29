@@ -154,6 +154,26 @@ impl Value {
         static STATE: LazyLock<RandomState> = LazyLock::new(RandomState::new);
         (STATE.hash_one(std::ptr::from_ref(self)) & 0x3fff_ffff_fff8) | 0x4000_0000_0000
     }
+    // Group keys must survive parser allocation reuse. Each decoded
+    // reference belongs to one record, even when its contents are equal.
+    pub fn group_label(&self, ordinal: u64) -> String {
+        match self {
+            Self::Object(_) | Self::Array(_) => {
+                let kind = if matches!(self, Self::Array(_)) {
+                    "ARRAY"
+                } else {
+                    "HASH"
+                };
+                use std::hash::{BuildHasher, RandomState};
+                static BASE: LazyLock<u64> =
+                    LazyLock::new(|| RandomState::new().hash_one("reference"));
+                let tag = (BASE.wrapping_add(ordinal.wrapping_mul(8)) & 0x3fff_ffff_fff8)
+                    | 0x4000_0000_0000;
+                format!("{kind}(0x{tag:x})")
+            }
+            _ => self.text(),
+        }
+    }
     pub fn text(&self) -> String {
         match self {
             Self::Null => String::new(),
