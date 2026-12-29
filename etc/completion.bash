@@ -10,7 +10,7 @@ _recs() {
   prev="${COMP_WORDS[COMP_CWORD-1]}"
 
   # All known subcommands
-  local subcommands="annotate assert chain collate decollate delta eval flatten fromapache fromatomfeed fromcsv fromdb fromjsonarray fromkv frommongo frommultire fromps fromre fromsplit fromtcpdump fromxferlog fromxml generate grep join multiplex normalizetime sort stream2table substream tocsv todb togdgraph tognuplot tohtml tojsonarray topn toprettyprint toptable totable xform"
+  local subcommands="annotate assert chain collate decollate delta eval flatten fromapache fromatomfeed fromcsv fromdb fromjsonarray fromkv frommongo frommultire fromps fromre fromsplit fromtcpdump fromxferlog fromxml generate grep join asofjoin multiplex normalizetime sort stream2table substream tocsv todb togdgraph tognuplot tohtml tojsonarray topn toprettyprint toptable totable xform"
 
   # Complete the subcommand (first argument)
   if [[ $COMP_CWORD -eq 1 ]]; then
@@ -93,6 +93,9 @@ _recs() {
       ;;
     grep)
       COMPREPLY=( $(compgen -W "--invert-match -v --context -C --after-context -A --before-context -B" -- "$cur") )
+      ;;
+    asofjoin)
+      COMPREPLY=( $(compgen -W "--by --key -k --time --field -f --max-age" -- "$cur") )
       ;;
     join)
       COMPREPLY=( $(compgen -W "--left --right --inner --outer --operation --accumulate-right" -- "$cur") )

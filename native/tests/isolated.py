@@ -76,6 +76,7 @@ def samples(uri):
         "togdgraph":(["--key","x,v","--png-file","test.png","--dump-use-spec"],'{"x":1,"v":1.5}\n{"x":2,"v":2.5}\n',"field: v"),
         "tognuplot":(["--dump-to-screen","--key","g,v"],DATA,"plot"),
         "tohtml":(["-k","g,v"],DATA,"ab"),
+        "asofjoin":(["--time","v","--field","price","prices"],DATA,'"price":3'),
         "tojsonarray":([],DATA,"["),
         "topn":(["-k","g","-n","1"],DATA,'"v":1.5'),
         "toprettyprint":([],DATA,"ab"),
@@ -96,6 +97,7 @@ def prepare(d,binary):
     files.mkdir()
     for f in ["testFeed1","test-capture1.pcap"]:
         shutil.copy2(ROOT/"perl/tests/files"/f,files/f)
+    (d/"prices").write_text('{"v":1,"g":"ab","price":3}\n')
     (d/"lookup").write_text('{"g":"ab","extra":1}\n')
     shutil.copy2(binary,d/"bin/recs")
     return dict(PATH=str(d/"bin"),HOME=str(d),TZ="UTC",LC_ALL="C",COLUMNS="100",LINES="30",

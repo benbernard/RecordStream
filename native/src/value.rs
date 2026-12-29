@@ -287,6 +287,16 @@ impl Value {
         false
     }
 
+    /// Return a JSON number without coercing strings, booleans or references.
+    pub fn as_number(&self) -> Option<Number> {
+        match self.inner() {
+            n @ (Self::Number(_) | Self::Compared(_) | Self::ExactKey(_) | Self::Literal(_)) => {
+                Some(n.num())
+            }
+            _ => None,
+        }
+    }
+
     pub fn num(&self) -> Number {
         match self {
             Self::Number(n) => *n,
@@ -412,8 +422,9 @@ impl Value {
             Self::ExactKey(i) if WIRE => write!(out, "{i}\t\t"),
             Self::ExactKey(i) => Number::Int(*i).write(out),
             Self::Compared(i) if WIRE => write!(out, "{i}\t"),
-            Self::Compared(i) if *PURE && !*JSON_XS => Number::Int(*i).write(out),
-            Self::Compared(i) => Number::Float(*i as f64).write(out),
+            // A comparison or division in an earlier stage cannot change
+            // the integer stored in the original input field.
+            Self::Compared(i) => Number::Int(*i).write(out),
             Self::Number(n) => n.write(out),
             // PP decodes public exponent tokens as integers, but a computed
             // expression remains floating until the end of a chain.

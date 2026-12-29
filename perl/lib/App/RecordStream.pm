@@ -152,6 +152,10 @@ Produces records from packet capture files (.pcap) as made by tcpdump
 
 =over 4
 
+=item asofjoin
+
+Join each event to the last matching observation.
+
 =item annotate
 
 Annotate records with common fields, will memoize additions to speed up common

@@ -11,6 +11,9 @@ show what each program produced.
   successive values `1e18, 3e18, 5e18, 7e18` and joining to `2e18`
   returns three matches. Perl 5.38 can drop the first. Ordering the same
   four values differently can also change how Perl prints a sum and mean.
+  A comparison keeps all the digits of integer microseconds. For example,
+  `1700000000123456` and `1700000000123458` remain distinct in JSON even
+  if Perl prints both as `1.70000000012346e+15`.
   [The arithmetic tests](../../native/tests/arithmetic.py) use exact decimal
   calculations for these cases.
 * **Arithmetic operands.** Reading a quoted number in a native arithmetic
@@ -34,6 +37,10 @@ show what each program produced.
   deterministic choices for tied modes and unmatched keys, and treats
   filenames literally. An input named `>odd` is read as a file, never
   interpreted as a request to truncate `odd`.
+* **[Chain output before input](asofjoin.md).** Records emitted with
+  `push_output` in a pre-snippet pass through subsequent stages, as do
+  ordinary input records. Perl can cache an early output destination and
+  bypass the remaining transformations or a join.
 
 The [review record](review.md) separates intentional behavior from open
 bugs. An unexpected type change, missing row or unsupported documented

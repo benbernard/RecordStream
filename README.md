@@ -113,7 +113,7 @@ Read data from various sources into record streams.
 Filter, sort, aggregate, and modify record streams.
 
 `annotate` `assert` `chain` `collate` `decollate` `delta` `eval` `expandjson`
-`flatten` `generate` `grep` `join` `multiplex` `normalizetime` `sort`
+`flatten` `generate` `grep` `join` `asofjoin` `multiplex` `normalizetime` `sort`
 `stream2table` `substream` `topn` `xform`
 
 ### Output (`to*`)

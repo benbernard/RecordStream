@@ -65,6 +65,10 @@ def probe(command, name, flag, rows, d, ts):
         return [flag, *extra], ""
     if name == "filename-key":
         return [flag, "_src", *args], data
+    if command == "asofjoin":
+        if name in ("time", "field"):
+            return replace("--" + name), data
+        return [flag, "g" if name == "by" else "10", *args], data
     if command == "chain":
         return [flag, *args], data
     if command in ("grep", "xform", "eval", "assert", "generate", "annotate"):

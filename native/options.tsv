@@ -1,4 +1,5 @@
 annotate	--filename-key|fk=s	E=s	M=s	e=s	help	help-all	help-keygroups	help-keys	help-keyspecs	help-snippet	keys|k=s	m=s
+asofjoin	--filename-key|fk=s	by|key|k=s	field|f=s	help	max-age=s	time=s
 assert	--filename-key|fk=s	E=s	M=s	diagnostic|d=s	e=s	help	help-all	help-snippet	m=s	verbose|v
 chain	--filename-key|fk=s	help	help-all	help-keyspecs	n	show-chain
 collate	--filename-key|fk=s	adjacent|1	aggregator|a=s	bucket!	clumper|c=s	cube	dlaggregator|A=s	dlclumper|C=s	dlkey|K=s	help	help-aggregators	help-all	help-clumping	help-domainlanguage	help-keygroups	help-keys	help-keyspecs	help-more	ii-agg=s{4}	incremental|i	key|k=s	list	list-aggregators	list-clumpers	mr-agg=s{4}	show-aggregator=s	show-clumper=s	size|sz|n=i

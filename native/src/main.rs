@@ -1,5 +1,6 @@
 mod aliases;
 mod arguments;
+mod asofjoin;
 mod array;
 mod bulk;
 mod chart;

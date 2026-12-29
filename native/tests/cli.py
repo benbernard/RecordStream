@@ -92,7 +92,7 @@ def main():
         extra=[clump,dl,site]
         (d/"tests/cli").mkdir()
         (d/"scripts").mkdir()
-        for path in ["tests/cli/help.test.ts","tests/cli/manpages.test.ts","scripts/generate-manpages.ts"]:
+        for path in ["tests/cli/commands.ts","tests/cli/help.test.ts","tests/cli/manpages.test.ts","scripts/generate-manpages.ts"]:
             text=(ROOT/path).read_text().replace("../../src/cli/help.ts","../../units.ts").replace("../src/cli/help.ts","../units.ts")
             (d/path).write_text(text)
             if path.endswith(".test.ts"):extra.append(path)

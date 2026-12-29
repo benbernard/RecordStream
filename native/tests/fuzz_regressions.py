@@ -834,11 +834,6 @@ def cases(Case, tmp):
     yield case(["decollate", "--dldeaggregator", '$f="a"; unarray(<<{{v}}>>,$f)'],
                '{"v":[1,2]}\n', "review fourteen computed deaggregator")
 
-    for n, inputs in enumerate(["", pair]):
-        for m, dest in enumerate([["recs-tocsv"], ["recs-xform","{{extra}}=2"],
-                                   ["recs-collate","-a","ct"]]):
-            yield case(["chain", "recs-xform", "--pre-snippet", "push_output({s=>1})",
-                        "1", "|", *dest], inputs, f"review fourteen pre output {n} {m}")
     refs = "".join(json.dumps({"h":{"q":1}, "a":[1], "v":i}) + "\n" for i in range(6))
     for key in ("h","a"):
         yield case(["chain", "recs-toptable", "--records", "-x", "FIELD", "-y", key,
@@ -1830,7 +1825,9 @@ def cases(Case, tmp):
              "|", "recs-topn", "-n", "7", "|", "recs-collate", "-k", "@m/a", "-a", "ct"],
         ]):
             yield case(args, "", f"review forty nine file status {i}")
-    ticks = '{"s":1700000000.123456}\n{"s":1700000000.123461}\n{"s":1700000000.123458}\n'
+    # Keep all six timestamp digits, independently of Perl's NV formatter.
+    stamps = [1700000000123456, 1700000000123461, 1700000000123458]
+    ticks = "".join('{"s":%d.%06d}\n' % divmod(us, 1_000_000) for us in stamps)
     micros = ["chain", "recs-xform", "{{us}} = {{s}} * 1e6", "|", "recs-grep", "{{us}} > 0"]
     reference = tmp / "micros.json"
     reference.write_text('{"us":1700000000123456,"hit":1}\n{"us":1700000000123458,"hit":2}\n')
@@ -1839,8 +1836,18 @@ def cases(Case, tmp):
         ["recs-collate", "-k", "us", "-a", "ct"], ["recs-collate", "-a", "dct,us", "-a", "max,us"],
         ["recs-join", "us", "us", str(reference)], ["recs-eval", '"$r->{us}"'],
     ]):
-        yield case([*micros, "|", *command], ticks, f"review forty nine microseconds {i}")
-    yield case(micros, ticks, "review forty nine microseconds json")
+        if command[-1] == "max,us":
+            expected = '{"dct_us":%d,"max_us":%d}\n' % (len(set(stamps)), max(stamps))
+            yield Case("microsecond count and maximum", [*micros, "|", *command], ticks.encode(),
+                       "integer", (expected.encode(), "silent", 0))
+        else:
+            yield case([*micros, "|", *command], ticks, f"review forty nine microseconds {i}")
+    # Overwrite seconds so a backend's formatting of that unused input
+    # cannot influence this check of the integer result.
+    expected = "".join('{"us":%d}\n' % us for us in stamps)
+    yield Case("microseconds after comparison",
+               ["chain", "recs-xform", "{{us}} = {{us}} * 1e6", "|", "recs-grep", "{{us}} > 0"],
+               ticks.replace('"s"', '"us"').encode(), "integer", (expected.encode(), "silent", 0))
     yield case(["chain", "recs-xform", "-B", "1", "{{prev}}=$B->[0]{id}", "|", "recs-grep", "{{n}}>3",
                 "|", "recs-tohtml", "-k", "n"], '{"n":1000000000000000.0,"id":9}\n',
                "review forty nine lookbehind html")
@@ -1973,13 +1980,16 @@ def cases(Case, tmp):
         ["recs-normalizetime", "-k", "t", "-e", "-t", "60"],
     )):
         yield case(["multiplex", "-k", "g", *stage], stages, f"review fifty three child flags {i}")
-    # Mixed IV and NV extrema use float text when a comparison promotes
-    # the winning integer, even when it was seen first.
+    # Check mixed numeric operations by value. A Perl version's spelling
+    # of the operands after a comparison is not part of the assertion.
+    def numeric_case(args, data, description):
+        return Case("review replay " + description, args, data.encode(), reference="numeric-records")
+
     mixed = ('{"g":"p","v":1000000000000000000}\n{"g":"p","v":1e18}\n'
              '{"g":"q","v":1e18}\n{"g":"q","v":1000000000000000000}\n')
-    yield case(["collate", "-k", "g", "-a", "max,v", "-a", "min,v", "-a", "recformax,v"],
+    yield numeric_case(["collate", "-k", "g", "-a", "max,v", "-a", "min,v", "-a", "recformax,v"],
                mixed, "review fifty three mixed extrema")
-    yield case(["collate", "-k", "g", "--dla", "x=max(<<{{v}}>>)", "--dla", "n=min(<<{{v}}>>)"],
+    yield numeric_case(["collate", "-k", "g", "--dla", "x=max(<<{{v}}>>)", "--dla", "n=min(<<{{v}}>>)"],
                mixed, "review fifty three mixed valuations")
     table = tmp / "mixed-extrema"
     table.write_text('{"v":2e18,"matched":"yes"}\n')
@@ -1987,20 +1997,19 @@ def cases(Case, tmp):
                 "|", "recs-join", "v", "v", str(table)], mixed, "review fifty three extremum join")
     yield case(["chain", "recs-flatten", "-d", "1", "h", "|", "recs-collate", "-a", "ct"],
                stages, "review fifty three ambiguous option file operands")
-    # Numeric reads change how XS prints the source field. Check both
-    # operand orders, field-to-field expressions and division's IV shortcut.
+    # Exercise both operand orders, field-to-field expressions and division.
     big = ('{"v":3000000000000000000,"w":1.5}\n{"v":3e18,"w":2.5}\n'
            '{"v":4,"w":0.5}\n')
     for i, condition in enumerate(("0.5 < {{v}}", "{{v}} > 0.5", "{{w}} < {{v}}", "{{v}} > {{w}}")):
-        yield case(["grep", condition], big, f"review fifty four floating comparisons {i}")
+        yield numeric_case(["grep", condition], big, f"review fifty four floating comparisons {i}")
     for i, expression in enumerate(("1.5 * {{v}}", "{{v}} * {{w}}", "0.5 + {{v}}",
                                     "{{v}} / 7", "{{v}} / 3", "100 / {{v}}", "int({{v}} / 7)")):
-        yield case(["xform", "{{o}} = " + expression], big, f"review fifty four floating operands {i}")
+        yield numeric_case(["xform", "{{o}} = " + expression], big, f"review fifty four floating operands {i}")
     yield case(["chain", "recs-xform", "{{o}} = {{v}} / 7", "|", "recs-collate", "-k", "v", "-a", "ct"],
                big, "review fifty four in-process grouping")
     for i, reducer in enumerate((["--mr-agg", "m", "{{v}}", "$a > $b ? $a : $b", "$a"],
                                  ["--ii-agg", "m", "0", "$a > {{v}} ? $a : {{v}}", "$a"])):
-        yield case(["collate", *reducer], '{"v":2000000000000000000}\n{"v":2.5}\n',
+        yield numeric_case(["collate", *reducer], '{"v":2000000000000000000}\n{"v":2.5}\n',
                    f"review fifty four reducer {i}")
     yield case(["collate", "-a", "max,v", "-a", "min,v"],
                '{"v":"5000000000000000001"}\n{"v":1.5}\n{"v":"-3e2"}\n',
@@ -2023,7 +2032,7 @@ def cases(Case, tmp):
                    f"review fifty five exponent comparison {order}")
     operands = '{"v":3e15,"u":7000000000000000}\n{"v":6000000000000000,"u":7e15}\n'
     for i, expression in enumerate(("{{v}} < {{u}}", "{{v}} - {{u}}", "{{v}} * {{u}}")):
-        yield case(["xform", "{{o}} = " + expression], operands,
+        yield numeric_case(["xform", "{{o}} = " + expression], operands,
                    f"review fifty five mixed numeric fields {i}")
     for i, args in enumerate((["recs-xform", "1"], ["recs-totable"], ["recs-tocsv"])):
         yield case(["chain", *args, "|", "recs-unavailable-stage-55"], pair,

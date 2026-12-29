@@ -140,6 +140,7 @@ export default defineConfig({
             { text: "generate", link: "/reference/generate" },
             { text: "grep", link: "/reference/grep" },
             { text: "join", link: "/reference/join" },
+            { text: "asofjoin", link: "/reference/asofjoin" },
             { text: "multiplex", link: "/reference/multiplex" },
             { text: "normalizetime", link: "/reference/normalizetime" },
             { text: "sort", link: "/reference/sort" },
