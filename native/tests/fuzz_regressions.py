@@ -1176,6 +1176,11 @@ def cases(Case, tmp):
         "for_field(qr/^n/,'xform(max($f),q($r+1))')",
         "for_field(qr/^n/,'ii_agg(q(0),q($a+1))')",
         "xform(sum('n'),snip(q($r*2)))",
+        'for_field(qr/^n/,sub { 1 })',
+        'for_field(qr/^z/,sub { 1 })',
+        'my $q=2**60; concat("|",<<q|$q>>)',
+        'my $q=2**60; array(<<q|$q>>)',
+        'concat("|",<<2**60+{{n}}>>)',
     ]):
         yield case(["collate", "-A", "r="+code], '{"n":3,"g":1}\n{"n":5,"g":2}\n{"n":1,"g":1}\n',
                    f"review twenty seven setup scope {i}")

@@ -314,6 +314,9 @@ fn snippet_text(s: &str) -> &str {
 /// A bare {{key}} has no record at domain-language compile time. Inside
 /// quotes it belongs to a deferred snippet, including fold/valuation inputs.
 fn unquoted_key(text: &str) -> bool {
+    setup_key(text, false)
+}
+fn setup_key(text: &str, factory: bool) -> bool {
     if !text.contains("{{") || text.contains("<<") {
         return false;
     }
@@ -339,6 +342,9 @@ fn unquoted_key(text: &str) -> bool {
             };
         } else if quote == Some(ch) {
             quote = None;
+        } else if factory && quote == Some('"') && text[i..].starts_with("{{") {
+            // A double-quoted key interpolates before a factory has a row.
+            return true;
         } else if quote.is_none() {
             if text[..i].ends_with('q') && matches!(ch, '(' | '{' | '[' | '/' | '!') {
                 let close = match ch {
@@ -480,15 +486,15 @@ enum Composite {
 enum Child {
     Fixed(Box<Function>),
     Factory(Box<crate::domain::FieldFactory>),
-    NeedsRecord,
+    InvalidFactory(&'static str),
 }
 impl Child {
     fn resolve<'a>(&'a self, generated: Option<&'a Function>) -> io::Result<&'a Function> {
         match self {
             Self::Fixed(plan) => Ok(plan),
             Self::Factory(_) => generated.ok_or_else(expression_error),
-            Self::NeedsRecord => {
-                eprintln!("Cannot look up a record during for_field factory evaluation");
+            Self::InvalidFactory(message) => {
+                eprintln!("{message}");
                 Err(crate::status_error(255))
             }
         }
@@ -709,7 +715,7 @@ impl Function {
             )
         };
         let (init, s) = if dl
-            && (s.trim_start().starts_with(['$', '@', '%'])
+            && (s.trim_start().starts_with(['$', '@', '%', '\\'])
                 || s.trim_start().starts_with("my ")
                 || s.trim_start().starts_with("our ")
                 || s.trim_start().starts_with("local ")
@@ -860,6 +866,15 @@ impl Function {
                         // /.../ executes a match. qr/.../ constructs a regex.
                         return None;
                     }
+                    let template = template.trim();
+                    let bare_code =
+                        !js && (template.starts_with("sub ") || template.starts_with("sub{"));
+                    let captures = split_capture(snippet_text(template));
+                    if !js && !init.is_empty() && captures.is_none() && !template.starts_with('"') {
+                        // Even a template without explicit captures must
+                        // compile and execute the preceding setup once.
+                        crate::domain::interpolate(&format!("{init} 'ok'"))?;
+                    }
                     let first = field_regex(patterns[0], js)?;
                     let second = if patterns.len() == 2 {
                         Some(field_regex(patterns[1], js)?)
@@ -869,7 +884,6 @@ impl Function {
                     // String templates interpolate at setup, whereas <<...>>
                     // and single quotes defer $f to the per-field factory.
                     let evaluated;
-                    let template = template.trim();
                     let body = if js {
                         snippet_text(
                             template
@@ -878,27 +892,29 @@ impl Function {
                                 .unwrap_or(template),
                         )
                     } else if template.starts_with('"') && template.ends_with('"') {
+                        evaluated = crate::domain::interpolate(&format!("{init} {template}"))?;
+                        &evaluated
+                    } else if quoted_code(template) {
                         evaluated = crate::domain::interpolate(template)?;
                         &evaluated
-                    } else if let Some(q) = template
-                        .strip_prefix("q{")
-                        .and_then(|s| s.strip_suffix('}'))
-                    {
-                        q
                     } else if template.starts_with("<<") || template.starts_with('\'') {
                         captured_body(snippet_text(template))
+                    } else if bare_code {
+                        template
                     } else {
                         // A preconstructed aggregate is not a factory.
                         return None;
                     };
-                    let child = if !js && unquoted_key(body) {
-                        // There is no record until the factory returns an aggregate.
-                        Child::NeedsRecord
-                    } else if !js
-                        && !init.is_empty()
-                        && split_capture(snippet_text(template)).is_some()
-                    {
-                        let (names, _) = split_capture(snippet_text(template))?;
+                    let child = if bare_code {
+                        // Perl stringifies a bare code reference. The resulting
+                        // call fails only when a matching field is encountered.
+                        Child::InvalidFactory("Undefined subroutine CODE called in for_field")
+                    } else if !js && setup_key(body, true) {
+                        Child::InvalidFactory(
+                            "Cannot look up a record during for_field factory evaluation",
+                        )
+                    } else if !js && !init.is_empty() && captures.is_some() {
+                        let (names, _) = captures?;
                         let factory = crate::domain::FieldFactory::new(body)?;
                         factory.initialize(&capture_setup(init, names, "RecsPlan"))?;
                         Child::Factory(Box::new(factory))

@@ -68,6 +68,12 @@ impl<'a> Parser<'a> {
             self.digits()?;
         }
         let raw = &original[..original.len() - self.rest.len()];
+        // Private frames distinguish a computed Perl NV from decimal
+        // source digits. Converting its shortest spelling to an integer
+        // would corrupt both the low bits and string context.
+        if float && INTERNAL_INPUT.get() && self.take("\t") {
+            return Some(Value::Number(Number::Float(raw.parse().ok()?)));
+        }
         // The new fast language promises lexical round trips for untouched
         // numeric tokens, including -0 and bare integers beyond the UV limit.
         // In-range integer tokens other than -0 already print identically.

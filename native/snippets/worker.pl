@@ -109,6 +109,9 @@ my $init=$codec->decode(read_request());
                 # An integral NV still has a floating representation. The
                 # receiving stage distinguishes it from an integer token.
                 $token.='.0' if $token =~ /^-?[0-9]+$/;
+                # A computed wide NV must not enter the CLI's exact
+                # decimal-literal recovery path on the receiving end.
+                $token.="\t" if abs($v) >= 9007199254740992;
                 return $token;
             }
         }
