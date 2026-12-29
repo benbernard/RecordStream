@@ -8,7 +8,7 @@ use crate::{
 use regex::Regex;
 use std::{borrow::Cow, cell::RefCell, io, rc::Rc, sync::LazyLock};
 
-const CALLS: &str = "count ct sum ord2uni ord2univariate ord2biv ord2bivariate avg average var variance stddev correlation corr correl covariance cov covar linearregression linreg max maximum min minimum first firstrec firstrecord _last lastrec lastrecord recformax recordformax recformaximum recordformaximum recformin recordformin recforminimum recordforminimum array records recs uarray concat concatenate uconcat uconcatenate mode countby cb dcount dct distinctcount distinctct valuestokeys vk percentile perc percentilemap percmap xform subset_agg subset_aggregator val valuation snip key field rec record unarray unhash _split window mr_agg mr_aggregator map_reduce_agg map_reduce_aggregator ii_agg ii_aggregator inject_into_agg inject_into_aggregator";
+const CALLS: &str = "count ct sum ord2uni ord2univariate ord2biv ord2bivariate avg average var variance stddev correlation corr correl covariance cov covar linearregression linreg max maximum min minimum first firstrec firstrecord _last lastrec lastrecord recformax recordformax recformaximum recordformaximum recformin recordformin recforminimum recordforminimum array records recs uarray concat concatenate uconcat uconcatenate mode countby cb dcount dct distinctcount distinctct valuestokeys vk percentile perc percentilemap percmap xform subset_agg subset_aggregator val valuation snip key field rec record unarray unhash _split window for_field mr_agg mr_aggregator map_reduce_agg map_reduce_aggregator ii_agg ii_aggregator inject_into_agg inject_into_aggregator";
 
 fn render(value: &Value, snippets: &[&str]) -> Option<String> {
     match value {
@@ -286,34 +286,34 @@ pub(crate) fn window(body: &str) -> Option<usize> {
 // in the plan instead of rendering their source with unresolved variables.
 pub(crate) fn deferred_plan(body: &str) -> Option<String> {
     static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<<(.+?)>>").unwrap());
-    let block = body.starts_with("BEGIN");
-    if !body.contains("<<")
-        || (!block && !body.contains(';'))
-        || ["for_field", "subset_agg", "xform(", "snip("]
-            .iter()
-            .any(|s| body.contains(s))
-    {
+    if !body.contains("<<") {
         return None;
     }
-    // Literal plans are parsed directly. This path covers computed
-    // scalar parameters and aggregate factories returned by Perl code.
-    let setup = crate::collate::split_terms(body, ';');
-    let result = setup.last()?.trim();
-    static CONTROL: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^(?:for|foreach|while|until|if|unless|do)\b").unwrap());
-    if !block
-        && !CONTROL.is_match(result)
-        && !result.starts_with(['$', '{'])
-        && !["_split(", "unarray(", "unhash("]
-            .iter()
-            .any(|op| result.starts_with(op))
-        && !body.starts_with("$::")
-        && !body.contains("sub ")
-        && !body.contains("sub{")
-        && !body.contains("->(")
-        && !result.starts_with("perc")
-        && !result.starts_with("concat")
-        && !result.starts_with("uconcat")
+    // A literal factory already defers its template until the field is
+    // known. Computed control flow and parameter expressions, on the
+    // other hand, must be evaluated by Perl as a single setup program.
+    let outside = CODE.replace_all(body, "0");
+    let result = crate::collate::split_terms(&outside, ';').pop()?.trim();
+    let computed = body.starts_with("BEGIN")
+        || body.starts_with('#')
+        || body.starts_with("no ")
+        || outside.contains('?')
+        || outside.contains("->(")
+        || outside.contains("sub ")
+        || outside.contains("sub{")
+        || outside.contains("q(")
+        || outside.contains("q{")
+        || outside.contains(" #");
+    if !computed && (!outside.contains(';') || result.starts_with("for_field")) {
+        return None;
+    }
+    if !computed
+        && (result.starts_with("mr_")
+            || result.starts_with("ii_")
+            || result.starts_with("map_reduce_")
+            || result.starts_with("inject_into_"))
+        && crate::collate::call(result, true)
+            .is_some_and(|(_, args)| args.iter().any(|arg| *arg != "0"))
     {
         return None;
     }
@@ -335,10 +335,11 @@ pub(crate) fn deferred_plan(body: &str) -> Option<String> {
         format!(
             r"val(do {{
             my $refs = [{refs}];
-            my $invoke = main::compile_domain_source('package RecsCallback; sub {{
+            my $invoke = main::compile_domain_source('package RecsPlan; sub {{
                 my $r = shift; {bindings}
-                local $a = $_[0] if @_ > 0;
-                local $b = $_[1] if @_ > 1;
+                local $a = $_[0] if @_ == 1 || @_ == 2;
+                local $b = $_[1] if @_ == 2;
+                local ($f, $f1, $f2) = @_[0,0,1] if @_ > 2;
                 @_ = (); {code}
             }}');
             die $@ if $@;
@@ -351,7 +352,7 @@ pub(crate) fn deferred_plan(body: &str) -> Option<String> {
 
 // A for_field factory gets the names as values, never as interpolated
 // source. Its result is a plan. Only the plan runs on subsequent rows.
-pub(crate) struct FieldFactory(Rc<RefCell<Evaluator>>);
+pub(crate) struct FieldFactory(Rc<RefCell<Evaluator>>, Option<FieldClosure>);
 impl FieldFactory {
     pub(crate) fn new(body: &str) -> Option<Self> {
         // Only save closures actually returned in the plan. Lexical
@@ -359,7 +360,9 @@ impl FieldFactory {
         let program = format!(
             r#"
 my ($f, $f1, $f2) = @_[6,6,7];
-my $plan = (sub {{ {body}
+my $plan = ref($f) eq 'ARRAY'
+    ? $RecsPlan::closures{{$f->[0]}}->(undef, $f->[1], $f2, 1)
+    : (sub {{ {body}
 }})->();
 my @pending = ($plan);
 while (@pending) {{
@@ -377,13 +380,14 @@ $plan"#
         );
         let vm = Evaluator::aggregate(
             &plan_source(&program),
-            "my $id=$_[6]; local ($a,$b); $RecsPlan::closures{$id}->($r, @{$_[7] // []})",
+            r"my $call=$RecsPlan::closures{$_[6]}; local ($a,$b);
+              ref($_[7]) eq 'HASH' ? $call->($_[7]->{value}) : $call->($r, @{$_[7] // []})",
             "delete $RecsPlan::closures{$_[6]}; 1",
             false,
             "code",
         )
         .ok()?;
-        Some(Self(Rc::new(RefCell::new(vm))))
+        Some(Self(Rc::new(RefCell::new(vm)), None))
     }
     pub(crate) fn initialize(&self, setup: &str) -> Option<()> {
         self.0
@@ -391,11 +395,18 @@ $plan"#
             .initialize(&format!("package RecsPlan; {setup}"))
             .ok()
     }
+    pub(crate) fn nested(&self, id: &str) -> Option<Self> {
+        Some(Self(Rc::clone(&self.0), Some(self.closure(id)?)))
+    }
     pub(crate) fn instantiate(&self, first: &str, second: Option<&str>) -> Option<String> {
+        let input = match &self.1 {
+            None => first.into(),
+            Some(callback) => Value::Array(vec![callback.1.clone(), first.into()]),
+        };
         let result = self
             .0
             .borrow_mut()
-            .apply("pre", &Row::new(), &first.into(), &Value::from(second))
+            .apply("pre", &Row::new(), &input, &Value::from(second))
             .ok()?;
         // A valuation supplies an input to an operator. On its own it
         // cannot aggregate or expand rows. Keep its handle out of output.
@@ -413,6 +424,14 @@ $plan"#
 
 pub(crate) struct FieldClosure(Rc<RefCell<Evaluator>>, Value);
 impl FieldClosure {
+    // A transform receives the child aggregate as $r. Keep a null,
+    // scalar or array distinct from an input record and fold operands.
+    pub(crate) fn transform(&self, value: Value) -> io::Result<Value> {
+        let argument = Row::from([("value".into(), value)]).into();
+        self.0
+            .borrow_mut()
+            .apply("code", &Row::new(), &self.1, &argument)
+    }
     pub(crate) fn fold(&self, row: &Row, operands: Vec<Value>) -> io::Result<Value> {
         self.0
             .borrow_mut()

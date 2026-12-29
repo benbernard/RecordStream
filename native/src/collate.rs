@@ -624,50 +624,19 @@ impl Function {
         {
             return Some(Self::constant(name.into(), crate::domain::container(body)?));
         }
-        if let Some(source) = crate::domain::deferred_plan(body) {
-            let factory = crate::domain::FieldFactory::new(&source)?;
+        // Bind closures while parsing the entire returned plan. A fold
+        // or valuation can appear at any depth in a computed wrapper.
+        let source = crate::domain::deferred_plan(body);
+        if source.is_some() || crate::domain::has_valuation(body) {
+            let factory = crate::domain::FieldFactory::new(source.as_deref().unwrap_or(body))?;
             let plan = factory.instantiate("", None)?;
-            if let Some((op, args)) = call(&plan, true) {
-                if matches!(
-                    op,
-                    "mr_agg"
-                        | "mr_aggregator"
-                        | "map_reduce_agg"
-                        | "map_reduce_aggregator"
-                        | "ii_agg"
-                        | "ii_aggregator"
-                        | "inject_into_agg"
-                        | "inject_into_aggregator"
-                ) {
-                    if !(2..=3).contains(&args.len()) {
-                        return None;
-                    }
-                    let callbacks = args
-                        .iter()
-                        .map(|arg| factory.closure(unquote(arg)))
-                        .collect::<Option<Vec<_>>>()?;
-                    let mut f = Self::constant(name.into(), Value::Null);
-                    f.op = if op.starts_with('i') {
-                        Op::Inject
-                    } else {
-                        Op::Reduce
-                    };
-                    f.callbacks = Some(callbacks.into_boxed_slice());
-                    return Some(f);
-                }
-            }
-            let mut child = Self::parse(&format!("{name}={plan}"), true, false)?;
-            child.bind_closures(&factory);
-            return Some(child);
-        }
-        if crate::domain::has_valuation(body) {
-            // A top-level valuation can close over setup variables in the
-            // same way a per-field valuation closes over its field name.
-            let factory = crate::domain::FieldFactory::new(body)?;
-            let plan = factory.instantiate("", None)?;
-            let mut child = Self::parse(&format!("{name}={plan}"), true, false)?;
-            child.bind_closures(&factory);
-            return Some(child);
+            return Self::parse_bound(
+                &format!("{name}={plan}"),
+                true,
+                false,
+                false,
+                Some(&factory),
+            );
         }
         Self::parse(
             &format!("{name}={}", crate::domain::expression(body)?),
@@ -676,18 +645,20 @@ impl Function {
         )
     }
     fn parse(spec: &str, dl: bool, js: bool) -> Option<Self> {
-        Self::parse_bound(spec, dl, js, false)
+        Self::parse_bound(spec, dl, js, false, None)
     }
-    fn bind_closures(&mut self, factory: &crate::domain::FieldFactory) {
-        self.x.bind_closure(factory);
-        self.y.bind_closure(factory);
-        if let Some(inner) = &mut self.inner {
-            if let Child::Fixed(child) = &mut inner.1 {
-                child.bind_closures(factory);
-            }
-        }
-    }
-    fn parse_bound(spec: &str, dl: bool, js: bool, fields: bool) -> Option<Self> {
+    fn parse_bound(
+        spec: &str,
+        dl: bool,
+        js: bool,
+        fields: bool,
+        factory: Option<&crate::domain::FieldFactory>,
+    ) -> Option<Self> {
+        let closure = |arg: &str| {
+            factory?
+                .closure(unquote(arg))
+                .map(|callback| Input::FieldValuation(Box::new(callback)))
+        };
         use Op::*;
         // Perl split drops trailing empty operands before deriving the name.
         let spec = if dl || js {
@@ -760,6 +731,7 @@ impl Function {
                 s = inner.trim();
             }
         }
+        let typed = dl && s.starts_with("type_agg(");
         while dl && s.starts_with("type_agg(") {
             s = s.strip_prefix("type_agg(")?.strip_suffix(')')?.trim();
         }
@@ -790,7 +762,7 @@ impl Function {
                 None
             };
             if let Some(value) = constant {
-                return Some(Self::constant(name, value));
+                return (!typed).then(|| Self::constant(name, value));
             }
         }
         let (op, args) = call(s, dl)?;
@@ -823,11 +795,16 @@ impl Function {
                     } else {
                         child
                     };
-                Some(Child::Fixed(Box::new(Self::parse_bound(
-                    child, true, js, fields,
-                )?)))
+                let child = Self::parse_bound(child, true, js, fields, factory)?;
+                if !js && child.op == Constant {
+                    return None;
+                }
+                Some(Child::Fixed(Box::new(child)))
             };
             let (wrapper, child) = match (op, args.as_slice()) {
+                ("xform", [child, expr]) if unquote(expr).starts_with('\0') => {
+                    (Composite::Transform(closure(expr)?), nested(child)?)
+                }
                 ("xform", [child, expr]) => {
                     let code = if js {
                         snippet_text(expr).replace("$a", "{{__result}}")
@@ -854,7 +831,9 @@ impl Function {
                     )
                 }
                 ("subset_aggregator" | "subset_agg", [pred, child]) => (
-                    Composite::Subset(if !js && !init.is_empty() {
+                    Composite::Subset(if let Some(callback) = closure(pred) {
+                        callback
+                    } else if !js && !init.is_empty() {
                         Input::dlkey(&format!("{init} {pred}"), false)?
                     } else {
                         Input::snippet(&deferred_snippet(pred, js)?, js)?
@@ -905,7 +884,9 @@ impl Function {
                         // A preconstructed aggregate is not a factory.
                         return None;
                     };
-                    let child = if bare_code {
+                    let child = if unquote(template).starts_with('\0') {
+                        Child::Factory(Box::new(factory?.nested(unquote(template))?))
+                    } else if bare_code {
                         // Perl stringifies a bare code reference. The resulting
                         // call fails only when a matching field is encountered.
                         Child::InvalidFactory("Undefined subroutine CODE called in for_field")
@@ -924,7 +905,7 @@ impl Function {
                             || body.starts_with("my "))
                     {
                         Child::Factory(Box::new(crate::domain::FieldFactory::new(body)?))
-                    } else if let Some(child) = Self::parse_bound(body, true, js, true) {
+                    } else if let Some(child) = Self::parse_bound(body, true, js, true, factory) {
                         Child::Fixed(Box::new(child))
                     } else if !js {
                         let (op, args) = call(body, true).unwrap_or(("", vec![]));
@@ -973,8 +954,19 @@ impl Function {
             if !(2..=3).contains(&args.len()) {
                 return None;
             }
-            let mut setup = init.to_owned();
             let inject = op.starts_with('i');
+            if args.iter().any(|arg| unquote(arg).starts_with('\0')) {
+                let factory = factory?;
+                let callbacks = args
+                    .iter()
+                    .map(|arg| factory.closure(unquote(arg)))
+                    .collect::<Option<Vec<_>>>()?;
+                let mut f = Self::constant(name, Value::Null);
+                f.op = if inject { Inject } else { Reduce };
+                f.callbacks = Some(callbacks.into_boxed_slice());
+                return Some(f);
+            }
+            let mut setup = init.to_owned();
             let combine: &[&str] = if inject { &["a"] } else { &["a", "b"] };
             let mut f = Self::fold(
                 &name,
@@ -1029,10 +1021,32 @@ impl Function {
             "percentilemap" | "percmap" => Percentiles,
             _ => return None,
         };
+        if dl
+            && !js
+            && args.is_empty()
+            && !matches!(
+                op,
+                "records"
+                    | "recs"
+                    | "firstrec"
+                    | "firstrecord"
+                    | "lastrec"
+                    | "lastrecord"
+                    | "ct"
+                    | "count"
+            )
+        {
+            // The registry also exposes the zero-argument name of an
+            // operator as a scalar. type_agg explicitly excludes scalars.
+            return (!typed).then(|| Self::constant(name, op.into()));
+        }
         let mut param = String::new();
         let mut percentiles = None;
         let mut y = Input::Empty;
         let argument = |raw: &str| {
+            if let Some(input) = closure(raw) {
+                return Some(input);
+            }
             if fields {
                 // Keep field bindings out of the record. Aggregators such
                 // as recformax and recs return that record verbatim.
@@ -1189,6 +1203,7 @@ struct Cell {
     observations: u64,
     nested: Option<Box<Cell>>,
     fields: std::collections::BTreeMap<String, FieldState>,
+    fields_consumed: bool,
 }
 fn arithmetic(v: &Value) -> Number {
     let n = v.num();
@@ -1306,9 +1321,14 @@ impl Cell {
                                     let plan = factory
                                         .instantiate(key, name)
                                         .ok_or_else(expression_error)?;
-                                    let mut child_plan = Function::parse(&plan, true, false)
-                                        .ok_or_else(expression_error)?;
-                                    child_plan.bind_closures(factory);
+                                    let child_plan = Function::parse_bound(
+                                        &plan,
+                                        true,
+                                        false,
+                                        false,
+                                        Some(factory),
+                                    )
+                                    .ok_or_else(expression_error)?;
                                     state.plan = Some(Box::new(child_plan));
                                 }
                             }
@@ -1532,6 +1552,15 @@ impl Cell {
         if let Some(inner) = &f.inner {
             let (wrapper, child) = inner.as_ref();
             if let Composite::Fields(..) = wrapper {
+                // Perl's ForField::squish replaces each (plan, state)
+                // pair with its result. Further finalization is invalid,
+                // including the second original row under --no-bucket.
+                if self.fields_consumed {
+                    eprintln!("Cannot reuse a finalized for_field accumulator as an ARRAY ref");
+                    return Err(crate::status_error(255));
+                }
+                self.fields_consumed = !self.fields.is_empty()
+                    && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default();
                 let mut values = Row::new();
                 for (key, state) in &mut self.fields {
                     values.insert(
@@ -1547,6 +1576,9 @@ impl Cell {
                 .nested
                 .get_or_insert_with(Default::default)
                 .result(child.resolve(None)?, self.observations)?;
+            if let Composite::Transform(Input::FieldValuation(callback)) = wrapper {
+                return callback.transform(v);
+            }
             if let Composite::Transform(expr) = wrapper {
                 return Ok(expr.get(&Row::from([("__result".into(), v)]))?.into_owned());
             }
@@ -1838,11 +1870,13 @@ impl Bucket {
             return Err(crate::status_error(255));
         }
         self.state.resize_with(plan.functions.len(), Cell::default);
-        let mut result = Vec::with_capacity(plan.functions.len());
-        for (f, cell) in plan.functions.iter().zip(&mut self.state) {
-            result.push((&f.name, cell.result(f, self.count)?));
-        }
         let mut emit = |base: &Row| -> io::Result<()> {
+            // BaseClumperCallback runs finalizers once per output row.
+            // In particular they can mutate captured variables.
+            let mut result = Vec::with_capacity(plan.functions.len());
+            for (f, cell) in plan.functions.iter().zip(&mut self.state) {
+                result.push((&f.name, cell.result(f, self.count)?));
+            }
             let mut row = base.clone();
             // With --no-bucket, Perl also treats original field names as
             // output key specs when constructing the result record.

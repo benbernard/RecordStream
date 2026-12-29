@@ -1219,6 +1219,38 @@ def cases(Case, tmp):
         yield case(["collate", "-A", "r="+code],
                    '{"ta":3,"tb":1,"u":"OK"}\n{"ta":2,"tb":4,"u":"no"}\n',
                    f"review twenty seven computed bindings {i}")
+    for i, code in enumerate([
+        'my $s; unless(0){my $t=2; $s=xform(sum("tb"),<<t|$r**$t>>)} $s',
+        'my $s; for my $t (2,3){$s=xform(sum("tb"),<<t|$r*$t>>)} $s',
+        'my $s; if(1){my $t=3; $s=subset_agg(<<t|{{tb}}>$t>>,ct())} $s',
+        'my $s; if(1){my $t=3; $s=xform(subset_agg(<<t|{{tb}}>$t>>,ct()),<<t|$t*$r>>)} $s',
+        'my $s; if(1){my $t=3; $s=subset_agg(<<t|{{tb}}>$t>>,xform(array("tb"),<<scalar @$r>>))} $s',
+        'my $s; if(1){my $t=3; $s=xform(mr_agg(<<t|{{tb}}+$t>>,<<$a+$b>>),<<$r*3>>)} $s',
+        'my $s; if(1){my $t=3; $s=xform(ii_agg(<<t|$t>>,<<$a+{{tb}}>>),<<$r*3>>)} $s',
+        'my $s; if(1){my $t=3; $s=xform(array("tb"),<<t|$r->[0]+$t>>)} $s',
+        'my $s; if(1){my $t=3; $s=xform(sum(<<t|$t*{{tb}}>>),<<t|$r+$t>>)} $s',
+    ]):
+        yield case(["collate", "-A", "r="+code], '{"tb":4}\n{"tb":7}\n{"tb":2}\n',
+                   f"review twenty eight nested callbacks {i}")
+    for i, code in enumerate([
+        'no strict; $t=2; sum(<<t|{{tb}}*$t>>)',
+        'my $t=2; my $q=q(a}b); sum(<<t|{{tb}}*$t>>)',
+        '# comment {\nmy $t=2; # more }\nsum(<<t|{{tb}}*$t>>)',
+        'my $s; OUTER: for my $t (1..5){$s=sum(<<t|{{tb}}*$t>>); last OUTER if $t==2} $s',
+        'my $x=2; ($x>1) ? sum(<<x|$x*{{tb}}>>) : ct()',
+        'my $x=2; ($x>1) ? ii_agg(<<x|$x>>,<<$a+{{tb}}>>) : for_field(qr/^t/,<<x|sum($f)>>)',
+        'my $x=2; ($x>1) ? for_field(qr/^t/,<<x|xform(sum($f),snip(q($r+1)))>>) : ct()',
+        'my $x=2; ($x>1) ? for_field(qr/^t/,<<x|perc($x*25,$f)>>) : ct()',
+        'my $x=3; my $mk=sub { my $n=shift; return xform(min(<<x,n|{{ta}}*$x+$n>>),<<x|$r+$x>>) }; $mk->(7)',
+        'my $x=2; ($x>1) ? xform(sum(<<x|{{tb}}*$x>>),<<x|$r+$x>>) : ct()',
+        'sum()', 'min()', 'type_agg("ct")', 'type_agg(3)', 'type_agg(ct())',
+        'type_agg(sum("tb"))', 'type_agg(sum())', 'xform(sum(),<<$r>>)',
+    ]):
+        yield case(["collate", "-A", "r="+code], '{"ta":10,"tb":4}\n{"ta":20,"tb":7}\n',
+                   f"review twenty eight aggregate plans {i}")
+    for option in ["--no-bucket", "--incremental"]:
+        yield case(["collate", option, "-A", "r=for_field(qr/^t/,<<sum($f)>>)"],
+                   '{"tb":4}\n{"tb":7}\n', f"review twenty eight finalizer {option}")
     for i, (pattern, data) in enumerate([("(a", "a\n"), ("(a", ""), ("", "x\n0\n")]):
         yield case(["fromre", pattern], data, f"review twenty one fromre {i}")
     for i, data in enumerate(['a,""', 'a, """"', 'a,"""', 'a","', 'a""', 'a",x', 'a",x\n']):
