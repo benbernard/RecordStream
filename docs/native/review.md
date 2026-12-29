@@ -1349,6 +1349,65 @@ A computed floating value such as `2**60` now keeps its floating type
 across the interpreter connection, including when used by `concat` or
 `array`.
 
+### Twenty-eighth independent review
+
+A fresh black-box review compared
+[ca0592c](https://github.com/benbernard/RecordStream/tree/ca0592c9b077a3667d32ab5bc50486f7ee44e221)
+(SHA-256 `56807c33d15aa514867fed94b251b40d49cdeac2b6bad2fd2d64e34eace41fd1`)
+with both CLIs. Seed 237397180814903 produced 391 initial comparisons
+and 70 follow-ups. Some follow-ups ran up to 20 commands. Of the 461,
+98 differed from Perl in output, status or generated files and another
+102 in stderr alone. TypeScript differed from Perl on 421 comparisons
+plus six involving only stderr.
+
+The reviewer found **two high and four medium issues**. The table assigns
+each affected comparison to one finding even when it exercised several.
+
+| Severity | Cases | Finding and change |
+|---|---:|---|
+| High | 7 | An inject fold over no rows could return null. Initialize the accumulator once, including an empty subset that is finalized before the first match. |
+| High | 7 | A comment, pragma or other initial statement could leave a variable undefined. Preserve the named references when Perl evaluates the setup program. |
+| Medium | 6 | A stored or returned transform, subset or field factory could fail to parse. Bind the callbacks throughout the returned tree. |
+| Medium | 11 | Selecting an aggregate or grouping key with a conditional, list or return could fail. Evaluate the selection before reading rows. |
+| Medium | 8 | Comments, labels and braces inside quoted expressions could disrupt parsing. Let Perl handle computed setup expressions. |
+| Medium | 7 | Strict CSV could lose the last quoted record when the file had no final newline. The stateful parser now handles the last physical line. |
+
+On [0c4b62c](https://github.com/benbernard/RecordStream/tree/0c4b62cb58305f7bf49baac9e4d2b3675f14a74e),
+all 46 high and medium comparisons matched Perl on output bytes, exit
+status, generated files and the presence of diagnostics. Within those
+46, nine still differ in diagnostic text. The comparison includes
+multi-command shell probes with invalid subcommands. The targeted
+suite passed 1,580 comparisons across four Perl encoder configurations.
+
+Additional tests cover a group with no matches followed by a matching
+row, a wrapped grouping key, missing aggregate operands and a boolean
+pivot label after a nonzero label. The CSV checks cover strict and loose
+parsing, doubled quotes, embedded newlines and different Perl parsers.
+In loose mode the bundled pure Perl parser can treat the opening quote
+as ordinary data and split a multiline field into separate rows.
+
+Of 122 open comparisons, 115 differ only in diagnostic text. Two invalid
+hash expressions fail with different exit codes. For four expressions
+with ambiguous angle delimiters Perl timed out. Native rejected three
+and evaluated one as a shift. One of those four originally timed out on
+all three engines and became a difference during replay, bringing the
+ledger to 201 entries. Finally, Perl treats `todb --bogus` as a missing
+input file and creates an empty database. Native rejects the option.
+
+The reviewer saw three different answers to an unseeded mode tie.
+Address-dependent output, Unicode handling and table width are classified
+separately from bugs. On malformed UTF-8 the producer exited with status
+2. Some commands had already written a prefix, including the opening of
+a JSON array. SQLite rolled back and left an empty file. A downstream
+command can still exit successfully, so check the producer's status.
+
+Two differences came from shell quoting and a trace redirected into an
+output file. The reviewer repeated the quoting probe. Nine probes for a
+split used the wrong command or option and tested only error handling.
+Corrected probes covered the valid invocation. SQLite and a three-record
+multiplex pipeline were exercised. The review excluded database servers,
+feeds, packet capture, process listing, rendered graphs and other platforms.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -1365,9 +1424,9 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Reviews ten through twenty-seven were replayed on `a4bb344`, `101edf1`,
+Reviews ten through twenty-eight were replayed on `a4bb344`, `101edf1`,
 `72326c7`, `a592fda`, `78bd2a7`, `33aa15a`, `c30d2a6`, `a0248a8`, `14fec1b`,
-`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea` and `ca0592c` respectively.
+`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c` and `0c4b62c` respectively.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -1401,6 +1460,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 25 | 33 | 38 | 85 |
 | 26 | 36 | 29 | 89 |
 | 27 | 42 | 42 | 81 |
+| 28 | 39 | 40 | 122 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes
