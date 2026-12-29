@@ -81,6 +81,11 @@ def main():
                 missing = subprocess.run([exe,'fromdb',*opts,'--dbfile',db],cwd=work,
                                          capture_output=True,timeout=10)
                 assert missing.returncode == status and b"no such table" in missing.stderr, missing
+        for status in (2, 255):
+            invalid = subprocess.run([exe, 'fromdb', '--sql', 'select broken from',
+                                      '--dbfile', 'new-query.db'], cwd=work,
+                                     capture_output=True, timeout=10)
+            assert invalid.returncode == status and b'incomplete input' in invalid.stderr, invalid
         for opts in (['bad-input.db'], ['--dbfile', 'bad-input.db']):
             invalid = subprocess.run([exe,'todb',*opts],cwd=work,
                                      input=b'{"a":1}\n{"a":"\xff"}\n',

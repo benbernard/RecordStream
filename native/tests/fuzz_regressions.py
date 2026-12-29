@@ -1490,6 +1490,14 @@ def cases(Case, tmp):
         yield case(["chain", *steps], grouped, f"review forty edits through connected stages {i}")
     yield case(["collate", "-K", "group=k", "--adjacent", "-a", "array,id"], grouped,
                "review forty bare valuation name")
+    for i, args in enumerate([
+        ["recs-sort", "--bogus"],
+        ["recs-sort", "-k", "id=-n", "ignored.json"],
+        ["recs-sort", "-z", "-k", "id=-n"],
+        ["recs-topn", "-n", "2", "--bad"],
+    ]):
+        yield case(["chain","recs-xform","1","|",*args],grouped,
+                   f"review forty one connected file operands {i}")
     transient = ["recs-xform", "$last->{nx}={{id}} if $last; $last=$r"]
     for i, steps in enumerate([
         [*transient, "|", "recs-sort", "-k", "id=-n"],

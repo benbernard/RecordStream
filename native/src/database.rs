@@ -393,6 +393,9 @@ impl Database {
             && !self.easy
             && name == "sqlite"
             && self.sql.is_some();
+        // DBD::SQLite observes ENOENT while creating a new database.
+        // On a subsequent open the same invalid query can exit 255.
+        let mut created = false;
         let result = if name != "sqlite" {
             #[cfg(feature = "server-db")]
             {
@@ -403,7 +406,11 @@ impl Database {
                 Err(io::Error::other("server drivers disabled at build time"))
             }
         } else if let Some(sql) = &self.sql {
-            self.select(sql, out)
+            let path = std::path::Path::new(&self.path);
+            let missing = legacy_query && !path.exists();
+            let result = self.select(sql, out);
+            created = missing && result.is_err() && path.is_file();
+            result
         } else if self.easy {
             self.create_file(&mut input, out)
         } else {
@@ -418,10 +425,11 @@ impl Database {
                 return Ok(2);
             }
             eprintln!("{name} error: {e}");
-            // The file-backed Perl SQLite driver exits with ENOENT for an absent
-            // table. In-memory queries and syntax errors instead use 255.
+            // Resolving a missing table or column can also leave
+            // ENOENT set in the driver, even for an existing database.
             if legacy_query
-                && (e.to_string().starts_with("no such table:")
+                && (created
+                    || e.to_string().starts_with("no such table:")
                     || e.to_string().starts_with("no such column:"))
             {
                 return Ok(2);

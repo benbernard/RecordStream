@@ -558,7 +558,7 @@ pub(crate) fn multiplex_error(flags: &[String]) -> Option<i32> {
 pub(crate) fn discard_stage_files(cmd: &mut Vec<String>) {
     if !matches!(
         cmd[0].as_str(),
-        "tocsv" | "toptable" | "tohtml" | "totable" | "flatten"
+        "tocsv" | "toptable" | "tohtml" | "totable" | "flatten" | "sort" | "topn"
     ) {
         return;
     }
