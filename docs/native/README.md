@@ -378,7 +378,10 @@ languages, RTL, combining characters, zero-width joiners and malformed bytes.
   Perl's final reverse is requested. The unit test forces enough runs to
   exercise intermediate merges.
 * Collate and grouped multiplex hold one hash entry, result row and counter
-  per distinct group. Join indexes every decoded lookup row, including
+  per distinct group. Aggregators such as `recs` and `array` also retain
+  values from every member. A chain with incremental groups or buffered
+  operations can hold shared records and subsequent edits until the last
+  consumer finishes. Join indexes every decoded lookup row, including
   duplicate matches. Neither spills its group or lookup index. Their limit
   is available RAM for those structures, with no fixed row limit or
   preflight memory check. A many-to-many join can also expand an output

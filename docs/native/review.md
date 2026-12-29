@@ -2089,6 +2089,68 @@ consumer returned zero. Use `pipefail` to detect a reader failure.
 The error did not identify the file and line. Even `topn -n 1` read
 enough input to encounter an invalid later record.
 
+### Forty-second independent review
+
+A new reviewer tested [f564133](https://github.com/benbernard/RecordStream/tree/f5641333eab5db921127673894b93b93aa81e111)
+(SHA-256 `a492bb96b8b38fb8f9f18020d402bf6262092782e469cb20fd99c76d602c8be4`,
+seed 550142907). The reviewer saw the previous report and five commit
+subjects and tested the binary without reading the code. All 398 initial
+cases and 80 follow-ups ran in Rust, including 218 that also used a Perl
+interpreter. Perl and native outputs, files or exit status differed on
+95 cases, with 84 more differences confined to stderr. Both engines
+failed in 48 cases, including invalid examples. TypeScript differed
+from Perl in 403 cases even with the Perl language selected and the
+`recs-` prefix removed from chain stages.
+
+The reviewer found **one high and three medium issues**, all in chains.
+
+* In 16 cases a fuzzy lookup after `flatten` saw null. In one example
+  `grep '{{host}}'` dropped every row, even though `host-name` was present.
+  The fix binds each resulting leaf, including a null leaf. Removing a
+  parent no longer reserves that name for subsequent reads.
+* In 18 cases overlapping windows or incremental groups disagreed about
+  edits to a shared record. A later stage now sees the current value of
+  each member, including edits to the records in a group without a bucket.
+* Five examples copied a nested value with `{{copy}}={{host}}`. The
+  two names now refer to the same container in subsequent stages, even
+  after sorting. A synchronous chain discards the previous row's edits
+  before reading the next row.
+* Four cases lost a change made through a saved reference, including
+  in a final callback. The worker now hands back the changed records.
+
+On [b9e0c60](https://github.com/benbernard/RecordStream/tree/b9e0c60aef37f1d350c50d4736c03e44021f5531)
+all 43 matched on stdout, files, status and diagnostic presence.
+One differed in warning text and repetition. Additional fixes cover
+invalid arguments in chains, unknown file operands, two references
+to the same input in `delta`, plain hashes passed to operations that
+require a record object, and field resolution after `stream2table`.
+
+Follow-up checks caught a separate failure in two fused native
+transforms and a regression in a `substream` predicate receiving the
+same record twice. Both now pass. In a native chain that copied a
+nested field and then updated the copy, both paths showed the update
+on every row. Peak resident memory was 11,088 KiB on 10,000 rows and
+11,140 KiB on 100,000 rows. Neither invocation started an interpreter.
+Three SQLite writer tests previously shared a temporary path and could
+interfere with one another in parallel. They now have distinct output
+paths and the runner rejects shared artifacts before dispatch.
+
+Of 179 disagreements, **45 matched exactly, 41 were intended differences
+and 93 remain open**. Of those 93, 90 concern diagnostic wording, source
+locations or repetition. An invalid named-file key lookup returned 255
+instead of 25. Two computed maxima differed by the presence of `.0`,
+one on nonnumeric input and one on squared values. Intended differences
+cover Unicode, malformed input, TypeScript-only commands, reference
+addresses, retaining floating-point input types and two tied modes.
+Across twelve hash seeds Perl returned both modes in each tie, including
+the native result.
+
+All twelve malformed UTF-8 probes stopped the native reader with status
+2. Streaming output could include the valid prefix, including an unclosed
+`tojsonarray` array. A downstream count returned 1 with status 0 where
+Perl counted 3. Use `pipefail` to detect that failure. The diagnostic
+did not identify the file or line.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -2105,9 +2167,9 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Reviews ten through forty-one were replayed on `a4bb344`, `101edf1`,
+Reviews ten through forty-two were replayed on `a4bb344`, `101edf1`,
 `72326c7`, `a592fda`, `78bd2a7`, `33aa15a`, `c30d2a6`, `a0248a8`, `14fec1b`,
-`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5`, `aedd513`, `0cfb7eb`, `34f135c`, `aa6fd4d`, `8376d97`, `732465a`, `001f91f`, `35a9749` and `f564133` respectively.
+`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5`, `aedd513`, `0cfb7eb`, `34f135c`, `aa6fd4d`, `8376d97`, `732465a`, `001f91f`, `35a9749`, `f564133` and `b9e0c60` respectively.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -2155,6 +2217,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 39 | 48 | 27 | 86 |
 | 40 | 40 | 29 | 87 |
 | 41 | 59 | 37 | 96 |
+| 42 | 45 | 41 | 93 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes
