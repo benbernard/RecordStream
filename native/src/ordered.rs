@@ -288,6 +288,8 @@ fn bind_group_names(names: &mut [String], row: &mut Row) -> Option<()> {
         if let Some(resolved) = crate::expr::chain_alias(name) {
             crate::expr::path_mut(row, name)?;
             *name = resolved;
+        } else {
+            crate::expr::bind_chain_key(name, name);
         }
     }
     Some(())
@@ -363,10 +365,15 @@ pub fn timestamp(text: &str) -> Option<i64> {
     static ORDINAL: std::sync::LazyLock<regex::Regex> =
         std::sync::LazyLock::new(|| regex::Regex::new(r"(\d)(?:st|nd|rd|th)\b").unwrap());
     let fixed = ORDINAL.replace_all(raw, "$1");
-    let raw = fixed.as_ref();
+    // Chrono requires a minute component for a clock time.
+    static CLOCK: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"(?i) ([0-9]{1,2})(am|pm)$").unwrap());
+    let with_minutes = CLOCK.replace(&fixed, " $1:00$2");
+    let raw = with_minutes.as_ref();
     for fmt in [
         "%B %d, %Y %H:%M:%S",
         "%B %d %Y %H:%M:%S",
+        "%B %d %Y %I:%M%P",
         "%Y %b %d %H:%M:%S",
         "%Y-%m-%d %H:%M:%S",
         "%Y-%m-%dT%H:%M:%S",

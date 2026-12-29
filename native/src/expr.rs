@@ -836,14 +836,8 @@ impl Expr {
             return key;
         };
         slot.get_or_init(|| {
-            let name = chain_alias(key).unwrap_or_else(|| fuzzy(row, key));
-            if name != key {
-                CHAIN_KEYS.with_borrow_mut(|keys| {
-                    if let Some(keys) = keys {
-                        keys.entry(key.to_owned()).or_insert_with(|| name.clone());
-                    }
-                });
-            }
+            let name = fuzzy(row, key);
+            bind_chain_key(key, &name);
             name
         })
     }
@@ -1033,6 +1027,9 @@ fn conservative_parse() {
 }
 
 pub fn fuzzy(row: &Row, k: &str) -> String {
+    if let Some(name) = chain_alias(k) {
+        return name;
+    }
     let mut output = String::new();
     let mut object = Some(row);
     let mut node = None;
@@ -1090,7 +1087,8 @@ pub fn fuzzy(row: &Row, k: &str) -> String {
 
 // Perl caches the resolved path by key spec, even when a later
 // reader in the same process uses a literal instead of a fuzzy key.
-// Keep only aliases, scoped to a contiguous run of in-memory stages.
+// An exact binding also matters when a later fuzzy read would pick
+// another field. Keep only command-specified keys in this cache.
 type ChainKeys = std::collections::HashMap<String, String>;
 thread_local! {
     static CHAIN_KEYS: std::cell::RefCell<Option<ChainKeys>> = const { std::cell::RefCell::new(None) };
@@ -1107,6 +1105,16 @@ pub fn reset_chain_keys() {
     CHAIN_KEYS.with_borrow_mut(|keys| {
         if let Some(keys) = keys {
             keys.clear();
+        }
+    });
+}
+
+pub fn bind_chain_key(key: &str, name: &str) {
+    CHAIN_KEYS.with_borrow_mut(|keys| {
+        if let Some(keys) = keys {
+            if !keys.contains_key(key) {
+                keys.insert(key.to_owned(), name.to_owned());
+            }
         }
     });
 }

@@ -697,7 +697,7 @@ impl Evaluator {
                 ("filename".into(), name.clone().into()),
                 ("r".into(), record.clone().into()),
             ]);
-            if transform {
+            if transform && self.language != Language::Perl {
                 q.insert("before".into(), Value::Array(vec![]));
                 q.insert("after".into(), Value::Array(vec![]));
             }
@@ -1017,7 +1017,8 @@ impl Runner {
             ("filename".into(), filename.into()),
             ("line".into(), self.line.into()),
         ]);
-        if o.mode == "xform" {
+        // Perl omits both window arguments when no window was requested.
+        if o.mode == "xform" && (o.language != Language::Perl || o.before > 0 || o.after > 0) {
             context.insert(
                 "before".into(),
                 Value::Array(self.before.iter().cloned().map(Value::Object).collect()),

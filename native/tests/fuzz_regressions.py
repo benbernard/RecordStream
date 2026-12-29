@@ -378,6 +378,26 @@ def cases(Case, tmp):
     ]):
         yield case(args, '{"x":"p","y":2,"m":{"#1":"oops"}}\n',
                    f"review eight array index on object {n}")
+    aliases = '{"cpu_total":5,"id":1}\n{"cpu":1,"cpu_total":6,"id":2}\n{"cpu":4,"cpu_total":7,"id":3}\n'
+    for head in (["recs-sort", "-k", "cpu=n"], ["recs-delta", "-k", "cpu"]):
+        for tail in (["recs-xform", "{{note}}={{cpu}}"], ["recs-annotate", "-k", "id", "{{q}}={{cpu}}"],
+                     ["recs-collate", "-a", "sum,@cpu"], ["recs-grep", "{{cpu}}>4"]):
+            yield case(["chain", *head, "|", *tail], aliases,
+                       f"review nine prior literal {head[0]} {tail[0]}")
+    for n, (key, arr) in enumerate([
+        ("a/b", '[{"a":{"b":1}},{"a":5},{"a":{"b":3}}]'),
+        ("a/#0", '[{"a":[1]},{"a":{"k":1}},{"a":[3]}]'),
+        ("a/b", '[{"a":{"b":1}},{"a":[3]}]'),
+        ("a/b", '[{"a":{"b":1}},{"a":true}]'),
+        ("a/b,a", '[{},{"a":null},{"a":{"b":3}}]'),
+        ("a/b", '[{"a":{"b":1}}] [{"a":5}'),
+    ]):
+        yield case(["fromjsonarray", "-k", key], arr, f"review nine projection {n}")
+    for n, opts in enumerate([[], ["-B", "1"], ["-A", "1"], ["-C", "1"]]):
+        yield case(["xform", *opts, "{{p}}=defined $B?1:0; {{q}}=ref $A"], aliases,
+                   f"review nine context {n}")
+    yield case(["normalizetime", "-k", "t", "-n", "5 minutes"], '{"t":"Mar 5 2022 3pm"}\n',
+               "review nine clock")
     short = '{"id":1}\n{"id":2,"cpu_sys":3,"cpu":10}\n{"id":3,"cpu_sys":4,"cpu":20}\n'
     for n, args in enumerate([
         ["xform", "{{sum}}={{cpu_sys}}+{{cpu}}"],

@@ -192,6 +192,7 @@ impl Sort {
                 .map(|s| crate::expr::fuzzy(&row, s))
                 .or_else(|| crate::expr::chain_alias(&field.name));
             let name = name.as_deref().unwrap_or(&field.name);
+            crate::expr::bind_chain_key(field.name.trim_start_matches('@'), name);
             crate::groups::container_exists(&row, name)?;
             let Some(v) = path_mut(&mut row, name) else {
                 continue;

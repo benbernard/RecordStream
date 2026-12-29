@@ -28,6 +28,8 @@ fn arrays(
     use State::*;
     let mut state = Array;
     let mut written = 0;
+    let mut projection_error = None;
+    let mut paths = vec![None; fields.len()];
     let mut raw = Vec::new();
     let mut encoded = Vec::new();
     let (mut depth, mut quoted, mut escaped) = (0usize, false, false);
@@ -50,6 +52,10 @@ fn arrays(
                     (Array, b'[') => First,
                     (First | Separator, b']') => {
                         *complete = written;
+                        if let Some(error) = projection_error {
+                            eprintln!("{error}");
+                            return Err(crate::status_error(255));
+                        }
                         Array
                     }
                     (Separator, b',') => Next,
@@ -127,19 +133,31 @@ fn arrays(
                 };
                 if !fields.is_empty() {
                     let mut selected = Row::new();
-                    for k in fields {
-                        selected.insert(
-                            k.clone(),
-                            crate::expr::lookup(&row, k).cloned().unwrap_or(Value::Null),
-                        );
+                    for (k, key) in fields.iter().zip(&mut paths) {
+                        let path = key.get_or_insert_with(|| {
+                            k.strip_prefix('@')
+                                .map_or_else(|| k.clone(), |s| crate::expr::fuzzy(&row, s))
+                        });
+                        if let Err(error) = crate::groups::container_exists(&row, path) {
+                            projection_error.get_or_insert(error);
+                            break;
+                        }
+                        let value = crate::expr::path_mut(&mut row, path)
+                            .cloned()
+                            .unwrap_or(Value::Null);
+                        selected.insert(k.clone(), value);
                     }
                     row = selected;
                 }
                 crate::value::write_row(&mut encoded, &row)?;
                 encoded.push(10);
             }
-            out.write_all(&encoded)?;
-            written += encoded.len() as u64;
+            // Wait for a complete array before reporting an invalid
+            // projection. Perl ignores an unfinished final array.
+            if projection_error.is_none() {
+                out.write_all(&encoded)?;
+                written += encoded.len() as u64;
+            }
             raw.clear();
             state = Separator;
         }
@@ -215,6 +233,7 @@ impl Import {
                 eprintln!("malformed JSON array input");
                 return Ok(255);
             }
+            Err(e) if crate::exit_code(&e) == Some(255) => 255,
             Err(e) if e.kind() == io::ErrorKind::InvalidData => {
                 eprintln!("recs: {e}");
                 2
