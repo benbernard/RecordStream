@@ -38,7 +38,7 @@ impl Input {
             Evaluator::aggregate("", s, "", js, "code").ok()?,
         ))))
     }
-    fn dlkey(code: &str, js: bool) -> Option<Self> {
+    pub(crate) fn dlkey(code: &str, js: bool) -> Option<Self> {
         if js {
             return Self::parse(code, true, js);
         }
@@ -316,7 +316,7 @@ pub(crate) fn arguments(s: &str) -> Vec<&str> {
     split_terms(s, ',')
 }
 
-fn split_terms(s: &str, separator: char) -> Vec<&str> {
+pub(crate) fn split_terms(s: &str, separator: char) -> Vec<&str> {
     let mut result = vec![];
     let mut start = 0;
     let mut depth = 0i32;
@@ -695,11 +695,11 @@ impl Function {
             }
         }
         let (op, args) = call(s, dl)?;
-        // A bare s in Perl source begins a substitution. A literal column
-        // of that name can be supplied as 's' or via val('s').
+        // Bare s and y start substitution and transliteration operators.
+        // Quoting the name makes it a field.
         // The Perl CLI also parses last(...) as a loop control statement.
         // _last(...) is the unambiguous domain language spelling.
-        if dl && !js && (args.contains(&"s") || op == "last") {
+        if dl && !js && (args.contains(&"s") || args.contains(&"y") || op == "last") {
             return None;
         }
         let op = if dl {
@@ -713,6 +713,21 @@ impl Function {
                 "for_field" | "xform" | "subset_aggregator" | "subset_agg"
             )
         {
+            // A nested fold or factory can explicitly capture variables
+            // from the same setup as its surrounding transform or filter.
+            let nested = |child: &str| {
+                let spec;
+                let child =
+                    if !js && !init.is_empty() && child.contains("<<") && child.contains('|') {
+                        spec = format!("_={init} {child}");
+                        &spec
+                    } else {
+                        child
+                    };
+                Some(Child::Fixed(Box::new(Self::parse_bound(
+                    child, true, js, fields,
+                )?)))
+            };
             let (wrapper, child) = match (op, args.as_slice()) {
                 ("xform", [child, expr]) => {
                     let code = if js {
@@ -736,7 +751,7 @@ impl Function {
                         } else {
                             Input::snippet(&code, js)?
                         }),
-                        Child::Fixed(Box::new(Self::parse_bound(child, true, js, fields)?)),
+                        nested(child)?,
                     )
                 }
                 ("subset_aggregator" | "subset_agg", [pred, child]) => (
@@ -745,7 +760,7 @@ impl Function {
                     } else {
                         Input::snippet(&deferred_snippet(pred, js)?, js)?
                     }),
-                    Child::Fixed(Box::new(Self::parse_bound(child, true, js, fields)?)),
+                    nested(child)?,
                 ),
                 ("for_field", [patterns @ .., template]) if (1..=2).contains(&patterns.len()) => {
                     if !js && patterns.iter().any(|pattern| pattern.starts_with('/')) {
@@ -948,19 +963,28 @@ impl Function {
                 Input::Record
             }
             Concat | UniqueConcat | Percentile | Percentiles if args.len() == 2 => {
-                if dl && args[0].starts_with("<<") {
+                let mut arg = args[0];
+                if dl && !js {
+                    while let Some(inner) = arg
+                        .strip_prefix("type_scalar(")
+                        .and_then(|v| v.strip_suffix(')'))
+                    {
+                        arg = inner.trim();
+                    }
+                }
+                if dl && arg.starts_with("<<") {
                     return None;
                 }
                 param = if !dl {
-                    args[0].into()
-                } else if !init.is_empty() && args[0].starts_with('$') {
+                    arg.into()
+                } else if !init.is_empty() && arg.starts_with('$') {
                     // A parameter and a deferred valuation can refer to the
                     // same setup variable. Literal assignments need no second eval.
                     let (_, value) = split_terms(init, ';')
                         .into_iter()
                         .rev()
                         .filter_map(|term| term.split_once('='))
-                        .find(|(key, _)| key.trim().trim_start_matches("my ").trim() == args[0])?;
+                        .find(|(key, _)| key.trim().trim_start_matches("my ").trim() == arg)?;
                     let text = value.trim();
                     if text.starts_with('"') {
                         serde_json::from_str(text).ok()?
@@ -969,11 +993,11 @@ impl Function {
                     } else {
                         return None;
                     }
-                } else if kind == Percentiles && args[0].starts_with('[') {
+                } else if kind == Percentiles && arg.starts_with('[') {
                     // An ARRAY preserves each key verbatim. Only scalar
                     // percentile lists use Perl's split(' ', ...) rules.
                     percentiles = Some(
-                        arguments(args[0].strip_prefix('[')?.strip_suffix(']')?)
+                        arguments(arg.strip_prefix('[')?.strip_suffix(']')?)
                             .into_iter()
                             .map(|s| {
                                 if s.starts_with('"') {
@@ -985,10 +1009,10 @@ impl Function {
                             .collect::<Option<Vec<_>>>()?,
                     );
                     String::new()
-                } else if args[0].starts_with('"') {
-                    serde_json::from_str(args[0]).ok()?
+                } else if arg.starts_with('"') {
+                    serde_json::from_str(arg).ok()?
                 } else {
-                    unquote(args[0]).into()
+                    unquote(arg).into()
                 };
                 argument(args[1])?
             }
@@ -1103,9 +1127,42 @@ impl Cell {
         use Op::*;
         if let Some(inner) = &f.inner {
             let (wrapper, child) = inner.as_ref();
+            let mut selected;
+            let mut row = row;
             match wrapper {
-                Composite::Subset(test) if !crate::expr::truth(test.get(row)?.as_ref()) => {
-                    return Ok(())
+                Composite::Subset(test) => {
+                    // Perl passes the same record to the predicate and
+                    // the selected aggregate. Numeric coercions and field
+                    // assignments in the predicate are observable there.
+                    let passed = match test {
+                        Input::Expression(expr) => {
+                            selected = row.clone();
+                            let value = expr
+                                .json_result(&mut selected)
+                                .ok_or_else(expression_error)?;
+                            row = &selected;
+                            crate::expr::truth(&value)
+                        }
+                        Input::Snippet(vm)
+                            if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() =>
+                        {
+                            let (value, updated) = vm.borrow_mut().apply_with_record(
+                                "code",
+                                row,
+                                &Value::Null,
+                                &Value::Null,
+                            )?;
+                            if let Some(updated) = updated {
+                                selected = updated;
+                                row = &selected;
+                            }
+                            crate::expr::truth(&value)
+                        }
+                        _ => crate::expr::truth(test.get(row)?.as_ref()),
+                    };
+                    if !passed {
+                        return Ok(());
+                    }
                 }
                 Composite::Fields(first, second) => {
                     for key in row.keys().filter(|k| first.is_match(k)) {

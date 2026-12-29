@@ -112,7 +112,8 @@ my $init=$codec->decode(read_request());
         return $self->SUPER::value_to_json($v);
     }
 }
-if ($init->{stage} && !$init->{sdk}) {
+# Fold results and intermediate cookies are numeric operands too.
+if (($init->{stage} || $init->{mode} eq 'aggregate') && !$init->{sdk}) {
     require B;
     @RecsStageJSON::ISA=('RecsWirePP') if $codec->isa('RecsWirePP');
     $codec=RecsStageJSON->new->utf8->allow_blessed->convert_blessed;
@@ -360,7 +361,7 @@ sub transport_text {
             # decode can no longer be looked up as one original field.
             # The Perl CLI writes the low bytes when all characters fit.
             # Follow it only when those bytes themselves form valid UTF-8.
-            if ($round_trip && %input_octets && $value =~ /[\xc2-\xf4]/) {
+            if ($round_trip && $value =~ /[\xc2-\xf4]/) {
                 my $bytes=$value;
                 return $bytes if utf8::downgrade($bytes,1) && utf8::decode($bytes);
             }

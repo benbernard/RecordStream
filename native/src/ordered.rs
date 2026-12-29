@@ -675,6 +675,14 @@ fn decollate(args: &[String]) -> Option<Operation> {
             } else {
                 s
             };
+            // A deferred valuation may capture variables initialized
+            // before the deaggregator, just as a grouping key does.
+            let (setup, s) = if perl && s.contains("<<") {
+                let body = *crate::collate::split_terms(s, ';').last()?;
+                (s.strip_suffix(body)?, body)
+            } else {
+                ("", s)
+            };
             let (name, raw) = crate::collate::call(s, dl)?;
             // In Perl DL, split(...) calls the built-in at compile time.
             // A bare {{key}} also runs before a current record exists.
@@ -694,6 +702,9 @@ fn decollate(args: &[String]) -> Option<Operation> {
                 .collect::<Vec<_>>();
             let source = |s: &str| {
                 let spec = if perl { *raw.first()? } else { s };
+                if !setup.is_empty() && spec.starts_with("<<") {
+                    return crate::collate::Input::dlkey(&format!("{setup} {spec}"), false);
+                }
                 let mut source = crate::collate::Input::parse(spec, dl, false)?;
                 if let Some(factory) = &factory {
                     source.bind_closure(factory);

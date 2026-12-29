@@ -954,6 +954,16 @@ impl Evaluator {
         Ok(())
     }
     pub fn apply(&mut self, phase: &str, row: &Row, a: &Value, b: &Value) -> io::Result<Value> {
+        self.apply_with_record(phase, row, a, b)
+            .map(|(value, _)| value)
+    }
+    pub fn apply_with_record(
+        &mut self,
+        phase: &str,
+        row: &Row,
+        a: &Value,
+        b: &Value,
+    ) -> io::Result<(Value, Option<Row>)> {
         let mut msg = self.eval(
             phase,
             row,
@@ -970,7 +980,11 @@ impl Evaluator {
         {
             return Err(io::Error::other(err.to_owned()));
         }
-        Ok(v)
+        let record = match msg.remove("r") {
+            Some(Value::Object(row)) => Some(row),
+            _ => None,
+        };
+        Ok((v, record))
     }
     pub fn predicate(code: String, js: bool) -> io::Result<Self> {
         Self::new(&Options {

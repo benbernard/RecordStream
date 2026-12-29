@@ -1088,9 +1088,28 @@ def cases(Case, tmp):
         '{{d}}=[map { decode("UTF-8",$_) } split / /,encode("UTF-8",{{w}})]',
         '{{d}}=join ",",map { decode("UTF-8",$_) } split / /,encode("UTF-8",{{w}})',
         '{{d}}=decode("UTF-8",join("",encode("UTF-8",{{w}}),"!"))',
+        '{{d}}=[map { decode_utf8($_) } sort map { encode_utf8($_) } {{w}},"é"]',
+        'my $b={{w}}; utf8::encode($b); $b="<$b>"; utf8::decode($b); {{d}}=$b',
     ]):
         yield case(["xform", "-MEncode", code], '{"w":"naïve café"}\n{"w":"日本語"}\n{"w":"plain"}\n',
                    f"review twenty five processed octets {i}")
+    for i, code in enumerate([
+        'concat(type_scalar("-"),tag)', 'uconcat(type_scalar("/"),tag)',
+        'perc(type_scalar(50),pts)', 'percmap(type_scalar("50 90"),pts)',
+        'my $m=2; subset_agg(<<m|{{fee}}>$m>>,mr_agg(<<m|$m>>,<<$a+$b>>))',
+        '$m=2; subset_agg(<<1>>,sum(<<m|{{pts}}*$m>>))',
+        'my $m=2; for_field(qr/^p/,qr/^f/,<<m|sum(val(sub { $_[0]{$f1}*$_[0]{$f2}*$m }))>>)',
+        'my $d=","; for_field(qr/^p/,<<d|uconcat($d,$f)>>)',
+        'my $p=50; for_field(qr/^p/,<<p|perc($p,$f)>>)',
+        'array(y)', 'array("y")', 'cov(pts,y)',
+        'subset_agg(<<{{pts}}>3>>,recs())',
+        'subset_agg(<<{{flag}}=1;1>>,recs())',
+    ]):
+        yield case(["collate", "-A", "r="+code],
+                   '{"pts":3,"fee":2,"tag":"a","y":2}\n{"pts":"8","fee":5,"tag":"b","y":7}\n',
+                   f"review twenty five typed inputs {i}")
+    yield case(["decollate", "--dldeaggregator", '$d="-"; _split(<<d|join $d,{{a}},{{b}}>>,qr/-/,"part")'],
+               '{"a":"q","b":"z"}\n', "review twenty five split capture")
     for i, (pattern, data) in enumerate([("(a", "a\n"), ("(a", ""), ("", "x\n0\n")]):
         yield case(["fromre", pattern], data, f"review twenty one fromre {i}")
     for i, data in enumerate(['a,""', 'a, """"', 'a,"""', 'a","', 'a""', 'a",x', 'a",x\n']):
