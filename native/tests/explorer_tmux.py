@@ -3267,6 +3267,149 @@ class Explorer(unittest.TestCase):
         self.see("grouped", "collate.*2 cached", "#id", "count", "A +2", "B +1")
         self.compare_exports()
 
+    def group_input(self):
+        rows = [{"thread": t, "host": h, "count": n, "city": c} for t, h, n, c in [
+            ("A", "X", 2, "Paris"), ("A", "Y", 3, "Tokyo"),
+            ("B", "X", 4, "Perth"), ("B", "Y", 5, "Rome")]]
+        (self.d / "groups.jsonl").write_text(jsonlines(rows))
+        return "groups.jsonl"
+
+    def test_multiplex_example(self):
+        self.start(self.group_input(), size=(136, 46))
+        self.see("input", "4 records", "Paris")
+        self.keys("a", "multiplex", "Enter")
+        help_text = self.see("help", "Edit: multiplex", r"recs multiplex \[options\] recs-",
+                             r"\$ recs multiplex -k thread recs-topn -n 1",
+                             absent=(" -- recs", "--output-file-key", "--output-file-eval"))
+        args = re.search(r"\$ recs multiplex (.+)", help_text)[1].strip()
+        self.type(args)
+        self.see("paused", r"Ctrl\+E to run")
+        self.keys("C-e")
+        self.see("preview", "Output preview · 2 rows")
+        self.keys("Enter")
+        self.see("groups", "multiplex.*2 cached", "Paris", "Perth", absent=("Tokyo", "Rome"))
+        self.compare_exports()
+
+    def test_multiplex_old_sessions(self):
+        self.start("-p", "multiplex -k thread -- recs topn -n 1", self.group_input())
+        self.see("ts", "multiplex.*2 cached", "Paris", "Perth", absent=("Tokyo", "Rome"))
+        script = self.compare_exports()
+        self.assertIn("recs multiplex -k thread recs-topn -n 1", script)
+        self.keys("e", "C-u", "-k host topn -n 1", "Enter")
+        self.see("short", "multiplex.*2 cached", "Tokyo", absent=("Perth", "Rome"))
+        self.quit()
+        self.start("-s", self.active()["sessionId"])
+        self.see("resumed", "multiplex.*2 cached", "Tokyo")
+        self.keys("r")
+        self.see("refreshed", "multiplex.*2 cached", "Tokyo", absent=("Perth", "Rome"))
+        self.assertIn("recs multiplex -k host recs-topn -n 1", self.compare_exports())
+
+    def test_multiplex_output_kind(self):
+        self.start("-p", "multiplex -k thread recs-tocsv -k host,count", self.group_input())
+        self.see("rendered", "multiplex.*6L cached", "6 lines · text", "host,count", "X,2", "Y,5")
+        self.compare_exports()
+        self.keys("e", "C-u", "-k thread -- recs grep --lang fast '{{count}} > 2'", "Enter")
+        self.see("rows", "3 records · table", "Rome", "Tokyo", absent=("Paris",))
+        self.compare_exports()
+
+    def test_multiplex_language(self):
+        program = """multiplex -k thread -- recs xform 'r.set("out",r.get("count")+1)'"""
+        self.start("-p", program, self.group_input(), size=(142, 37))
+        self.see("output", "multiplex.*4 cached", "out", "Rome", "5 +Y +6", absent=("ERROR",))
+        self.assertIn("recs-xform --lang js", self.compare_exports())
+
+    def test_toptable_output_kind(self):
+        command = "-x thread -y host -v count"
+        self.start("-p", "toptable " + command + " --records", self.group_input())
+        self.see("records", "2 records · table", "host", "thread", '"A":2', '"B":5')
+        self.compare_exports()
+        self.keys("e", "C-u", command, "Enter")
+        self.see("rendered", "lines · text", r"\|thread\|A\|B\|")
+        self.compare_exports()
+        self.keys("e", "C-u", command + " --recs", "Enter")
+        self.see("alias", "2 records · table", "host", "thread")
+
+    def test_picker_stream_examples(self):
+        # Run the complete example read back from the popup. Do not let the
+        # shell quietly handle redirects or supply a second copy of the input.
+        from ts import books
+        books(self.d)
+        shutil.copyfile(ROOT / "tests/fixtures/test-capture1.pcap", self.d / "net.pcap")
+        (self.d / "locations.jsonl").write_text('{"city":"Paris","region":"France"}\n')
+        data = jsonlines([dict(name="Ada", host="X", city="Paris", price=5,
+                               state="WA", priority="high", count=2)])
+        log = '127.0.0.1 - - [10/Oct/2000:13:55:36 -0700] "GET /here HTTP/1.0" 200 2326 "-" "Agent"\n'
+        xfer = 'Mon Oct  1 17:09:23 2001 0 127.0.0.1 2611 here.zip a _ o r local ftp 0 * c\n'
+        self.start("events.jsonl", size=(152, 52))
+        self.see("source", "3 records", "東京")
+        cases = [
+            ("fromapache", "apache.log", [log, log], "here"),
+            ("fromxferlog", "server.log", [xfer], "17:09:23"),
+            ("fromjsonarray", "array.txt", ['[{"name":"Ada","age":35}]'] * 2, "Ada"),
+            ("fromkv", "stats.log", ["city Paris\nEND\n", "city=Paris\nEND\n"], "Paris"),
+            ("fromxml", "items.txt", ["<items><item><id>23</id></item></items>"] * 2, "23"),
+            ("fromtcpdump", "net.pcap", [None, None], "2 records"),
+            ("fromxls", "data-sheets.xlsx", [None, None], "Alice"),
+            ("join", "places.jsonl", [data], "France"),
+            ("topn", "places.jsonl", [data, data], "Ada"),
+            ("tocsv", "places.jsonl", [data, data], "Ada"),
+            ("tojsonarray", "places.jsonl", [data], "Ada"),
+            ("toprettyprint", "places.jsonl", [data, data], "Ada"),
+            ("toptable", "places.jsonl", [data, data], "high"),
+        ]
+        examples = []
+        for op, filename, inputs, marker in cases:
+            with self.subTest(stage=op):
+                self.keys("a", op, "Enter")
+                help_text = self.see(op, rf"Edit: {op} ")
+                commands = re.findall(r"^ +\$ (.+)", help_text, flags=re.M)
+                self.keys("C-c")
+                self.see("dismiss-" + op, "empty pipeline", "東京")
+                self.assertEqual(len(inputs), len(commands), commands)
+                examples.extend((op, filename, marker, source, command, i)
+                                for i, (source, command) in enumerate(zip(inputs, commands)))
+        for op, filename, marker, source, command, i in examples:
+            with self.subTest(example=command):
+                if source is not None:
+                    (self.d / filename).write_text(source)
+                self.assertEqual(shlex.split(command)[:2], ["recs", op])
+                self.assertNotRegex(command, r"[<>|]|://|file:|/var/|\$\(|\.\.\.")
+                self.start("-p", command, filename, size=(152, 36))
+                self.see(f"{op}-{i}", rf"1 {op} .*cached", re.escape(marker),
+                         absent=("ERROR", "Can't open", "cached!"))
+                if op == "fromxferlog":
+                    self.keys("Tab", "Enter")
+                    self.see("transfer", "Record #1", "filename", r"here\.zip")
+
+    def test_multiplex_filename(self):
+        self.start("-p", "multiplex --filename-key src -k thread recs-topn -n 1", self.group_input(), size=(125, 30))
+        self.see("pipe", "multiplex.*2 cached", "src", "Paris", "Perth", absent=("ERROR",))
+        self.compare_exports()
+
+    def test_multiplex_inline_flag(self):
+        self.start("-p", "multiplex --key=thread recs-tocsv -k host,count", self.group_input())
+        self.see("csv", "multiplex.*6L cached", "6 lines · text", "X,2", "Y,5")
+        self.compare_exports()
+
+    def test_group_example_options(self):
+        (self.d / "items.jsonl").write_text('{"hosts":"X;Y","items":["A","B"]}\n')
+        self.start("items.jsonl", size=(145, 68))
+        self.see("input", "1 record")
+        self.keys("a", "collate", "Enter")
+        self.see("collate", "Edit: collate", "--clumper", absent=("--perfect",))
+        self.keys("C-c", "a", "decollate", "Enter")
+        doc = self.see("decollate", "Edit: decollate", "--dldeaggregator", absent=("--only",))
+        self.assertNotIn("-D ", doc)
+        commands = re.findall(r"^ +\$ (recs decollate .+)", doc, re.M)
+        self.assertEqual(len(commands), 2)
+        for index, (command, field, values) in enumerate(zip(commands, ["host", "item"], ["XY", "AB"])):
+            self.start("-p", command, "items.jsonl")
+            self.see(f"run-{index}", "decollate.*2 cached", "2 records", absent=("ERROR", "Can't open"))
+            saved = self.active()
+            token = self.tokens()[self.active_stages()[0]["id"]]
+            result = (self.sessions / saved["sessionId"] / "cache" / token).read_text()
+            self.assertEqual([r[field] for r in map(json.loads, result.splitlines())], list(values))
+
 
 if __name__ == "__main__":
     tests = unittest.TestSuite(Explorer(n) for n in unittest.defaultTestLoader.getTestCaseNames(Explorer)

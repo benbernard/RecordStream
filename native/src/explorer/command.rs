@@ -114,9 +114,61 @@ pub fn is_reader(cfg: &V) -> bool {
     cfg["external"] != true && text(&cfg["operationName"]).starts_with("from")
 }
 
+// Keep the original spelling editable. At execution and export time, turn
+// "multiplex ... -- recs topn" (old help) and "... topn" (old sessions)
+// into the native "... recs-topn". Never search inside option values or
+// the child command's own operands for the stage boundary.
+fn leaf_operation(cfg: &V, mut group: impl FnMut(&[V], &str)) -> (&str, &[V]) {
+    let mut name = text(&cfg["operationName"]);
+    let mut args = list(&cfg["args"]);
+    while name == "multiplex" && cfg["external"] != true {
+        let mut i = 0;
+        while let Some(arg) = args.get(i) {
+            let raw = text(arg);
+            let (flag, inline) = raw.split_once('=').map_or((raw, false), |(k, _)| (k, true));
+            match flag {
+                "-1" | "--adjacent" | "--cube" if !inline => i += 1,
+                "-k" | "--key" | "-K" | "--dlkey" | "-L" | "--line-key" | "--size" | "--sz"
+                | "-n" | "--clumper" | "-c" | "--dlclumper" | "-C" | "--filename-key" | "--fk" => {
+                    i += if inline { 1 } else { 2 };
+                }
+                _ => break,
+            }
+        }
+        let Some(mut child) = args.get(i..) else {
+            break;
+        };
+        for marker in ["--", "recs"] {
+            if child.first().is_some_and(|v| v == marker) {
+                child = &child[1..];
+            }
+        }
+        let Some((command, rest)) = child.split_first() else {
+            break;
+        };
+        let command = text(command);
+        let op = command.strip_prefix("recs-").unwrap_or(command);
+        if !known(op) {
+            break;
+        }
+        group(&args[..i], op);
+        name = op;
+        args = rest;
+    }
+    (name, args)
+}
+
 pub fn text_output(cfg: &V) -> bool {
-    let name = text(&cfg["operationName"]);
-    cfg["external"] != true && ((name.starts_with("to") && name != "topn") || name == "eval")
+    if cfg["external"] == true {
+        return false;
+    }
+    let (name, args) = leaf_operation(cfg, |_, _| {});
+    match name {
+        "topn" => false,
+        "toptable" => !args.iter().any(|v| v == "--records" || v == "--recs"),
+        "eval" => true,
+        _ => name.starts_with("to"),
+    }
 }
 pub fn bar_chart(cfg: &V) -> bool {
     if cfg["external"] == true || cfg["operationName"] != "tochart" {
@@ -137,9 +189,11 @@ pub fn bar_chart(cfg: &V) -> bool {
 // The Explorer has always used JS for unqualified snippets. Do not silently
 // fall through to the compatibility CLI's default interpreter on export.
 pub fn argv(cfg: &V) -> Vec<String> {
-    let name = text(&cfg["operationName"]);
-    let args = list(&cfg["args"]);
-    let mut command = vec![name.to_owned()];
+    let mut command = vec![text(&cfg["operationName"]).to_owned()];
+    let (name, args) = leaf_operation(cfg, |prefix, child| {
+        command.extend(prefix.iter().map(|v| text(v).to_owned()));
+        command.push(format!("recs-{child}"));
+    });
     if cfg["external"] != true {
         if matches!(
             name,
@@ -165,6 +219,11 @@ pub fn argv(cfg: &V) -> Vec<String> {
         }
     }
     command.extend(args.iter().map(|v| text(v).to_string()));
+    // The chain parser checks multiplex child arguments before expanding
+    // --key=value. Give both entry points the standalone CLI's spelling.
+    if cfg["external"] != true && cfg["operationName"] == "multiplex" {
+        crate::arguments::normalize(&mut command);
+    }
     command
 }
 
@@ -205,7 +264,10 @@ pub fn binary_reader(cfg: &V) -> bool {
 }
 
 pub fn file_argument(cfg: &V) -> bool {
+    // Multiplex treats everything after the child operation as that
+    // operation's arguments, even a filename. Feed it via stdin instead.
     cfg["external"] != true
+        && cfg["operationName"] != "multiplex"
         && (binary_reader(cfg)
             || list(&cfg["args"])
                 .iter()
@@ -231,7 +293,7 @@ fn simple_collate(args: &[V]) -> bool {
             .map_or((arg, None), |(k, v)| (k, Some(v)));
         match flag {
             "--adjacent" | "-1" | "--cube" | "-i" | "--incremental" | "--bucket" | "--nobucket"
-            | "--no-bucket" | "--perfect"
+            | "--no-bucket"
                 if inline.is_none() => {}
             "-k" | "--key" | "--k" | "-a" | "--a" | "--aggregator" | "-c" | "--clumper"
             | "--size" | "--sz" | "-n" | "--fk" | "--filename-key" | "--lang" | "-l" => {
@@ -428,6 +490,56 @@ mod tests {
         assert!(!previewable(&parse("!echo me").unwrap()[0]));
         assert!(valid(&parse("!head -1").unwrap()[0]).is_ok());
         assert!(valid(&parse("typo").unwrap()[0]).is_err());
+    }
+
+    #[test]
+    fn multiplex_recognizes_only_the_child_position() {
+        for child in [
+            "-- recs topn",
+            "-- recs-topn",
+            "recs topn",
+            "topn",
+            "recs-topn",
+        ] {
+            let cmd = format!("multiplex --adjacent -k recs-tocsv {child} -n 1");
+            let cfg = parse(&cmd).unwrap().remove(0);
+            assert_eq!(
+                argv(&cfg),
+                [
+                    "multiplex",
+                    "--adjacent",
+                    "-k",
+                    "recs-tocsv",
+                    "recs-topn",
+                    "-n",
+                    "1"
+                ]
+            );
+            assert!(!text_output(&cfg));
+            assert!(!previewable(&cfg));
+        }
+        let nested = parse("multiplex -k x -- multiplex -k y recs-tocsv -k recs-topn").unwrap();
+        assert_eq!(
+            argv(&nested[0]),
+            [
+                "multiplex",
+                "-k",
+                "x",
+                "recs-multiplex",
+                "-k",
+                "y",
+                "recs-tocsv",
+                "-k",
+                "recs-topn"
+            ]
+        );
+        assert!(text_output(&nested[0]));
+        let program = parse("!multiplex -k x -- recs tocsv").unwrap();
+        assert_eq!(
+            argv(&program[0]),
+            ["multiplex", "-k", "x", "--", "recs", "tocsv"]
+        );
+        assert!(!text_output(&program[0]));
     }
 
     #[test]

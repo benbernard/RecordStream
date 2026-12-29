@@ -95,11 +95,38 @@ pub struct Operation {
     pub help: Vec<String>,
 }
 
-// The embedded TS examples use direct properties on a JavaScript record.
-// Native snippets expose a Record with get/set methods. Keep the examples
-// usable in a shell too, where the default snippet language can differ.
-fn snippet_examples(name: &str) -> &'static [&'static str] {
+// Examples in the picker must work as a single stage. Some TS examples
+// contain shell redirection, elided commands or a second input file where
+// Explorer already supplies one. JS snippets need the native Record API.
+fn stage_examples(name: &str) -> &'static [&'static str] {
     match name {
+        "fromapache" => &["recs fromapache", "recs fromapache --woothee"],
+        "fromjsonarray" => &["recs fromjsonarray", "recs fromjsonarray -k name,age"],
+        "fromkv" => &["recs fromkv", "recs fromkv --kv-delim '='"],
+        "fromtcpdump" => &["recs fromtcpdump", "recs fromtcpdump --data"],
+        "fromxferlog" => &["recs fromxferlog"],
+        "fromxls" => &[
+            "recs fromxls",
+            "recs fromxls --sheet People --no-header -k name,role",
+        ],
+        "fromxml" => &[
+            "recs fromxml --element item",
+            "recs fromxml --element item --nested",
+        ],
+        "decollate" => &[
+            "recs decollate --deaggregator 'split,hosts,;,host'",
+            "recs decollate -d unarray,items,item",
+        ],
+        "multiplex" => &["recs multiplex -k thread recs-topn -n 1"],
+        "join" => &["recs join city city locations.jsonl"],
+        "topn" => &["recs topn -n 5", "recs topn -n 1 -k host"],
+        "tocsv" => &["recs tocsv", "recs tocsv -k name,price"],
+        "tojsonarray" => &["recs tojsonarray"],
+        "toprettyprint" => &["recs toprettyprint", "recs toprettyprint --one"],
+        "toptable" => &[
+            "recs toptable -x state -y priority -v count",
+            "recs toptable -x state -y priority -v count --records",
+        ],
         "grep" => &[
             r#"recs grep --lang js 'r.get("name") === "John"'"#,
             "recs grep --lang fast '{{price}} >= 10'",
@@ -137,14 +164,20 @@ pub fn catalog() -> &'static [Operation] {
                     " and line set to the current line number (starting at 1)",
                     "",
                 );
-                let mut help = vec![text(&d["synopsis"]).into(), summary.clone()];
+                let synopsis = match name.as_str() {
+                    "multiplex" => "recs multiplex [options] recs-OPERATION [arguments]",
+                    "fromxls" => "recs fromxls [options] (uses the selected workbook)",
+                    "fromtcpdump" => "recs fromtcpdump [options] (uses the selected capture)",
+                    _ => text(&d["synopsis"]),
+                };
+                let mut help = vec![synopsis.into(), summary.clone()];
                 if matches!(name.as_str(), "grep" | "eval" | "xform") {
                     help.push(
                         "--lang fast for native expressions, js (default) or python for snippets"
                             .into(),
                     );
                 }
-                let examples = snippet_examples(&name);
+                let examples = stage_examples(&name);
                 if examples.is_empty() {
                     for ex in list(&d["examples"]).iter().take(2) {
                         help.push(format!("$ {}", text(&ex["command"])));
@@ -153,9 +186,19 @@ pub fn catalog() -> &'static [Operation] {
                     help.extend(examples.iter().map(|example| format!("$ {example}")));
                 }
                 for opt in list(&d["options"]) {
+                    // These TS-only switches fail in the native parser.
+                    if matches!(
+                        (name.as_str(), text(&opt["flags"][0])),
+                        ("multiplex", "--output-file-key" | "--output-file-eval")
+                            | ("decollate", "--only")
+                            | ("collate", "--perfect")
+                    ) {
+                        continue;
+                    }
                     let flags = list(&opt["flags"])
                         .iter()
                         .map(text)
+                        .filter(|flag| name != "decollate" || *flag != "-D")
                         .collect::<Vec<_>>()
                         .join(", ");
                     help.push(format!("{flags}  {}", text(&opt["description"])));
@@ -181,4 +224,20 @@ pub fn matches(query: &str) -> Vec<&'static Operation> {
         .collect();
     choices.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
     choices.into_iter().map(|(_, d)| d).collect()
+}
+
+#[test]
+fn picker_examples_are_single_explorer_stages() {
+    for item in catalog() {
+        for example in item.help.iter().filter_map(|line| line.strip_prefix("$ ")) {
+            let stages =
+                super::command::parse(example).unwrap_or_else(|e| panic!("{example}: {e}"));
+            assert_eq!(stages.len(), 1, "{example}");
+            assert_eq!(stages[0]["operationName"], item.name, "{example}");
+            assert!(
+                !example.contains("...") && !example.contains("$("),
+                "{example}"
+            );
+        }
+    }
 }

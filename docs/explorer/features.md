@@ -34,7 +34,7 @@ If a source goes offline, you can still inspect, fork and extend saved stage out
 
 The form samples up to 32 input rows within 512 KiB. A short pause after typing starts a preview for local, read-only operations. Press `Tab` to select the sample and `Enter` to inspect a record. A sample can miss rare values, and a global sort or aggregate can give a different result on the full input.
 
-For `--filename-key`, the preview uses the real name when the entire source fits. A larger sample uses standard input, displayed as `-`. Binary readers such as `fromtcpdump` show the file size. Use `Ctrl+E` to preview a binary input up to 512 KiB, or `Enter` to apply the reader to the full file.
+For `--filename-key`, the preview uses the real name when the entire source fits. A larger sample uses standard input, displayed as `-`. The `multiplex` stage always reads standard input because its nested operation cannot accept a source filename. Binary readers such as `fromtcpdump` show the file size. Use `Ctrl+E` to preview a binary input up to 512 KiB, or `Enter` to apply the reader to the full file.
 
 Use `!program` for an external command, for example `!head -n 10`. Quote paths containing spaces or pipes, as in `!"/opt/report tools/summary" --limit 10`. You can also remove the `recs ` prefix in the picker. Arguments are passed directly to the executable. To use shell features, run a shell explicitly and quote its script as one argument.
 
@@ -66,6 +66,10 @@ You can move into the inspector as soon as you apply a stage. If the first rows 
 | Schema | Field names, observed types, percentage of non-null values and sample values |
 
 `totable`, `tocsv`, `toprettyprint` and `tochart` display their own rendered lines. Scroll with arrows and page keys. `[` / `]` pan horizontally. `Home` resets the horizontal offset. Press `Enter` to see one line across the full width, then `y` to copy the visible text of that line. The UI removes terminal control sequences from displayed data. The chart preview and inspector adjust label padding for wide and combining characters so the bars start in the same terminal column. The stage file keeps the original bytes for downstream operations.
+
+For a pivot table, `toptable -x state -y priority -v count` renders text. Add `--records` or `--recs` to inspect and process the pivot rows as records.
+
+To run the same operation separately for each group, use `multiplex -k thread recs-topn -n 1`. This returns the first record of each thread. A formatter such as `multiplex -k thread recs-tocsv -k host,count` displays the CSV lines for each group. Older Explorer stages using `-- recs topn` or just `topn` remain editable. Explorer uses `recs-topn` in both execution and the exported script.
 
 Press `Enter` on a row to explore the full record. Fold nested arrays or objects with `Space`, compare neighboring records with `h` / `l`, or copy one value with `y`. `v` opens a temporary copy of the entire selected stage in `$EDITOR`, defaulting to `vim`. Closing the editor brings you back to Explorer and discards the copy.
 
