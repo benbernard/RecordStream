@@ -53,6 +53,7 @@ my %WriteMakefileArgs = (
     "bin/recs-tocsv",
     "bin/recs-todb",
     "bin/recs-tofiles",
+    "bin/recs-toindex",
     "bin/recs-togdgraph",
     "bin/recs-tognuplot",
     "bin/recs-tohtml",

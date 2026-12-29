@@ -45,6 +45,7 @@ _recs() {
     'tocsv:Output records as CSV'
     'todb:Insert records into a SQLite database'
     'tofiles:Route records to local files by key'
+    'toindex:Build or update a local SQLite lookup index'
     'togdgraph:Output records as a GD::Graph chart'
     'tognuplot:Output records as a gnuplot chart'
     'tohtml:Output records as an HTML table'
@@ -335,6 +336,12 @@ _recs() {
         '--max-open[Maximum open handles]:count' \
         '--replace-document[Replace JSON documents]' \
         '1:directory:_directories'
+      ;;
+    toindex)
+      _arguments \
+        '(--key -k)'{--key,-k}'[Index key]:key' \
+        '--upsert[Update an existing index]' \
+        '1:index:_files'
       ;;
     todb)
       _arguments \

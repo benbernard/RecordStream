@@ -36,6 +36,7 @@ mod sort;
 mod stream;
 mod text;
 mod tofiles;
+mod toindex;
 mod ts_help;
 mod update;
 mod validate;
@@ -272,6 +273,7 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
                 "tojsonl" => Some(shards::run(flags)?),
                 "tofiles" => Some(tofiles::run(flags)?),
                 "fromarchive" => Some(fromarchive::run(flags, &mut out)?),
+                "toindex" => Some(toindex::run(flags)?),
                 "tochart" => Some(chart::run(flags, &mut out)?),
                 "fromxls" | "expandjson" | "parsedate" => {
                     Some(extensions::run(command, flags, &mut out)?)

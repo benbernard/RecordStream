@@ -10,7 +10,7 @@ _recs() {
   prev="${COMP_WORDS[COMP_CWORD-1]}"
 
   # All known subcommands
-  local subcommands="annotate assert chain collate decollate delta eval flatten fromapache fromatomfeed fromcsv fromarchive fromdb fromfixed fromjsonarray fromkv frommongo frommultire fromps fromre fromsplit fromtcpdump fromxferlog fromxml generate grep join asofjoin multiplex normalizetime sort stream2table substream tocsv todb tofiles togdgraph tognuplot tohtml tojsonarray tojsonl topn validate toprettyprint toptable totable xform"
+  local subcommands="annotate assert chain collate decollate delta eval flatten fromapache fromatomfeed fromcsv fromarchive fromdb fromfixed fromjsonarray fromkv frommongo frommultire fromps fromre fromsplit fromtcpdump fromxferlog fromxml generate grep join asofjoin multiplex normalizetime sort stream2table substream tocsv todb tofiles toindex togdgraph tognuplot tohtml tojsonarray tojsonl topn validate toprettyprint toptable totable xform"
 
   # Complete the subcommand (first argument)
   if [[ $COMP_CWORD -eq 1 ]]; then
@@ -135,6 +135,9 @@ _recs() {
       ;;
     tofiles)
       COMPREPLY=( $(compgen -W "--by --key -k --max-open --replace-document" -- "$cur") )
+      ;;
+    toindex)
+      COMPREPLY=( $(compgen -W "--key -k --upsert" -- "$cur") )
       ;;
     todb)
       COMPREPLY=( $(compgen -W "--drop --table --debug --key -k --fields -f --dbfile --type" -- "$cur") )

@@ -54,6 +54,9 @@ def invoke(cmd, case):
         if not case.artifact.exists():
             assert cmd == TS or (cmd == PERL and case.reference == "ts"), case.name
             data += b"missing output"
+        elif case.args[0] == "toindex":
+            with sqlite3.connect(case.artifact) as db:
+                data += repr(db.execute("select kind,key,record from records order by kind,key").fetchall()).encode()
         elif case.args[0] == "todb" or (case.args[0] == "chain" and "recs-todb" in case.args):
             with sqlite3.connect(case.artifact) as db:
                 if case.name.startswith("SQLite late"):
@@ -344,6 +347,9 @@ def data_cases(tmp):
 
 
 def driver_cases(tmp):
+    index = tmp / "records.idx"
+    yield Case("index typed records", ["toindex", "-k", "id", str(index)],
+               b'{"id":7}\n{"id":"7"}\n', artifact=index)
     # Local files, a loopback test fixture and synthetic text only.
     yield Case("Linux stable process fields", ["fromps","-k","pid,ppid,fname,state"])
     yield Case("offline packet payload", ["fromtcpdump","--data","perl/tests/files/test-capture1.pcap"])

@@ -53,6 +53,7 @@ import { MultiplexOperation } from "../operations/transform/multiplex.ts";
 
 // -- Output operations --
 import { ToFiles } from "../operations/output/tofiles.ts";
+import { ToIndex } from "../operations/output/toindex.ts";
 import { ToCsv } from "../operations/output/tocsv.ts";
 import { ToJsonl } from "../operations/output/tojsonl.ts";
 import { ToJsonArray } from "../operations/output/tojsonarray.ts";
@@ -115,6 +116,7 @@ const operationRegistry = new Map<string, OpConstructor>([
   // Output
   ["tocsv", ToCsv],
   ["tofiles", ToFiles],
+  ["toindex", ToIndex],
   ["tojsonarray", ToJsonArray],
   ["tojsonl", ToJsonl],
   ["toprettyprint", ToPrettyPrint],

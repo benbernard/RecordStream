@@ -81,6 +81,7 @@ def samples(uri):
         "validate":(["--schema","g:string"],DATA,"ab"),
         "asofjoin":(["--time","v","--field","price","prices"],DATA,'"price":3'),
         "fromarchive":(["sample.zip"],"",'"v":1'),
+        "toindex":(["-k","g","sample.idx"],DATA,""),
         "tojsonarray":([],DATA,"["),
         "tojsonl":(["shards"],DATA,""),
         "topn":(["-k","g","-n","1"],DATA,'"v":1.5'),
