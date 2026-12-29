@@ -1,5 +1,5 @@
 export const expectedCommands = [
-  "fromapache", "fromatomfeed", "fromcsv", "fromdb", "fromfixed", "fromjsonarray",
+  "fromapache", "fromarchive", "fromatomfeed", "fromcsv", "fromdb", "fromfixed", "fromjsonarray",
   "fromkv", "frommongo", "frommultire", "fromps", "fromre",
   "fromsplit", "fromtcpdump", "fromxferlog", "fromxls", "fromxml",
   "annotate", "asofjoin", "assert", "chain", "collate", "decollate", "delta",

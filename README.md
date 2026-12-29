@@ -104,7 +104,7 @@ help on any command.
 
 Read data from various sources into record streams.
 
-`fromapache` `fromatomfeed` `fromcsv` `fromdb` `fromfixed` `fromjsonarray` `fromkv`
+`fromapache` `fromatomfeed` `fromcsv` `fromarchive` `fromdb` `fromfixed` `fromjsonarray` `fromkv`
 `frommongo` `frommultire` `fromps` `fromre` `fromsplit` `fromtcpdump`
 `fromxferlog` `fromxml`
 

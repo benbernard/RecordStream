@@ -75,6 +75,11 @@ def probe(command, name, flag, rows, d, ts):
         if name in ("time", "field"):
             return replace("--" + name), data
         return [flag, "g" if name == "by" else "10", *args], data
+    if command == "fromarchive":
+        if name == "header":
+            return [flag, "--format", "csv", "csv.zip"], ""
+        value = {"match": "*.jsonl", "format": "jsonl", "max-bytes": "128"}.get(name, "meta")
+        return [flag, value, *args], ""
     if command == "chain":
         return [flag, *args], data
     if command in ("grep", "xform", "eval", "assert", "generate", "annotate"):

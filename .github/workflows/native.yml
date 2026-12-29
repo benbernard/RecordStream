@@ -58,6 +58,7 @@ jobs:
           python native/tests/validate.py
           python native/tests/session.py
           python native/tests/asofjoin.py
+          python native/tests/fromarchive.py
           python native/tests/standalone.py --report standalone.json
           python native/tests/perl_api.py --report perl-api.json
           python native/tests/legacy.py --report legacy.json

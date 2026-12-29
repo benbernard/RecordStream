@@ -11,6 +11,7 @@ These commands create records from external data sources.
 | [fromapache](./fromapache) | Each line of input (or lines of &lt;files&gt;) is parsed to produce an output record from Apache access logs |
 | [fromatomfeed](./fromatomfeed) | Produce records from atom feed entries |
 | [fromcsv](./fromcsv) | Each line of input (or lines of &lt;files&gt;) is split on commas to produce an output record |
+| [fromarchive](./fromarchive) | Read JSONL or CSV records from ZIP and tar members |
 | [fromdb](./fromdb) | Execute a select statement on a database and create a record stream from the results |
 | [fromfixed](./fromfixed) | Read fixed-width UTF-8 records |
 | [fromjsonarray](./fromjsonarray) | Import JSON objects from within a JSON array |

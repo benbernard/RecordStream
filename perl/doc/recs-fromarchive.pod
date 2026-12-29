@@ -1,0 +1,32 @@
+=head1 NAME
+
+recs-fromarchive - Read JSONL or CSV records from ZIP and tar members
+
+=head1 USAGE
+
+ Usage: recs-fromarchive [options] ARCHIVE
+    Read UTF-8 records from ZIP or tar members without extracting files.
+    Use --header with --format csv. Do not recurse into nested archives.
+
+ Arguments:
+    --match <pattern>            Select paths with * and ? wildcards.
+    --format <format>            Read jsonl (default) or csv.
+    --header                     Use the first line of each CSV member as
+                                 field names.
+    --name-key <field>           Attach the member path.
+    --row-key <field>            Attach the one-based data row within the member.
+    --max-bytes <N>              Limit total decompressed bytes (default
+                                 67108864).
+    --filename-key|fk <keyspec>  Add a key with the source filename (if no
+                                 filename is applicable will put NONE)
+
+   Help Options:
+       --help  This help screen
+
+ Examples:
+    Read JSONL files
+       recs-fromarchive --match '*.jsonl' --name-key file logs.tar
+    Read CSV files
+       recs-fromarchive --format csv --header --name-key file daily.zip
+
+=cut

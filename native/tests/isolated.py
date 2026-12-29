@@ -80,6 +80,7 @@ def samples(uri):
         "tofiles":(["--by","g","output-files"],DATA,""),
         "validate":(["--schema","g:string"],DATA,"ab"),
         "asofjoin":(["--time","v","--field","price","prices"],DATA,'"price":3'),
+        "fromarchive":(["sample.zip"],"",'"v":1'),
         "tojsonarray":([],DATA,"["),
         "tojsonl":(["shards"],DATA,""),
         "topn":(["-k","g","-n","1"],DATA,'"v":1.5'),
@@ -102,6 +103,11 @@ def prepare(d,binary):
     for f in ["testFeed1","test-capture1.pcap"]:
         shutil.copy2(ROOT/"perl/tests/files"/f,files/f)
     (d/"prices").write_text('{"v":1,"g":"ab","price":3}\n')
+    import zipfile
+    with zipfile.ZipFile(d/"sample.zip", "w") as z:
+        z.writestr("sample.jsonl", '{"v":1}\n')
+    with zipfile.ZipFile(d/"csv.zip", "w") as z:
+        z.writestr("sample.csv", 'v\n1\n')
     (d/"lookup").write_text('{"g":"ab","extra":1}\n')
     shutil.copy2(binary,d/"bin/recs")
     return dict(PATH=str(d/"bin"),HOME=str(d),TZ="UTC",LC_ALL="C",COLUMNS="100",LINES="30",

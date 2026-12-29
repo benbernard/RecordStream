@@ -27,6 +27,7 @@ my %WriteMakefileArgs = (
     "bin/recs-flatten",
     "bin/recs-fromapache",
     "bin/recs-fromatomfeed",
+    "bin/recs-fromarchive",
     "bin/recs-fromcsv",
     "bin/recs-fromdb",
     "bin/recs-fromjsonarray",
@@ -81,6 +82,7 @@ my %WriteMakefileArgs = (
     "Pod::Perldoc" => 0,
     "Scalar::Util" => 0,
     "Text::Autoformat" => 0,
+    "IO::Uncompress::Unzip" => 0,
     "Text::CSV" => 0,
     "Tie::Array" => 0,
     "Tie::Hash" => 0
@@ -128,6 +130,7 @@ my %FallbackPrereqs = (
   "Scalar::Util" => 0,
   "Test::More" => "0.88",
   "Text::Autoformat" => 0,
+  "IO::Uncompress::Unzip" => 0,
   "Text::CSV" => 0,
   "Tie::Array" => 0,
   "Tie::Hash" => 0

@@ -17,6 +17,7 @@ requires 'Pod::Perldoc';
 requires 'Scalar::Util';
 requires 'Text::Autoformat';
 requires 'Text::CSV';
+requires 'IO::Uncompress::Unzip';
 requires 'Tie::Array';
 requires 'Tie::Hash';               # includes Tie::ExtraHash
 

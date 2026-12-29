@@ -16,6 +16,7 @@ mod extensions;
 mod files;
 mod fixed;
 mod flat;
+mod fromarchive;
 mod generate;
 mod graph;
 mod groups;
@@ -270,6 +271,7 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
             let direct = match command {
                 "tojsonl" => Some(shards::run(flags)?),
                 "tofiles" => Some(tofiles::run(flags)?),
+                "fromarchive" => Some(fromarchive::run(flags, &mut out)?),
                 "tochart" => Some(chart::run(flags, &mut out)?),
                 "fromxls" | "expandjson" | "parsedate" => {
                     Some(extensions::run(command, flags, &mut out)?)

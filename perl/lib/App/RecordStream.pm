@@ -102,6 +102,10 @@ following:
 
 =over 4
 
+=item fromarchive
+
+Read JSONL or CSV records from ZIP and tar members.
+
 =item fromcsv
 
 Produces records from a csv file/stream

@@ -9,6 +9,7 @@ eval	--filename-key|fk=s	E=s	M=s	chomp	e=s	help	help-all	help-keyspecs	help-snip
 examples
 flatten	--filename-key|fk=s	1=s	2=s	3=s	4=s	5=s	6=s	7=s	8=s	9=s	deep=s	depth=i	help	help-all	help-keygroups	help-keys	help-keyspecs	key|k|field|f=s	separator=s
 fromapache	--filename-key|fk=s	fast:s	help	strict:s	verbose	woothee
+fromarchive	--filename-key|fk=s	format=s	header	help	match=s	max-bytes=s	name-key=s	row-key=s
 fromatomfeed	--filename-key|fk=s	follow!	help	max=s
 fromcsv	--filename-key|fk=s	delim|d=s	escape=s	header	help	help-all	help-keyspecs	keys|k|field|f=s	quote=s	strict
 fromdb	--filename-key|fk=s	help	sql=s	table=s

@@ -163,6 +163,11 @@ def data_cases(tmp):
     prices = tmp / "prices.jsonl"
     prices.write_bytes(b'{"t":1,"price":4}\n')
     yield Case("asofjoin match", ["asofjoin", "--time", "t", "--field", "price", str(prices)], b'{"t":1}\n')
+    import zipfile
+    archive = tmp / "events.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("events.jsonl", '{"t":1}\n')
+    yield Case("archive member", ["fromarchive", "--name-key", "file", str(archive)], b'')
     db = tmp / "lookup.jsonl"
     db.write_text('{"team":"a","label":"A"}\n{"team":"a","label":"B"}\n')
     data = b'{"id":2,"team":"a","value":5}\n{"id":1,"team":"b","value":0}\n{"id":3,"team":"a","value":2}\n'

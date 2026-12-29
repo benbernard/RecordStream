@@ -11,6 +11,7 @@ import { loadDocForCommand, docToHelpText } from "./help.ts";
 // -- Input operations --
 import { FromApache } from "../operations/input/fromapache.ts";
 import { FromAtomFeed } from "../operations/input/fromatomfeed.ts";
+import { FromArchive } from "../operations/input/fromarchive.ts";
 import { FromCsv } from "../operations/input/fromcsv.ts";
 import { FromDb } from "../operations/input/fromdb.ts";
 import { FromJsonArray } from "../operations/input/fromjsonarray.ts";
@@ -73,6 +74,7 @@ const operationRegistry = new Map<string, OpConstructor>([
   // Input
   ["fromapache", FromApache],
   ["fromatomfeed", FromAtomFeed],
+  ["fromarchive", FromArchive],
   ["fromcsv", FromCsv],
   ["fromdb", FromDb],
   ["fromjsonarray", FromJsonArray],

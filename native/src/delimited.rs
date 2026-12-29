@@ -161,6 +161,20 @@ pub(crate) fn csv_records(args: &[String]) -> Option<Operation> {
     input(args, true, false)
 }
 
+/// Archive CSV records must fit on one physical line.
+pub(crate) fn strict_csv_line(text: &str) -> Option<Vec<String>> {
+    let mut parser = Csv {
+        sep: ',',
+        quote: Some('"'),
+        escape: '"',
+        strict: true,
+        state: State::Start,
+        fields: vec![],
+        value: String::new(),
+    };
+    parser.line(text, true)?
+}
+
 fn input(args: &[String], csv: bool, physical: bool) -> Option<Operation> {
     let mut fields = vec![];
     let mut header = false;

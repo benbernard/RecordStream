@@ -11,6 +11,7 @@ import type { CommandDoc } from "../types/CommandDoc.ts";
 // ── Input operations ────────────────────────────────────────────
 import { documentation as fromapache } from "../operations/input/fromapache.ts";
 import { documentation as fromatomfeed } from "../operations/input/fromatomfeed.ts";
+import { documentation as fromarchive } from "../operations/input/fromarchive.ts";
 import { documentation as fromcsv } from "../operations/input/fromcsv.ts";
 import { documentation as fromdb } from "../operations/input/fromdb.ts";
 import { documentation as fromfixed } from "../operations/input/fromfixed.ts";
@@ -68,6 +69,7 @@ export const allDocs: CommandDoc[] = [
   // Input
   fromapache,
   fromatomfeed,
+  fromarchive,
   fromcsv,
   fromdb,
   fromfixed,
