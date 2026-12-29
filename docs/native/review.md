@@ -2871,6 +2871,14 @@ only. This round included a SQLite round trip. It did not exercise remote
 databases, packet capture, process listings, feeds, images, large files,
 performance or other operating systems.
 
+The separate regression rerun used the same executable. Both versions of
+Cpanel::JSON::XS (4.37 and 4.40) passed 1,673 fuzz cases each. JSON::PP
+and JSON::XS passed 1,618 each. The four runs share fixtures and include
+explicitly tested exceptions. The main and driver checks reproduced the
+[coverage report](coverage.md) and all 46 stream checks passed.
+The [follow-up measurements](performance.md#follow-up-measurements)
+identify worker costs and include the same binary's 1 GB and 10 GB runs.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
