@@ -64,12 +64,19 @@ impl Csv {
                                 .find(|&n| n == self.sep || !matches!(n, ' ' | '\t'))
                                 .is_none_or(|n| n == self.sep)
                         {
+                            if *crate::value::PURE {
+                                // CSV_PP discards the closing quote and padding.
+                                self.value.pop();
+                            }
                             chars.next();
                             while chars
                                 .peek()
                                 .is_some_and(|&n| n != self.sep && matches!(n, ' ' | '\t'))
                             {
-                                self.value.push(chars.next()?);
+                                let space = chars.next()?;
+                                if !*crate::value::PURE {
+                                    self.value.push(space);
+                                }
                             }
                             self.state = State::End;
                         }

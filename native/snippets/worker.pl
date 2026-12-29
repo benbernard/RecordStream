@@ -53,6 +53,12 @@ sub take_output {
 }
 sub send_result {
     local ($,, $\);
+    # JSON has no byte-string type. Flag captured octets for the host
+    # before the wire codec maps them to Latin-1 code points.
+    for my $key (qw(printed end_output)) {
+        my $text=$_[0]{$key};
+        $_[0]{$key.'_octets'}=1 if defined($text) && !utf8::is_utf8($text) && $text=~/[\x80-\xff]/;
+    }
     my $json=$codec->encode($_[0]);
     # JSON::PP emits Inf for overflow. Use a valid exponent in transit.
     $json =~ s/"(?:[^"\\]|\\.)*"(*SKIP)(*F)|(?<![a-zA-Z])Inf/1e999/g if index($json,'Inf')>=0;
@@ -286,7 +292,7 @@ sub App::RecordStream::KeySpec::find_key {
 # at the record boundary so qualified calls, methods and imports agree.
 my %installed;
 my $program=join "\n",map {$_//''} @{$init}{qw(imports pre code post)};
-my $octets=!$sdk && $program=~/(?:\b(?:Digest|MIME|Compress|Crypt|IO|IPC|File)::|\b(?:syswrite|sysread|decode_json|unpack|open|qx)\b|`)/;
+my $octets=!$sdk && $program=~/(?:\b(?:Digest|MIME|Compress|Crypt|IO|IPC|File)::|\b(?:syswrite|sysread|decode_json|pack|unpack|open|qx)\b|`)/;
 $octets=0 if $program=~/:(?:utf8|encoding)\b/;
 my $external=!$sdk && ($octets || $program=~/(?:\b(?:glob|readdir|readlink|ENV|getcwd|ARGV|open|require|use)\b|<[^>]*\*[^>]*>)/);
 binmode STDOUT,':raw' if $octets;
@@ -526,5 +532,9 @@ while(1){
     # status of a failed JSON encoding.
     local $! = 0;
     convert_text({},0,$reply) if $external;
+    if ($mode eq 'eval' && !$sdk && defined $reply->{value}
+        && !utf8::is_utf8($reply->{value}) && $reply->{value}=~/[\x80-\xff]/) {
+        $reply->{value_octets}=1;
+    }
     send_result($reply);
 }

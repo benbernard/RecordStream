@@ -365,11 +365,11 @@ impl Drop for CommandOutput {
         let _ = self.flush();
     }
 }
-fn direct_print(text: &str) -> io::Result<()> {
+fn direct_print(text: &[u8]) -> io::Result<()> {
     if let Some(res) = pipeline::side_output(text) {
         return res;
     }
-    COMMAND_OUTPUT.with_borrow_mut(|out| out.write_all(text.as_bytes()))
+    COMMAND_OUTPUT.with_borrow_mut(|out| out.write_all(text))
 }
 
 // A stage may already have emitted its diagnostic. Carry its exit status

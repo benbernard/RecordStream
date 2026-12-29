@@ -1033,3 +1033,15 @@ def cases(Case, tmp):
         (["fromsplit", "-d", "("], ""),
     ]):
         yield case(args, text, f"review twenty parser {i}")
+    for i, args in enumerate([
+        ["eval", "--chomp", 'pack("C*",137,80,255)'],
+        ["eval", r'"\xff\xfe"'],
+        ["xform", 'binmode STDOUT; print pack("C*",137,80,255,10)'],
+        ["xform", 'END { binmode STDOUT; print pack("C*",128,255) } 1'],
+    ]):
+        yield case(args, pair, f"review twenty byte output {i}")
+    for i, code in enumerate([
+        'my $q=`/usr/bin/printf hi`; {{s}}=~/ö/',
+        '# open file\n{{s}}=~/ö/',
+    ]):
+        yield case(["grep",code], '{"s":"Köln"}\n{"s":"Bonn"}\n', f"review twenty literal match {i}")

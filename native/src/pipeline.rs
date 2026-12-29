@@ -686,8 +686,8 @@ fn destination(stages: &[Stage]) -> io::Result<Option<File>> {
         })
         .transpose()
 }
-pub(crate) fn side_output(text: &str) -> Option<io::Result<()>> {
-    SHELL_OUTPUT.with_borrow_mut(|file| file.as_mut().map(|f| f.write_all(text.as_bytes())))
+pub(crate) fn side_output(text: &[u8]) -> Option<io::Result<()>> {
+    SHELL_OUTPUT.with_borrow_mut(|file| file.as_mut().map(|f| f.write_all(text)))
 }
 struct RestoreOutput(Option<File>);
 impl Drop for RestoreOutput {

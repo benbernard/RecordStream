@@ -482,6 +482,22 @@ fn write_message(buf: &mut Vec<u8>, msg: &Row) -> io::Result<()> {
     }
     Ok(())
 }
+// The Perl worker tags binary writes and unflagged byte strings. JSON
+// represents each octet as the corresponding code point on the wire.
+fn output_bytes(message: &Row, key: &str, text: String) -> Vec<u8> {
+    if message.contains_key(&format!("{key}_octets")) {
+        text.chars().map(|c| c as u8).collect()
+    } else {
+        text.into_bytes()
+    }
+}
+fn take_output(message: &mut Row, key: &str) -> Option<Vec<u8>> {
+    let Value::String(text) = message.remove(key)? else {
+        return None;
+    };
+    Some(output_bytes(message, key, text))
+}
+
 // Some evaluators belong to pipeline stages or aggregates and are
 // destroyed only after their last row has been delivered. Preserve the
 // exit code set by a user END block until the outer command returns.
@@ -524,8 +540,8 @@ impl Evaluator {
                 .read_until(b'\n', &mut bytes)
                 .is_ok_and(|n| n > 0)
             {
-                if let Some(Value::String(text)) =
-                    crate::json::decode(&bytes, false).and_then(|mut msg| msg.remove("end_output"))
+                if let Some(text) = crate::json::decode(&bytes, false)
+                    .and_then(|mut msg| take_output(&mut msg, "end_output"))
                 {
                     crate::direct_print(&text)?;
                 }
@@ -723,7 +739,7 @@ impl Evaluator {
                     String::from_utf8(std::mem::take(&mut printed)).map_err(io::Error::other)?;
                 response.insert("printed".into(), Value::String(text));
             }
-            if let Some(Value::String(text)) = response.remove("end_output") {
+            if let Some(text) = take_output(&mut response, "end_output") {
                 crate::direct_print(&text)?;
                 continue;
             }
@@ -943,7 +959,7 @@ impl Evaluator {
             row,
             Row::from([("a".into(), a.clone()), ("b".into(), b.clone())]),
         )?;
-        if let Some(Value::String(text)) = msg.remove("printed") {
+        if let Some(text) = take_output(&mut msg, "printed") {
             crate::direct_print(&text)?;
         }
         let v = msg.remove("value").unwrap_or_default();
@@ -985,8 +1001,8 @@ impl Evaluator {
                 ]),
             )
             .ok()?;
-        if let Some(Value::String(text)) = msg.remove("printed") {
-            out.extend_from_slice(text.as_bytes());
+        if let Some(text) = take_output(&mut msg, "printed") {
+            out.extend_from_slice(&text);
         }
         // A substream begin predicate can mutate the row, including by
         // taking a reference to a missing field. End runs after output.
@@ -1003,7 +1019,7 @@ impl Evaluator {
             db,
             Row::from([("other".into(), input.clone().into())]),
         )?;
-        if let Some(Value::String(text)) = msg.remove("printed") {
+        if let Some(text) = take_output(&mut msg, "printed") {
             crate::direct_print(&text)?;
         }
         let Some(Value::Object(result)) = msg.remove("value") else {
@@ -1299,11 +1315,11 @@ impl Runner {
                 }
             })
             .unwrap_or_else(|| row.clone());
-        if let Some(Value::String(text)) = result.remove("printed") {
+        if let Some(text) = take_output(&mut result, "printed") {
             if o.stage && o.language == Language::Perl {
                 crate::direct_print(&text)?;
             } else {
-                out.write_all(text.as_bytes())?
+                out.write_all(&text)?
             }
         }
         if !o.stage && result.contains_key("stdout_closed") {
@@ -1387,15 +1403,13 @@ impl Runner {
                     } else {
                         value.unwrap_or_default().text()
                     };
-                    writeln!(
-                        out,
-                        "{}",
-                        if o.chomp {
-                            text.strip_suffix('\n').unwrap_or(&text)
-                        } else {
-                            &text
-                        }
-                    )?;
+                    let bytes = output_bytes(&result, "value", text);
+                    out.write_all(if o.chomp {
+                        bytes.strip_suffix(b"\n").unwrap_or(&bytes)
+                    } else {
+                        &bytes
+                    })?;
+                    writeln!(out)?;
                 }
                 "assert" => {
                     if !passed {
@@ -1500,8 +1514,8 @@ impl Runner {
                 .vm
                 .borrow_mut()
                 .exchange(&Row::from([("write_records".into(), Value::Array(lines))]))?;
-            if let Some(Value::String(text)) = reply.remove("printed") {
-                target.write_all(text.as_bytes())?;
+            if let Some(text) = take_output(&mut reply, "printed") {
+                target.write_all(&text)?;
             }
         }
         if o.language == Language::Perl && !o.typescript {
@@ -1809,15 +1823,15 @@ pub fn script(args: &[String]) -> io::Result<i32> {
         mode: "script".into(),
         ..Default::default()
     })?;
-    let result = vm.exchange(&Row::from([
+    let mut result = vm.exchange(&Row::from([
         ("script".into(), path.to_string_lossy().into_owned().into()),
         (
             "argv".into(),
             Value::Array(args[1..].iter().cloned().map(Value::String).collect()),
         ),
     ]))?;
-    if let Some(text) = result.get("printed").and_then(Value::as_str) {
-        io::stdout().write_all(text.as_bytes())?;
+    if let Some(text) = take_output(&mut result, "printed") {
+        io::stdout().write_all(&text)?;
     }
     if let Some(err) = result.get("error").and_then(Value::as_str) {
         if !err.is_empty() {
