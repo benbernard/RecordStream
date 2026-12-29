@@ -170,6 +170,17 @@ sub App::RecordStream::KeySpec::find_key {
         s{\\/}{/}g;
         $_=[0+$1] if /^#(\d+)$/;
     }
+    # A qq interpolation (for example an empty array) can leave no
+    # components. KeySpec then searches with an undefined prefix, which
+    # matches every key. Its generated lookup retains the first choice.
+    if (!@parts && defined $row) {
+        if (!exists $compiled_path{$spec}) {
+            warn "Use of uninitialized value in key spec\n";
+            my ($last)=reverse sort keys %$row;
+            $compiled_path{$spec}=[$last // ''];
+        }
+        return \$row->{$compiled_path{$spec}[0]};
+    }
     # Once a spec has compiled, a later access in a hook follows the
     # cached path even when there is no current input record.
     $row={} if !defined($row) && $compiled_path{$spec};
@@ -257,6 +268,9 @@ while(1){
         # The protocol's setup message and batches have their own physical
         # line numbers. Scalar range operators use the input record number.
         local $. = $q->{line} if defined $q->{line};
+        # Opening the protocol's in-memory output handle can set ESPIPE.
+        # It is not an error from the user's snippet.
+        local $! = 0;
         $result=eval { $functions->{$q->{phase}}->($r,$q->{filename},$q->{before},$q->{after},$q->{line},$q->{other},$q->{a},$q->{b}) };
         if ($@) {
             my $error=$@;

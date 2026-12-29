@@ -1,6 +1,7 @@
 """Stable reduced cases from the exploratory reviews, run through the real CLIs."""
 
 import json
+import shutil
 
 
 def cases(Case):
@@ -23,6 +24,8 @@ def cases(Case):
         ("single quoted spec", ["xform", "{{q}} = '{{a}}'"]),
         ("regex interpolation", ["grep", "{{s}} =~ /{{s}}/"]),
         ("list context match", ["xform", "({{q}}) = {{s}} =~ /f(o)/"]),
+        ("empty interpolated array", ["xform", "{{@absent}}=4"]),
+        ("interpolated errno", ["xform", "{{!b$!full!sort}}=1"]),
         ("dynamic spec", ["xform", "my $k = 'a'; {{q}} = {{$k}}"]),
         ("line in field name", ["xform", "{{col$line}} = 1"]),
         ("decrement", ["xform", "--{{a}}; {{b}}--"]),
@@ -89,6 +92,9 @@ def cases(Case):
     yield case(["collate", "-k", "a/#-1", "-a", "count"], '{"a":[5]}\n', "invalid array index")
     for key in ("h/q", "l/#0"):
         yield case(["multiplex", "-k", key, "recs-xform", "{{z}}=1"], grouped, "multiplex nested " + key)
+    for j, opts in enumerate((["-k", "h"], ["-k", "h/q"], ["-k", "x", "--no-bucket"])):
+        yield case(["collate", *opts, "-a", "h/z=count"], grouped, f"colliding parent {j}")
+    yield case(["collate", "-k", "h", "-a", "h/z=count"], '{"h":"a"}\n', "scalar parent")
     for key in ("h/q", "l/#2"):
         for j, data in enumerate((grouped + '{"x":"p"}\n', '{"x":"p"}\n' + grouped)):
             yield case(["multiplex", "-k", key, "recs-xform", "{{z}}=1"], data, f"missing multiplex parent {key}/{j}")
@@ -112,12 +118,16 @@ def cases(Case):
 
     for code in ("{{ans}} = 1", "my $v = 1; {{ans}} = $v"):
         yield case(["annotate", "-k", "h/q", code], '{}\n' + grouped + '{}\n', "late group binding " + code)
+    # The isolated binary has no tools on PATH. Give both implementations
+    # the same explicit external stage.
+    cat = shutil.which("cat")
+    assert cat is not None, "chain tests need the cat executable"
     for j, stages in enumerate([
         ["recs-sort", "-k", "a", "|", "recs-grep", "{{a}}>9"],
         ["recs-sort", "-k", "a", "|", "recs-grep", "my $v = {{a}}; $v > 9"],
         ["recs-grep", "0", "|", "recs-tojsonarray"],
-        ["recs-grep", "0", "|", "cat", "|", "recs-tojsonarray"],
-        ["recs-grep", "1", "|", "cat", "|", "recs-grep", "0"],
+        ["recs-grep", "0", "|", cat, "|", "recs-tojsonarray"],
+        ["recs-grep", "1", "|", cat, "|", "recs-grep", "0"],
     ]):
         yield case(["chain", *stages], pair, f"chain tail status {j}")
 

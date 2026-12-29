@@ -1108,6 +1108,7 @@ impl Level {
 struct Plan {
     subcommand: Option<crate::pipeline::Factory>,
     functions: Vec<Function>,
+    replaced: Vec<String>,
     incremental: bool,
     originals: bool,
 }
@@ -1140,8 +1141,12 @@ impl Bucket {
         }
         let mut emit = |base: &Row| -> io::Result<()> {
             let mut row = base.clone();
-            // Assign into the group or original row. Replacing the
-            // parent object would erase siblings of a nested output.
+            // Perl first combines the aggregate record and the literal
+            // group names, then expands nested group paths. Thus n/z
+            // replaces a group named n, but coexists with a group n/q.
+            for parent in &plan.replaced {
+                row.remove(parent);
+            }
             for (name, value) in &result {
                 let Some(slot) = path_mut(&mut row, name) else {
                     return Err(io::Error::other(format!(
@@ -1473,6 +1478,21 @@ impl Aggregate {
                 return Err(crate::status_error(255));
             }
             if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+                for f in &self.plan.functions {
+                    if !f.name.contains('/') {
+                        continue;
+                    }
+                    let mut parts = crate::expr::components(&f.name);
+                    let Some(parent) = parts.next() else { continue };
+                    if parts.next().is_some()
+                        && (self.plan.originals
+                            || self.levels.iter().any(
+                                |level| matches!(level, Level::Key { name, .. } if *name == parent),
+                            ))
+                    {
+                        self.plan.replaced.push(parent.into_owned());
+                    }
+                }
                 for f in &mut self.plan.functions {
                     for value in [&mut f.x, &mut f.y] {
                         if let Input::Key(k) = value {
