@@ -431,7 +431,23 @@ pub(crate) fn invalid_multiplex_child(flags: &[String]) -> bool {
         let nested = &flags[i..];
         // A multiplex child has no input files of its own. Leftover
         // arguments are an error before the first group is opened.
-        if (nested[0] == "recs-chain" && nested.len() > 1)
+        let name = nested[0].trim_start_matches("recs-");
+        let has_files = match name {
+            "sort" | "xform" | "grep" | "assert" | "eval" | "annotate" => {
+                let mut args = nested.to_vec();
+                args[0] = name.into();
+                normalize(&mut args);
+                if name == "sort" {
+                    sources(&args).is_some_and(|(_, files, _)| !files.is_empty())
+                } else {
+                    crate::snippets::Runner::stage_files(&args)
+                        .is_some_and(|files| !files.is_empty())
+                }
+            }
+            _ => false,
+        };
+        if has_files
+            || (nested[0] == "recs-chain" && nested.len() > 1)
             || (nested[0] == "recs-topn"
                 && nested[1..].chunks(2).any(|pair| {
                     !matches!(

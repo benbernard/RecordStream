@@ -251,7 +251,14 @@ fn available_unbound(spec: &str, row: &Row) -> io::Result<Vec<String>> {
             || field.contains("/#index/")
             || container_exists(row, &field)?
         {
-            kept.push(field);
+            // KeyGroups joins the resolved components with '/'. It
+            // does not re-escape slashes in literal names. Direct
+            // aggregate operands bypass KeyGroups and keep the escape.
+            kept.push(if field.contains(r"\/") {
+                field.replace(r"\/", "/")
+            } else {
+                field
+            });
         }
     }
     Ok(kept)

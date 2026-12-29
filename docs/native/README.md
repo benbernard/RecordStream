@@ -30,10 +30,10 @@ are required for the differential tests.
 
 ## What passed
 
-Of the 1,125 main and driver comparisons, **979 matched Perl** on stdout,
-diagnostic category and exit status. The other **146** passed a specific
+Of the 1,125 main and driver comparisons, **980 matched Perl** on stdout,
+diagnostic category and exit status. The other **145** passed a specific
 exception check. They include 70 TS extensions, 26 help differences,
-29 Unicode and packet encoding cases, 12 arithmetic cases, five
+29 Unicode and packet encoding cases, 12 arithmetic cases, four
 decoder differences and four checks involving changing addresses.
 [The case ledger](coverage.md#case-ledger) marks each one. TS differed
 from Perl in 931 of the 1,125 cases, including all 301 help cases.

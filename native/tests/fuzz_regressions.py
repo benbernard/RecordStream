@@ -390,6 +390,19 @@ def cases(Case, tmp):
                "review eight tied target binding")
     yield case(["chain", "recs-xform", "{{cpu}}={{cpu_total}}*2", "|", "recs-collate",
                 "-a", "sum,cpu_total"], sparse, "review eight chained target binding")
+    slashes = '{"id":1,"a/b":"lit","a":{"b":"nest"}}\n{"id":2,"a/b":"diff","a":{"b":"nest"}}\n'
+    for n, args in enumerate([
+        ["collate", "-k", r"a\/b", "-a", "ct"],
+        ["collate", "-a", r"array,a\/b"],
+        ["totable", "-k", r"a\/b"],
+        ["tocsv", "-k", r"a\/b"],
+        ["topn", "-n", "1", "-k", r"a\/b"],
+    ]):
+        yield case(args, slashes, f"review eight escaped group {n}")
+    for child in [["recs-sort", "-k", "a"], ["recs-xform", "{{b}}=1"],
+                  ["recs-assert", "exists $r->{a}"], ["recs-grep", "1"]]:
+        yield case(["multiplex", "-k", "a", *child, "absent-input"], pair,
+                   "review eight child operand " + child[0])
     array_file = tmp / "review-eight-array.json"
     array_file.write_text('[{"a":5},{"a":3}]')
     first = ["chain", "recs-fromjsonarray"]
