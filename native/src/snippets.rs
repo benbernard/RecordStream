@@ -817,14 +817,14 @@ impl Evaluator {
             ..Default::default()
         })
     }
-    pub fn matches(&mut self, row: &mut Row, line: u64) -> Option<bool> {
+    pub fn matches(&mut self, row: &mut Row, line: u64, filename: &str) -> Option<bool> {
         let mut msg = self
             .eval(
                 "code",
                 row,
                 Row::from([
                     ("line".into(), line.into()),
-                    ("filename".into(), "-".into()),
+                    ("filename".into(), filename.into()),
                 ]),
             )
             .ok()?;

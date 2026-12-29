@@ -285,7 +285,14 @@ pub fn operations(args: &[String], out: &mut impl Write) -> io::Result<Option<i3
             return plan.read(File::open(&paths[0])?, &mut sink).map(Some);
         }
     }
-    let mut op = crate::ordered::parse(&opts);
+    // The predicates are compiled once but $filename changes at each
+    // boundary, independently of whether --filename-key was requested.
+    let current = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+    let mut op = if opts[0] == "substream" {
+        crate::ordered::substream(&opts[1..], current.clone())
+    } else {
+        crate::ordered::parse(&opts)
+    };
     let mut bulk = if op.is_none() {
         crate::bulk::Bulk::parse(&opts)
     } else {
@@ -318,6 +325,9 @@ pub fn operations(args: &[String], out: &mut impl Write) -> io::Result<Option<i3
         }
         // Perl updates the name on a successful read, so a trailing
         // empty file does not change the label on buffered output.
+        if opts[0] == "substream" {
+            current.borrow_mut().clone_from(&path);
+        }
         if sink.key.is_some() && !input.fill_buf()?.is_empty() {
             sink.name = path;
         }

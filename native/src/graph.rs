@@ -103,9 +103,6 @@ impl Graph {
         if !gd && !g.file.ends_with(".png") {
             g.file.push_str(".png");
         }
-        if !gd && !g.bar && !g.lines && g.fields.len() > 2 && g.using.is_empty() {
-            return None;
-        }
         if !gd && g.command.contains(char::is_whitespace) {
             return None;
         }
@@ -159,6 +156,16 @@ impl Graph {
         script
     }
     pub fn run(mut self, _args: &[String], out: &mut impl Write) -> io::Result<i32> {
+        // The reference probes the renderer before opening input files.
+        if !self.gd && !self.dump {
+            match Command::new(&self.command).stdin(Stdio::null()).status() {
+                Ok(_) => {}
+                Err(err) => {
+                    eprintln!("Could not run gnuplot command: {}: {err}\nMay want to specify a binary with --gnuplot-command",self.command);
+                    return Ok(0);
+                }
+            }
+        }
         if self.inputs.is_empty() {
             self.inputs.push("-".into());
         }
@@ -224,8 +231,17 @@ impl Graph {
                 let code = crate::json::invalid(&line, false);
                 return Ok(if self.gd || code == 2 { code } else { 25 });
             };
-            if first {
+            if first && !self.fields.is_empty() {
                 self.fields = crate::groups::available(&self.fields.join(","), &row)?;
+                if !self.gd
+                    && !self.bar
+                    && !self.lines
+                    && self.fields.len() > 2
+                    && self.using.is_empty()
+                {
+                    eprintln!("Must specify using if more than 2 fields");
+                    return Ok(25);
+                }
                 series.resize_with(self.fields.len(), Vec::new);
             }
             if first && self.gd && self.dump {

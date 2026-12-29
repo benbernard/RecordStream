@@ -358,10 +358,40 @@ pub fn timestamp(text: &str) -> Option<i64> {
     {
         return Some(d.timestamp());
     }
-    let raw = text
-        .trim()
-        .trim_end_matches(" UTC")
-        .trim_end_matches(" GMT");
+    use chrono::{Datelike, Local, TimeZone};
+    // Date::Manip DM5 interprets these abbreviations as fixed offsets,
+    // independently of whether that locale observes DST on this date.
+    let mut raw = text.trim();
+    let mut offset = None;
+    if let Some((prefix, zone)) = raw.rsplit_once(' ') {
+        offset = match zone.to_ascii_uppercase().as_str() {
+            "UTC" | "GMT" | "UT" => Some(0),
+            "EST" | "CDT" => Some(-5),
+            "EDT" => Some(-4),
+            "CST" | "MDT" => Some(-6),
+            "MST" | "PDT" => Some(-7),
+            "PST" => Some(-8),
+            "CET" | "BST" => Some(1),
+            "CEST" | "EET" => Some(2),
+            "EEST" => Some(3),
+            "JST" => Some(9),
+            _ => None,
+        };
+        if offset.is_some() {
+            raw = prefix.trim_end();
+        }
+    }
+    if raw.ends_with('Z') && raw.contains('T') {
+        raw = &raw[..raw.len() - 1];
+        offset = Some(0);
+    }
+    let wall_time = |t: NaiveDateTime| match offset {
+        Some(h) => Some(t.and_utc().timestamp() - h * 3600),
+        None => Local
+            .from_local_datetime(&t)
+            .earliest()
+            .map(|t| t.timestamp()),
+    };
     static ORDINAL: std::sync::LazyLock<regex::Regex> =
         std::sync::LazyLock::new(|| regex::Regex::new(r"(\d)(?:st|nd|rd|th)\b").unwrap());
     let fixed = ORDINAL.replace_all(raw, "$1");
@@ -370,6 +400,15 @@ pub fn timestamp(text: &str) -> Option<i64> {
         std::sync::LazyLock::new(|| regex::Regex::new(r"(?i) ([0-9]{1,2})(am|pm)$").unwrap());
     let with_minutes = CLOCK.replace(&fixed, " $1:00$2");
     let raw = with_minutes.as_ref();
+    // Only exact midnight can use hour 24.
+    for suffix in [" 24:00:00", " 24:00", "T24:00:00", "T24:00"] {
+        if let Some(day) = raw.strip_suffix(suffix) {
+            let date = NaiveDate::parse_from_str(day, "%Y-%m-%d")
+                .ok()?
+                .succ_opt()?;
+            return wall_time(date.and_hms_opt(0, 0, 0)?);
+        }
+    }
     for fmt in ["%Y-%m-%d %H:%M:%S%.f %z", "%Y-%m-%d %H:%M %z"] {
         if let Ok(t) = DateTime::parse_from_str(raw, fmt) {
             return Some(t.timestamp());
@@ -378,9 +417,18 @@ pub fn timestamp(text: &str) -> Option<i64> {
     // The Apache log parser in the reference takes the wall time from
     // the date prefix and discards the trailing offset.
     if let Ok(t) = DateTime::parse_from_str(raw, "%d/%b/%Y:%H:%M:%S %z") {
-        return Some(t.naive_local().and_utc().timestamp());
+        return wall_time(t.naive_local());
     }
     for fmt in [
+        "%Y/%m/%d %H:%M:%S%.f",
+        "%Y/%m/%d %H:%M",
+        "%m/%d/%Y %I:%M %p",
+        "%m/%d/%Y %H:%M",
+        "%b %d %H:%M:%S %Y",
+        "%H:%M:%S %d %b %Y",
+        "%H:%M %d %b %Y",
+        "%Y%m%dT%H%M%S",
+        "%Y-%m-%dT%H%M%S",
         "%B %d, %Y %H:%M:%S",
         "%B %d %Y %H:%M:%S",
         "%B %d %Y %I:%M%P",
@@ -399,13 +447,21 @@ pub fn timestamp(text: &str) -> Option<i64> {
         "%a %b %d %H:%M:%S %Y",
     ] {
         if let Ok(t) = NaiveDateTime::parse_from_str(raw, fmt) {
-            return Some(t.and_utc().timestamp());
+            return wall_time(t);
         }
     }
-    use chrono::{Datelike, Local, TimeZone};
-    for fmt in ["%Y-%m-%d", "%Y%m%d", "%b %d %Y", "%d %b %Y", "%B %d, %Y"] {
+    for fmt in [
+        "%Y-%m-%d",
+        "%Y%m%d",
+        "%Y/%m/%d",
+        "%b %d %Y",
+        "%d %b %Y",
+        "%B %d, %Y",
+        "%A, %B %d, %Y",
+        "%G-W%V-%u",
+    ] {
         if let Ok(date) = NaiveDate::parse_from_str(raw, fmt) {
-            return date.and_hms_opt(0, 0, 0).map(|d| d.and_utc().timestamp());
+            return wall_time(date.and_hms_opt(0, 0, 0)?);
         }
     }
     // Date::Manip recognizes month/day with a period or slash. Omitting
@@ -418,10 +474,7 @@ pub fn timestamp(text: &str) -> Option<i64> {
         None => Local::now().year(),
         _ => return None,
     };
-    Local
-        .with_ymd_and_hms(year, month, day, 0, 0, 0)
-        .single()
-        .map(|d| d.timestamp())
+    wall_time(NaiveDate::from_ymd_opt(year, month, day)?.and_hms_opt(0, 0, 0)?)
 }
 fn normalize(args: &[String]) -> Option<Operation> {
     let (mut epoch, mut strict, mut field, mut threshold) = (false, false, None, None);
@@ -459,11 +512,11 @@ fn normalize(args: &[String]) -> Option<Operation> {
         let v = crate::expr::path_mut(&mut row, key)?;
         let time = if epoch {
             v.num().float() as i64
-        } else if let Some(n) = timestamp(&v.text()) {
+        } else if let Some(n) = timestamp(&v.text()).filter(|n| *n != 0) {
             n
         } else {
             eprintln!("I can't understand Key: {k}, with value: {}", v.text());
-            return Some(Flow::Exit(255));
+            return Some(Flow::Exit(25));
         };
         let current = time / t * t;
         let reuse = !strict && prior.is_some() && prior == current.checked_sub(t);
@@ -482,16 +535,19 @@ fn normalize(args: &[String]) -> Option<Operation> {
     }))
 }
 
-fn substream(args: &[String]) -> Option<Operation> {
+pub(crate) fn substream(
+    args: &[String],
+    filename: std::rc::Rc<std::cell::RefCell<String>>,
+) -> Option<Operation> {
     enum Predicate {
         Native(Box<Expr>),
         Script(Box<crate::snippets::Evaluator>),
     }
     impl Predicate {
-        fn test(&mut self, row: &mut Row, line: u64) -> Option<bool> {
+        fn test(&mut self, row: &mut Row, line: u64, filename: &str) -> Option<bool> {
             match self {
                 Self::Native(e) => Some(truth(&e.run_at(row, line)?)),
-                Self::Script(vm) => vm.matches(row, line),
+                Self::Script(vm) => vm.matches(row, line, filename),
             }
         }
     }
@@ -532,7 +588,7 @@ fn substream(args: &[String]) -> Option<Operation> {
         if !active {
             active = match &mut begin {
                 None => true,
-                Some(expr) => expr.test(&mut row, line_no)?,
+                Some(expr) => expr.test(&mut row, line_no, &filename.borrow())?,
             };
         }
         if active {
@@ -542,7 +598,7 @@ fn substream(args: &[String]) -> Option<Operation> {
                 end_line += 1;
                 // Perl pushes the record before testing the end predicate.
                 // Keep that output even if the predicate then dies.
-                match expr.test(&mut row, end_line) {
+                match expr.test(&mut row, end_line, &filename.borrow()) {
                     Some(true) => {
                         // A downstream stage may receive more records even
                         // after requesting its caller stop reading input.
@@ -1179,7 +1235,7 @@ pub fn parse(args: &[String]) -> Option<Operation> {
         "flatten" => transform(&options(opts)),
         "topn" => top(&options(opts)),
         "normalizetime" => normalize(&options(opts)),
-        "substream" => substream(opts),
+        "substream" => substream(opts, std::rc::Rc::new(std::cell::RefCell::new("-".into()))),
         "annotate" => annotate(opts),
         "stream2table" => pivot(opts),
         "decollate" => decollate(opts),

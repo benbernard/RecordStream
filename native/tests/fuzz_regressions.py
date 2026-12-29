@@ -676,3 +676,24 @@ def cases(Case, tmp):
     for opts in ([], ["--strict"]):
         yield case(["normalizetime", "-k", "t", "--epoch", "-n", "1 hour", *opts],
                    '{"t":3600}\n{"t":7200}\n{"t":10800}\n', "reuse time bin " + str(len(opts)))
+
+    for n, stamp in enumerate([
+        "2025/02/28 04:05:06", "02/28/2025 5pm", "Friday, February 28, 2025",
+        "2024-02-29 24:00:00", "2025-02-28 01:02:03 EST", "Feb 28 13:05:01 2025",
+        "1:02:03 28 Feb 2025", "2025-W09-5", "20250228T010203", "20250228T010203Z",
+        "2025-02-28 24:01:00", "garbage",
+    ]):
+        yield case(["normalizetime", "-s", "-k", "t", "-n", "1"],
+                   json.dumps({"t": stamp})+"\n", f"review twelve date {n}")
+
+    for n, opts in enumerate([
+        ["-b", '$filename =~ /plot-two$/'],
+        ["-e", '$filename =~ /plot-two$/'],
+        ["-b", '$filename =~ /plot-one$/', "-e", '$filename =~ /plot-two$/'],
+    ]):
+        yield case(["substream", *opts, str(plot1), str(plot2)], "",
+                   f"review twelve predicate filename {n}")
+    yield case(["tognuplot", "--dump-to-screen", "-k", "a,b,s"], pair,
+               "review twelve plot third column")
+    yield case(["togdgraph", "--png-file", str(tmp / "no-keys.png")], pair,
+               "review twelve no fields")
