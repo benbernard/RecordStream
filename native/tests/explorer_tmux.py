@@ -355,6 +355,23 @@ class Explorer(unittest.TestCase):
         current = result["pipeline"]["activeInputId"]
         return {i["stageId"]: i.get("token") for i in result["cacheManifest"] if i["inputId"] == current}
 
+    def rerun_cached(self, *navigation):
+        """Wait for the last stage to publish a different result file.
+
+        A repaint after r can be identical to the previous frame. Seeing
+        the same count alone could let assertions read the old cache or
+        the interval between invalidation and commit.
+        """
+        last = self.active_stages()[-1]["id"]
+        original = self.tokens()[last]
+        self.assertTrue(original)
+        self.keys(*navigation, "r")
+        deadline = time.monotonic() + ARGS.timeout
+        while self.tokens().get(last) in (None, original):
+            if time.monotonic() >= deadline:
+                self.fail("Rerun did not replace the final result\n" + self.capture("stale-rerun", self.pane()))
+            time.sleep(.035)
+
     def pipeline(self):
         self.start("-p", "sort -k name | totable", "orders.csv")
         self.see("three", "1 fromcsv.*3 cached", "2 sort.*3 cached", "3 totable.*5L cached", "Paris")
@@ -442,13 +459,13 @@ class Explorer(unittest.TestCase):
         self.pipeline()
         original = self.tokens()
         first, second, last = [s["id"] for s in self.active_stages()]
-        self.keys("k", "r")
+        self.rerun_cached("k")
         self.see("rerun-tail", "2/3", "3 totable.*5L cached")
         self.assertEqual(self.tokens()[first], original[first])
         for key in (second, last):
             self.assertNotEqual(self.tokens()[key], original[key])
         (self.d / "orders.csv").write_text(ORDERS + "Toronto,9\n")
-        self.keys("k", "r")
+        self.rerun_cached("k")
         self.see("reloaded", "fromcsv.*4 cached", "sort.*4 cached", "totable.*6L cached", "Toronto")
         for key in (first, second, last):
             self.assertNotEqual(self.tokens()[key], original[key])
@@ -1682,14 +1699,7 @@ class Explorer(unittest.TestCase):
         self.see("main", "1/1", "fromcsv.*3 cached")
         self.keys("a", "totable", "Enter", "Enter")
         self.see("edit", "totable.*5L cached")
-        table = self.active_stages()[-1]["id"]
-        old = self.tokens()[table]
-        self.keys("r")
-        end = time.monotonic() + ARGS.timeout
-        while self.tokens().get(table) in (None, old):
-            if time.monotonic() >= end:
-                self.fail("Rerun never replaced the table\n" + self.capture("stale-rerun", self.pane()))
-            time.sleep(.035)
+        self.rerun_cached()
         self.see("main-r", "totable.*5L cached")
         self.keys("b", "Down", "Enter")
         self.see("still-paused", "observe.*stale", "press r")
@@ -1962,6 +1972,7 @@ class Explorer(unittest.TestCase):
         self.see("still-blocked", "-k price", "ERROR at stage 2", "blocked")
         self.assertEqual((self.d / "calls").read_text(), "attempt\n")
         self.keys("k", "r")
+        self.wait_file("calls", "attempt\n" * 2)
         self.see("retry", "2/3", "ERROR at stage 2", "Could not price goods")
         self.assertEqual((self.d / "calls").read_text(), "attempt\n" * 2)
         self.keys("Space", "j")
@@ -2077,6 +2088,7 @@ class Explorer(unittest.TestCase):
         self.see("original", "orders.csv", r"\[main\]", "bad delivery", "blocked")
         self.assertEqual((self.d / "calls").read_text(), "attempt\n" * 2)
         self.keys("Home", "j", "r")
+        self.wait_file("calls", "attempt\n" * 3)
         self.see("intentional", "2/3", "bad delivery", "blocked")
         self.assertEqual((self.d / "calls").read_text(), "attempt\n" * 3)
 
@@ -3260,7 +3272,7 @@ class Explorer(unittest.TestCase):
         self.quit()
         self.start("-s", self.active()["sessionId"])
         self.see("resumed", "multiplex.*2 cached", "Tokyo")
-        self.keys("r")
+        self.rerun_cached()
         self.see("refreshed", "multiplex.*2 cached", "Tokyo", absent=("Perth", "Rome"))
         self.assertIn("recs multiplex -k host recs-topn -n 1", self.compare_exports())
 
