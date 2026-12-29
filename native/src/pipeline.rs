@@ -52,16 +52,14 @@ impl Stage {
         }
         None
     }
-    pub(crate) fn feed(&mut self, line: &[u8], out: &mut Vec<u8>) -> io::Result<()> {
+    pub(crate) fn feed(&mut self, line: &[u8], out: &mut Vec<u8>) -> io::Result<Flow> {
         match self {
             Self::Ordered(op) => {
                 let failed = || crate::status_error(crate::json::invalid(line, false));
-                if let Flow::Exit(n) = op(Some(line), out).ok_or_else(failed)? {
-                    if n != 0 {
-                        return Err(crate::status_error(n));
-                    }
-                }
-                Ok(())
+                return match op(Some(line), out).ok_or_else(failed)? {
+                    Flow::Exit(n) if n != 0 => Err(crate::status_error(n)),
+                    flow => Ok(flow),
+                };
             }
             Self::Bulk(b) => b.push(line, out),
             Self::Script(r) => r.push(
@@ -73,7 +71,8 @@ impl Stage {
                 f.write_all(line)?;
                 writeln!(f)
             }
-        }
+        }?;
+        Ok(Flow::Next)
     }
     pub(crate) fn close(self, out: &mut SpooledTempFile) -> io::Result<i32> {
         let mut status = 0;
@@ -259,18 +258,22 @@ impl Factory {
         Ok(())
     }
 }
-fn feed(stages: &mut [Stage], line: &[u8], out: &mut impl Write, typed: bool) -> io::Result<()> {
+fn feed(stages: &mut [Stage], line: &[u8], out: &mut impl Write, typed: bool) -> io::Result<Flow> {
     let Some((head, tail)) = stages.split_first_mut() else {
         out.write_all(line)?;
-        return writeln!(out);
+        writeln!(out)?;
+        return Ok(Flow::Next);
     };
     let mut buf = vec![];
     let internal = !matches!(tail.first(), None | Some(Stage::Program(..)));
-    crate::json::internal_input(typed, || {
+    let flow = crate::json::internal_input(typed, || {
         crate::value::intermediate(internal, || head.feed(line, &mut buf))
-    })?;
+    });
+    // A stage may emit a record and then encounter an error (notably
+    // when substream tests its end predicate). Forward the prefix first.
     if tail.is_empty() {
-        return out.write_all(&buf);
+        out.write_all(&buf)?;
+        return flow;
     }
     for next in buf.split_inclusive(|b| *b == 10) {
         feed(
@@ -280,14 +283,14 @@ fn feed(stages: &mut [Stage], line: &[u8], out: &mut impl Write, typed: bool) ->
             !matches!(head, Stage::Program(..)),
         )?;
     }
-    Ok(())
+    flow
 }
 fn pump(
     stages: &mut [Stage],
     stream: impl Read,
     out: &mut impl Write,
     typed: bool,
-) -> io::Result<()> {
+) -> io::Result<Flow> {
     let mut reader = BufReader::new(stream);
     let mut line = vec![];
     if reader.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
@@ -298,15 +301,20 @@ fn pump(
         if reader.read_until(10, &mut line)? == 0 {
             break;
         }
-        feed(
+        let flow = feed(
             stages,
             line.strip_suffix(b"\n").unwrap_or(&line),
             out,
             typed,
         )?;
+        // Perl checks the return value of the stage reading the input.
+        // Record pushes between operations ignore a successful early exit.
+        if !typed && matches!(flow, Flow::Exit(0)) {
+            return Ok(flow);
+        }
         line.clear()
     }
-    Ok(())
+    Ok(Flow::Next)
 }
 pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32> {
     if ts && args.is_empty() {
@@ -446,10 +454,12 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
         return Ok(0);
     }
     if files.is_empty() {
-        pump(&mut stages, io::stdin(), out, false)?
+        pump(&mut stages, io::stdin(), out, false)?;
     } else {
         for name in files {
-            pump(&mut stages, File::open(name)?, out, false)?
+            if let Flow::Exit(0) = pump(&mut stages, File::open(name)?, out, false)? {
+                break;
+            }
         }
     }
     // The Perl parent owns the first in-memory sequence. Its tail

@@ -237,6 +237,14 @@ def cases(Case, tmp):
         ["decollate", "-A", 'split("a",",","b")'],
     ):
         yield case(opts, pair, "registry syntax " + " ".join(opts))
+    segments = '{"i":1,"b":1,"e":1}\n{"i":2,"b":0,"e":0}\n{"i":3,"b":1,"e":1}\n'
+    segment = ["recs-substream", "-b", "{{b}}", "-e", "{{e}}"]
+    for idx, stages in enumerate((
+        [*segment, "|", "recs-eval", "{{i}}"],
+        ["recs-grep", "1", "|", *segment],
+        ["recs-sort", "-k", "i=n", "|", *segment, "|", "recs-collate", "-a", "ct"],
+    )):
+        yield case(["chain", *stages], segments, f"segment termination {idx}")
     mixed = '{"nest":{"p":1},"v":3}\n{"nest":100,"v":4}\n{"nest":{"p":3},"v":5}\n'
     for description, args in [
         ("scalar in worker", ["xform", "{{nest/new}} = {{v}} if {{v}}"]),

@@ -210,7 +210,7 @@ def main():
                 and r.stderr == TRACE + b"recs: input is not valid UTF-8\n"
             ), (method, r.returncode, len(r.stdout), r.stderr[:100])
     print(
-        "9 open writers, 9 FIFO comparisons, 10 closed pipes and 5 late UTF-8 checks passed"
+        "9 open writers, 9 FIFO comparisons, 10 closed pipes and 7 late UTF-8 checks passed"
     )
 
 

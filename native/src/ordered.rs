@@ -479,9 +479,10 @@ fn substream(args: &[String]) -> Option<Operation> {
     let mut line_no = 0;
     let mut end_line = 0;
     let mut active = false;
+    let mut seen = false;
     Some(Box::new(move |line, out| {
         let Some(line) = line else {
-            return Some(Flow::Exit(i32::from(!active)));
+            return Some(Flow::Exit(i32::from(!seen)));
         };
         let mut row = decode(line, false)?;
         line_no += 1;
@@ -492,13 +493,19 @@ fn substream(args: &[String]) -> Option<Operation> {
             };
         }
         if active {
+            seen = true;
             json(out, &row)?;
             if let Some(expr) = &mut end {
                 end_line += 1;
                 // Perl pushes the record before testing the end predicate.
                 // Keep that output even if the predicate then dies.
                 match expr.test(&mut row, end_line) {
-                    Some(true) => return Some(Flow::Exit(0)),
+                    Some(true) => {
+                        // A downstream stage may receive more records even
+                        // after requesting its caller stop reading input.
+                        active = false;
+                        return Some(Flow::Exit(0));
+                    }
                     Some(false) => {}
                     None => {
                         eprintln!("substream: end predicate failed");
