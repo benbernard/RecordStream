@@ -24,7 +24,7 @@ def invoke(engine, directory, rows, *args, fail=False):
 def exercise(engine, root):
     out = root / "data"
     rows = [{"s": {"id": k}, "n": i} for i, k in enumerate(["A", "B", "A", "A", "B"])]
-    invoke(engine, out, rows, "--by", "s/id", "--max-open", "1")
+    invoke(engine, out, rows, "--by=s/id", "--max-open=1")
     invoke(engine, out, rows, "-k", "s/id")
     for name in ["A", "B"]:
         path = out / f"{name}.jsonl"
@@ -39,6 +39,14 @@ def exercise(engine, root):
     for key in ["", ".", "..", "../escape", "/abs", "A/B", "A\\B", "a.b", "CON", "com1", "x" * 121,
                 "a\n", 1.5, True, None, [], {}]:
         invoke(engine, out, [{"id": key}], "--by", "id", fail=True)
+    for key in ["constructor/name", "a/length", "a/1", "a/#1z"]:
+        invoke(engine, out, [{"a": ["x", "y"]}], "--by", key, fail=True)
+    invoke(engine, out, [{"id": 123456789012345678901234567890}], "--by", "id", fail=True)
+    before = (out / "A.json").read_bytes()
+    p = subprocess.run([*engine, "tofiles", "--by", "id", "--replace-document", out],
+                       input=b'{"id":"A","s":1e400}\n', capture_output=True, timeout=30,
+                       env=dict(os.environ, RECS_RUNTIME=str(Path.cwd())))
+    assert p.returncode and before == (out / "A.json").read_bytes()
     for keys in [["one", "ONE"], [1, "1"]]:
         invoke(engine, out, [{"id": k} for k in keys], "-k", "id", fail=True)
     for opts in [[], ["-k", "id", "--max-open", "0"], ["--by", "id", "--max-open", "65537"]]:

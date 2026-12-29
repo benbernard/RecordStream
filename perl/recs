@@ -1521,6 +1521,7 @@ $fatpacked{"App/RecordStream/Operation/tofiles.pm"} = '#line '.(1+__LINE__).' "'
   use File::Temp;
   use Fcntl qw(O_WRONLY O_APPEND O_CREAT O_NOFOLLOW);
   use JSON::PP ();
+  use POSIX ();
 
   sub does_record_output { 0 }
 
@@ -1548,13 +1549,27 @@ $fatpacked{"App/RecordStream/Operation/tofiles.pm"} = '#line '.(1+__LINE__).' "'
 
   sub accept_line {
     my ($self, $line) = @_;
+    # Reject non-finite numbers before touching any destination. JSON::PP
+    # would otherwise serialize an overflow as the invalid token Inf.
+    while ($line =~ /"(?:[^"\\]|\\.)*"|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g) {
+      die "Number out of range\n" if defined($1) && !POSIX::isfinite(0 + $1);
+    }
     my $row = $self->{json}->decode($line);
     die "Expected a JSON object\n" unless ref($row) eq 'HASH';
     my $key = $row;
+    # JSON::PP returns oversized integers as strings by default. Reparse
+    # only potential long integers to inspect the original key type.
+    if ($line =~ /[0-9]{16}/) {
+      $key = JSON::PP->new->utf8->allow_bignum->decode($line);
+    }
     for my $part (@{$self->{parts}}) {
       if (ref($key) eq 'HASH') { $key = $key->{$part} }
       elsif (ref($key) eq 'ARRAY' && $part =~ /^#([0-9]+)$/) { $key = $key->[$1] }
       else { die "Missing file key\n" }
+    }
+    if (ref($key) eq 'Math::BigFloat' || ref($key) eq 'Math::BigInt') {
+      die "Expected a safe integer\n" unless $key->is_int && abs($key) <= 9007199254740991;
+      $key = $key->numify;
     }
     die "Invalid file key\n" if !defined($key) || ref($key);
     my $identity = $self->{json}->encode($key);

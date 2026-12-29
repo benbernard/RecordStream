@@ -68,6 +68,15 @@ fn check_file(path: &Path) -> io::Result<()> {
     }
 }
 
+fn finite(value: &Value) -> bool {
+    match value {
+        Value::Number(_) | Value::Literal(_) => value.num().float().is_finite(),
+        Value::Object(row) => row.values().all(finite),
+        Value::Array(items) => items.iter().all(finite),
+        _ => true,
+    }
+}
+
 pub fn run(args: &[String]) -> io::Result<i32> {
     let usage = || {
         io::Error::other(
@@ -75,6 +84,7 @@ pub fn run(args: &[String]) -> io::Result<i32> {
         )
     };
     let (mut key, mut limit, mut replace, mut dir) = (None, 32usize, false, None);
+    let args = crate::ordered::options(args);
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
@@ -109,6 +119,9 @@ pub fn run(args: &[String]) -> io::Result<i32> {
     for line in io::stdin().lock().split(b'\n') {
         let row = decode(&line?, true)
             .ok_or_else(|| io::Error::other("tofiles: expected a JSON object"))?;
+        if !row.values().all(finite) {
+            return Err(io::Error::other("Number out of range"));
+        }
         let identity = filename(lookup(&row, key).ok_or_else(invalid)?)?;
         if names
             .entry(identity.0.to_ascii_lowercase())

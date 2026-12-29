@@ -36,3 +36,10 @@ and renames it over NAME.json. A later row with the same key replaces the
 earlier document. Clean up unpublished temporary files on ordinary errors.
 Neither mode rolls back earlier records on an error. Empty input creates
 no output files. Successful calls print nothing.
+
+The collision table applies within a single invocation. Use the same key
+type and case on later runs. A replacement document always gets private
+permissions on Unix, including when replacing a more permissive file.
+All numbers must be finite. Check that existing append files end with LF
+before resuming after an interrupted write. Otherwise the next row appends
+directly to the previous fragment. Pass options before the directory.

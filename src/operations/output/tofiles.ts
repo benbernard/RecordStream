@@ -3,12 +3,14 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { Operation } from "../../Operation.ts";
 import { Record } from "../../Record.ts";
-import { findKey } from "../../KeySpec.ts";
+import { KeySpec } from "../../KeySpec.ts";
+import type { JsonObject, JsonValue } from "../../types/json.ts";
 import type { CommandDoc } from "../../types/CommandDoc.ts";
 
 export class ToFiles extends Operation {
   dir = "";
   key = "";
+  parts: string[] = [];
   limit = 32;
   replace = false;
   handles = new Map<string, number>();
@@ -27,6 +29,7 @@ export class ToFiles extends Operation {
       { long: "replace-document", type: "boolean", handler: () => { this.replace = true; }, description: "Replace documents" },
     ]);
     if (!this.key || /^[!@]/.test(this.key) || paths.length !== 1 || !paths[0]) throw new Error("Expected --by KEY and a directory");
+    this.parts = new KeySpec(this.key).parsedKeys;
     this.dir = paths[0].replace(/(?:\/\.?)+$/, "") || "/";
     mkdirSync(this.dir, { recursive: true });
     if (!lstatSync(this.dir).isDirectory()) throw new Error("Expected a real directory");
@@ -39,7 +42,15 @@ export class ToFiles extends Operation {
   }
 
   acceptRecord(record: Record): boolean {
-    const key = findKey(record.dataRef(), this.key, true);
+    let key: JsonValue | undefined = record.dataRef();
+    for (const part of this.parts) {
+      if (!key || typeof key !== "object" || (Array.isArray(key) && !/^#[0-9]+$/.test(part))) {
+        throw new Error("Missing file key");
+      }
+      const name: string = Array.isArray(key) ? String(Number(part.slice(1))) : part;
+      if (!Object.hasOwn(key, name)) throw new Error("Missing file key");
+      key = (key as JsonObject)[name];
+    }
     if (typeof key !== "string" && !(typeof key === "number" && Number.isSafeInteger(key))) throw new Error("Invalid file key");
     const stem = String(key);
     if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,119}$/.test(stem) || /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i.test(stem)) {
@@ -51,7 +62,10 @@ export class ToFiles extends Operation {
     const path = join(this.dir, stem + (this.replace ? ".json" : ".jsonl"));
     const meta = lstatSync(path, { throwIfNoEntry: false });
     if (meta && (!meta.isFile() || meta.nlink !== 1)) throw new Error("Unsafe destination");
-    const bytes = JSON.stringify(record.dataRef()) + "\n";
+    const bytes = JSON.stringify(record.dataRef(), (_, value: unknown) => {
+      if (typeof value === "number" && !Number.isFinite(value)) throw new Error("Number out of range");
+      return value;
+    }) + "\n";
     if (this.replace) {
       const temp = join(this.dir, "." + randomUUID());
       const fd = openSync(temp, "wx", 0o600);
