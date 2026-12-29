@@ -49,7 +49,11 @@ sub init_operations {
 }
 
 package RecsInput;
-sub TIEHANDLE { bless {},$_[0] }
+sub TIEHANDLE { bless {source=>$_[1]||'stdin'},$_[0] }
+sub TELL { 0 }
+sub CLOSE { untie *main::STDIN; return close main::STDIN }
+sub BINMODE { 1 }
+sub EOF { main::record_method('at_eof',{},$_[0]{source}) }
 sub OPEN {
     shift;
     untie *main::STDIN;
@@ -57,9 +61,9 @@ sub OPEN {
 }
 sub FILENO { 0 }
 sub READLINE {
-    return main::record_method('read_line',{},'') unless wantarray;
+    return main::record_method('read_line',{},$_[0]{source}) unless wantarray;
     my @lines;
-    while(defined(my $line=main::record_method('read_line',{},''))){push @lines,$line}
+    while(defined(my $line=main::record_method('read_line',{},$_[0]{source}))){push @lines,$line}
     return @lines;
 }
 package main;

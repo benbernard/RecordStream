@@ -671,6 +671,31 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
     })
 }
 
+// Perl sends direct writes to the end of the current in-memory
+// segment. A shell filter reads both those bytes and the final records
+// from this segment. Cloned files share the spool's append position.
+thread_local! {
+    static SHELL_OUTPUT: RefCell<Option<File>> = const { RefCell::new(None) };
+}
+fn destination(stages: &[Stage]) -> io::Result<Option<File>> {
+    stages
+        .iter()
+        .find_map(|stage| match stage {
+            Stage::Program(_, file) => Some(file.try_clone()),
+            _ => None,
+        })
+        .transpose()
+}
+pub(crate) fn side_output(text: &str) -> Option<io::Result<()>> {
+    SHELL_OUTPUT.with_borrow_mut(|file| file.as_mut().map(|f| f.write_all(text.as_bytes())))
+}
+struct RestoreOutput(Option<File>);
+impl Drop for RestoreOutput {
+    fn drop(&mut self) {
+        SHELL_OUTPUT.set(self.0.take());
+    }
+}
+
 fn run_chain(
     mut stages: Vec<Stage>,
     (files, source): (Vec<String>, Filename),
@@ -680,6 +705,7 @@ fn run_chain(
     ts: bool,
     mut shared: SharedInput,
 ) -> io::Result<i32> {
+    let _restore = RestoreOutput(SHELL_OUTPUT.replace(destination(&stages)?));
     let result = (|| {
         if !ts {
             // Perl constructs operations from left to right. If a pre-hook
@@ -801,6 +827,7 @@ fn finish_chain(
         let stage = stages.remove(0);
         let typed = !matches!(stage, Stage::Program(..));
         if !typed {
+            SHELL_OUTPUT.set(destination(stages)?);
             crate::expr::reset_chain_keys();
         }
         parent &= typed;

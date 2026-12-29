@@ -278,6 +278,7 @@ fn record_method(
         .and_then(Value::as_str)
         .ok_or_else(invalid)?;
     match op {
+        "at_eof" => Ok(io::stdin().lock().fill_buf()?.is_empty().into()),
         "read_line" => {
             let mut line = String::new();
             if io::stdin().read_line(&mut line)? == 0 {
@@ -488,15 +489,20 @@ pub struct Evaluator {
     output: BufReader<ChildStdout>,
     active_stdin: Option<BufReader<Box<dyn Read>>>,
     reopened_stdin: bool,
+    input_is_stdin: bool,
+    cwd: Option<std::path::PathBuf>,
+    slurp: bool,
     stages: Vec<Option<crate::pipeline::Stage>>,
     keys: Vec<String>,
     bound: bool,
     chain_size: Option<usize>,
     language: Language,
 }
-impl Drop for Evaluator {
-    fn drop(&mut self) {
-        self.input.take();
+impl Evaluator {
+    fn shutdown(&mut self) -> io::Result<i32> {
+        if self.input.take().is_none() {
+            return Ok(0);
+        }
         if self.outstanding > 0 {
             let _ = self.child.kill();
         } else if self.language == Language::Perl {
@@ -511,11 +517,16 @@ impl Drop for Evaluator {
                 if let Some(Value::String(text)) =
                     crate::json::decode(&bytes, false).and_then(|mut msg| msg.remove("end_output"))
                 {
-                    let _ = crate::direct_print(&text);
+                    crate::direct_print(&text)?;
                 }
             }
         }
-        let _ = self.child.wait();
+        Ok(self.child.wait()?.code().unwrap_or(255))
+    }
+}
+impl Drop for Evaluator {
+    fn drop(&mut self) {
+        let _ = self.shutdown();
     }
 }
 impl Evaluator {
@@ -556,6 +567,9 @@ impl Evaluator {
             input: Some(Box::new(requests)),
             active_stdin: None,
             reopened_stdin: false,
+            input_is_stdin: false,
+            cwd: None,
+            slurp: false,
             output: BufReader::new(child.stdout.take().unwrap()),
             child,
             outstanding: 0,
@@ -604,7 +618,7 @@ impl Evaluator {
                 let i = vm.keys.len();
                 vm.keys.push(m[1].to_owned());
                 match o.language {
-                    Language::Perl | Language::PerlSdk => format!("${{slot($r,{i})}}"),
+                    Language::Perl | Language::PerlSdk => format!("${{main::slot($r,{i})}}"),
                     _ => format!("__F[{i}]"),
                 }
             });
@@ -693,13 +707,20 @@ impl Evaluator {
             let Some(op) = response.get("record_method").and_then(Value::as_str) else {
                 return Ok(response);
             };
-            let result = if let ("read_line", Some(source)) = (op, &mut self.active_stdin) {
-                let mut line = String::new();
-                source
-                    .read_line(&mut line)
-                    .map(|n| if n == 0 { Value::Null } else { line.into() })
-            } else {
-                record_method(&mut self.stages, op, &response)
+            let records = response.get("spec").and_then(Value::as_str) == Some("argv");
+            let source = self
+                .active_stdin
+                .as_mut()
+                .filter(|_| records || self.input_is_stdin);
+            let result = match (op, source) {
+                ("at_eof", Some(reader)) => reader.fill_buf().map(|bytes| bytes.is_empty().into()),
+                ("read_line", Some(reader)) => {
+                    let mut line = String::new();
+                    reader
+                        .read_line(&mut line)
+                        .map(|n| if n == 0 { Value::Null } else { line.into() })
+                }
+                _ => record_method(&mut self.stages, op, &response),
             };
             let reply = match result {
                 Ok(value) => Row::from([("result".to_owned(), value)]),
@@ -749,6 +770,10 @@ impl Evaluator {
         } else {
             self.exchange(&context)?
         };
+        self.slurp = reply.contains_key("slurp");
+        if let Some(Value::String(cwd)) = reply.remove("cwd") {
+            self.cwd = Some(cwd.into());
+        }
         if let Some(Value::Object(bindings)) = reply.remove("chain_keys") {
             for (key, name) in bindings {
                 if let Value::String(name) = name {
@@ -1475,6 +1500,9 @@ impl Runner {
                 "$\\",
                 "last",
                 "STDIN",
+                "ARGV",
+                "eof",
+                "$/",
                 "readline",
                 "<>",
                 "eval",
@@ -1491,7 +1519,14 @@ impl Runner {
             let source: Box<dyn Read> = if name == "-" {
                 shared.reader()?
             } else {
-                match File::open(&name) {
+                let path = self
+                    .vm
+                    .borrow()
+                    .cwd
+                    .as_deref()
+                    .unwrap_or(std::path::Path::new(""))
+                    .join(&name);
+                match File::open(path) {
                     Ok(f) if f.metadata().is_ok_and(|m| m.is_dir()) => continue,
                     Ok(f) => Box::new(f),
                     Err(e) => {
@@ -1523,7 +1558,12 @@ impl Runner {
                     line.extend_from_slice(text.as_bytes());
                 } else {
                     crate::stream::before_line(&input, out)?;
-                    if input.read_until(10, &mut line)? == 0 {
+                    let n = if self.vm.borrow().slurp {
+                        input.read_to_end(&mut line)?
+                    } else {
+                        input.read_until(10, &mut line)?
+                    };
+                    if n == 0 {
                         break;
                     }
                     shared.sync(&mut input)?;
@@ -1556,7 +1596,8 @@ impl Runner {
                 }
                 // A Perl snippet can read more lines. Give its callbacks the
                 // active reader, not a second reader past the buffered bytes.
-                if name == "-" && self.options.language == Language::Perl {
+                if self.options.language == Language::Perl {
+                    self.vm.borrow_mut().input_is_stdin = name == "-";
                     self.vm.borrow_mut().active_stdin = Some(input);
                     let status = self.drain(false, out);
                     input = self.vm.borrow_mut().active_stdin.take().unwrap();
@@ -1573,6 +1614,12 @@ impl Runner {
         if !self.options.post.is_empty() {
             self.evaluate(&Row::new(), "-", "post", out)?;
             self.drain(true, out)?;
+        }
+        if self.options.language == Language::Perl && self.vm.borrow().outstanding == 0 {
+            let status = self.vm.borrow_mut().shutdown()?;
+            if status != 0 {
+                return Ok(status);
+            }
         }
         Ok(self.exit_code())
     }

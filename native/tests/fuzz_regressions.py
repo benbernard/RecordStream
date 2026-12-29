@@ -973,3 +973,14 @@ def cases(Case, tmp):
                "review seventeen unordered record selection")
     yield case(["collate", "-A", 'p=percmap(["10 20","90"],"t")'], setup_data,
                "review seventeen percentile warning")
+    for i, code in enumerate([
+        'sub slot { "user" } {{z}}=slot(); {{x}}={{a}}+1',
+        'sub read_request { 9 } sub send_result { 8 } {{z}}=read_request()+send_result()',
+        'END { $? = 3 } {{x}}=1', 'close STDIN; {{c}}=1',
+        '{{n}}=$.; {{f}}=$ARGV; {{last}}=1 if eof', '{{next}}=<>; 1',
+        '{{x}}=eof() ? "end" : "more"', 'binmode(STDIN); {{last}}=eof(STDIN)?1:0',
+        r'{{v}}=`/usr/bin/printf "\\303\\251"`',
+    ]):
+        yield case(["xform",code], pair, f"review eighteen input or namespace {i}")
+    yield case(["chain","recs-grep",'print qq({"a":50}\n); {{a}}>0',"|","/bin/cat","|",
+                "recs-collate","-a","sum,a"], pair, "review eighteen direct shell output")

@@ -67,6 +67,7 @@ if (defined(my $fd=delete $ENV{RECS_REQUEST_FD})) {
     open STDIN,'<',File::Spec->devnull or die $!;
 }
 sub read_request {
+    local $.;
     local $/="\n";
     return scalar <$rpc_input>;
 }
@@ -110,6 +111,7 @@ if ($init->{stage} && !$init->{sdk}) {
 # Only the worker may consume the wire protocol. User code sees the same
 # record input as the outer command, including already-buffered lines.
 tie *STDIN,'RecsInput';
+tie *ARGV,'RecsInput','argv';
 my $mode=$init->{mode};
 my $owner=$$;
 my $initial_stdout=join ':',(stat $capture)[0,1];
@@ -117,7 +119,7 @@ my $check_stdout=grep {defined($_) && /\b(?:open|STDOUT|select|eval|require)\b/}
 END {
     # User END blocks are registered later and therefore run first.
     # A forked subprocess shares the capture file with its parent.
-    if (defined($owner) && $$==$owner) {
+    if (defined($owner) && $$==$owner && !$init->{stage}) {
         local ($!,$?);
         my $text=take_output();
         send_result({end_output=>$text}) if length $text;
@@ -279,6 +281,42 @@ sub App::RecordStream::KeySpec::find_key {
     $compiled_path{$spec}=1;
     return $value;
 }
+# Perl file and command I/O is byte-oriented unless a layer is chosen.
+# Use text I/O by default. Explicit decoders and :raw handles still receive
+# bytes. Imported byte functions consume UTF-8 without changing the record.
+my %wrapped;
+sub octet_functions {
+    my $pkg=shift;
+    for my $name (qw(md5 md5_hex md5_base64 encode_base64 encode_base64url)) {
+        my $fq="${pkg}::$name";
+        my $fn=*{$fq}{CODE} or next;
+        next unless $init->{imports}=~/\b(?:Digest::MD5|MIME::Base64)\b/;
+        next if $wrapped{$fq} && $wrapped{$fq}==$fn;
+        my $wrap=sub {
+            my @args=@_;
+            for my $arg (@args) {utf8::encode($arg) if utf8::is_utf8($arg)}
+            return $fn->(@args);
+        };
+        $wrapped{$fq}=$wrap;
+        *{$fq}=$wrap;
+    }
+}
+# Some builtins such as glob and environment lookups return byte strings
+# even under the lexical UTF-8 layer. Only upgrade well-formed byte text.
+sub external_text {
+    my ($seen)=@_;
+    if (!ref($_[1])) {
+        utf8::decode($_[1]) if defined($_[1]) && !utf8::is_utf8($_[1]) && $_[1]=~/[\xc2-\xf4]/;
+        return;
+    }
+    return if $seen->{Scalar::Util::refaddr($_[1])}++;
+    my $kind=reftype($_[1])||'';
+    if ($kind eq 'HASH') { external_text($seen,$_) for values %{$_[1]} }
+    if ($kind eq 'ARRAY') { external_text($seen,$_) for @{$_[1]} }
+}
+my $external=grep {defined && /(?:\bglob\b|\bENV\b|<[^>]*\*[^>]*>)/} @{$init}{qw(pre code post)};
+my $check_directory=grep {defined && /\bchdir\b/} @{$init}{qw(pre code post)};
+require Cwd if $check_directory;
 my $method_number;
 sub compile_snippet {
     my ($code,$suffix,$scope)=@_;
@@ -309,12 +347,17 @@ sub compile_snippet {
         $src =~ s/^sub /sub $name /;
         $src .= '; \\&'.$name;
     }
-    if($scope){
-        my $pkg="main::RecsGroup$scope";
-        for my $method (qw(slot push_input push_output push_record)){
+    if (!$sdk) {
+        my $input = $code =~ /\b(?:decode|decode_utf8|decode_json|unpack)\b/ ? ':raw' : ':utf8';
+        $src="use open IN => '$input', OUT => ':utf8'; $src";
+    }
+    if($scope || (!$sdk && $mode =~ /^(?:grep|eval|assert|annotate|generate|xform)$/)){
+        my $pkg="__MY__SafeCompartment_".($scope||0);
+        for my $method (qw(push_input push_output push_record)){
             *{"${pkg}::$method"}=\&{"main::$method"};
         }
         $src="package $pkg; $src";
+        $src=~s/\Q$init->{imports}\E/$init->{imports} BEGIN { main::octet_functions(__PACKAGE__) }/ if $init->{imports};
     }
     my $fn=eval $src;
     if ($@) {
@@ -402,7 +445,9 @@ while(1){
     {
         # The protocol's setup message and batches have their own physical
         # line numbers. Scalar range operators use the input record number.
+        tell(ARGV) if defined $q->{line};
         local $. = $q->{line} if defined $q->{line};
+        local $ARGV = $q->{filename};
         # Internal protocol I/O is not an error from the user's snippet.
         local $! = 0;
         $result=eval { $functions->{$q->{phase}}->($r,$q->{filename},$q->{before},$q->{after},$q->{line},$q->{other},$q->{a},$q->{b}) };
@@ -446,6 +491,8 @@ while(1){
     $reply->{printed}=$printed if length $printed;
     $reply->{stdout_closed}=1 unless defined fileno(STDOUT);
     $reply->{reopened_stdin}=1 unless tied(*STDIN);
+    $reply->{cwd}=Cwd::getcwd() if $check_directory;
+    $reply->{slurp}=1 unless defined $/;
     if (!$sdk && !$init->{stage} && !exists($reply->{stdout_closed}) &&
         (defined($\) || ($check_stdout && (select() ne 'main::STDOUT' ||
           (join ':',(stat STDOUT)[0,1]) ne $initial_stdout)))) {
@@ -454,5 +501,6 @@ while(1){
     # Do not let an unrelated errno from a pipe operation determine the
     # status of a failed JSON encoding.
     local $! = 0;
+    external_text({},$reply) if $external;
     send_result($reply);
 }

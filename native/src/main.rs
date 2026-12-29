@@ -366,6 +366,9 @@ impl Drop for CommandOutput {
     }
 }
 fn direct_print(text: &str) -> io::Result<()> {
+    if let Some(res) = pipeline::side_output(text) {
+        return res;
+    }
     COMMAND_OUTPUT.with_borrow_mut(|out| out.write_all(text.as_bytes()))
 }
 
