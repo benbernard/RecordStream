@@ -224,19 +224,28 @@ filters and transforms releases its handles between input records.
 Chains with buffering stages can retain these Perl values until the
 segment ends, even if sort spills its own data to disk.
 
-Stage boundaries can still copy shared references. For example, if
-`firstrec` and `lastrec` refer to the same input, mutating one need
-not change the other. Grouping by a whole nested record uses reference
-identity. Group by a field such as `lastrec/id` to combine records with
-the same ID. In a table, a nested record displays as JSON.
+In Perl `xform` windows, `$B` contains earlier records with the edits
+made by the snippet. Writes to fields in `$A` reach upcoming records.
+Keeping the previous record inside the next one can retain the full
+history even with `-B 1`.
+
+Grouping by a whole nested record uses reference identity. A lookup
+row reused by a join, or a nested field copied to several rows by
+`decollate`, can contribute several matches to one group. Group by
+a field such as `lastrec/id` to combine independent records with the
+same ID. In a table, a nested record displays as JSON. A shell pipe
+serializes the rows independently and loses reference identity.
+A native stage can also copy a value. Changes to one copy may be
+invisible to another after buffering or replacement.
 
 With `generate --passthrough`, the original goes downstream before the
 command expression runs. The generated records include the edited source
 under `_chain` or the requested `--keychain`. In a Perl chain, a following
 one-to-one transform can therefore edit the source seen by the generator.
-The native implementation tracks that edit through unwindowed script
-stages emitting one row. It cannot generally reconstruct shared references
-across a stage that replaces, buffers or fans out the input.
+Native tracks those edits through unwindowed scripts that pass on
+one record. It also keeps edits made by a grep expression that rejects
+the record. A stage that replaces, buffers or splits the input can
+break this sharing.
 
 For custom Apache logs, `fromapache --fast` takes an ordered list of
 additional fields following the common prefix. For example,

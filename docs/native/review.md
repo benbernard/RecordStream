@@ -1798,6 +1798,70 @@ layouts, so it did not independently confirm that earlier change. The
 review did not exercise external database servers, packet capture, live
 feeds, rendered gnuplot graphs, performance or other platforms.
 
+### Thirty-seventh independent review
+
+A new reviewer tested [aa6fd4d](https://github.com/benbernard/RecordStream/tree/aa6fd4d0f9312d6923e9ed824d90df74ab9524a5)
+(SHA-256 `7e1262519c98a9715b98db43ace7cc111ec097ebc77e03f9adf1511bcec40f15`)
+with seed 278206300. The reviewer saw the previous report and the
+subjects of five commits and used only black-box tests. All three
+previous medium findings passed in the forms retested. In 383 initial
+cases and 80 follow-ups, 130 cases differed in output, files or status.
+Another 81 differed only on stderr. TypeScript differed from Perl in
+420 cases including diagnostics.
+
+There was **one high issue, one medium and eight low issues**. The
+first two gave wrong results with a successful exit and no diagnostic.
+
+* High, 17 cases. An `xform -B 1` running total of 1, 2, 3 and 4
+  returned the input numbers. The snippet now sees the previous
+  records including their edits and produces 1, 3, 6 and 10. Edits
+  to an upcoming record through `$A` also reach the record when
+  it becomes current. The interpreter keeps the window per stage
+  and passes the snippet shallow copies of the window arrays.
+* Medium, 19 cases. Shallow copies of nested keys after a join,
+  deaggregation, annotation or cube could split a single group.
+  Internal frames now preserve identities across copies. A
+  database hash used for two matches counts as one key even
+  when a separate hash has identical contents. Two selectors
+  returning the same source record share that identity too.
+
+On [8376d97](https://github.com/benbernard/RecordStream/tree/8376d97e3a96879f0a5c5ab8cbdb17aad32f7d4c),
+all 17 high and 18 medium probes matched exactly. In the remaining
+medium case (`b/7`), matching the address-based column names by
+their values showed two columns with identical cells. Nine runs of
+each engine with varied hash settings agreed on that matrix and on
+the three-column control (`a/33`). All 252 previously matching cases
+still matched. The 2,338 focused comparisons across four decoders
+and 455 standalone checks passed.
+
+The three CSV error cases now identify the same file, line and
+position as Perl. A compilation failure in a chained transform and an
+unknown option parsed as a Perl predecrement expression both exit 1
+with no usage text on stdout. The diagnostic locations differ.
+Other changes cover a rejected grep after
+`generate --passthrough`, a missing literal slash key and a first
+lookup clearing a string exception. Native keeps an exception object
+when the reference Perl build panics about a freed scalar. It treats
+`h/u` and `h-u` as distinct paths even if a previous lookup used
+one of them. Perl's compiled lookup cache joins components with
+hyphens, so a previous `topn` can change how `flatten` writes a field.
+A percentile can still print `1000.0` for Perl's `1000`. The documented
+`decollate` regular-expression separator works here but the Perl
+reference rejects that invocation. The ledger tracks this discrepancy
+and remaining diagnostic differences as open bugs.
+
+Sixteen probes contained malformed UTF-8. An error can leave earlier
+rows on stdout, including an unfinished JSON array, or roll back an
+SQLite transaction. In an external shell pipeline, check the status
+of each process. A counting stage can succeed on the prefix after the
+reader exits with status 2.
+
+The reviewer confirmed a SQLite round trip, a working multiplex and
+two 1,500-record pipelines. Perl failed on 67 cases, including invalid
+test expressions. No case timed out. There were no live database server,
+packet capture, system process, feed, gnuplot rendering, Woothee, performance
+or cross-platform checks in this round.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -1814,9 +1878,9 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Reviews ten through thirty-six were replayed on `a4bb344`, `101edf1`,
+Reviews ten through thirty-seven were replayed on `a4bb344`, `101edf1`,
 `72326c7`, `a592fda`, `78bd2a7`, `33aa15a`, `c30d2a6`, `a0248a8`, `14fec1b`,
-`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5`, `aedd513`, `0cfb7eb`, `34f135c` and `aa6fd4d` respectively.
+`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5`, `aedd513`, `0cfb7eb`, `34f135c`, `aa6fd4d` and `8376d97` respectively.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -1859,6 +1923,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 34 | 51 | 53 | 112 |
 | 35 | 30 | 54 | 97 |
 | 36 | 26 | 44 | 101 |
+| 37 | 43 | 92 | 76 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes
