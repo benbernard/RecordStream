@@ -217,6 +217,7 @@ def data_cases(tmp):
         ("fromcsv -k id,team", '1,hello\n2,world\n'),
         ("fromcsv -k a,b", ' 1 , "hello, world"\r\n2,"two""quotes"\n'),
         ("fromcsv --strict --header", 'id,name\n1,"two\nlines"\n'),
+        ("fromfixed --fields id:3,qty:3:int", "007042\n"),
         ("fromsplit --header -d : --strict", 'a:b\n1:2\n'),
         ("fromcsv --header", 'id,name\n1,"two\nlines"\n'),
         ("fromsplit -k x,y", "x,y\n1,2\n3,\n"),

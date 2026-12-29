@@ -11,6 +11,7 @@ fromapache	--filename-key|fk=s	fast:s	help	strict:s	verbose	woothee
 fromatomfeed	--filename-key|fk=s	follow!	help	max=s
 fromcsv	--filename-key|fk=s	delim|d=s	escape=s	header	help	help-all	help-keyspecs	keys|k|field|f=s	quote=s	strict
 fromdb	--filename-key|fk=s	help	sql=s	table=s
+fromfixed	--filename-key|fk=s	chars	fields|key|k=s	help	help-all	help-keyspecs	no-trim
 fromjsonarray	--filename-key|fk=s	help	key|k=s
 fromkv	--filename-key|fk=s	entry-delim|e=s	help	kv-delim|f=s	record-delim|r=s
 frommongo	--filename-key|fk=s	collection=s	help	host=s	name|dbname=s	password|pass=s	query=s	user=s

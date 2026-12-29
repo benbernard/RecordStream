@@ -18,6 +18,7 @@ import { FromMongo } from "../operations/input/frommongo.ts";
 import { FromMultiRe } from "../operations/input/frommultire.ts";
 import { FromPs } from "../operations/input/fromps.ts";
 import { FromRe } from "../operations/input/fromre.ts";
+import { FromFixed } from "../operations/input/fromfixed.ts";
 import { FromSplit } from "../operations/input/fromsplit.ts";
 import { FromTcpdump } from "../operations/input/fromtcpdump.ts";
 import { FromXferlog } from "../operations/input/fromxferlog.ts";
@@ -75,6 +76,7 @@ const operationRegistry = new Map<string, OpConstructor>([
   ["frommultire", FromMultiRe],
   ["fromps", FromPs],
   ["fromre", FromRe],
+  ["fromfixed", FromFixed],
   ["fromsplit", FromSplit],
   ["fromtcpdump", FromTcpdump],
   ["fromxferlog", FromXferlog],
@@ -323,6 +325,11 @@ function getHelpOptionsSection(op: Operation): string | null {
  * 3. Self-contained ops (fromps, fromdb, fromtcpdump, etc.): just finish
  */
 async function feedOperation(command: string, op: Operation): Promise<void> {
+  if (op instanceof FromFixed) {
+    await op.readInput();
+    op.finish();
+    return;
+  }
   const fileArgs = getFileArgs(op);
   const isBulk = BULK_CONTENT_OPS.has(command);
   const isLineOriented = !isBulk && hasCustomAcceptLine(op);

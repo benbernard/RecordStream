@@ -1613,6 +1613,7 @@ pub fn parse(args: &[String]) -> Option<Operation> {
         }
         "toptable" => crate::pivot::parse(opts),
         "join" => join(opts),
+        "fromfixed" => crate::fixed::parse(&options(opts)),
         "fromapache" | "fromxferlog" => crate::logs::parse(cmd, opts),
         "delta" => delta(&options(opts)),
         "flatten" => transform(&options(opts)),

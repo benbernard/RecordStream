@@ -12,6 +12,7 @@ mod explorer;
 mod expr;
 mod extensions;
 mod files;
+mod fixed;
 mod flat;
 mod generate;
 mod graph;

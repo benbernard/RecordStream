@@ -13,6 +13,7 @@ import { documentation as fromapache } from "../operations/input/fromapache.ts";
 import { documentation as fromatomfeed } from "../operations/input/fromatomfeed.ts";
 import { documentation as fromcsv } from "../operations/input/fromcsv.ts";
 import { documentation as fromdb } from "../operations/input/fromdb.ts";
+import { documentation as fromfixed } from "../operations/input/fromfixed.ts";
 import { documentation as fromjsonarray } from "../operations/input/fromjsonarray.ts";
 import { documentation as fromkv } from "../operations/input/fromkv.ts";
 import { documentation as frommongo } from "../operations/input/frommongo.ts";
@@ -65,6 +66,7 @@ export const allDocs: CommandDoc[] = [
   fromatomfeed,
   fromcsv,
   fromdb,
+  fromfixed,
   fromjsonarray,
   fromkv,
   frommongo,

@@ -49,6 +49,7 @@ def samples(uri):
         "fromatomfeed":(["--max","1","file:tests/files/testFeed1"],"","title"),
         "fromcsv":(["--header"],"g,v\nab,1.5\n",'"v":"1.5"'),
         "fromdb":(["--sql","select 1.5 as v","--dbfile",":memory:"],"",'"v":1.5'),
+        "fromfixed":(["-k","id:3"],"007\n",'"id":"007"'),
         "fromjsonarray":([],'[{"v":1.5}]\n','"v":1.5'),
         "fromkv":(["--kv-delim","=","--record-delim","%\n"],"g=ab\nv=1.5\n%\n",'"v":"1.5"'),
         "frommongo":(["--host",uri,"--name","test","--collection","zip","--query",'{x:"abc"}'],"",'"zip":2'),
