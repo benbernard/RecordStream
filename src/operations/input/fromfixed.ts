@@ -78,7 +78,13 @@ export class FromFixed extends Operation {
       const end = offset + width;
       if (end > length) throw new Error(`fromfixed: short row ${this.line} at ${key}`);
       let value = chars ? chars.slice(offset, end).join("") : this.decoder.decode(bytes.subarray(offset, end));
-      if (this.trim || integer) value = value.replace(/^[ \t]+|[ \t]+$/g, "");
+      if (this.trim || integer) {
+        let left = 0;
+        let right = value.length;
+        while (left < right && (value[left] === " " || value[left] === "\t")) left++;
+        while (right > left && (value[right - 1] === " " || value[right - 1] === "\t")) right--;
+        value = value.slice(left, right);
+      }
       if (integer && (!/^[+-]?[0-9]+$/.test(value) || !Number.isSafeInteger(Number(value)))) {
         throw new Error(`fromfixed: invalid integer on row ${this.line} at ${key}`);
       }
@@ -125,7 +131,7 @@ export const documentation: CommandDoc = {
   synopsis: "recs fromfixed --fields <spec> [options] [files...]",
   description: "Read one fixed-width record per line. Require exact widths. Preserve leading zeros unless the field type is int.",
   options: [
-    { flags: ["--fields", "--key", "-k"], argument: "<spec>", description: "Append comma-separated name:width[:int|string] fields. May be repeated." },
+    { flags: ["--fields", "--key", "-k"], argument: "<spec>", description: "Append name:width fields separated by commas. Add :int or :string to specify a type. May be repeated." },
     { flags: ["--chars"], description: "Count Unicode code points instead of UTF-8 bytes." },
     { flags: ["--no-trim"], description: "Preserve space and tab padding on string fields." },
   ],

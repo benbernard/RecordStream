@@ -16,7 +16,7 @@ Read one fixed-width record per line. Require exact widths. Preserve leading zer
 
 | Flag | Description |
 |------|-------------|
-| `--fields` / `--key` / `-k` `<spec>` | Append comma-separated name:width[:int|string] fields. May be repeated. |
+| `--fields` / `--key` / `-k` `<spec>` | Append name:width fields separated by commas. Add :int or :string to specify a type. May be repeated. |
 | `--chars` | Count Unicode code points instead of UTF-8 bytes. |
 | `--no-trim` | Preserve space and tab padding on string fields. |
 

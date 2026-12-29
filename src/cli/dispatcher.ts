@@ -325,8 +325,9 @@ function getHelpOptionsSection(op: Operation): string | null {
  * 3. Self-contained ops (fromps, fromdb, fromtcpdump, etc.): just finish
  */
 async function feedOperation(command: string, op: Operation): Promise<void> {
-  if (op instanceof FromFixed) {
-    await op.readInput();
+  const first = op instanceof ChainOperation ? op.operations[0] : op;
+  if (first instanceof FromFixed) {
+    await first.readInput();
     op.finish();
     return;
   }

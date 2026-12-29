@@ -4,7 +4,7 @@ use strict;
 use warnings;
 use base qw(App::RecordStream::Operation);
 use App::RecordStream::Record;
-use Encode qw(decode FB_CROAK);
+
 
 sub init {
   my ($this, $args) = @_;
@@ -35,12 +35,22 @@ sub init {
   }
 }
 
+sub decode_field {
+  my ($s, $n) = @_;
+  # utf8::decode accepts noncharacters. Exclude surrogates and non-Unicode
+  # code points which Perl also permits in its internal representation.
+  die "fromfixed: invalid UTF-8 on row $n\n"
+    unless utf8::decode($s) && $s !~ /[\x{d800}-\x{dfff}]|[^\x00-\x{10ffff}]/;
+  return $s;
+}
+
 sub accept_line {
   my ($this, $line) = @_;
   my $n = ++$this->{line};
   $line =~ s/\r\z//;
-  $line =~ s/^\xef\xbb\xbf// if $. == 1;
-  $line = decode('UTF-8', $line, FB_CROAK) if $this->{chars};
+  $line =~ s/^\xef\xbb\xbf// if $n == 1 || $this->{new_file};
+  $this->{new_file} = defined($ARGV) && eof(ARGV);
+  $line = decode_field($line, $n) if $this->{chars};
   my $record = App::RecordStream::Record->new();
   my $offset = 0;
   for my $field (@{$this->{fields}}) {
@@ -48,8 +58,11 @@ sub accept_line {
     die "fromfixed: short row $n at $key\n" if length($line) < $offset + $width;
     my $value = substr($line, $offset, $width);
     $offset += $width;
-    $value = decode('UTF-8', $value, FB_CROAK) unless $this->{chars};
-    $value =~ s/^[ \t]+|[ \t]+\z//g unless $this->{no_trim} && $type eq 'string';
+    $value = decode_field($value, $n) unless $this->{chars};
+    unless ($this->{no_trim} && $type eq 'string') {
+      $value =~ s/^[ \t]+//;
+      $value =~ s/(?<![ \t])[ \t]+\z//;
+    }
     if ($type eq 'int') {
       die "fromfixed: invalid integer on row $n at $key\n"
         unless $value =~ /\A[+-]?[0-9]+\z/ && abs($value) <= 9007199254740991;

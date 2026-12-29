@@ -1,0 +1,31 @@
+=head1 NAME
+
+recs-fromfixed - Read fixed-width UTF-8 records
+
+=head1 USAGE
+
+ Usage: recs-fromfixed --fields <spec> [options] [<files>]
+    Read one fixed-width record per line. Require exact widths.
+    Preserve leading zeros unless the field type is int.
+
+ Arguments:
+    --fields|key|-k <spec>       Append comma-separated name:width[:int|string]
+                                 fields. May be repeated.
+    --chars                      Count Unicode code points instead of UTF-8
+                                 bytes.
+    --no-trim                    Preserve space and tab padding on string fields.
+    --filename-key|fk <keyspec>  Add a key with the source filename (if no
+                                 filename is applicable will put NONE)
+
+   Help Options:
+       --help-all       Output all help for this script
+       --help           This help screen
+       --help-keyspecs  Help on keyspecs, a way to index deeply and with regexes
+
+ Examples:
+    Read three bytes of ID and four bytes of city
+       recs-fromfixed --fields id:3,city:4
+    Count characters and convert the quantity to an integer
+       recs-fromfixed --chars -k city:2,qty:3:int
+
+=cut

@@ -122,6 +122,10 @@ Generate a record stream from a MongoDB query.
 
 Matches input streams against several regexes, puts capture groups into the record
 
+=item fromfixed
+
+Read fixed-width UTF-8 records.
+
 =item fromsplit
 
 Splits input stream on a delimiter

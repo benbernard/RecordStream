@@ -34,6 +34,7 @@ my %WriteMakefileArgs = (
     "bin/recs-frommultire",
     "bin/recs-fromps",
     "bin/recs-fromre",
+    "bin/recs-fromfixed",
     "bin/recs-fromsplit",
     "bin/recs-fromtcpdump",
     "bin/recs-fromxferlog",

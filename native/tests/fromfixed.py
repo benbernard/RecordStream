@@ -46,6 +46,14 @@ for engine in engines:
     with tempfile.TemporaryDirectory() as temp:
         names = [Path(temp) / n for n in ("a", "b")]
         for path in names:
-            path.write_bytes(b" 0 ")
+            path.write_bytes(b"\xef\xbb\xbf 0 ")
         assert run(engine, ["-k", "x:3", *names]) == [{"x": "0"}] * 2
+    assert run(engine, ["--chars", "-k", "text:1"], "\uffff".encode()) == [{"text": "\uffff"}]
+    if engine[0] != "perl":
+        for raw, fail in [(b"a  \n", False), (b"ab \n\n", True), (b"xx\xff\n", True)]:
+            p = subprocess.run([*engine, "chain", "recs-fromfixed" if engine == [native] else "fromfixed", "-k", "x:3"],
+                               input=raw, capture_output=True, timeout=15)
+            assert bool(p.returncode) == fail, (engine, raw, p)
+            if not fail:
+                assert json.loads(p.stdout) == {"x": "a"}
     print("Passed", *engine)
