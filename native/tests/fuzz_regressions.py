@@ -97,6 +97,16 @@ def cases(Case, tmp):
     yield case(["xform", "{{n}} = scalar @_"], pair, "xform argument count")
     yield case(["xform", '{{w}} = {{v}} * 2; {{k}} = "{{g}}-{{id}}"'],
                '{"id":13,"g":"c","v":1.8571428571428572}\n' * 5, "worker preserves floating operands")
+    epoch = '{"t":1700000000.123456,"g":"x"}\n{"t":1700000000.123459,"g":"x"}\n'
+    for label, argv in [
+        ("compare", ["grep", "my $c=1700000000.123457; {{t}} > $c"]),
+        ("format", ["eval", 'sprintf("%.6f", {{t}})']),
+        ("condition", ["xform", '{{z}} = {{t}} > 1700000000.123457 ? "late" : "early"']),
+        ("ordered", ["chain", "recs-xform", "{{e}}={{t}}+1", "|", "recs-eval", 'sprintf("%.6f", {{e}})']),
+        ("worker", ["chain", "recs-xform", "my $x=1; {{e}}={{t}}+$x", "|", "recs-eval", 'sprintf("%.6f", {{e}})']),
+        ("grouped", ["multiplex", "-k", "g", "recs-grep", "{{t}} > 1700000000.123457"]),
+    ]:
+        yield case(argv, epoch, "epoch precision " + label)
     for key in ("p/q/r", "l/#1", "@ge"):
         yield case(["generate", "--keychain", key, "\"echo '{\\\"get\\\":1}'\""], pair, "generate path " + key)
     for i, flag in enumerate(("-o", "-O", "--output-file-key", "--output-file-eval", "--lru")):

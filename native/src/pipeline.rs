@@ -236,7 +236,7 @@ impl Factory {
             s.push(row.clone(), &mut buf)?;
         } else {
             let mut line = vec![];
-            write_row(&mut line, row)?;
+            crate::value::write_operands(&mut line, row)?;
             stage.feed(&line, &mut buf)?;
         }
         self.forward(&buf, keys, out)
@@ -260,7 +260,8 @@ fn feed(stages: &mut [Stage], line: &[u8], out: &mut impl Write) -> io::Result<(
         return writeln!(out);
     };
     let mut buf = vec![];
-    head.feed(line, &mut buf)?;
+    let internal = !matches!(tail.first(), None | Some(Stage::Program(..)));
+    crate::value::intermediate(internal, || head.feed(line, &mut buf))?;
     if tail.is_empty() {
         return out.write_all(&buf);
     }
@@ -414,7 +415,8 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
         let mut spool = spooled_tempfile(SPOOL);
         let stage = stages.remove(0);
         parent &= !matches!(stage, Stage::Program(..));
-        let code = stage.close(&mut spool)?;
+        let internal = !matches!(stages.first(), None | Some(Stage::Program(..)));
+        let code = crate::value::intermediate(internal, || stage.close(&mut spool))?;
         if parent {
             status = code;
         }

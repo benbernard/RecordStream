@@ -172,8 +172,26 @@ impl Value {
         }
     }
 }
+// A recs-to-recs pipeline carries records in memory. Its private JSON
+// frames must not lose precision before the next stage reads the operands.
+// External commands and the final stage still see ordinary CLI bytes.
+thread_local! {
+    static INTERNAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub fn intermediate<T>(enabled: bool, run: impl FnOnce() -> T) -> T {
+    let outer = INTERNAL.replace(enabled);
+    let result = run();
+    INTERNAL.set(outer);
+    result
+}
+
 pub fn write_row(out: &mut impl Write, row: &Row) -> io::Result<()> {
-    encode_row::<false>(out, row)
+    if INTERNAL.get() {
+        write_operands(out, row)
+    } else {
+        encode_row::<false>(out, row)
+    }
 }
 
 pub fn write_operands(out: &mut impl Write, row: &Row) -> io::Result<()> {

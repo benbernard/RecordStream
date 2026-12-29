@@ -45,6 +45,27 @@ sub record_method {
     return $reply->{result};
 }
 my $init=$codec->decode(scalar <$rpc_input>);
+# A chained Perl result may be used as another stage's operand. The
+# standard encoders stringify NVs at display precision. Preserve their
+# binary64 value without turning numeric strings or wide IVs into NVs.
+{
+    package RecsStageJSON;
+    our @ISA = ('JSON::PP');
+    sub value_to_json {
+        my ($self,$v)=@_;
+        if (defined($v) && !ref($v)) {
+            my $flags=B::svref_2object(\$v)->FLAGS;
+            return sprintf('%.17g',$v)
+                if ($flags & B::SVf_NOK()) && !($flags & (B::SVf_POK() | B::SVf_IOK()));
+        }
+        return $self->SUPER::value_to_json($v);
+    }
+}
+if ($init->{stage} && !$init->{sdk}) {
+    require B;
+    @RecsStageJSON::ISA=('RecsWirePP') if $codec->isa('RecsWirePP');
+    $codec=RecsStageJSON->new->utf8->allow_blessed->convert_blessed;
+}
 # Only the worker may consume the wire protocol. User code sees the same
 # record input as the outer command, including already-buffered lines.
 tie *STDIN,'RecsInput';

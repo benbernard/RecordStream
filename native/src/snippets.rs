@@ -122,6 +122,7 @@ struct Options {
     chomp: bool,
     typescript: bool,
     verbose: bool,
+    stage: bool,
 }
 impl Options {
     fn parse(args: &[String]) -> Option<Self> {
@@ -294,7 +295,7 @@ fn record_method(
                     Some(line) => line.trim_end_matches('\n').as_bytes().to_vec(),
                     None => {
                         let mut data = vec![];
-                        write_row(&mut data, r)?;
+                        crate::value::write_operands(&mut data, r)?;
                         data
                     }
                 };
@@ -477,6 +478,7 @@ impl Evaluator {
         let spec = Regex::new(r"\{\{(.*?)\}\}").unwrap();
         let mut setup = Row::from([
             ("mode".into(), o.mode.clone().into()),
+            ("stage".into(), o.stage.into()),
             ("imports".into(), o.imports.clone().into()),
             ("sdk".into(), (o.language != Language::Perl).into()),
         ]);
@@ -799,7 +801,9 @@ pub struct Runner {
 }
 impl Runner {
     pub fn for_stage(args: &[String]) -> Option<Self> {
-        Self::create(Options::parse(args)?).ok()
+        let mut options = Options::parse(args)?;
+        options.stage = true;
+        Self::create(options).ok()
     }
     pub fn plugin(path: String, args: &[String]) -> io::Result<Self> {
         Self::create(Options {
