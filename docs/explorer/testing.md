@@ -32,7 +32,7 @@ On Unix, `cancel_stage_process_group` starts a command that holds an advisory fi
 
 ## Free-form sessions
 
-The [native session captures](captures/native-manual.md) include example inputs and keystrokes from four manual sessions during development. One parses a log, uses a Vim edit to change the status threshold from 400 to 500, compares the charts and forks a pretty-printed report. The second aggregates inventory from a TSV file, computes available units, inserts a threshold before the sort, forks to CSV and resumes the chart. The third follows the HTTP log exercise through a chart and a fork. The [fourth session](captures/native-manual.md#adding-late-reports) inserts late reports from a second file and compares a chart with a CSV fork after a terminal loss. The chart and table let you check the counts and totals by hand.
+The [native session captures](captures/native-manual.md) include example inputs and keystrokes from five manual sessions during development. One parses a log, uses a Vim edit to change the status threshold from 400 to 500, compares the charts and forks a pretty-printed report. The second aggregates inventory from a TSV file, computes available units, inserts a threshold before the sort, forks to CSV and resumes the chart. The third follows the HTTP log exercise through a chart and a fork. The [fourth session](captures/native-manual.md#adding-late-reports) inserts late reports from a second file and compares a chart with a CSV fork after a terminal loss. The chart and table let you check the counts and totals by hand. A fifth session [joins transit notices to a stop directory](captures/native-manual.md#transit-notices-by-priority), selects a priority with Spotlight and checks the CSV and HTML branches after a stop name changes.
 
 ## From baseline to regression tests
 
@@ -153,6 +153,12 @@ Run `--filter 'stage_input'` to check files named inside the pipeline. The cases
 `timestamp_spread_across_inputs` switches the same `collate` stage between elapsed times and timestamps with a large epoch offset. The cached variance and standard deviation must agree with Python’s population statistics at both epoch offsets. The driver runs the exports and compares them with each stage result.
 
 A second case, `statistics_across_origins`, uses two fields and seven fractional observations. Adding 60 million to both fields must preserve their variance, standard deviation, covariance, correlation and regression slope. This checks a smaller offset that was still large enough to lose precision when subtracting rounded squares.
+
+The next review found an untracked lookup in `join city city places.jsonl`. Changing the lookup left the old totals in the cache. Removing a second file could produce a partial count. Run `--filter 'join_|explicit_reader_files|xml_file_uri|snippet_program_file|substream_input|missing_primary_input'` to exercise the fix. These checks change a file, remove it, restore it and run the exported scripts. They also cover an older cache with no lookup timestamps and a saved snippet that requires confirmation.
+
+The same review found that Spotlight combined consecutive IDs above the 64-bit range. The tests `spotlight_beyond_u64`, `wide_id_statistics_and_filter`, `wide_ids_and_literal_field_names` and `unchanged_id_through_expandjson` verify counts, filters, medians and a nested field whose name looks like an internal number tag.
+
+A follow-up XML export showed a process-specific array label in CSV. Run `--filter 'nested_|pretty_array_indices|xml_reader_with_filename'` for the round trips. The driver includes a grouped CSV, nested field paths, HTML escaping, zero, false and a large numeric ID. It compares the saved file with the cache and checks the meaning of the individual cells with Python’s CSV and JSON readers.
 
 ## Compatibility choices
 

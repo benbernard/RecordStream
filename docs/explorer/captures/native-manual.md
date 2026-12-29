@@ -814,3 +814,106 @@ The 60-minute fork has 533 outages totaling 42,731 minutes. I checked each depot
  Stage input changed                                 9L cached just now · 9 ms
  a add  A before  e edit  d del  Tab inspect  u undo  X export  ? help  q quit
 ```
+
+## Transit notices by priority
+
+A transit office has an XML file of 2,103 notices and a separate directory of ten stops. A single notice can include several messages. Here is an entry from the XML and its matching lookup row.
+
+```xml
+<entry code="S03" route="R17" priority="3"><note>Stop closed</note><note>Bus bay 4</note></entry>
+```
+
+```json
+{"code":"S03","stop":"Gare d’Ouest","zones":[0,1],"accessible":true}
+```
+
+I opened `Transit notices.data`, pressed `a` and added `fromxml --element entry --fk notices`. I added `join code code stops.jsonl` with `a` and tried a sample with `Ctrl+E`. In the joined table I moved to `priority` with `l` and pressed `F`.
+
+```text
+ recs explorer  /  Transit notices.data                         undo 2  redo 0
+ Field Spotlight · priority   2103 records · 4 unique
+ Min 0    Mean 1.501    Median 2    Max 3
+    Value                                     Count        %
+ ›  "1"                                         526    25.0%  ████
+    "2"                                         526    25.0%  ████
+    "3"                                         526    25.0%  ████
+    "0"                                         525    25.0%  ████
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ j/k value   Enter filter   s sort   c collate   Esc back
+```
+
+I moved down twice and pressed `Enter` to choose the string `"3"`, then `Enter` again to apply the filter. I used `tocsv --key=route,stop,note,note/#0,accessible,zones` to show both the full list of messages and its first element. On a fork through the filter I added `tohtml -k stop,route,note,zones,accessible`. I saved each script from `X`.
+
+Back on the main branch, I moved to the third line of CSV and quit.
+
+```text
+ recs explorer  /  Transit notices.data                         undo 6  redo 0
+  [main]   fork-1
+ Pipeline               4/4 │ ▸ Inspector · tocsv · 527 lines · text
+────────────────────────────┼───────────────────────────────────────────────────
+  1 fromxml     2103 cached │›R17,"Gare d’Ouest","[""Stop closed"",""Bus bay 4""
+    --element entry --fk no…│ R05,Lakeview,"[""Board at “Spruce”"",""夜間運休"",
+  2 join        2103 cached │ R12,"Café du Parc","[""Bus bay 4""]","Bus bay 4",t
+    code code stops.jsonl   │ R00,"North & 2nd","[""夜間運休"",""Use #11 & #12""
+  3 explorer     526 cached │ R07,"Linienstraße","[""Skip inbound"",""Rail <-> b
+    --match-json priority '…│ R14,"Gare d’Ouest","[""Use #11 & #12""]","Use #11
+ ›4 tocsv       527L cached │ R02,Lakeview,"[""Rail <-> bus"",""Board at “Spruce
+    '--key=route,stop,note,…│ R09,"Café du Parc","[""Stop closed"",""Bus bay 4""
+                            │ R16,"North & 2nd","[""Board at “Spruce”""]","Board
+                            │ R04,"Linienstraße","[""Bus bay 4"",""Skip inbound"
+                            │ R11,"Gare d’Ouest","[""夜間運休"",""Use #11 & #12"
+                            │ R18,Lakeview,"[""Skip inbound""]","Skip inbound",t
+                            │ R06,"Café du Parc","[""Use #11 & #12"",""Stop clos
+                            │ R13,"North & 2nd","[""Rail <-> bus"",""Board at “S
+                            │ R01,"Linienstraße","[""Stop closed""]","Stop close
+                            │ R08,"Gare d’Ouest","[""Board at “Spruce”"",""夜間
+                            │ R15,Lakeview,"[""Bus bay 4"",""Skip inbound"",""Ra
+                            │ R03,"Café du Parc","[""夜間運休""]","夜間運休",tru
+ line 3/527   x+0                                   527L cached 32s ago · 9 ms
+ j/k scroll  h/l column or pan  [ ] pan  t view  Enter detail  Esc back  ? help
+```
+
+After changing the name of stop S03 to Grand & Central in the lookup, I reopened the session. The cursor was still on the third line and the name had changed.
+
+```text
+ recs explorer  /  Transit notices.data                         undo 6  redo 0
+  [main]   fork-1
+ Pipeline               4/4 │ ▸ Inspector · tocsv · 527 lines · text
+────────────────────────────┼───────────────────────────────────────────────────
+  1 fromxml     2103 cached │›R17,"Grand & Central","[""Stop closed"",""Bus bay
+    --element entry --fk no…│ R05,Lakeview,"[""Board at “Spruce”"",""夜間運休"",
+  2 join        2103 cached │ R12,"Café du Parc","[""Bus bay 4""]","Bus bay 4",t
+    code code stops.jsonl   │ R00,"North & 2nd","[""夜間運休"",""Use #11 & #12""
+  3 explorer     526 cached │ R07,"Linienstraße","[""Skip inbound"",""Rail <-> b
+    --match-json priority '…│ R14,"Grand & Central","[""Use #11 & #12""]","Use #
+ ›4 tocsv       527L cached │ R02,Lakeview,"[""Rail <-> bus"",""Board at “Spruce
+    '--key=route,stop,note,…│ R09,"Café du Parc","[""Stop closed"",""Bus bay 4""
+                            │ R16,"North & 2nd","[""Board at “Spruce”""]","Board
+                            │ R04,"Linienstraße","[""Bus bay 4"",""Skip inbound"
+                            │ R11,"Grand & Central","[""夜間運休"",""Use #11 & #
+                            │ R18,Lakeview,"[""Skip inbound""]","Skip inbound",t
+                            │ R06,"Café du Parc","[""Use #11 & #12"",""Stop clos
+                            │ R13,"North & 2nd","[""Rail <-> bus"",""Board at “S
+                            │ R01,"Linienstraße","[""Stop closed""]","Stop close
+                            │ R08,"Grand & Central","[""Board at “Spruce”"",""夜
+                            │ R15,Lakeview,"[""Bus bay 4"",""Skip inbound"",""Ra
+                            │ R03,"Café du Parc","[""夜間運休""]","夜間運休",tru
+ Stage input changed                              527L cached just now · 12 ms
+ j/k scroll  h/l column or pan  [ ] pan  t view  Enter detail  Esc back  ? help
+```
+
+I switched to the HTML fork with `b`. The HTML included `Grand &amp; Central`. Each script produced the saved bytes for its branch. A separate check parsed both reports and compared all 526 rows of each with the XML and stop directory.
