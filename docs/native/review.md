@@ -2382,6 +2382,50 @@ nothing and a JSON array can remain incomplete. Check the reader's exit
 status or use `set -o pipefail` in Bash. Otherwise a later command can
 report success on partial input. Diagnostics still lack a line number.
 
+### Forty-seventh independent review
+
+A fresh reviewer tested
+[3def844](https://github.com/benbernard/RecordStream/tree/3def8446597cb9c52e03b0895fca425a3179c6e3)
+(SHA-256 `9f8c148649d8dc80f6409075a048f7087409e41cb248c887bc752f3db40c91f3`,
+seed 1652688132) with 395 initial cases and 80 follow-ups. All 475
+reported Rust. Of those, 150 used a Perl snippet interpreter. No probe
+timed out. Perl and native differed on 84 outputs, statuses or files and
+99 further diagnostics. TypeScript differed from Perl on 382 cases, 361
+excluding stderr. Some TypeScript probes had invalid argument translations
+for snippets inside `multiplex`. Fifty-five cases failed in both Perl and
+native, including invalid probes. These counts measure differences in
+the observed runs, not the number of supported commands.
+
+**One high and two medium findings.** Given keys `k1, k2, k1`, a join on
+`h/v` followed by `flatten -k h` and `collate -k h/v -a ct` silently
+counted just one record. I reproduced this independently. The first
+flattened output changed the reader used by subsequent joins. The two
+medium issues affected which key was read after flattening, depending
+on whether an earlier stage had used the nested path. Affected stages
+included explicit clumpers, fuzzy `normalizetime` and `multiplex -L`.
+The corrected build [ffc46bd](https://github.com/benbernard/RecordStream/tree/ffc46bd9db70939ca5111fb17f9ccc667cae6fd1)
+binds the join reader before the first match is emitted and shares the
+bound names across those stages. It reports counts of two and one. All
+21 high and medium cases matched Perl exactly on replay.
+
+Other corrections cover sharing between aggregates, timestamp variance,
+percentile output, missing leaves on tied records, literal slash keys,
+unknown options, unblessed replacement hashes and gnuplot output. For
+the timestamp sample the new standard deviation matches Perl's 87.64,
+although a centered calculation gives 85.09. Matching the reference
+does not make the raw moment calculation numerically stable.
+
+Of 183 disagreements, **36 matched exactly, 38 were intended differences
+and 109 remain open**. The open cases differ in diagnostic text, location
+or repetition. The intended cases include 21 malformed UTF-8 inputs,
+six Unicode operations, one suppressed wide-character warning and ten
+hash order or reference address effects, including arithmetic on
+aggregator objects. In the malformed-input pipeline in `47/f/20`, the
+reader stopped after two of four lines and exited with status 2. The
+downstream counter still exited successfully. A shell can hide this
+failure without `pipefail`. The review did not exercise external database
+servers, other operating systems or large-file performance.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -2398,9 +2442,9 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Reviews ten through forty-six were replayed on `a4bb344`, `101edf1`,
+Reviews ten through forty-seven were replayed on `a4bb344`, `101edf1`,
 `72326c7`, `a592fda`, `78bd2a7`, `33aa15a`, `c30d2a6`, `a0248a8`, `14fec1b`,
-`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5`, `aedd513`, `0cfb7eb`, `34f135c`, `aa6fd4d`, `8376d97`, `732465a`, `001f91f`, `35a9749`, `f564133`, `b9e0c60`, `8c1d696`, `6e0119f`, `04cc3c6` and `3def844` respectively.
+`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5`, `aedd513`, `0cfb7eb`, `34f135c`, `aa6fd4d`, `8376d97`, `732465a`, `001f91f`, `35a9749`, `f564133`, `b9e0c60`, `8c1d696`, `6e0119f`, `04cc3c6`, `3def844` and `ffc46bd` respectively.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -2453,6 +2497,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 44 | 45 | 47 | 77 |
 | 45 | 30 | 35 | 64 |
 | 46 | 21 | 36 | 48 |
+| 47 | 36 | 38 | 109 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes
