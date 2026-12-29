@@ -51,6 +51,15 @@ def main():
             if case["id"] != args.id:
                 continue
             stream = case.get("stream")
+            if stream == "late" and (args.stdin or args.file):
+                from exploratory_streams import review_eight
+
+                if args.file and args.file != "in":
+                    parser.error("input file is absent from this case")
+                sys.stdout.buffer.write(
+                    review_eight(case["seed"], case["rows"], case["kind"])
+                )
+                return
             if stream in ("requests", "sparse") and (args.stdin or args.file):
                 from exploratory_streams import review_six, review_seven
 

@@ -395,3 +395,33 @@ def review_seven(seed, rows, kind):
     elif kind == "badutf":
         lines[rows - rows // 10] = '{"id":9,"g":"\udcff"}'
     return ("\n".join(lines) + "\n").encode("utf-8", "surrogateescape")
+
+
+def review_eight(seed, rows, kind):
+    """Recreate the late-binding tests in the eighth independent review."""
+    rng = random.Random(seed)
+    lines = []
+    for i in range(1, rows + 1):
+        row = {
+            "id": i,
+            "g": f"g{rng.randint(0, 7)}",
+            "v": rng.choice([
+                rng.randint(-99, 9999), rng.randint(0, 400) / 4,
+                str(rng.randint(1, 50)), None,
+            ]),
+        }
+        if kind != "sparse" or i > rows * 0.6:
+            row["m"] = (
+                {"p": rng.randint(0, 9), "d": {"q": rng.randint(0, 3)}}
+                if rng.random() < 0.8 else {}
+            )
+        if rng.random() < 0.5:
+            row["l"] = [rng.randint(0, 9) for _ in range(rng.randint(0, 4))]
+        if rng.random() < 0.3:
+            row["s"] = "é,x" * rng.randint(1, 3)
+        lines.append(json.dumps(row, ensure_ascii=False))
+    if kind == "badjson":
+        lines[int(rows * 0.7)] = '{"id":oops}'
+    elif kind == "bad8":
+        lines[int(rows * 0.7)] = '{"id":7,"s":"\udce9"}'
+    return ("\n".join(lines) + "\n").encode("utf-8", "surrogateescape")

@@ -441,6 +441,44 @@ TypeScript and Perl differed in 652 of the small cases and 18 of the 20
 stream comparisons available for both. These counts include key order
 and language differences.
 
+### Eighth independent review
+
+A fresh Claude Opus 5.6 session tested
+[8857ba5](https://github.com/benbernard/RecordStream/tree/8857ba5dc29f54315f01d513b1270da46cfc3f57)
+on Linux x86-64 and verified SHA-256
+`2c94e8ac6ddbddf3483b0f57595c8e6142804fc823e498780bef586f4dcd5125`.
+It found no high issue and two medium issues. Of 1,001 probes, 595
+matched successful results, 202 matched failures and 204 disagreed.
+Some invalid arguments came from the test generator. The reviewer
+repeated the affected small cases with corrected options. Across 905
+small cases, 827 TypeScript results differed from Perl. The 96 stream
+tests compared native and Perl only. They used 5,000 records per seed
+(61803, 27182 and 16180), including malformed input at record 3,501.
+
+| Medium finding | Examples | Change |
+|---|---:|---|
+| Reading a missing field can create it before an abbreviated assignment target resolves. | 22 | Evaluate the source first. In `{{cpu}}={{cpu_total}}*2` on an empty first record, bind `cpu` to the newly created `cpu_total`. Reuse that binding for later rows and aggregate operands in the same process. Clear it at an external program boundary. |
+| An array selector on an object could print an incomplete total and exit successfully. | 15 | Check the shape at each component of a path like `d/#0`, including when it changes after earlier successful reads. Stop on an incompatible container. |
+
+On [c725719](https://github.com/benbernard/RecordStream/tree/c725719f3cc60f56e9efb881d70b154af025a3b5)
+all 37 medium examples matched. Of the 204 disagreements, 69 matched,
+87 were intended and 48 were still open at that point. Perl joins
+escaped key-group components without escaping embedded slashes again.
+Native now follows that rule for grouped columns, while direct aggregate
+operands keep literal slashes. Other corrections cover trailing entry
+delimiters in `fromkv`, array sources and failed shell commands in
+`chain`, and unexpected file operands inside `multiplex`.
+
+All three late syntax-error tests emitted 3,500 equal decoded rows over
+a pipe. Byte differences remained in whole-valued numeric operands.
+The status for a named file containing malformed JSON remained 255
+instead of Perl's 25. Rejecting malformed UTF-8 uses status 2 and can
+leave a valid prefix, including a partial total through an external
+program. Check the pipeline status before using that total.
+
+The reviewer exceeded the suggested 200–400 probes. This run did not
+exercise remote services, interactive interfaces or other platforms.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -456,20 +494,21 @@ will always match. `at_review` and `replay` give the differing dimensions.
 classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
-reviews two and four through seven on [8857ba5](https://github.com/benbernard/RecordStream/tree/8857ba5dc29f54315f01d513b1270da46cfc3f57).
+reviews two and four through eight on [c725719](https://github.com/benbernard/RecordStream/tree/c725719f3cc60f56e9efb881d70b154af025a3b5).
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
 
 | Review | Fixed | Intended | Open bug |
 |---|---:|---:|---:|
-| 1 | 2,327 | 409 | 485 |
-| 2 | 3,175 | 552 | 923 |
-| 3 | 272 | 251 | 77 |
+| 1 | 2,359 | 409 | 453 |
+| 2 | 3,188 | 553 | 909 |
+| 3 | 273 | 251 | 76 |
 | 4 | 137 | 142 | 41 |
 | 5 | 81 | 99 | 20 |
 | 6 | 56 | 81 | 20 |
-| 7 | 69 | 159 | 20 |
+| 7 | 71 | 159 | 18 |
+| 8 | 69 | 87 | 48 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes

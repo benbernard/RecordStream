@@ -163,7 +163,7 @@ id,command,at_review,replay,classification,reason
 1/xs1/2990,xform,out,out,open bug,xform expression or field coercion
 1/xs2/6,grep,out,out,open bug,grep expression or field coercion
 1/xs2/63,xform,out,out,open bug,xform expression or field coercion
-1/xs2/106,xform,out,out,open bug,xform expression or field coercion
+1/xs2/106,xform,out,match,fixed,matches on replay
 1/xs2/192,grep,out,out,open bug,grep expression or field coercion
 1/xs2/204,grep,out,out,open bug,grep expression or field coercion
 1/xs2/205,xform,out,out,open bug,xform regex semantics
@@ -203,7 +203,7 @@ id,command,at_review,replay,classification,reason
 1/xs2/1078,xform,match,out,open bug,xform expression or field coercion
 1/xs2/1105,xform,out,out,open bug,xform expression or field coercion
 1/xs2/1111,eval,out,match,fixed,matches on replay
-1/xs2/1150,xform,out,out,open bug,xform string semantics
+1/xs2/1150,xform,out,match,fixed,matches on replay
 1/xs2/1154,xform,out,match,fixed,matches on replay
 1/xs2/1169,grep,out,out,open bug,grep expression or field coercion
 1/xs2/1184,xform,out,out,open bug,xform regex semantics
@@ -1978,37 +1978,37 @@ id,command,at_review,replay,classification,reason
 1/csv/485,fromcsv,out,match,fixed,matches on replay
 1/csv/486,fromcsv,out+rc+diagnostic,out,intended,UTF-8 encoding
 1/csv/499,fromcsv,out,out,intended,UTF-8 encoding
-1/split/2,fromsplit,diagnostic,diagnostic,open bug,undefined value diagnostic
+1/split/2,fromsplit,diagnostic,match,fixed,matches on replay
 1/split/15,fromsplit,out,out,open bug,fromsplit record bytes
 1/split/48,fromsplit,out,out,open bug,fromsplit record bytes
-1/split/52,fromsplit,diagnostic,diagnostic,open bug,undefined value diagnostic
-1/split/80,fromsplit,out+diagnostic,out+diagnostic,open bug,fromsplit record bytes
-1/split/162,fromsplit,out+diagnostic,out+diagnostic,open bug,fromsplit record bytes
+1/split/52,fromsplit,diagnostic,match,fixed,matches on replay
+1/split/80,fromsplit,out+diagnostic,out,open bug,fromsplit record bytes
+1/split/162,fromsplit,out+diagnostic,out,open bug,fromsplit record bytes
 1/split/165,fromsplit,out,out,open bug,fromsplit record bytes
 1/split/175,fromsplit,out,out,open bug,fromsplit record bytes
-1/split/190,fromsplit,out+diagnostic,out+diagnostic,open bug,fromsplit record bytes
-1/split/201,fromsplit,diagnostic,diagnostic,open bug,undefined value diagnostic
-1/split/229,fromsplit,out+diagnostic,out+diagnostic,open bug,fromsplit record bytes
-1/split/234,fromsplit,diagnostic,diagnostic,open bug,undefined value diagnostic
+1/split/190,fromsplit,out+diagnostic,out,open bug,fromsplit record bytes
+1/split/201,fromsplit,diagnostic,match,fixed,matches on replay
+1/split/229,fromsplit,out+diagnostic,out,open bug,fromsplit record bytes
+1/split/234,fromsplit,diagnostic,match,fixed,matches on replay
 1/split/238,fromsplit,out,out,open bug,fromsplit record bytes
-1/split/239,fromsplit,diagnostic,diagnostic,open bug,undefined value diagnostic
+1/split/239,fromsplit,diagnostic,match,fixed,matches on replay
 1/split/257,fromsplit,out,out,open bug,fromsplit record bytes
 1/split/271,fromsplit,out,out,open bug,fromsplit record bytes
 1/split/284,fromsplit,out,out,open bug,fromsplit record bytes
 1/split/290,fromsplit,out,out,open bug,fromsplit record bytes
 1/split/316,fromsplit,out,out,open bug,fromsplit record bytes
-1/split/320,fromsplit,diagnostic,diagnostic,open bug,undefined value diagnostic
+1/split/320,fromsplit,diagnostic,match,fixed,matches on replay
 1/split/335,fromsplit,out,out,open bug,fromsplit record bytes
-1/split/349,fromsplit,diagnostic,diagnostic,open bug,undefined value diagnostic
+1/split/349,fromsplit,diagnostic,match,fixed,matches on replay
 1/split/351,fromsplit,out,out,open bug,fromsplit record bytes
 1/split/365,fromsplit,out,out,open bug,fromsplit record bytes
-1/split/368,fromsplit,out+diagnostic,out+diagnostic,open bug,fromsplit record bytes
+1/split/368,fromsplit,out+diagnostic,out,open bug,fromsplit record bytes
 1/split/369,fromsplit,out,out,open bug,fromsplit record bytes
-1/split/386,fromsplit,out+diagnostic,out+diagnostic,open bug,fromsplit record bytes
-1/split/387,fromsplit,diagnostic,diagnostic,open bug,undefined value diagnostic
+1/split/386,fromsplit,out+diagnostic,out,open bug,fromsplit record bytes
+1/split/387,fromsplit,diagnostic,match,fixed,matches on replay
 1/split/397,fromsplit,out,out,open bug,fromsplit record bytes
 1/split/420,fromsplit,out,out,open bug,fromsplit record bytes
-1/split/476,fromsplit,diagnostic,diagnostic,open bug,undefined value diagnostic
+1/split/476,fromsplit,diagnostic,match,fixed,matches on replay
 1/split/499,fromsplit,out,out,open bug,fromsplit record bytes
 1/re/0,fromre,out+rc+diagnostic,match,fixed,matches on replay
 1/re/5,fromre,out+rc+diagnostic,match,fixed,matches on replay
@@ -2177,7 +2177,7 @@ id,command,at_review,replay,classification,reason
 1/json/242,sort,out,match,fixed,matches on replay
 1/json/245,sort,out,match,fixed,matches on replay
 1/json/247,totable,out,out,open bug,totable formatting or field selection
-1/json/264,tocsv,diagnostic,diagnostic,open bug,undefined value diagnostic
+1/json/264,tocsv,diagnostic,match,fixed,matches on replay
 1/json/269,grep,out,out,open bug,grep expression or field coercion
 1/json/275,delta,out+diagnostic,out+diagnostic,open bug,delta record bytes
 1/json/276,grep,diagnostic,diagnostic,intended,valid Unicode output
@@ -2219,7 +2219,7 @@ id,command,at_review,replay,classification,reason
 1/json/409,sort,out+diagnostic,diagnostic,intended,valid Unicode output
 1/json/415,totable,out+rc+diagnostic,match,fixed,matches on replay
 1/json/424,sort,out,out,open bug,sort order or missing fields
-1/json/428,tocsv,diagnostic,diagnostic,open bug,undefined value diagnostic
+1/json/428,tocsv,diagnostic,match,fixed,matches on replay
 1/json/433,grep,out,out,intended,UTF-8 encoding
 1/json/437,delta,out,out,intended,arithmetic on process-specific references
 1/json/439,sort,out,match,fixed,matches on replay
@@ -2255,7 +2255,7 @@ id,command,at_review,replay,classification,reason
 1/json/524,sort,out,match,fixed,matches on replay
 1/json/528,toprettyprint,out+rc+diagnostic,match,fixed,matches on replay
 1/json/531,sort,out,match,fixed,matches on replay
-1/json/541,tocsv,diagnostic,diagnostic,open bug,undefined value diagnostic
+1/json/541,tocsv,diagnostic,match,fixed,matches on replay
 1/json/543,sort,out,match,fixed,matches on replay
 1/json/544,sort,out,out,intended,UTF-8 encoding
 1/json/548,grep,out+diagnostic,out+diagnostic,open bug,grep expression or field coercion
@@ -2352,13 +2352,13 @@ id,command,at_review,replay,classification,reason
 1/bad/460,sort,out,match,fixed,matches on replay
 1/bad/467,tohtml,rc,rc,intended,Perl die inherited unrelated errno
 1/bad/473,collate,diagnostic,diagnostic,intended,valid Unicode output
-1/bad/476,tocsv,diagnostic,diagnostic,open bug,undefined value diagnostic
+1/bad/476,tocsv,diagnostic,match,fixed,matches on replay
 1/bad/485,sort,out,match,fixed,matches on replay
 1/bad/489,tohtml,out+rc+diagnostic,match,fixed,matches on replay
 1/bad/492,grep,diagnostic,diagnostic,intended,valid Unicode output
 1/bad/499,toprettyprint,out+rc+diagnostic,match,fixed,matches on replay
 1/bad/516,xform,rc,rc,intended,Perl die inherited unrelated errno
-1/bad/520,tocsv,out+diagnostic,diagnostic,open bug,undefined value diagnostic
+1/bad/520,tocsv,out+diagnostic,match,fixed,matches on replay
 1/bad/525,totable,out+diagnostic,out+diagnostic,intended,Unicode display width
 1/bad/534,xform,out+diagnostic,out+diagnostic,open bug,xform expression result
 1/bad/544,grep,out+diagnostic,out+diagnostic,open bug,grep expression result
@@ -2735,7 +2735,7 @@ id,command,at_review,replay,classification,reason
 1/stats/492,collate,out,out,intended,centered wide statistics
 1/keys/7,sort,out+rc,match,fixed,matches on replay
 1/keys/10,chain,out,match,fixed,matches on replay
-1/keys/15,xform,out,out,open bug,xform expression or field coercion
+1/keys/15,xform,out,match,fixed,matches on replay
 1/keys/16,tocsv,out,match,fixed,matches on replay
 1/keys/18,xform,out,match,fixed,matches on replay
 1/keys/19,chain,out+rc+diagnostic,match,fixed,matches on replay
@@ -2768,7 +2768,7 @@ id,command,at_review,replay,classification,reason
 1/keys/87,sort,out+rc+diagnostic,match,fixed,matches on replay
 1/keys/89,tocsv,out,match,fixed,matches on replay
 1/keys/90,collate,out+rc+diagnostic,match,fixed,matches on replay
-1/keys/93,xform,out,out,open bug,xform expression or field coercion
+1/keys/93,xform,out,match,fixed,matches on replay
 1/keys/94,sort,out+rc,match,fixed,matches on replay
 1/keys/97,tocsv,out+rc+diagnostic,match,fixed,matches on replay
 1/keys/98,chain,out+rc+diagnostic,match,fixed,matches on replay
@@ -2785,11 +2785,11 @@ id,command,at_review,replay,classification,reason
 1/keys/137,tocsv,out+rc+diagnostic,match,fixed,matches on replay
 1/keys/138,chain,out+diagnostic,match,fixed,matches on replay
 1/keys/143,chain,out+rc+diagnostic,match,fixed,matches on replay
-1/keys/145,tocsv,out,match,fixed,matches on replay
+1/keys/145,tocsv,out,out+rc+diagnostic,open bug,tocsv valid invocation rejected
 1/keys/152,chain,out+rc,match,fixed,matches on replay
 1/keys/159,tocsv,out+rc+diagnostic,match,fixed,matches on replay
 1/keys/161,sort,out,match,fixed,matches on replay
-1/keys/163,chain,out+rc,out+rc,open bug,invalid array access status
+1/keys/163,chain,out+rc,match,fixed,matches on replay
 1/keys/165,collate,out,match,fixed,matches on replay
 1/keys/166,sort,out,match,fixed,matches on replay
 1/keys/170,tocsv,out+rc+diagnostic,match,fixed,matches on replay
@@ -2812,7 +2812,7 @@ id,command,at_review,replay,classification,reason
 1/keys/221,xform,out,match,fixed,matches on replay
 1/keys/222,chain,out+rc+diagnostic,match,fixed,matches on replay
 1/keys/226,chain,rc,match,fixed,matches on replay
-1/keys/231,tocsv,out+rc+diagnostic,out+rc+diagnostic,open bug,invalid array access status
+1/keys/231,tocsv,out+rc+diagnostic,match,fixed,matches on replay
 1/keys/234,chain,out,match,fixed,matches on replay
 1/keys/238,collate,out,match,fixed,matches on replay
 1/keys/240,sort,out+diagnostic,match,fixed,matches on replay
@@ -2824,10 +2824,10 @@ id,command,at_review,replay,classification,reason
 1/keys/260,xform,out+rc+diagnostic,match,fixed,matches on replay
 1/keys/261,chain,rc,match,fixed,matches on replay
 1/keys/268,tocsv,out+rc+diagnostic,match,fixed,matches on replay
-1/keys/274,xform,out,out,open bug,xform expression or field coercion
+1/keys/274,xform,out,match,fixed,matches on replay
 1/keys/276,tocsv,out,match,fixed,matches on replay
 1/keys/277,chain,out,match,fixed,matches on replay
-1/keys/278,xform,out,out,open bug,xform expression or field coercion
+1/keys/278,xform,out,match,fixed,matches on replay
 1/keys/287,xform,out,match,fixed,matches on replay
 1/keys/289,chain,out+rc+diagnostic,match,fixed,matches on replay
 1/keys/290,chain,out,match,fixed,matches on replay
@@ -2913,7 +2913,7 @@ id,command,at_review,replay,classification,reason
 1/keys/521,chain,out,match,fixed,matches on replay
 1/keys/523,collate,out+rc+diagnostic,match,fixed,matches on replay
 1/keys/527,tocsv,out+rc+diagnostic,match,fixed,matches on replay
-1/keys/528,sort,out+rc,out+rc,open bug,invalid array access status
+1/keys/528,sort,out+rc,match,fixed,matches on replay
 1/keys/529,tocsv,out+rc+diagnostic,match,fixed,matches on replay
 1/keys/536,chain,out,match,fixed,matches on replay
 1/keys/547,sort,out+rc,match,fixed,matches on replay
@@ -2929,7 +2929,7 @@ id,command,at_review,replay,classification,reason
 1/keys/582,tocsv,out+rc+diagnostic,match,fixed,matches on replay
 1/keys/592,chain,out+rc+diagnostic,match,fixed,matches on replay
 1/keys/593,tocsv,out,match,fixed,matches on replay
-1/keys/595,xform,out,out,open bug,xform expression or field coercion
+1/keys/595,xform,out,match,fixed,matches on replay
 1/keys/600,sort,out+rc,match,fixed,matches on replay
 1/keys/604,chain,out,match,fixed,matches on replay
 1/keys/606,chain,out,match,fixed,matches on replay
@@ -2969,7 +2969,7 @@ id,command,at_review,replay,classification,reason
 1/keys/716,chain,out,match,fixed,matches on replay
 1/keys/719,sort,out+rc,match,fixed,matches on replay
 1/keys/724,sort,out,match,fixed,matches on replay
-1/keys/737,tocsv,out+rc+diagnostic,out,open bug,tocsv record bytes
+1/keys/737,tocsv,out+rc+diagnostic,match,fixed,matches on replay
 1/keys/739,xform,out+rc+diagnostic,match,fixed,matches on replay
 1/keys/747,sort,out+rc,match,fixed,matches on replay
 1/keys/748,tocsv,out+rc+diagnostic,match,fixed,matches on replay
@@ -3003,13 +3003,13 @@ id,command,at_review,replay,classification,reason
 1/keys/834,sort,out,match,fixed,matches on replay
 1/keys/835,chain,out,match,fixed,matches on replay
 1/keys/837,tocsv,out,match,fixed,matches on replay
-1/keys/839,chain,out,out,open bug,chain record bytes
+1/keys/839,chain,out,match,fixed,matches on replay
 1/keys/840,chain,out+rc,match,fixed,matches on replay
 1/keys/843,chain,out,match,fixed,matches on replay
 1/keys/845,sort,out+diagnostic,match,fixed,matches on replay
 1/keys/846,tocsv,out,match,fixed,matches on replay
 1/keys/848,xform,out,match,fixed,matches on replay
-1/keys/850,tocsv,out+rc+diagnostic,out+rc+diagnostic,open bug,invalid array access status
+1/keys/850,tocsv,out+rc+diagnostic,match,fixed,matches on replay
 1/keys/857,chain,out,match,fixed,matches on replay
 1/keys/862,collate,out,match,fixed,matches on replay
 1/keys/865,xform,out,match,fixed,matches on replay
@@ -3025,13 +3025,13 @@ id,command,at_review,replay,classification,reason
 1/keys/890,sort,out+rc+diagnostic,match,fixed,matches on replay
 1/keys/891,collate,out,match,fixed,matches on replay
 1/keys/892,sort,out+rc,match,fixed,matches on replay
-1/keys/893,xform,out,out,open bug,xform expression or field coercion
+1/keys/893,xform,out,match,fixed,matches on replay
 1/keys/894,chain,out+rc+diagnostic,match,fixed,matches on replay
 1/keys/895,xform,out+rc+diagnostic,match,fixed,matches on replay
 1/keys/896,eval,out+rc+diagnostic,match,fixed,matches on replay
 1/keys/898,tocsv,out+rc+diagnostic,match,fixed,matches on replay
 1/keys/900,eval,out,match,fixed,matches on replay
-1/keys/904,xform,out,out,open bug,xform expression or field coercion
+1/keys/904,xform,out,match,fixed,matches on replay
 1/keys/907,tocsv,out+rc+diagnostic,match,fixed,matches on replay
 1/keys/909,chain,out,match,fixed,matches on replay
 1/keys/911,chain,out+rc+diagnostic,match,fixed,matches on replay
@@ -3048,7 +3048,7 @@ id,command,at_review,replay,classification,reason
 1/keys/948,chain,out,match,fixed,matches on replay
 1/keys/949,xform,out+rc+diagnostic,match,fixed,matches on replay
 1/keys/955,chain,out,match,fixed,matches on replay
-1/keys/956,tocsv,out+rc+diagnostic,match,fixed,matches on replay
+1/keys/956,tocsv,out+rc+diagnostic,out+rc+diagnostic,open bug,tocsv valid invocation rejected
 1/keys/958,collate,out,match,fixed,matches on replay
 1/keys/960,chain,out,match,fixed,matches on replay
 1/keys/961,chain,out+diagnostic,match,fixed,matches on replay
@@ -3057,7 +3057,7 @@ id,command,at_review,replay,classification,reason
 1/keys/973,chain,out,out+rc+diagnostic,open bug,chain valid invocation rejected
 1/keys/974,chain,out+rc+diagnostic,match,fixed,matches on replay
 1/keys/978,collate,out+rc+diagnostic,match,fixed,matches on replay
-1/keys/979,sort,out+rc,out+rc,open bug,invalid array access status
+1/keys/979,sort,out+rc,match,fixed,matches on replay
 1/keys/985,tocsv,out,match,fixed,matches on replay
 1/keys/986,sort,out,match,fixed,matches on replay
 1/keys/992,chain,out+rc+diagnostic,match,fixed,matches on replay
@@ -3068,7 +3068,7 @@ id,command,at_review,replay,classification,reason
 1/keys/1009,eval,out+rc+diagnostic,match,fixed,matches on replay
 1/keys/1014,collate,out+rc+diagnostic,match,fixed,matches on replay
 1/keys/1016,tocsv,out,match,fixed,matches on replay
-1/keys/1021,chain,out+rc+diagnostic,out+rc+diagnostic,open bug,invalid array access status
+1/keys/1021,chain,out+rc+diagnostic,match,fixed,matches on replay
 1/keys/1023,sort,out,match,fixed,matches on replay
 1/keys/1028,sort,out,match,fixed,matches on replay
 1/keys/1034,chain,out,match,fixed,matches on replay
@@ -3089,7 +3089,7 @@ id,command,at_review,replay,classification,reason
 1/keys/1075,collate,out,match,fixed,matches on replay
 1/keys/1078,sort,out+rc,match,fixed,matches on replay
 1/keys/1084,xform,out+rc+diagnostic,match,fixed,matches on replay
-1/keys/1085,chain,out+rc+diagnostic,out+rc+diagnostic,open bug,invalid array access status
+1/keys/1085,chain,out+rc+diagnostic,match,fixed,matches on replay
 1/keys/1089,sort,out,match,fixed,matches on replay
 1/keys/1091,collate,out+rc+diagnostic,match,fixed,matches on replay
 1/keys/1095,sort,out,match,fixed,matches on replay
@@ -3103,12 +3103,12 @@ id,command,at_review,replay,classification,reason
 1/keys/1128,xform,out+rc+diagnostic,match,fixed,matches on replay
 1/keys/1129,chain,out,match,fixed,matches on replay
 1/keys/1130,tocsv,out,match,fixed,matches on replay
-1/keys/1136,tocsv,out+rc+diagnostic,out+rc+diagnostic,open bug,invalid array access status
+1/keys/1136,tocsv,out+rc+diagnostic,match,fixed,matches on replay
 1/keys/1158,collate,out,match,fixed,matches on replay
 1/keys/1159,chain,out,match,fixed,matches on replay
 1/keys/1160,tocsv,out,match,fixed,matches on replay
 1/keys/1161,tocsv,out,match,fixed,matches on replay
-1/keys/1163,chain,out,out,open bug,chain record bytes
+1/keys/1163,chain,out,match,fixed,matches on replay
 1/keys/1164,tocsv,out+rc+diagnostic,match,fixed,matches on replay
 1/keys/1166,tocsv,out,match,fixed,matches on replay
 1/keys/1171,collate,out,match,fixed,matches on replay
@@ -3221,10 +3221,10 @@ id,command,at_review,replay,classification,reason
 1/regex/254,eval,out,out,open bug,eval regex semantics
 1/regex/255,eval,out,out,open bug,eval regex semantics
 2/chain/ascii3/1,chain,out+rc+err,match,fixed,matches on replay
-2/chain/ascii3/4,chain,out+rc+err,out+rc+err,open bug,chain valid invocation rejected
+2/chain/ascii3/4,chain,out+rc+err,out+err,open bug,chain record bytes
 2/chain/ascii3/6,chain,out+rc+err,match,fixed,matches on replay
-2/chain/ascii3/7,chain,out+rc+err,out+rc+err,open bug,chain valid invocation rejected
-2/chain/ascii3/10,chain,out+rc+err,out+rc+err,open bug,chain valid invocation rejected
+2/chain/ascii3/7,chain,out+rc+err,err,open bug,chain diagnostic class
+2/chain/ascii3/10,chain,out+rc+err,err,open bug,chain diagnostic class
 2/chain/ascii3/11,chain,out,out,open bug,chain record bytes
 2/chain/ascii3/13,chain,out,rc,open bug,chain invalid input or invocation
 2/chain/ascii3/16,chain,rc,match,fixed,matches on replay
@@ -3236,8 +3236,8 @@ id,command,at_review,replay,classification,reason
 2/chain/ascii3/32,chain,rc,match,fixed,matches on replay
 2/chain/ascii3/35,chain,out+rc+err,match,fixed,matches on replay
 2/chain/ascii3/37,chain,out+rc+err,match,fixed,matches on replay
-2/chain/ascii3/42,chain,out+rc+err,out+rc+err,open bug,chain valid invocation rejected
-2/chain/ascii3/45,chain,out+rc+err,out+rc+err,open bug,chain valid invocation rejected
+2/chain/ascii3/42,chain,out+rc+err,err,open bug,chain diagnostic class
+2/chain/ascii3/45,chain,out+rc+err,err,open bug,chain diagnostic class
 2/chain/ascii3/48,chain,out+rc+err,match,fixed,matches on replay
 2/chain/ascii3/50,chain,out+rc+err,match,fixed,matches on replay
 2/chain/ascii3/53,chain,out+rc+err,match,fixed,matches on replay
@@ -3247,7 +3247,7 @@ id,command,at_review,replay,classification,reason
 2/chain/ascii3/60,chain,out+rc+err,match,fixed,matches on replay
 2/chain/ascii3/63,chain,out,match,fixed,matches on replay
 2/chain/ascii3/65,chain,warn,match,fixed,matches on replay
-2/chain/ascii3/67,chain,out+rc+err,out+rc+err,open bug,chain valid invocation rejected
+2/chain/ascii3/67,chain,out+rc+err,out+err,open bug,chain record bytes
 2/chain/ascii3/73,chain,out+rc+err,match,fixed,matches on replay
 2/chain/ascii3/75,chain,out+rc+err,match,fixed,matches on replay
 2/chain/ascii3/77,chain,rc,match,fixed,matches on replay
@@ -3263,11 +3263,11 @@ id,command,at_review,replay,classification,reason
 2/chain/ascii3/93,chain,out,out,open bug,chain record bytes
 2/chain/ascii3/96,chain,out,out,open bug,chain record bytes
 2/chain/ascii3/97,chain,out+rc+err,match,fixed,matches on replay
-2/chain/ascii3/98,chain,out+rc+err,out+rc+err,open bug,chain valid invocation rejected
+2/chain/ascii3/98,chain,out+rc+err,err,open bug,chain diagnostic class
 2/chain/ascii3/102,chain,out+rc+err,match,fixed,matches on replay
-2/chain/ascii3/109,chain,out+rc+err,out+rc+err,open bug,chain valid invocation rejected
-2/chain/ascii3/112,chain,rc+err,rc+err,open bug,chain valid invocation rejected
-2/chain/ascii3/115,chain,out+rc+err,out+rc+err,open bug,chain valid invocation rejected
+2/chain/ascii3/109,chain,out+rc+err,err,open bug,chain diagnostic class
+2/chain/ascii3/112,chain,rc+err,out+err,intended,Perl output varied across identical inputs
+2/chain/ascii3/115,chain,out+rc+err,out+err,open bug,chain record bytes
 2/chain/ascii3/116,chain,out,match,fixed,matches on replay
 2/chain/ascii3/123,chain,out+rc+err,match,fixed,matches on replay
 2/chain/ascii3/125,chain,out,match,fixed,matches on replay
@@ -3276,13 +3276,13 @@ id,command,at_review,replay,classification,reason
 2/chain/ascii3/130,chain,out,match,fixed,matches on replay
 2/chain/ascii3/131,chain,out,fmt,open bug,chain JSON representation
 2/chain/ascii3/140,chain,out+rc+err,match,fixed,matches on replay
-2/chain/ascii3/143,chain,out,out,open bug,chain record bytes
+2/chain/ascii3/143,chain,out,match,fixed,matches on replay
 2/chain/ascii3/147,chain,out+warn,out+warn,open bug,chain record bytes
 2/chain/ascii3/148,chain,out,match,fixed,matches on replay
 2/chain/ascii3/149,chain,rc,match,fixed,matches on replay
 2/chain/ascii3/151,chain,out+rc+err,match,fixed,matches on replay
 2/chain/ascii3/154,chain,out+warn,out,open bug,chain record bytes
-2/chain/ascii3/156,chain,out+rc+err,out+rc+err,open bug,chain valid invocation rejected
+2/chain/ascii3/156,chain,out+rc+err,out+err,open bug,chain record bytes
 2/chain/ascii3/160,chain,out+rc+err,match,fixed,matches on replay
 2/chain/ascii3/161,chain,out,match,fixed,matches on replay
 2/chain/ascii3/162,chain,out,match,fixed,matches on replay
@@ -3298,14 +3298,14 @@ id,command,at_review,replay,classification,reason
 2/chain/ascii3/187,chain,warn,match,fixed,matches on replay
 2/chain/ascii3/191,chain,out+rc+err,match,fixed,matches on replay
 2/chain/ascii3/193,chain,out+rc+err,match,fixed,matches on replay
-2/chain/ascii3/194,chain,out+rc+err,out+rc+err,open bug,chain valid invocation rejected
+2/chain/ascii3/194,chain,out+rc+err,out+err,open bug,chain record bytes
 2/chain/ascii3/195,chain,out+rc+err,match,fixed,matches on replay
 2/chain/ascii3/197,chain,out,match,fixed,matches on replay
 2/chain/ascii3/199,chain,out+rc+err,match,fixed,matches on replay
 2/chain/ascii3/200,chain,out+rc+err,match,fixed,matches on replay
 2/chain/ascii3/202,chain,out+rc+err,match,fixed,matches on replay
 2/chain/ascii3/204,chain,rc,match,fixed,matches on replay
-2/chain/ascii3/211,chain,out,out,open bug,chain record bytes
+2/chain/ascii3/211,chain,out,match,fixed,matches on replay
 2/chain/ascii3/213,chain,out,match,fixed,matches on replay
 2/chain/ascii3/216,chain,out+rc+err,match,fixed,matches on replay
 2/chain/ascii3/219,chain,out,match,fixed,matches on replay
@@ -3541,7 +3541,7 @@ id,command,at_review,replay,classification,reason
 2/cli/ascii3/47,topn,out+rc+err,match,fixed,matches on replay
 2/cli/ascii3/48,multiplex,out+rc+err,out+rc+err,open bug,multiplex delimiter status
 2/cli/ascii3/52,topn,out+rc+err,err,open bug,topn diagnostic class
-2/cli/ascii3/53,chain,out+rc+err,out+rc+err,open bug,chain valid invocation rejected
+2/cli/ascii3/53,chain,out+rc+err,err,open bug,chain diagnostic class
 2/cli/ascii3/54,chain,out,out,open bug,chain record bytes
 2/cli/ascii3/55,grep,out+rc+err,out+rc+err,open bug,grep invalid input or invocation
 2/cli/ascii3/56,chain,out,match,fixed,matches on replay
@@ -3551,7 +3551,7 @@ id,command,at_review,replay,classification,reason
 2/cli/ascii3/68,grep,err,err,open bug,file opening diagnostic
 2/cli/ascii3/69,chain,out,out,open bug,chain record bytes
 2/cli/ascii3/71,topn,out+rc+err,err,open bug,topn diagnostic class
-2/cli/ascii3/73,chain,out+rc+err,out+rc+err,open bug,chain valid invocation rejected
+2/cli/ascii3/73,chain,out+rc+err,err,open bug,chain diagnostic class
 2/cli/ascii3/76,grep,out+err,out+err,open bug,grep expression or field coercion
 2/cli/ascii3/79,collate,out+rc+err,out+rc+err,open bug,collate valid invocation rejected
 2/cli/ascii3/80,totable,out+rc+err,out+rc+err,open bug,totable valid invocation rejected
@@ -4420,7 +4420,7 @@ id,command,at_review,replay,classification,reason
 2/curated-misc3/71,topn,out+rc+err,err,open bug,topn diagnostic class
 2/curated-misc3/73,collate,out+rc,match,fixed,matches on replay
 2/curated-misc3/74,collate,out+rc+err,match,fixed,matches on replay
-2/curated-misc3/76,collate,out+rc+err,out+rc+err,open bug,collate valid invocation rejected
+2/curated-misc3/76,collate,out+rc+err,err,open bug,collate diagnostic class
 2/curated-misc3/84,collate,out+warn,err,open bug,collate diagnostic class
 2/curated-misc3/85,collate,warn,match,fixed,matches on replay
 2/curated-misc3/88,collate,warn,match,fixed,matches on replay
@@ -5851,7 +5851,7 @@ id,command,at_review,replay,classification,reason
 2/json/r1/46,sort,err,match,fixed,matches on replay
 2/json/r1/47,collate,err,match,fixed,matches on replay
 2/json/r1/48,totable,err,match,fixed,matches on replay
-2/json/r1/49,tocsv,warn,warn,open bug,undefined value diagnostic
+2/json/r1/49,tocsv,warn,match,fixed,matches on replay
 2/json/r1/50,collate,err,match,fixed,matches on replay
 2/json/r1/52,flatten,err,match,fixed,matches on replay
 2/json/r1/53,decollate,rc+err,rc+err,intended,Perl die inherited unrelated errno
@@ -6189,7 +6189,7 @@ id,command,at_review,replay,classification,reason
 2/keyspec/ascii3/109,toprettyprint,out+rc+err,out,open bug,toprettyprint formatting or field selection
 2/keyspec/ascii3/113,delta,out,match,fixed,matches on replay
 2/keyspec/ascii3/116,eval,out+warn,out+warn,open bug,eval expression or field coercion
-2/keyspec/ascii3/117,collate,out,out,open bug,grouping or aggregate value
+2/keyspec/ascii3/117,collate,out,match,fixed,matches on replay
 2/keyspec/ascii3/120,tocsv,out+rc+err,match,fixed,matches on replay
 2/keyspec/ascii3/122,decollate,rc+err,match,fixed,matches on replay
 2/keyspec/ascii3/123,grep,out+rc+err,match,fixed,matches on replay
@@ -6207,7 +6207,7 @@ id,command,at_review,replay,classification,reason
 2/keyspec/ascii3/142,flatten,out+rc+err,match,fixed,matches on replay
 2/keyspec/ascii3/147,xform,out,match,fixed,matches on replay
 2/keyspec/ascii3/148,delta,out,match,fixed,matches on replay
-2/keyspec/ascii3/150,topn,out+warn,out+warn,open bug,topn record bytes
+2/keyspec/ascii3/150,topn,out+warn,out+rc+err,open bug,topn valid invocation rejected
 2/keyspec/ascii3/154,totable,out+rc+err,match,fixed,matches on replay
 2/keyspec/ascii3/155,xform,out,out,intended,Perl output varied across identical inputs
 2/keyspec/ascii3/157,sort,out+warn,match,fixed,matches on replay
@@ -6225,7 +6225,7 @@ id,command,at_review,replay,classification,reason
 2/keyspec/ascii3/183,xform,out+rc+err,out+rc+err,open bug,invalid keyspec container status
 2/keyspec/ascii3/184,flatten,out+rc+err,out+rc+err,open bug,flatten invalid input or invocation
 2/keyspec/ascii3/185,xform,out,match,fixed,matches on replay
-2/keyspec/ascii3/186,tocsv,out+rc+err,out+rc+err,open bug,invalid array access status
+2/keyspec/ascii3/186,tocsv,out+rc+err,match,fixed,matches on replay
 2/keyspec/ascii3/188,toprettyprint,out+rc+err,match,fixed,matches on replay
 2/keyspec/ascii3/189,xform,out+rc+err,match,fixed,matches on replay
 2/keyspec/ascii3/190,toprettyprint,out,match,fixed,matches on replay
@@ -6299,7 +6299,7 @@ id,command,at_review,replay,classification,reason
 2/keyspec/r1/66,sort,out+rc,out+rc,open bug,sort invalid input or invocation
 2/keyspec/r1/70,eval,out,match,fixed,matches on replay
 2/keyspec/r1/72,xform,out+err,match,fixed,matches on replay
-2/keyspec/r1/78,delta,out,out,open bug,delta record bytes
+2/keyspec/r1/78,delta,out,match,fixed,matches on replay
 2/keyspec/r1/79,delta,out,out,open bug,delta record bytes
 2/keyspec/r1/80,xform,out,match,fixed,matches on replay
 2/keyspec/r1/82,collate,out+rc+err,out+rc+err,open bug,invalid array access status
@@ -6310,7 +6310,7 @@ id,command,at_review,replay,classification,reason
 2/keyspec/r1/91,xform,out,match,fixed,matches on replay
 2/keyspec/r1/92,flatten,out,match,fixed,matches on replay
 2/keyspec/r1/96,delta,out,match,fixed,matches on replay
-2/keyspec/r1/99,tocsv,out,out,open bug,tocsv record bytes
+2/keyspec/r1/99,tocsv,out,out+rc+err,open bug,tocsv valid invocation rejected
 2/keyspec/r1/106,topn,out,match,fixed,matches on replay
 2/keyspec/r1/108,flatten,out+rc+err,out+rc+err,open bug,invalid array access status
 2/keyspec/r1/110,tocsv,out+rc,out+rc,open bug,tocsv invalid input or invocation
@@ -6349,7 +6349,7 @@ id,command,at_review,replay,classification,reason
 2/keyspec/r1/170,xform,out,match,fixed,matches on replay
 2/keyspec/r1/171,decollate,err,match,fixed,matches on replay
 2/keyspec/r1/172,xform,out+warn,match,fixed,matches on replay
-2/keyspec/r1/173,toprettyprint,out,out,open bug,toprettyprint formatting or field selection
+2/keyspec/r1/173,toprettyprint,out,match,fixed,matches on replay
 2/keyspec/r1/176,toprettyprint,out+rc+err,out,open bug,toprettyprint formatting or field selection
 2/keyspec/r1/177,decollate,rc+err,rc+err,open bug,decollate valid invocation rejected
 2/keyspec/r1/178,collate,out+err,match,fixed,matches on replay
@@ -7284,13 +7284,13 @@ id,command,at_review,replay,classification,reason
 2/split/ascii3/77,frommultire,out+rc+err,match,fixed,matches on replay
 2/split/ascii3/78,fromkv,out+rc+err,out+rc+err,open bug,fromkv valid invocation rejected
 2/split/ascii3/89,frommultire,out+rc+err,match,fixed,matches on replay
-2/split/ascii3/102,fromsplit,warn,warn,open bug,undefined value diagnostic
+2/split/ascii3/102,fromsplit,warn,match,fixed,matches on replay
 2/split/ascii3/117,fromre,out+rc+err,out+rc+err,open bug,regex syntax status
 2/split/ascii3/127,frommultire,out+rc+err,match,fixed,matches on replay
 2/split/ascii3/136,frommultire,out+rc+err,match,fixed,matches on replay
 2/split/ascii3/139,fromkv,out+rc+err,out+rc+err,open bug,fromkv valid invocation rejected
-2/split/ascii3/155,fromsplit,warn,warn,open bug,undefined value diagnostic
-2/split/ascii3/158,fromsplit,warn,warn,open bug,undefined value diagnostic
+2/split/ascii3/155,fromsplit,warn,match,fixed,matches on replay
+2/split/ascii3/158,fromsplit,warn,match,fixed,matches on replay
 2/split/ascii3/169,fromkv,out+rc+err,out+rc+err,open bug,fromkv valid invocation rejected
 2/split/ascii3/170,fromsplit,out+rc+err,out+rc+err,open bug,regex syntax status
 2/split/ascii3/175,fromsplit,out+rc+err,out+rc+err,open bug,regex syntax status
@@ -7327,7 +7327,7 @@ id,command,at_review,replay,classification,reason
 2/split/r1/105,frommultire,out,out,open bug,frommultire record bytes
 2/split/r1/110,frommultire,out+rc+err,match,fixed,matches on replay
 2/split/r1/113,fromsplit,out+rc+err,out+rc+err,open bug,regex syntax status
-2/split/r1/116,fromsplit,warn,warn,open bug,undefined value diagnostic
+2/split/r1/116,fromsplit,warn,match,fixed,matches on replay
 2/split/r1/118,fromsplit,out,out,open bug,fromsplit record bytes
 2/split/r1/120,fromsplit,out,out,open bug,fromsplit record bytes
 2/split/r1/121,fromsplit,out,out,open bug,fromsplit record bytes
@@ -7337,10 +7337,10 @@ id,command,at_review,replay,classification,reason
 2/split/r1/165,frommultire,out,out,open bug,frommultire record bytes
 2/split/r1/170,fromsplit,out,out,open bug,fromsplit record bytes
 2/split/r1/180,fromsplit,out,out,open bug,fromsplit record bytes
-2/split/r1/182,fromsplit,out+warn,out+warn,open bug,fromsplit record bytes
+2/split/r1/182,fromsplit,out+warn,out,open bug,fromsplit record bytes
 2/split/r1/190,frommultire,out+rc+err,match,fixed,matches on replay
 2/split/r1/192,fromsplit,out+rc+err,out+rc+err,open bug,regex syntax status
-2/split/r1/199,fromsplit,out+warn,out+warn,open bug,fromsplit record bytes
+2/split/r1/199,fromsplit,out+warn,out,open bug,fromsplit record bytes
 2/table/ascii3/4,tohtml,out,match,fixed,matches on replay
 2/table/ascii3/5,totable,out,match,fixed,matches on replay
 2/table/ascii3/7,totable,out,out,open bug,totable formatting or field selection
@@ -7418,7 +7418,7 @@ id,command,at_review,replay,classification,reason
 2/table/r1/107,tocsv,out,match,fixed,matches on replay
 2/table/r1/115,totable,out,match,fixed,matches on replay
 2/table/r1/117,tohtml,out,out,open bug,tohtml formatting or field selection
-2/table/r1/119,tocsv,warn,warn,open bug,undefined value diagnostic
+2/table/r1/119,tocsv,warn,match,fixed,matches on replay
 2/table/r1/122,totable,out,match,fixed,matches on replay
 2/table/r1/123,totable,out,match,fixed,matches on replay
 2/table/r1/124,totable,out,match,fixed,matches on replay
@@ -7446,7 +7446,7 @@ id,command,at_review,replay,classification,reason
 2/table/r1/182,tocsv,out,match,fixed,matches on replay
 2/table/r1/189,tohtml,out+rc+err,match,fixed,matches on replay
 2/table/r1/190,tohtml,out,match,fixed,matches on replay
-2/table/r1/192,tocsv,out+warn,warn,open bug,undefined value diagnostic
+2/table/r1/192,tocsv,out+warn,match,fixed,matches on replay
 2/table/r1/195,totable,out,match,fixed,matches on replay
 2/table/r1/196,totable,out+rc+err,match,fixed,matches on replay
 2/topn/ascii3/4,topn,out,match,fixed,matches on replay
@@ -8048,7 +8048,7 @@ id,command,at_review,replay,classification,reason
 3/g/54,grep,err,err,intended,valid Unicode output
 3/g/55,collate,err,err,intended,valid Unicode output
 3/g/71,xform,out,out,open bug,xform expression or field coercion
-3/g/171,tocsv,err,err,open bug,undefined value diagnostic
+3/g/171,tocsv,err,match,fixed,matches on replay
 3/g/182,xform,rc+out+err,rc+out+err,intended,reject invalid UTF-8 at the offending record
 3/g/183,xform,rc+out+err,rc+out+err,intended,reject invalid UTF-8 at the offending record
 3/g/184,sort,rc+out+err,rc+out+err,intended,reject invalid UTF-8 at the offending record
@@ -8477,7 +8477,7 @@ id,command,at_review,replay,classification,reason
 4/a/103,collate,out+rc+err,match,fixed,matches on replay
 4/b4301/1,totable,out,out,intended,Unicode display width
 4/b4301/6,chain,out+rc+err,match,fixed,matches on replay
-4/b4301/14,chain,rc,rc,open bug,chain valid invocation rejected
+4/b4301/14,chain,rc,out,open bug,chain record bytes
 4/b4301/18,chain,out,match,fixed,matches on replay
 4/b4301/20,chain,out,match,fixed,matches on replay
 4/b4301/23,normalizetime,out,out,intended,arithmetic on process-local reference addresses
@@ -9270,12 +9270,12 @@ id,command,at_review,replay,classification,reason
 7/d/99,generate,out,out,intended,Unicode character operations or UTF-8 output
 7/d/102,eval,out,out,intended,Unicode character operations or UTF-8 output
 7/d/104,chain,out+err,out+err,open bug,show-chain diagnostics contaminate the Perl shell pipeline
-7/d/108,chain,out+rc,out+rc,open bug,empty last chain stage passes rows through Perl
-7/d/132,flatten,out+rc,out+rc,open bug,flatten treats unknown short option as usage instead of filename
+7/d/108,chain,out+rc,out,open bug,empty last chain stage passes rows through Perl
+7/d/132,flatten,out+rc,match,fixed,matches on replay
 7/d/144,xform,err,err,intended,valid Unicode output without wide-character warning
 7/d/154,sort,err,err,intended,valid Unicode output without wide-character warning
 7/d/164,tocsv,err,err,intended,valid Unicode output without wide-character warning
-7/d/167,tocsv,err,err,open bug,empty CSV key diagnostic missing
+7/d/167,tocsv,err,match,fixed,matches on replay
 7/e/1,xform,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
 7/e/2,xform,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
 7/e/3,xform,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
@@ -9395,3 +9395,207 @@ id,command,at_review,replay,classification,reason
 7/s8087/15f,collate,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
 7/s8087/15r,collate,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
 7/s8087/15p,collate,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+8/a/55,chain,out+err,match,fixed,matches on replay
+8/a/56,chain,out+err,match,fixed,matches on replay
+8/a/63,chain,out+rc,match,fixed,matches on replay
+8/a/109,chain,out+err,match,fixed,matches on replay
+8/a/110,chain,out,match,fixed,matches on replay
+8/b/1,xform,out,out,intended,exact integer arithmetic and stable spelling independent of earlier fractions
+8/b/2,xform,out,out,open bug,Perl snippet coerces an operand to integer spelling
+8/b/4,xform,out,out,open bug,division drops the negative sign on decimal zero
+8/b/8,grep,out,out,intended,exact integer arithmetic and stable spelling independent of earlier fractions
+8/b/11,xform,out,out,open bug,Perl snippet coerces an operand to integer spelling
+8/b/12,xform,out,out,open bug,Perl snippet coerces an operand to integer spelling
+8/b/14,sort,out,out,open bug,numeric order or percentile differs for unordered NaN comparisons
+8/b/15,sort,out,out,open bug,numeric order or percentile differs for unordered NaN comparisons
+8/b/18,sort,out,out,open bug,numeric order or percentile differs for unordered NaN comparisons
+8/b/20,sort,out,out,open bug,numeric order or percentile differs for unordered NaN comparisons
+8/b/21,sort,out+err,out+err,open bug,numeric order or percentile differs for unordered NaN comparisons
+8/b/28,collate,out,out,open bug,numeric order or percentile differs for unordered NaN comparisons
+8/b/71,totable,err,err,open bug,missing minimum-depth diagnostic for a bare d modifier
+8/b/73,totable,out,out,intended,hash traversal order of unsorted key groups
+8/b/82,collate,out,out,open bug,cube maximum of a quoted number loses its string type
+8/b/83,collate,out+rc,match,fixed,matches on replay
+8/b/90,collate,out+rc,out+rc,open bug,compilation error prints usage and exits 1 instead of 255
+8/b/93,collate,out+rc+err,out+rc+err,open bug,native rejects division of Perl aggregator objects that yields an address ratio
+8/b/95,collate,out+rc,out+rc,open bug,compilation error prints usage and exits 1 instead of 255
+8/b/96,collate,out,out,intended,reference address used as a number or string
+8/b/97,collate,out+rc,out+rc,open bug,compilation error prints usage and exits 1 instead of 255
+8/b2/3,sort,err,err,open bug,missing numeric comparator warning on a nonnumeric string
+8/b2/5,sort,err,err,open bug,missing numeric comparator warning on a nonnumeric string
+8/b2/6,collate,out,out,intended,keep exact 20-digit unsigned integer at the percentile boundary
+8/b2/7,totable,out,out,intended,hash traversal order of unsorted key groups
+8/b2/8,tocsv,out,out,intended,hash traversal order of unsorted key groups
+8/b2/9,totable,out,out,intended,hash traversal order of unsorted key groups
+8/b2/10,tocsv,out,out,intended,hash traversal order of unsorted key groups
+8/b2/13,totable,out,out,intended,hash traversal order of unsorted key groups
+8/b2/14,tocsv,out,out,intended,hash traversal order of unsorted key groups
+8/b2/15,totable,out,out,intended,hash traversal order of unsorted key groups
+8/b2/16,tocsv,out,out,intended,hash traversal order of unsorted key groups
+8/b2/22,tocsv,out,out,intended,hash traversal order of unsorted key groups
+8/b2/24,tocsv,out,out,intended,hash traversal order of unsorted key groups
+8/b2/30,grep,out,out,intended,exact integer arithmetic and stable spelling independent of earlier fractions
+8/b2/32,xform,out,out,intended,exact integer arithmetic and stable spelling independent of earlier fractions
+8/b2/34,xform,out,out,intended,exact integer arithmetic and stable spelling independent of earlier fractions
+8/c424242/4,shell,err,match,fixed,matches on replay
+8/c424242/14,chain,out+rc,out+rc,open bug,multiplex child validation takes precedence over invalid decollate options
+8/c660066/1,shell,out,out,intended,upstream broken pipe status depends on process scheduling
+8/c660066/30,chain,out+err,match,fixed,matches on replay
+8/c660066/38,chain,out,out,open bug,grouping and flattening a nested path changes a downstream table in a chain
+8/c88001/0,chain,out,out,open bug,chain reports usage for a different stage after an argument error
+8/c88001/9,chain,out,out,open bug,pretty printer expands nested records in a chain
+8/c88001/17,chain,out+err,match,fixed,matches on replay
+8/c88001/21,chain,out,out,open bug,pretty printer expands nested records in a chain
+8/c88001/23,chain,out,out,open bug,chain reports usage for a different stage after an argument error
+8/c88001/27,chain,out,out,open bug,chain reports usage for a different stage after an argument error
+8/c88001/35,chain,out,out,open bug,flattened m-q collides with m/q in the Perl key cache inside a chain
+8/c88001/40,chain,out+err,match,fixed,matches on replay
+8/d/0,fromcsv,out,out,intended,process Unicode characters and emit UTF-8
+8/d/1,fromcsv,out,out,intended,process Unicode characters and emit UTF-8
+8/d/2,fromcsv,out,out,intended,process Unicode characters and emit UTF-8
+8/d/3,fromcsv,out,out,intended,process Unicode characters and emit UTF-8
+8/d/4,fromcsv,out,out,intended,process Unicode characters and emit UTF-8
+8/d/5,fromcsv,out,out,intended,process Unicode characters and emit UTF-8
+8/d/6,fromcsv,out,out,intended,process Unicode characters and emit UTF-8
+8/d/11,fromcsv,out+err,out+err,intended,strip a leading UTF-8 BOM from the CSV header
+8/d/16,fromkv,out,match,fixed,matches on replay
+8/d/22,fromre,out+rc,out+rc,open bug,compilation error prints usage and exits 1 instead of 255
+8/d/35,fromsplit,err,match,fixed,matches on replay
+8/d/46,fromxml,out,out,intended,process Unicode characters and emit UTF-8
+8/d/47,fromxml,out,out,intended,process Unicode characters and emit UTF-8
+8/d/48,fromxml,out,out,intended,process Unicode characters and emit UTF-8
+8/d/58,fromjsonarray,err,err,open bug,fromjsonarray diagnostic presence differs
+8/d/73,normalizetime,rc,rc,open bug,normalizetime exits 25 in Perl and 255 in native
+8/d/108,eval,rc,rc,open bug,eval reserves -l for language selection and exits 1
+8/e/0,xform,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+8/e/1,xform,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+8/e/2,xform,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+8/e/3,xform,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+8/e/4,xform,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+8/e/5,xform,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+8/e/6,xform,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+8/e/7,collate,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+8/e/8,sort,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+8/e/9,tocsv,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+8/e/10,grep,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+8/e/11,topn,rc+err,rc+err,intended,reject malformed UTF-8 before the affected record
+8/e/12,totable,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+8/e/13,chain,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+8/e/16,xform,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+8/e/17,xform,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+8/e/18,shell,out+err,out+err,intended,reject malformed UTF-8 before the affected record
+8/e/19,shell,out+err,out+err,intended,reject malformed UTF-8 before the affected record
+8/e/20,xform,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+8/e/21,xform,rc,rc,intended,reject malformed UTF-8 before the affected record
+8/e/22,fromcsv,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+8/e/23,fromsplit,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+8/e/24,fromkv,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+8/e/25,fromre,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+8/e/26,fromjsonarray,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+8/e/28,join,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+8/e/30,xform,out,out,intended,process Unicode characters and emit UTF-8
+8/e/31,xform,out,out,intended,process Unicode characters and emit UTF-8
+8/e/32,xform,out,out,intended,process Unicode characters and emit UTF-8
+8/e/33,xform,out,out,intended,process Unicode characters and emit UTF-8
+8/e/34,xform,out,out,intended,process Unicode characters and emit UTF-8
+8/e/35,xform,out,out,intended,process Unicode characters and emit UTF-8
+8/e/36,xform,out,out,intended,process Unicode characters and emit UTF-8
+8/e/39,totable,out,out,intended,align Unicode labels by display width
+8/f5501/8,delta,out,out,intended,reference address used as a number or string
+8/f5501/9,collate,out+rc+err,match,fixed,matches on replay
+8/f5501/19,xform,out,match,fixed,matches on replay
+8/f5501/30,delta,out,out,intended,reference address used as a number or string
+8/f5501/41,annotate,out,out,intended,reference address used as a number or string
+8/f70707/8,delta,out,out,intended,reference address used as a number or string
+8/f70707/22,delta,out,out,intended,reference address used as a number or string
+8/k/3,fromkv,out,match,fixed,matches on replay
+8/k/4,fromkv,out,match,fixed,matches on replay
+8/m/0,xform,out,match,fixed,matches on replay
+8/m/1,xform,out,match,fixed,matches on replay
+8/m/2,xform,out,match,fixed,matches on replay
+8/m/6,xform,out,match,fixed,matches on replay
+8/m/7,xform,out,match,fixed,matches on replay
+8/m/9,xform,out,match,fixed,matches on replay
+8/m/12,xform,out,match,fixed,matches on replay
+8/m/14,chain,out+err,out+err,open bug,chain reports usage for a different stage after an argument error
+8/m/16,grep,out,match,fixed,matches on replay
+8/m/18,collate,out+rc+err,match,fixed,matches on replay
+8/m/20,collate,out+rc+err,match,fixed,matches on replay
+8/m/24,collate,out+rc+err,match,fixed,matches on replay
+8/m/25,sort,out+rc,match,fixed,matches on replay
+8/m/26,collate,out+rc+err,match,fixed,matches on replay
+8/m/28,fromkv,out,match,fixed,matches on replay
+8/m/32,shell,out,out,intended,align Unicode labels by display width
+8/n/0,xform,out,match,fixed,matches on replay
+8/n/1,xform,out,match,fixed,matches on replay
+8/n/2,xform,out,match,fixed,matches on replay
+8/n/3,xform,out,match,fixed,matches on replay
+8/n/4,xform,out,match,fixed,matches on replay
+8/n/7,xform,out+rc+err,match,fixed,matches on replay
+8/n/8,xform,out,match,fixed,matches on replay
+8/n/9,xform,out,match,fixed,matches on replay
+8/n/16,chain,out,match,fixed,matches on replay
+8/n/17,xform,out,match,fixed,matches on replay
+8/n/23,collate,out+rc+err,match,fixed,matches on replay
+8/n/25,collate,out+rc+err,match,fixed,matches on replay
+8/n/26,sort,out+rc+err,match,fixed,matches on replay
+8/n/27,totable,out+rc+err,match,fixed,matches on replay
+8/n/28,tocsv,out+rc+err,match,fixed,matches on replay
+8/n/29,toptable,out+rc,match,fixed,matches on replay
+8/n/35,tohtml,out+rc+err,match,fixed,matches on replay
+8/q/2,collate,out,out,open bug,numeric order or percentile differs for unordered NaN comparisons
+8/q/10,collate,out,match,fixed,matches on replay
+8/q/18,collate,err,err,open bug,missing minimum-depth diagnostic for a bare d modifier
+8/q/19,collate,out,out,intended,hash traversal order of unsorted key groups
+8/q/25,collate,out,out,open bug,cube maximum of a quoted number loses its string type
+8/q/26,collate,out+rc,match,fixed,matches on replay
+8/q/33,collate,out+rc+err,match,fixed,matches on replay
+8/q/42,chain,out,match,fixed,matches on replay
+8/q/43,collate,out+rc+err,match,fixed,matches on replay
+8/r/8,multiplex,rc,rc,open bug,extra child arguments exit 2 in Perl and 255 in native
+8/r/18,multiplex,rc+err,match,fixed,matches on replay
+8/r/20,chain,out,out,open bug,chain reports usage for a different stage after an argument error
+8/r/38,multiplex,out,match,fixed,matches on replay
+8/r/39,multiplex,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+8/r/42,multiplex,out,match,fixed,matches on replay
+8/s/0,collate,out,match,fixed,matches on replay
+8/s/3,totable,out,match,fixed,matches on replay
+8/s/4,tocsv,out,match,fixed,matches on replay
+8/s/6,topn,out,match,fixed,matches on replay
+8/s/7,annotate,out,out,open bug,annotate does not create the escaped literal leaf after regrouping
+8/s/8,toptable,out+err,err,open bug,extra missing-axis warning for an escaped path in toptable
+8/s/10,collate,out,match,fixed,matches on replay
+8/s/13,totable,out,match,fixed,matches on replay
+8/s/14,tocsv,out,match,fixed,matches on replay
+8/s/16,topn,out,match,fixed,matches on replay
+8/s/17,annotate,out,out,open bug,annotate does not create the escaped literal leaf after regrouping
+8/s/18,toptable,out+err,err,open bug,extra missing-axis warning for an escaped path in toptable
+8/s/20,collate,out,match,fixed,matches on replay
+8/s/23,totable,out,match,fixed,matches on replay
+8/s/24,tocsv,out,match,fixed,matches on replay
+8/s/26,topn,out,match,fixed,matches on replay
+8/s/27,annotate,out,out,open bug,annotate does not create the escaped literal leaf after regrouping
+8/s/28,toptable,out,match,fixed,matches on replay
+8/s/30,collate,out,match,fixed,matches on replay
+8/s/33,collate,out+rc+err,out+rc+err,open bug,unquoted escaped slash accepted as a dlkey expression
+8/g16180/22,shell,out,out,intended,"3500 rows parse identically before failure, with integer spelling independent of earlier fractions"
+8/g16180/23,shell,out+rc,out+rc,open bug,malformed JSON in a named file exits 25 in Perl and 255 in native
+8/g16180/24,shell,rc,rc,open bug,malformed JSON in a named file exits 25 in Perl and 255 in native
+8/g16180/26,shell,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+8/g16180/27,shell,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+8/g16180/28,shell,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+8/g16180/29,shell,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+8/g27182/22,shell,out,out,intended,"3500 rows parse identically before failure, with integer spelling independent of earlier fractions"
+8/g27182/23,shell,out+rc,out+rc,open bug,malformed JSON in a named file exits 25 in Perl and 255 in native
+8/g27182/24,shell,rc,rc,open bug,malformed JSON in a named file exits 25 in Perl and 255 in native
+8/g27182/26,shell,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+8/g27182/27,shell,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+8/g27182/28,shell,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+8/g27182/29,shell,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+8/g61803/22,shell,out,out,intended,"3500 rows parse identically before failure, with integer spelling independent of earlier fractions"
+8/g61803/23,shell,out+rc,out+rc,open bug,malformed JSON in a named file exits 25 in Perl and 255 in native
+8/g61803/24,shell,rc,rc,open bug,malformed JSON in a named file exits 25 in Perl and 255 in native
+8/g61803/26,shell,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+8/g61803/27,shell,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+8/g61803/28,shell,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+8/g61803/29,shell,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
