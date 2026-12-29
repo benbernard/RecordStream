@@ -49,7 +49,6 @@ sub accept_line {
   my $n = ++$this->{line};
   $line =~ s/\r\z//;
   $line =~ s/^\xef\xbb\xbf// if $n == 1 || $this->{new_file};
-  $this->{new_file} = defined($ARGV) && eof(ARGV);
   $line = decode_field($line, $n) if $this->{chars};
   my $record = App::RecordStream::Record->new();
   my $offset = 0;
@@ -75,6 +74,7 @@ sub accept_line {
   }
   die "fromfixed: long row $n\n" if $offset != length($line);
   $this->push_record($record);
+  $this->{new_file} = defined($ARGV) && eof(ARGV);
   return 1;
 }
 

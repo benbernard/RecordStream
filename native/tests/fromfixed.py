@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import select
 import tempfile
 
 native = os.getenv("RECS_NATIVE", "native/target/release/recs")
@@ -22,6 +23,17 @@ def run(engine, args, data=b"", *, error=False):
 
 
 for engine in engines:
+    if os.name == "posix":
+        env = dict(os.environ, HARNESS_ACTIVE="1", RECS_RUNTIME=str(Path.cwd()))
+        with subprocess.Popen([*engine, "fromfixed", "-k", "a:2"], env=env,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE) as live:
+            live.stdin.write(b"ab\n")
+            live.stdin.flush()
+            ready, _, _ = select.select([live.stdout], [], [], 15)
+            assert ready, (engine, "blocked waiting for EOF")
+            assert json.loads(live.stdout.readline()) == {"a": "ab"}
+            live.stdin.close()
+            assert live.wait(timeout=15) == 0
     assert run(engine, ["--fields", "id:3,city:4"], b"007Lima\r\n008Rome") == [
         {"id": "007", "city": "Lima"}, {"id": "008", "city": "Rome"}]
     assert run(engine, ["--chars", "-k", "city:2", "--key", "qty:3:int"],
