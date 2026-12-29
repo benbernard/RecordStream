@@ -61,7 +61,9 @@ impl Axis {
                 return;
             };
             let mut values = node.children.iter().collect::<Vec<_>>();
-            if let Some(mode) = sort.get(name) {
+            // Perl sorts synthetic records with a literal field name.
+            // A nested key spec sees no parent in those records, hence a tie.
+            if let Some(mode) = sort.get(name).filter(|_| !name.contains('/')) {
                 values.sort_by(|(a, _), (b, _)| {
                     if mode.contains('*') && (*a == "ALL" || *b == "ALL") {
                         return (*a == "ALL").cmp(&(*b == "ALL"));
@@ -158,6 +160,11 @@ fn labels(axis: &[(usize, Vec<Value>)], n: usize, mut put: impl FnMut(usize, usi
     for (i, (_, values)) in axis.iter().enumerate() {
         for (j, v) in values.iter().enumerate() {
             let s = v.text();
+            // Cpanel::JSON::XS overloads false to compare equal to the
+            // initial empty label. A numeric zero remains a visible label.
+            if !*crate::value::PURE && previous[j].is_empty() && matches!(v, Value::Bool(false)) {
+                continue;
+            }
             if previous[j] != s {
                 previous[j] = s.clone();
                 previous[j + 1..].fill(String::new());
@@ -253,7 +260,16 @@ pub fn parse(args: &[String]) -> Option<Operation> {
         let mut cells = HashMap::new();
         for row in rows.drain(..) {
             if pins.iter().any(|(k, v)| {
-                k != "FIELD" && lookup(&row, k).map(Value::text).unwrap_or_default() != *v
+                if k == "FIELD" {
+                    return false;
+                }
+                let value = lookup(&row, k);
+                if value.is_none_or(Value::is_null)
+                    && crate::groups::container_exists(&row, k).unwrap_or(false)
+                {
+                    eprintln!("Use of uninitialized value $v in string ne");
+                }
+                value.map(Value::text).unwrap_or_default() != *v
             }) {
                 continue;
             }

@@ -265,6 +265,18 @@ def cases(Case, tmp):
                '{"net":{"rx":1}}\n{"net":"down"}\n', "review six nested fold")
     yield case(["chain", "recs-grep", "1", "|", "recs-collate", "-a", "ct:first,t:last,t"],
                pair, "review six invalid nested stage")
+    for pattern in ['qr{/}', 'qr{(/)}', 'qr{/+}', '"/"']:
+        yield case(["decollate", "--dldeaggregator", f'_split("n/s",{pattern},w)'],
+                   '{"n":{"s":"a/b//"}}\n{"n":{"s":""}}\n', "review six DL split " + pattern)
+    pivot_data = ('{"v":1,"dc":"a","n":{"k":"z"},"b":true}\n'
+                  '{"v":2,"dc":"b","n":{"k":"c"},"b":false}\n'
+                  '{"v":3,"dc":null,"n":{"k":"a"},"b":0}\n')
+    for args in [["-x", "dc,b", "--noheaders"], ["-x", "dc", "--sort", "dc=-lex,n/k"],
+                 ["-x", "dc", "--pin", "dc=a"]]:
+        yield case(["toptable", "-y", "n/k", "-v", "v", *args], pivot_data,
+                   "review six pivot " + args[-1])
+    yield case(["stream2table", "--field", "dc"], pivot_data, "review six null pivot key")
+    yield case(["collate", "-a", "linreg,v,v"], pivot_data, "review six whole regression")
     segments = '{"i":1,"b":1,"e":1}\n{"i":2,"b":0,"e":0}\n{"i":3,"b":1,"e":1}\n'
     segment = ["recs-substream", "-b", "{{b}}", "-e", "{{e}}"]
     yield case(["multiplex", "-k", "g", *segment],

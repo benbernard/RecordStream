@@ -273,7 +273,7 @@ enum Composite {
     Transform(Input),
     Fields(regex::Regex, Option<regex::Regex>),
 }
-fn field_regex(text: &str, js: bool) -> Option<regex::Regex> {
+pub(crate) fn field_regex(text: &str, js: bool) -> Option<regex::Regex> {
     let val = unquote(text);
     let pattern = if let Some(body) = val
         .strip_prefix("qr")
@@ -1096,9 +1096,9 @@ impl Cell {
                         Row::from([
                             (
                                 "alpha".into(),
-                                (a + self.origin[1] as f64 - b * self.origin[0] as f64).into(),
+                                exact(a + self.origin[1] as f64 - b * self.origin[0] as f64),
                             ),
-                            ("beta".into(), b.into()),
+                            ("beta".into(), exact(b)),
                             ("beta_se".into(), se.into()),
                             ("alpha_se".into(), {
                                 let base = self.origin[0] as f64;

@@ -596,15 +596,18 @@ fn pivot(args: &[String]) -> Option<Operation> {
     Some(Box::new(move |line, out| {
         if let Some(data) = line {
             let mut row = decode(data, false)?;
-            let name = if is_spec {
+            let removed;
+            let value = if is_spec {
                 let key = k.strip_prefix('@').map(|n| crate::expr::fuzzy(&row, n));
-                scalar(crate::expr::path_mut(
-                    &mut row,
-                    key.as_deref().unwrap_or(&k),
-                )?)?
+                &*crate::expr::path_mut(&mut row, key.as_deref().unwrap_or(&k))?
             } else {
-                scalar(&row.remove(&k).unwrap_or(Value::Null))?
+                removed = row.remove(&k).unwrap_or(Value::Null);
+                &removed
             };
+            if value.is_null() && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+                eprintln!("Use of uninitialized value $key in hash element");
+            }
+            let name = scalar(value)?;
             let n = columns.entry(name.clone()).or_default();
             if *n == rows.len() {
                 rows.push(Row::new());
@@ -666,6 +669,11 @@ fn decollate(args: &[String]) -> Option<Operation> {
                     source(src)?,
                     k.to_string(),
                     args.get(2).map(|s| s.to_string()),
+                ),
+                ("_split", [src, delim, dst]) if perl => Step::Split(
+                    source(src)?,
+                    crate::collate::field_regex(delim, false)?,
+                    dst.to_string(),
                 ),
                 ("split", [src, delim, dst]) => {
                     let pat = if let Some(body) =
@@ -765,14 +773,29 @@ fn decollate(args: &[String]) -> Option<Operation> {
                 if !text.is_empty() {
                     // Perl split with a negative limit retains the trailing
                     // empty field, but suppresses a zero-width start match.
-                    let mut parts = pat.split(&text);
-                    if pat.find(&text).is_some_and(|m| m.range() == (0..0)) {
-                        parts.next();
-                    }
-                    for part in parts {
-                        if let exit @ Flow::Exit(_) = emit(dst, part.into(), None)? {
+                    // Capturing groups become extra fields, including null
+                    // for a group that did not participate in this match.
+                    let mut start = 0;
+                    for captures in pat.captures_iter(&text) {
+                        let m = captures.get(0)?;
+                        if m.range() == (0..0) {
+                            continue;
+                        }
+                        if let exit @ Flow::Exit(_) =
+                            emit(dst, text[start..m.start()].into(), None)?
+                        {
                             return Some(exit);
                         }
+                        for part in captures.iter().skip(1) {
+                            let value = part.map_or(Value::Null, |m| m.as_str().into());
+                            if let exit @ Flow::Exit(_) = emit(dst, value, None)? {
+                                return Some(exit);
+                            }
+                        }
+                        start = m.end();
+                    }
+                    if let exit @ Flow::Exit(_) = emit(dst, text[start..].into(), None)? {
+                        return Some(exit);
                     }
                 }
             }
