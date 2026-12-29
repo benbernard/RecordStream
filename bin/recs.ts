@@ -9,6 +9,7 @@
  *   recs --version
  */
 
+import { isAbsolute } from "node:path";
 import { loadAllDocs, loadDocForCommand, docToHelpText, formatCommandList } from "../src/cli/help.ts";
 import { runOperation } from "../src/cli/dispatcher.ts";
 import {
@@ -20,6 +21,29 @@ import { loadAliases, setAlias, removeAlias, resolveAlias } from "../src/aliases
 const args = process.argv.slice(2);
 const command = args[0];
 const noUpdateCheck = Boolean(process.env["RECS_RUNTIME"]) || args.includes("--no-update-check");
+
+// A single binary codec keeps file and stream formats identical across CLIs.
+function runCodec(args: string[]): void {
+  const name = args[0] === "help" ? args[1] : args[0];
+  if (!["fromparquet", "toparquet"].includes(name ?? "")) return;
+  const native = process.env["RECS_NATIVE"];
+  if (!native || !isAbsolute(native) || process.env["RECS_CODEC_ACTIVE"]) {
+    console.error("Set RECS_NATIVE to the absolute path of native recs for parquet");
+    process.exit(1);
+  }
+  try {
+    const result = Bun.spawnSync([native, ...args], {
+      stdin: "inherit", stdout: "inherit", stderr: "inherit",
+      env: { ...process.env, RECS_CODEC_ACTIVE: "1" },
+    });
+    process.exit(result.exitCode ?? 1);
+  } catch {
+    console.error("Cannot start native recs. Check RECS_NATIVE.");
+    process.exit(1);
+  }
+}
+
+if (command === "help") runCodec(args);
 
 // Handle internal --check-update-internal call (run in background subprocess)
 if (command === "--check-update-internal") {
@@ -54,6 +78,7 @@ if (!command || command === "help" || command === "--help" || command === "-h") 
     // recs help  /  recs --help  /  recs (no args)
     const docs = loadAllDocs();
     console.log(formatCommandList(docs));
+    console.log("\nBinary formats (Perl and TS launchers use RECS_NATIVE)\n  fromparquet    toparquet");
   }
   process.exit(0);
 }
@@ -81,7 +106,7 @@ if (command === "install-manpages") {
 }
 
 if (command === "--list" || command === "-l" || command === "list") {
-  const docs = loadAllDocs();
+  const docs = [...loadAllDocs(), { name: "fromparquet" }, { name: "toparquet" }];
   for (const doc of docs.sort((a, b) => a.name.localeCompare(b.name))) {
     console.log(doc.name);
   }
@@ -256,6 +281,8 @@ if (aliasResult) {
   resolvedCommand = aliasResult.command;
   restArgs = aliasResult.args;
 }
+
+runCodec([resolvedCommand, ...restArgs]);
 
 // Dispatch to the operation.
 // If remaining args contain a bare "|", treat the whole invocation as an implicit chain.

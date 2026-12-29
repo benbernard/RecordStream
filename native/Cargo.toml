@@ -5,6 +5,11 @@ edition = "2021"
 publish = false
 
 [dependencies]
+parquet = { version = "60.3.0", default-features = false, features = ["arrow", "snap"] }
+arrow-array = { version = "60.3.0", features = ["chrono-tz"] }
+arrow-select = "60.3.0"
+arrow-schema = "60.3.0"
+arrow-json = { version = "60.3.0", default-features = false }
 base64 = "0.22"
 memchr = "2"
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
@@ -15,7 +20,7 @@ sonic-rs = "0.5"
 regex = "1"
 unicode-width = "0.2.3"
 simdutf8 = "0.1.5"
-serde = "1.0.230"
+serde = { version = "1.0.230", features = ["derive"] }
 miniz_oxide = "0.9.1"
 rusqlite = { version = "0.44.0", features = ["bundled","column_decltype"] }
 quick-xml = { version = "0.43.0", features = ["encoding"] }

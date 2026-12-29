@@ -4,6 +4,7 @@ mod array;
 mod bulk;
 mod chart;
 mod collate;
+mod columnar;
 mod database;
 mod dates;
 mod delimited;
@@ -21,6 +22,7 @@ mod json;
 mod logs;
 mod mongo;
 mod ordered;
+mod parquet_io;
 mod pcap;
 mod pipeline;
 mod pivot;
@@ -67,6 +69,27 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
             return aliases::run(&args[1..]);
         }
         aliases::expand(&mut args);
+    }
+    // Binary framing belongs at the shell boundary, before record dispatch.
+    let cli = args.as_slice();
+    let (name, flags) = match cli {
+        [help, name] if help == "help" => (name.as_str(), &["--help".to_owned()][..]),
+        [name, flags @ ..] => (name.as_str(), flags),
+        _ => ("", &[][..]),
+    };
+    if matches!(name, "toparquet" | "fromparquet") {
+        if flags
+            .iter()
+            .take_while(|a| a.as_str() != "--")
+            .any(|a| matches!(a.as_str(), "--help" | "-h"))
+        {
+            columnar::help(include_str!("../../docs/native/parquet.md"), name)?;
+        } else {
+            parquet_io::run(name == "toparquet", flags).map_err(columnar::io_error)?;
+        }
+        return Ok(0);
+    }
+    if ts {
         if args.first().is_some_and(|s| s == "explorer") {
             return explorer::run(&args[1..]);
         }

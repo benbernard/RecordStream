@@ -86,11 +86,15 @@ pub fn show(args: &[String]) -> io::Result<Option<i32>> {
         }
         if matches!(command, "-l" | "--list-commands") {
             let mut out = io::BufWriter::new(io::stdout().lock());
-            for row in include_str!("../options.tsv").lines() {
-                let name = row.split('\t').next().unwrap();
-                if !name.starts_with("DBHandle/") {
-                    writeln!(out, "{name}")?;
-                }
+            let mut commands = include_str!("../options.tsv")
+                .lines()
+                .map(|row| row.split('\t').next().unwrap())
+                .filter(|name| !name.starts_with("DBHandle/"))
+                .chain(["fromparquet", "toparquet"])
+                .collect::<Vec<_>>();
+            commands.sort_unstable();
+            for name in commands {
+                writeln!(out, "{name}")?;
             }
             out.flush()?;
             return Ok(Some(0));

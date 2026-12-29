@@ -40,8 +40,11 @@ class Case:
 def invoke(cmd, case):
     if case.artifact:
         case.artifact.unlink(missing_ok=True)
-    prefix = ["--ts"] if cmd == NATIVE and case.namespace else []
     env = NATIVE_ENV if cmd == NATIVE else None
+    if cmd != NATIVE and case.args and case.args[0] in {"fromparquet","toparquet"}:
+        env = dict(os.environ, RECS_NATIVE=str(Path(NATIVE[0]).resolve()))
+        env.pop("RECS_TRACE_BACKEND", None)
+    prefix = ["--ts"] if cmd == NATIVE and case.namespace else []
     if case.timezone:
         env = dict(os.environ if env is None else env, TZ=case.timezone)
     result = sp.run(cmd + prefix + case.args, input=case.data, capture_output=True, timeout=25,
@@ -53,6 +56,8 @@ def invoke(cmd, case):
         if not case.artifact.exists():
             assert cmd == TS or (cmd == PERL and case.reference == "ts"), case.name
             data += b"missing output"
+        elif case.args[0] == "toparquet":
+            data += case.artifact.read_bytes()
         elif case.args[0] == "todb" or (case.args[0] == "chain" and "recs-todb" in case.args):
             with sqlite3.connect(case.artifact) as db:
                 if case.name.startswith("SQLite late"):
@@ -143,6 +148,13 @@ def help_cases():
 
 
 def data_cases(tmp):
+    # The Perl and TS entry points share the native file codec.
+    source = tmp / "sample.parquet"
+    records = b'{"id":7,"ms":1.5}\n'
+    sp.run(NATIVE + ["toparquet", "--replace", str(source)], input=records, check=True)
+    yield Case("read parquet projection", ["fromparquet", "-k", "id", str(source)])
+    yield Case("write parquet", ["toparquet", "--replace", str(tmp / "out.parquet")],
+               records, artifact=tmp / "out.parquet")
     from tests.paths import cases as path_cases
     yield from path_cases(tmp,Case)
     from tests.extensions import cases as extension_cases
