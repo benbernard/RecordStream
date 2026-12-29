@@ -124,7 +124,7 @@ pub fn normalize(args: &mut Vec<String>) {
             // These operations have no positional operands other than files
             // and do not enable short option bundling. An unknown spelling
             // terminates parsing, even if it starts with a recognized letter.
-            if perl && matches!(cmd.as_str(), "sort" | "topn" | "totable") {
+            if perl && matches!(cmd.as_str(), "sort" | "topn" | "totable" | "tocsv") {
                 out.push("--".into());
                 out.push(word.clone());
                 out.extend(it.cloned());

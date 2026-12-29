@@ -1412,7 +1412,20 @@ pub(crate) fn sync_assignment(row: &mut Row, dest: &str) {
         for value in row.values_mut() {
             refresh(value, &updates, &mut active)
         }
+        REVISIONS.with_borrow_mut(|map| map.extend(updates));
     }
+}
+pub(crate) fn take_array(id: u64) -> Option<Vec<Value>> {
+    REVISIONS.with_borrow_mut(|map| {
+        if let Some(Value::Array(a)) = map.remove(&id) {
+            Some(a)
+        } else {
+            None
+        }
+    })
+}
+pub(crate) fn revise(id: u64, row: &Row) {
+    REVISIONS.with_borrow_mut(|map| map.insert(id, Value::Record(row.clone())));
 }
 thread_local! {
     // Downstream native writes to the first tied record of a group
@@ -1881,9 +1894,10 @@ impl Runner {
             if self.downstream_after > 0 {
                 context.insert("downstream_after".into(), self.downstream_after.into());
             }
-            if self.buffered {
-                context.insert("buffered".into(), true.into());
-            }
+        }
+        // A post-hook can still mutate (and release) its last input.
+        if self.buffered && phase != "pre" {
+            context.insert("buffered".into(), true.into());
         }
         if o.mode == "xform" && o.language == Language::Perl && phase == "code" {
             if let Some(key) = &o.filename {
@@ -2139,6 +2153,14 @@ impl Runner {
                                 for v in rows {
                                     emit_perl(out, v, filename, &o.filename)?;
                                 }
+                            }
+                            Value::Shared(id, v) if result.contains_key("unblessed") => {
+                                emit_perl(
+                                    out,
+                                    Value::Shared(id | crate::json::UNBLESSED, v),
+                                    filename,
+                                    &o.filename,
+                                )?;
                             }
                             v => emit_perl(out, v, filename, &o.filename)?,
                         }

@@ -222,7 +222,13 @@ fn transform(args: &[String]) -> Option<Operation> {
         // modified by the options before it, then reuse that binding.
         for (spec, d, bound) in &mut fields {
             if bound.is_none() {
-                *bound = Some(crate::groups::select(spec, &mut row).ok()?);
+                *bound = Some(if spec.contains(['/', '@']) {
+                    crate::groups::select(spec, &mut row).ok()?
+                } else {
+                    // Flatten deletes a direct key without compiling a
+                    // reader. A later fuzzy lookup still resolves anew.
+                    crate::groups::available(spec, &row).ok()?
+                });
             }
             for k in bound.as_ref()? {
                 let val = if let Some((parent, leaf)) = k.rsplit_once('/') {
@@ -369,7 +375,7 @@ fn delta(args: &[String]) -> Option<Operation> {
     if fields.is_empty() {
         return None;
     }
-    let mut previous: Option<(Row, Option<u64>)> = None;
+    let mut previous: Option<(Row, Option<u64>, bool)> = None;
     Some(Box::new(move |line, out| {
         let Some(data) = line else {
             return Some(Flow::Next);
@@ -380,7 +386,10 @@ fn delta(args: &[String]) -> Option<Operation> {
             crate::groups::annotation_keys(&row, &mut fields, crate::json::row_id(data));
             bind_group_names(&mut fields, &mut row)?;
         }
-        if let Some((mut last, id)) = previous.take() {
+        let current = crate::json::row_id(data);
+        let mut repeated = false;
+        if let Some((mut last, id, duplicate)) = previous.take() {
+            repeated = id.is_some() && id == current;
             if id.is_some() {
                 crate::snippets::consume_revision(&mut last, id);
             }
@@ -399,10 +408,18 @@ fn delta(args: &[String]) -> Option<Operation> {
             }
             if let Some(id) = id {
                 crate::snippets::ChainPerl::patch(id, &last, fields.iter()).ok()?;
+                // If two consecutive inputs are the same reference, both
+                // see the delta write. A later collector sees its final edit.
+                if repeated {
+                    row.clone_from(&last);
+                }
+                if duplicate && crate::value::is_intermediate() {
+                    crate::snippets::revise(id, &last);
+                }
             }
             forward(out, last, id)?;
         }
-        previous = Some((row, crate::json::row_id(data)));
+        previous = Some((row, current, repeated));
         Some(Flow::Next)
     }))
 }
@@ -663,6 +680,7 @@ fn annotate(args: &[String]) -> Option<Operation> {
             std::collections::hash_map::Entry::Occupied(e) => {
                 for (key, change) in &e.get().values {
                     *crate::expr::path_mut(&mut row, key)? = change.clone();
+                    crate::snippets::sync_assignment(&mut row, key);
                 }
                 if let Some(id) = e.get().id {
                     crate::snippets::ChainPerl::apply_writes(id, &mut row)?;
@@ -679,8 +697,20 @@ fn annotate(args: &[String]) -> Option<Operation> {
                         .to_owned(),
                 );
                 *crate::expr::path_mut(&mut row, dest)? = value;
+                crate::snippets::sync_assignment(&mut row, dest);
                 let mut changes = Vec::with_capacity(stores.len());
                 for key in stores {
+                    // The tied recorder descends into ordinary hashes
+                    // and arrays, but not a nested blessed record. Its
+                    // write is live and must not become a group default.
+                    if key.match_indices('/').any(|(end, _)| {
+                        matches!(
+                            crate::expr::lookup(&row, &key[..end]).map(Value::inner),
+                            Some(Value::Record(_))
+                        )
+                    }) {
+                        continue;
+                    }
                     let change = crate::expr::lookup(&row, &key)?.clone();
                     changes.push((key, change));
                 }
@@ -741,6 +771,7 @@ fn pivot(args: &[String]) -> Option<Operation> {
                     row.remove(&k);
                     value
                 } else {
+                    crate::expr::bind_chain_key(&k, &k);
                     row.remove(&k).unwrap_or(Value::Null)
                 };
                 &removed
@@ -1279,7 +1310,8 @@ fn ordered_snippet(cmd: &str, opts: &[String]) -> Option<Operation> {
         number += 1;
         let mut row = decode(data, fast)?;
         let result = expr.run_at(&mut row, number)?;
-        if crate::json::is_internal() && data.contains(&b'\t') {
+        if (crate::json::is_internal() && data.contains(&b'\t')) || crate::value::is_intermediate()
+        {
             if let Some(dest) = expr.dest() {
                 crate::snippets::sync_assignment(&mut row, dest);
             }

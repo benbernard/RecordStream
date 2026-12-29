@@ -954,7 +954,7 @@ impl Expr {
             }
             Some(v.clone())
         };
-        let v = if json {
+        let mut v = if json {
             self.root.assigned(&mut read)?
         } else {
             self.result(&mut read)?
@@ -964,6 +964,13 @@ impl Expr {
             if !self.fast {
                 if let Atom::Field(k, fuzzy) = &self.root {
                     let source = if *fuzzy { self.resolution(k) } else { k };
+                    // Perl assignment aliases a reference. Give just the
+                    // copied container and its children identities so a
+                    // later stage can update either path.
+                    if crate::value::is_intermediate() && v.is_container() {
+                        v.share_tree(false);
+                        *path_mut(row, source)? = v.clone();
+                    }
                     if (v.is_container() || (*fuzzy && v.is_null()))
                         && name
                             .strip_prefix(source)

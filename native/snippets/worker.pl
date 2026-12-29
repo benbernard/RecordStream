@@ -93,6 +93,7 @@ sub record_paths {
         # protocol metadata out of the linked scalar value codec.
         push @$aliases,[0+$tag,map {"$_"} @$path];
         remember_ref($tag,$v) if $tag % 2 && !defined $live{$tag};
+        $revisions{$tag}=1 if $tag & (1<<48);
         if ($buffered) {
             # Only a value emitted in a previous reply can require a
             # correction to a buffered record. Repeated paths in one
@@ -841,12 +842,25 @@ while(1){
                 $slot=ref($$slot) eq 'ARRAY' ? \($$slot->[$k]) : \($$slot->{$k});
             }
             next unless ref $$slot;
+            # A no-bucket copy can be materialized before the prior row
+            # reaches the next stage. Re-read any edited source fields.
+            if ($id & (1<<49)) {
+                my $base=$id & ~((1<<49)|(1<<50));
+                my $latest=$retained{$base} // $live{$base};
+                @{$$slot}{keys %$latest}=values %$latest if $latest;
+                next;
+            }
+            # Incremental array aggregators consume the downstream
+            # mutation before concatenating the next input.
+            $q->{preserve_refs}=1 if $id & (1<<48);
+            my $incremental=$id & (1<<50);
+            $id &= ~(1<<50) if $incremental;
             # Restoring a live parent can already restore this child.
             # A redundant STORE on a tied hash would cache an annotation
             # for an input field the snippet never wrote.
             next if ($identity{$$slot} // -1) == $id;
-            if (exists $retained{$id} || $id % 4 == 0) {
-                $$slot=$retained{$id} //= $$slot;
+            if ($incremental || exists $retained{$id} || $id % 4 == 0) {
+                $$slot=$retained{$id} //= $live{$id} // $$slot;
             } else {
                 # Even a live object must stay pinned until all copies
                 # sent in this batch have traversed the pipeline.
@@ -987,6 +1001,9 @@ while(1){
     $reply->{changes}=$changes if defined $changes;
     $reply->{r}=$r if $mode ne 'xform' && ($mode ne 'eval' || $sdk) && !defined $changes;
     $reply->{value}=$result if defined($result);
+    # A single replacement hash is passed through as-is. In contrast,
+    # records inside a returned array or push_output are blessed by xform.
+    $reply->{unblessed}=1 if $mode eq 'xform' && ref($result) eq 'HASH' && $q->{preserve_refs};
     $reply->{output}=\@outputs if @outputs;
     $reply->{input}=\@inputs if @inputs;
     $reply->{history}=$history if $history && @$history;
@@ -1017,7 +1034,7 @@ while(1){
             # may be pushed twice, or edited by a later window.
             my $root=$field eq 'history' || ($q->{annotation_id} && $field eq 'value')
                      || ($mode eq 'xform' && $field =~ /^(?:value|output)$/)
-                     || (($mode eq 'grep' || $mode eq 'assert') && $field eq 'r' && $q->{buffered});
+                     || (($mode eq 'grep' || $mode eq 'assert') && $field eq 'r' && $q->{preserve_refs});
             push @shared,grep { @$_ > $skip+1-($root ? 1 : 0) } @aliases;
         }
         $reply->{revisions}=[map {0+$_} keys %revisions] if %revisions;

@@ -125,7 +125,7 @@ impl Value {
             v.share_tree(retained);
         }
     }
-    fn share_tree(&mut self, retained: bool) {
+    pub(crate) fn share_tree(&mut self, retained: bool) {
         match self {
             Self::Array(a) => {
                 for v in a {
@@ -357,7 +357,7 @@ pub fn intermediate<T>(enabled: bool, run: impl FnOnce() -> T) -> T {
     result
 }
 
-fn write_id(out: &mut impl Write, id: u64) -> io::Result<()> {
+pub(crate) fn write_id(out: &mut impl Write, id: u64) -> io::Result<()> {
     // A JSON whitespace suffix keeps frames consumable
     // by an ordinary decoder while preserving aliases for
     // the next recs stage. Low bit first, no leading zeros.

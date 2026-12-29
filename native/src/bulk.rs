@@ -223,6 +223,11 @@ pub struct Bulk {
     file: Option<String>,
 }
 impl Bulk {
+    pub fn link_window(&mut self, buffered: bool) {
+        if let Kind::Group(a) = &mut self.kind {
+            a.link_window(buffered)
+        }
+    }
     pub fn retains_values(&self) -> bool {
         match &self.kind {
             Kind::Group(a) => a.retains_values(),
@@ -402,15 +407,30 @@ impl Bulk {
         }
         let row = decode(line, false)
             .ok_or_else(|| crate::status_error(crate::json::invalid(line, false)))?;
-        self.push_tagged(&row, crate::json::row_id(line), out)
+        self.push_tagged(&row, crate::json::frame_id(line), out)
     }
     pub fn push_tagged(&mut self, row: &Row, id: Option<u64>, out: &mut Vec<u8>) -> io::Result<()> {
+        if id.is_some_and(|id| id & crate::json::UNBLESSED != 0)
+            && match &self.kind {
+                Kind::Group(a) => a.requires_record(),
+                Kind::Table(_) => true,
+                Kind::Sort(_) => false,
+            }
+        {
+            eprintln!("Can't call method on unblessed reference");
+            return Err(crate::status_error(255));
+        }
         match &mut self.kind {
-            Kind::Group(a) => a.push_tagged(row, id, out),
+            Kind::Group(a) => a.push_tagged(row, id.map(|i| i & !crate::json::UNBLESSED), out),
             Kind::Table(t) => t.push(row, id).map(|_| ()),
             Kind::Sort(s) => {
                 let mut line = vec![];
-                crate::value::write_tagged(&mut line, row, id)?;
+                crate::value::write_row(&mut line, row)?;
+                // Even the last sort must inspect class metadata before
+                // deciding whether the records can be compared.
+                if let Some(id) = id {
+                    crate::value::write_id(&mut line, id)?;
+                }
                 s.push_line(&line)?
                     .then_some(())
                     .ok_or_else(|| io::Error::other("invalid sort record"))

@@ -148,7 +148,18 @@ impl Sort {
                 }
             }
         }
-        let id = crate::json::row_id(line);
+        let id = crate::json::frame_id(line);
+        let plain = |tag: &u64| *tag & crate::json::UNBLESSED != 0;
+        if self
+            .first
+            .as_ref()
+            .and_then(|(_, tag)| tag.as_ref())
+            .is_some_and(plain)
+            || ((self.seq != 0 || self.first.is_some()) && id.as_ref().is_some_and(plain))
+        {
+            eprintln!("Can't call method on unblessed reference");
+            return Err(crate::status_error(255));
+        }
         if let Some((first, tag)) = self.first.take() {
             if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
                 for field in &mut self.fields {

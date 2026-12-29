@@ -253,7 +253,13 @@ impl<'a> Parser<'a> {
 }
 // A worker can emit the same record twice. Only private frames
 // carry a whitespace suffix after the top-level closing brace.
+// The high bit is private metadata for a single unblessed xform
+// return. Ordinary consumers receive only the underlying reference ID.
+pub(crate) const UNBLESSED: u64 = 1 << 63;
 pub(crate) fn row_id(line: &[u8]) -> Option<u64> {
+    frame_id(line).map(|id| id & !UNBLESSED)
+}
+pub(crate) fn frame_id(line: &[u8]) -> Option<u64> {
     if !INTERNAL_INPUT.get() || line.last() != Some(&b'\t') {
         return None;
     }

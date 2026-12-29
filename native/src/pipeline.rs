@@ -161,7 +161,7 @@ impl Stage {
                         if crate::snippets::has_revisions() && line.contains(&b'\t') {
                             let mut row = decode(&line, false).ok_or_else(invalid)?;
                             crate::snippets::refresh_row(&mut row, crate::json::row_id(&line));
-                            b.push_tagged(&row, crate::json::row_id(&line), &mut buf)
+                            b.push_tagged(&row, crate::json::frame_id(&line), &mut buf)
                         } else {
                             b.push(&line, &mut buf)
                         }
@@ -652,6 +652,8 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
             && matches!(
                 cmd[0].as_str(),
                 "collate"
+                    | "sort"
+                    | "topn"
                     | "decollate"
                     | "toprettyprint"
                     | "fromdb"
@@ -662,7 +664,7 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
         {
             crate::arguments::normalize(&mut cmd);
         }
-        if !ts && cmd[0] == "decollate" {
+        if !ts && matches!(cmd[0].as_str(), "decollate" | "collate") {
             if let Some(code) = crate::arguments::registry_error(&cmd[0], &cmd[1..])? {
                 return Ok(code);
             }
@@ -724,6 +726,12 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
             };
             if let Some(paths) = paths {
                 cmd.truncate(cmd.len() - paths.len());
+                if !ts
+                    && matches!(cmd[0].as_str(), "sort" | "topn")
+                    && cmd.last().is_some_and(|s| s == "--")
+                {
+                    cmd.pop();
+                }
                 paths_for_stage = paths;
             } else {
                 while cmd.len() > 1
@@ -909,7 +917,10 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
         };
         buffered = match stage {
             Stage::Deferred(..) => true,
-            Stage::Bulk(op) => op.retains_values(),
+            Stage::Bulk(op) => {
+                op.link_window(buffered);
+                op.retains_values()
+            }
             Stage::Script(r) => r.retains_input(buffered),
             _ => delayed.contains(&index) || (buffered && forward.contains(&index)),
         };

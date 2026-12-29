@@ -2,7 +2,7 @@
 //! are independent, including when evicting a parent with active children.
 use crate::expr::{lookup, path_mut, Expr};
 use crate::snippets::Evaluator;
-use crate::value::{write_row, Number, Row, Value, PURE};
+use crate::value::{Number, Row, Value, PURE};
 use linked_hash_map::LinkedHashMap;
 use std::cell::RefCell;
 use std::{
@@ -1231,6 +1231,7 @@ struct Cell {
     value: Value,
     chosen: Value,
     values: Vec<Value>,
+    incremental_array: Option<u64>,
     counts: Row,
     sums: [f64; 5],
     integer_sum: Option<i128>,
@@ -1663,6 +1664,18 @@ impl Cell {
         }
         Ok(())
     }
+    // Array reducers concatenate the previous result and the new item.
+    // Perl code running after an incremental emission can mutate that
+    // previous array before it is reused, including by removing items.
+    fn resume_array(&mut self) {
+        if let Some(values) = self
+            .incremental_array
+            .take()
+            .and_then(crate::snippets::take_array)
+        {
+            self.values = values;
+        }
+    }
     fn result(&mut self, f: &Function, n: u64) -> io::Result<Value> {
         use Op::*;
         if let Some(inner) = &f.inner {
@@ -1980,6 +1993,7 @@ struct Plan {
     nested_keys: Vec<String>,
     incremental: bool,
     originals: bool,
+    release_window: bool,
 }
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum GroupKey {
@@ -2004,12 +2018,23 @@ impl Bucket {
             return Err(crate::status_error(255));
         }
         self.state.resize_with(plan.functions.len(), Cell::default);
-        let mut emit = |base: &Row| -> io::Result<()> {
+        let mut emit = |base: &Row, source: Option<u64>| -> io::Result<()> {
             // BaseClumperCallback runs finalizers once per output row.
             // In particular they can mutate captured variables.
             let mut result = Vec::with_capacity(plan.functions.len());
             for (f, cell) in plan.functions.iter().zip(&mut self.state) {
-                result.push((&f.name, cell.result(f, self.count)?));
+                cell.resume_array();
+                let mut value = cell.result(f, self.count)?;
+                if plan.incremental
+                    && crate::value::is_intermediate()
+                    && matches!(f.op, Op::Array)
+                    && value.as_array().is_some()
+                {
+                    let id = Value::new_id(false) | (1 << 48);
+                    cell.incremental_array = Some(id);
+                    value = Value::Shared(id, Box::new(value));
+                }
+                result.push((&f.name, value));
             }
             let mut row = base.clone();
             // With --no-bucket, Perl also treats original field names as
@@ -2051,16 +2076,19 @@ impl Bucket {
                 }
             }
             crate::snippets::refresh_row(&mut row, None);
-            write_row(out, &row)?;
+            // A no-bucket row is a fresh hash of the original fields
+            // plus results. A previous callback may already have changed
+            // its source through an aggregate such as recs.
+            crate::value::write_tagged(out, &row, source.map(|id| id | (1 << 49)))?;
             writeln!(out)
         };
         if plan.originals {
             for (id, row) in &mut self.history {
                 crate::snippets::refresh_row(row, Some(*id));
-                emit(row)?
+                emit(row, Some(*id))?
             }
         } else {
-            emit(&self.keys)?
+            emit(&self.keys, None)?
         }
         Ok(())
     }
@@ -2116,6 +2144,7 @@ impl Bucket {
                     }
                     _ => None,
                 };
+                state.resume_array();
                 state.update(f, &current, self.count, id, [None; 2], evaluated)?;
                 if matches!(f.x, Input::Record) || matches!(f.op, Op::MinRow | Op::MaxRow) {
                     selected = true;
@@ -2152,9 +2181,19 @@ impl Bucket {
         match first {
             Level::Keys(_) => unreachable!(),
             Level::Window(n) => {
-                self.history.push_back((id, row.clone()));
+                let mut member = row.clone();
+                if crate::value::is_intermediate() {
+                    // A field aggregate can expose a nested hash or array
+                    // without ever exporting the containing record.
+                    Value::share_fields(&mut member, false);
+                }
+                self.history.push_back((id, member));
                 if self.history.len() > *n {
-                    self.history.pop_front();
+                    if let Some((expired, mut dropped)) =
+                        self.history.pop_front().filter(|_| plan.release_window)
+                    {
+                        crate::snippets::consume_revision(&mut dropped, Some(expired));
+                    }
                 }
                 if self.history.len() == *n {
                     let mut inner = Bucket {
@@ -2281,6 +2320,19 @@ pub struct Aggregate {
     mutable_valuations: bool,
 }
 impl Aggregate {
+    pub fn link_window(&mut self, buffered: bool) {
+        self.plan.release_window = !buffered;
+    }
+    pub fn requires_record(&self) -> bool {
+        self.levels
+            .iter()
+            .any(|l| matches!(l, Level::Keys(_) | Level::Key { .. }))
+            || self
+                .plan
+                .functions
+                .iter()
+                .any(|f| matches!(f.x, Input::Key(_)))
+    }
     pub fn retains_values(&self) -> bool {
         self.plan.originals
             || !self.levels.is_empty()
@@ -2583,9 +2635,19 @@ impl Aggregate {
         // One record can be selected by several aggregates or visited
         // through multiple cube levels. Retain its identity in a chain.
         let id = if let Some(source) = source {
-            source
+            if self.plan.incremental
+                && self
+                    .plan
+                    .functions
+                    .iter()
+                    .any(|f| matches!(f.op, Op::Array))
+            {
+                source | (1 << 50)
+            } else {
+                source
+            }
         } else if self.mutable_valuations || crate::value::is_intermediate() {
-            Value::new_id(self.plan.originals || self.cube)
+            Value::new_id(self.plan.originals || self.cube || self.plan.incremental)
         } else {
             0
         };

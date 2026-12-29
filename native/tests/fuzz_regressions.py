@@ -1530,6 +1530,45 @@ def cases(Case, tmp):
     ]):
         yield case(["chain", *steps, "|", "recs-sort", "-k", "g"], shared,
                    f"review forty one retained nested record {i}")
+    alternated = "".join(json.dumps(dict(k=k, n=n, host={"ip": n, "name": name}, v=n*3)) + "\n"
+                         for n, (k, name) in enumerate(zip("xyxyx", ["wet", "dry", "dry", "wet", "dry"]), 1))
+    flat = ["recs-flatten", "--deep", "host"]
+    win = ["recs-collate", "-c", "window,2", "-a", "recs"]
+    inc = ["recs-collate", "-k", "k", "--incremental", "-a", "recs"]
+    alias = ["recs-xform", "{{copy}}={{host}}"]
+    raw_hash = ["recs-xform", "$r={%$r}"]
+    for i, steps in enumerate([
+        [*flat, "|", "recs-grep", "{{host}}"],
+        [*flat, "|", "recs-eval", "{{host}}"],
+        [*flat, "|", "recs-sort", "-k", "@host"],
+        [*flat, "|", "recs-collate", "-a", "max,@host"],
+        [*flat, "|", "recs-sort", "-k", "n=n", "|", "recs-xform", "{{x}}={{host}}"],
+        [*flat, "|", "recs-xform", '{{host}}="updated"'],
+        [*alias, "|", "recs-xform", "{{copy/ip}}+=1"],
+        [*alias, "|", "recs-sort", "-k", "n=n", "|", "recs-xform", "{{copy/ip}}+=1"],
+        [*alias, "|", "recs-collate", "-k", "k", "-a", "recs", "|", "recs-xform", "{{recs/#0/copy/ip}}+=1"],
+        [*win, "|", "recs-xform", "{{recs/#1/mark}}=$line", "|", "recs-sort", "-k", "recs/#0/n=n"],
+        [*win, "|", "recs-xform", "{{recs/#1/mark}}=1"],
+        [*win, "|", "recs-annotate", "-k", "k", "{{recs/#1/mark}}=$line", "|", "recs-sort", "-k", "recs/#0/n=n"],
+        ["recs-collate", "-c", "window,2", "-a", "array,host", "|", "recs-xform", "$r->{array_host}[1]{z}=$line; {{seen}}=$r->{array_host}[0]{z}"],
+        [*inc, "|", "recs-xform", "$_->{inc}++ for @{{{recs}}}", "|", "recs-sort", "-k", "k"],
+        [*inc, "|", "recs-xform", "shift @{{{recs}}}; {{len}}=@{{{recs}}}"],
+        [*inc, "|", "recs-xform", "push @{{{recs}}},{n=>0}; {{len}}=@{{{recs}}}"],
+        ["recs-collate", "--no-bucket", "-k", "k", "-a", "recs", "|", "recs-xform", "$_->{c}++ for @{{{recs}}}"],
+        ["recs-xform", "--post-snippet", "$s->{last}=1; undef $s", "$s=$r", "|", "recs-sort", "-k", "n=n"],
+        ["recs-grep", "$s->{next}={{n}} if $s; $s=$r;1", "|", "recs-xform", "push_output($r); push_output($p) if $p; $p=$r"],
+        ["recs-xform", "push_output($r,$r)", "|", "recs-delta", "-k", "n", "|", "recs-sort", "-k", "v=n,n=n"],
+        [*raw_hash, "|", "recs-sort", "-k", "n=n"],
+        [*raw_hash, "|", "recs-collate", "-a", "sum,n"],
+        [*raw_hash, "|", "recs-collate", "-a", "ct"],
+        ["recs-xform", "$r=[{%$r}]", "|", "recs-sort", "-k", "n=n"],
+        ["recs-sort", "--bogus", "|", "recs-xform", "1"],
+        ["recs-xform", "1", "|", "recs-collate", "-a", "sum,v:ct,x"],
+    ]):
+        yield case(["chain", *steps], alternated, f"review forty two chain {i}")
+    yield case(["tocsv", "--nope"], pair, "review forty two csv unknown operand")
+    yield case(["chain", "recs-stream2table", "--field", "kind", "|", "recs-xform", "{{x}}=$r->{a}; {{y}}={{kind}}"],
+               '{"kind":"a","q":1}\n{"kind":"kinder","q":2}\n', "review forty two pivot key")
     if subprocess.run(["perl", "-MDBD::SQLite", "-e1"], capture_output=True).returncode == 0:
         db = tmp / "chain.sqlite"
         for i, steps in enumerate([[], ["recs-xform", "{{n}}*=2", "|"], ["recs-sort", "-k", "n=-n", "|"]]):
