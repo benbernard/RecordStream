@@ -188,6 +188,21 @@ def main():
             assert (r.returncode, r.stdout, r.stderr) == (
                 2, b'{"a":1}\n', TRACE + b"recs: input is not valid UTF-8\n"
             ), r
+        # A failed upstream stage still closes the pipe on its valid prefix.
+        cat = shutil.which("cat")
+        assert cat is not None
+        for tail, expected in [
+            ([], b'{"a":1}\n{"a":2}\n'),
+            (["|", "recs-collate", "-a", "ct"], b'{"ct":2}\n'),
+        ]:
+            r = sp.run(
+                [binary, "chain", "recs-grep", "1", "|", cat, *tail],
+                input=b'{"a":1}\n{"a":2}\n{"a":"\xff"}\n{}\n',
+                cwd=d, env=env, capture_output=True, timeout=15,
+            )
+            assert (r.returncode, r.stdout, r.stderr) == (
+                2, expected, TRACE + b"recs: input is not valid UTF-8\n"
+            ), r
         # Place invalid UTF-8 late in a full, multiworker block. The exact
         # prefix is independent of how the OS splits reads and file cuts.
         valid = b'{"v":1.5}\n' * 600_000
@@ -210,7 +225,7 @@ def main():
                 and r.stderr == TRACE + b"recs: input is not valid UTF-8\n"
             ), (method, r.returncode, len(r.stdout), r.stderr[:100])
     print(
-        "9 open writers, 9 FIFO comparisons, 10 closed pipes and 7 late UTF-8 checks passed"
+        "9 open writers, 9 FIFO comparisons, 10 closed pipes and 9 late UTF-8 checks passed"
     )
 
 
