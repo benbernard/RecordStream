@@ -1016,6 +1016,59 @@ included process-specific addresses. A malformed command-line argument
 was rejected by the test launcher before reaching either implementation.
 This review did not exercise database servers or other platforms.
 
+### Twenty-first independent review
+
+A new reviewer tested
+[742fed3](https://github.com/benbernard/RecordStream/tree/742fed3f0873e42a71067e7aa0a2d39236b2c077)
+(SHA-256 `396a62fb893fe2a3a0f27a77d457955cb89a9f1e65f3778b64327cf499c23617`).
+The reviewer ran 400 initial probes and 79 follow-ups, using seed 2100742
+plus offsets for the generators. Perl and Rust differed in output, status
+or files on 113 cases. Another 76 differed only on stderr. TypeScript
+differed from Perl on 449. The reviewer identified **two high and three
+medium issues**, 22 low-severity cases, 70 intentional differences and
+69 diagnostic wording differences.
+
+| Severity | Finding | Cases | Change |
+|---|---|---:|---|
+| High | An empty filter read from the environment silently dropped every row. | 3 | Scope the worker's setup matches so an empty user pattern cannot reuse a match against the program source. |
+| High | URL escaping produced incorrect bytes or failed on wide characters. | 6 | Supply UTF-8 bytes for `uri_escape` and `uri_unescape`, including imported functions, keys and literal arguments. |
+| Medium | STDERR and raw STDOUT could emit Latin-1 bytes. | 10 | Write text diagnostics as UTF-8 and preserve the input bytes for binary handles. |
+| Medium | Failed matches exposed translated snippet source through the special variables for text before and after a match. | 5 | Keep internal matches out of the dynamic scope of the user program. |
+| Medium | `Encode::decode` received characters where it expected bytes. | 3 | Preserve the UTF-8 input to explicit decoders, including imported calls. |
+| Medium | A hand-written percent encoder escaped code points. | 1 | Recognize the common `sprintf` and `ord` idiom and escape bytes. |
+
+An additional probe found that a byte-oriented snippet could miss an
+accented hash key or insert a second, corrupted key. The worker now
+transports keys and values together and copies the result before returning
+it, so a closure can still use the same record on the next call. Tests
+cover nested and computed keys, literal keys in two scripts, and a
+record retained between calls.
+
+On [e393de4](https://github.com/benbernard/RecordStream/tree/e393de4b7b0d1721db83fcbbe4676f4ea7753017)
+all nine high and 19 medium probes passed the checks for the reported
+defects. The two redirected diagnostic logs match with the requested
+backend and interpreter traces removed. One decoding case writes
+valid UTF-8 instead of Perl's mixture of Latin-1 and double-encoded
+text. One combined case matches all four pattern checks and also tests
+two unspecified record orders.
+
+The reviewer saw the same order under Perl hash seeds 0, 1 and 2. I
+reproduced this, then repeated the exact inputs with 20 different
+full-width seeds and `PERL_PERTURB_KEYS=0`. Unsorted key selection in
+`collate` produced two orders, matching Rust ten times. Iterating over
+the database hash in an outer `join --accumulate-right` produced five
+orders, matching Rust four times. Every result had the same records
+including duplicates. The ledger treats these as intended differences.
+
+Of 76 open rows, 63 differ in diagnostic wording. The others concern
+two missing warnings, invalid options, source line numbers, shell-stage
+display and writing high bytes to a text handle without `binmode`.
+The review included a three-row SQLite write and read. Fifty probes
+produced no output or files from either CLI, including invalid snippets.
+The reviewer did not test database servers, large inputs or other
+platforms. Automatic detection of byte-oriented Perl code still depends
+on the source text and cannot resolve arbitrary runtime dispatch.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -1032,9 +1085,9 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Reviews ten through twenty were replayed on `a4bb344`, `101edf1`,
+Reviews ten through twenty-one were replayed on `a4bb344`, `101edf1`,
 `72326c7`, `a592fda`, `78bd2a7`, `33aa15a`, `c30d2a6`, `a0248a8`, `14fec1b`,
-`6d80a3b` and `742fed3` respectively.
+`6d80a3b`, `742fed3` and `e393de4` respectively.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -1061,6 +1114,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 18 | 41 | 51 | 99 |
 | 19 | 46 | 55 | 92 |
 | 20 | 45 | 91 | 73 |
+| 21 | 31 | 82 | 76 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes

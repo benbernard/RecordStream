@@ -12470,3 +12470,192 @@ id,command,at_review,replay,classification,reason
 20/s/22,eval,out,match,fixed,matches on replay
 20/s/30,assert,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
 20/s/32,grep,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/a/15,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/a/22,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/a/35,xform,files,files,intended,"Perl double-encodes, counts bytes or keeps a byte order mark"
+21/a/36,xform,files,files,intended,"Perl double-encodes, counts bytes or keeps a byte order mark"
+21/a/37,xform,files,files,intended,"Perl double-encodes, counts bytes or keeps a byte order mark"
+21/a/38,xform,out,out,intended,"Perl double-encodes, counts bytes or keeps a byte order mark"
+21/a/39,xform,files,files,intended,"Perl double-encodes, counts bytes or keeps a byte order mark"
+21/a/42,xform,errtext,match,fixed,matches on replay
+21/a/43,xform,errtext,match,fixed,matches on replay
+21/a/53,xform,out,match,fixed,matches on replay
+21/a/54,xform,out+rc+err,match,fixed,matches on replay
+21/a/55,xform,out,out,intended,"Perl double-encodes, counts bytes or keeps a byte order mark"
+21/a/56,xform,out,match,fixed,matches on replay
+21/a/62,fromcsv,err,err,open bug,stderr text only
+21/a/65,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/a/66,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/a/75,xform,out,out,open bug,"default text handle encodes high bytes as characters, use binmode for raw output"
+21/a/81,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/a/82,xform,out,out,open bug,__LINE__ / $@ on first record
+21/b/1,xform,out,out,intended,"regex, case and substr work on characters"
+21/b/3,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/b/5,xform,out,out,intended,"regex, case and substr work on characters"
+21/b/9,xform,out,out,intended,"regex, case and substr work on characters"
+21/b/13,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/b/15,xform,out,out,intended,1000.0 kept where Perl prints 1000 after a numeric comparison
+21/b/16,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/b/19,xform,out,out,intended,"regex, case and substr work on characters"
+21/b/23,xform,out,out,intended,1000.0 kept where Perl prints 1000 after a numeric comparison
+21/b/24,xform,out,out,intended,length counts characters
+21/b/32,xform,out,out,intended,1000.0 kept where Perl prints 1000 after a numeric comparison
+21/b/33,xform,out,out,intended,1000.0 kept where Perl prints 1000 after a numeric comparison
+21/b/34,xform,out,out,intended,1000.0 kept where Perl prints 1000 after a numeric comparison
+21/b/35,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/b/38,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/b/43,xform,out,out,intended,1000.0 kept where Perl prints 1000 after a numeric comparison
+21/b/45,xform,out,out,intended,1000.0 kept where Perl prints 1000 after a numeric comparison
+21/b/46,xform,out,out,intended,1000.0 kept where Perl prints 1000 after a numeric comparison
+21/b/47,xform,out,out,intended,1000.0 kept where Perl prints 1000 after a numeric comparison
+21/b/49,xform,out,out,intended,1000.0 kept where Perl prints 1000 after a numeric comparison
+21/b/63,grep,out,out,intended,1000.0 kept where Perl prints 1000 after a numeric comparison
+21/b/78,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/b/80,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/b/86,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/b/87,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/b/92,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/b/96,xform,out,match,fixed,matches on replay
+21/b/97,xform,out,out,intended,retain the eval exception on the first record instead of clearing it during key lookup
+21/b/100,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/b/112,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/b/116,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/b/119,xform,err,err,intended,write UTF-8 without a Perl wide character warning
+21/b/120,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/c/1,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/c/2,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/c/3,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/c/4,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/c/5,fromcsv,out+err,out+err,intended,Perl writes Latin-1 bytes; native writes UTF-8
+21/c/6,fromcsv,err,err,intended,write UTF-8 without a Perl wide character warning
+21/c/7,fromcsv,out+rc+err,out,intended,reject the same malformed final row and emit earlier records with the correct UTF-8 encoding
+21/c/8,fromcsv,err,err,intended,write UTF-8 without a Perl wide character warning
+21/c/9,fromcsv,err,err,open bug,stderr text only
+21/c/10,fromcsv,out+err,out+err,intended,Perl writes Latin-1 bytes; native writes UTF-8
+21/c/12,fromcsv,out,out,intended,Perl writes Latin-1 bytes; native writes UTF-8
+21/c/13,fromcsv,out,out,intended,Perl writes Latin-1 bytes; native writes UTF-8
+21/c/14,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/c/15,fromcsv,out,out,intended,Perl writes Latin-1 bytes; native writes UTF-8
+21/c/16,fromcsv,err,err,intended,write UTF-8 without a Perl wide character warning
+21/c/17,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/c/18,fromcsv,out,out,intended,Perl writes Latin-1 bytes; native writes UTF-8
+21/c/19,fromcsv,err,err,intended,write UTF-8 without a Perl wide character warning
+21/c/20,fromcsv,out,out,intended,Perl writes Latin-1 bytes; native writes UTF-8
+21/c/21,fromcsv,out,out,intended,Perl writes Latin-1 bytes; native writes UTF-8
+21/c/23,fromcsv,out,out,intended,Perl writes Latin-1 bytes; native writes UTF-8
+21/c/24,fromcsv,out+err,out+err,intended,Perl writes Latin-1 bytes; native writes UTF-8
+21/c/25,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/c/27,fromcsv,out,out,intended,Perl writes Latin-1 bytes; native writes UTF-8
+21/c/28,fromcsv,out,out,intended,Perl writes Latin-1 bytes; native writes UTF-8
+21/c/29,fromcsv,out+err,out+err,intended,"Perl double-encodes, counts bytes or keeps a byte order mark"
+21/c/35,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/c/36,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/c/37,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/c/39,fromcsv,out+rc+err,out+rc+err,intended,accept a single Unicode delimiter even when its UTF-8 representation uses two bytes
+21/c/45,fromsplit,out,out,intended,"regex, case and substr work on characters"
+21/c/46,fromsplit,out,out,intended,"regex, case and substr work on characters"
+21/c/49,fromsplit,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/c/54,fromre,out,out,intended,"regex, case and substr work on characters"
+21/c/58,fromre,out+rc,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/c/60,fromre,out,out,intended,"regex, case and substr work on characters"
+21/c/78,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/c/81,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/c/82,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/c/84,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/c/85,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/c/86,xform,out,out,intended,memory address
+21/c/87,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/d/1,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/d/5,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/d/11,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/d/15,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/d/16,collate,out,out,intended,"same records, different iteration order for unsorted Perl hash keys, confirmed with 20 full-width hash seeds"
+21/d/17,collate,out,out,intended,1000.0 kept where Perl prints 1000 after a numeric comparison
+21/d/18,collate,out,out,intended,1000.0 kept where Perl prints 1000 after a numeric comparison
+21/d/33,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/d/36,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/d/37,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/d/41,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/d/43,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/d/48,decollate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/d/49,decollate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/d/52,normalizetime,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/e/1,tocsv,out,out,intended,memory address
+21/e/5,totable,out,out,intended,"Perl double-encodes, counts bytes or keeps a byte order mark"
+21/e/6,totable,out,out,intended,"Perl double-encodes, counts bytes or keeps a byte order mark"
+21/e/9,tohtml,out,out,intended,memory address
+21/e/13,toprettyprint,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/e/15,tojsonarray,out+rc,out+rc,open bug,invalid usage: different status or text
+21/e/16,tojsonarray,out+rc,out+rc,open bug,invalid usage: different status or text
+21/e/22,join,out,out,intended,"same records, different iteration order for unsorted Perl hash keys, confirmed with 20 full-width hash seeds"
+21/e/23,join,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/e/24,toptable,out,out,intended,"Perl double-encodes, counts bytes or keeps a byte order mark"
+21/e/27,multiplex,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/e/28,multiplex,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/e/29,multiplex,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/e/31,annotate,out,out,intended,"Perl double-encodes, counts bytes or keeps a byte order mark"
+21/e/33,assert,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/e/34,generate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/e/35,generate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/e/36,SH,out+files,out+files,intended,"Perl double-encodes, counts bytes or keeps a byte order mark"
+21/f/4,xform,out,match,fixed,matches on replay
+21/f/10,xform,out,match,fixed,matches on replay
+21/f/12,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/f/14,xform,out,match,fixed,matches on replay
+21/f/16,generate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/f/17,xform,errtext,match,fixed,matches on replay
+21/f/18,xform,errtext,match,fixed,matches on replay
+21/f/19,xform,errtext,match,fixed,matches on replay
+21/f/20,xform,errtext,match,fixed,matches on replay
+21/f/21,xform,errtext,match,fixed,matches on replay
+21/f/22,SH,files,match,fixed,redirected UTF-8 log matches after removing the two requested engine trace lines
+21/f/25,xform,out+rc+err+files,out+rc+err+files,intended,"Perl double-encodes, counts bytes or keeps a byte order mark"
+21/f/26,xform,out+rc+err,match,fixed,matches on replay
+21/f/27,xform,out,match,fixed,matches on replay
+21/f/28,xform,out,match,fixed,matches on replay
+21/f/29,xform,out+rc+err,match,fixed,matches on replay
+21/f/30,xform,out,out,intended,Perl double-encodes field text; native treats it as characters
+21/f/31,xform,out+rc+err,match,fixed,matches on replay
+21/f/32,xform,out,out,intended,Perl double-encodes field text; native treats it as characters
+21/f/34,xform,out+rc,out+err,intended,correct lengths and UTF-8 for both decoded and untouched names instead of malformed or double encoded text
+21/f/35,xform,out,out,intended,Perl double-encodes field text; native treats it as characters
+21/f/37,xform,out,out,intended,"lc also lowers non-ASCII letters, so the digest input differs"
+21/f/38,xform,out,out,intended,Perl double-encodes field text; native treats it as characters
+21/g/2,grep,out+rc+err,out+rc+err,open bug,invalid usage: different status or text
+21/g/6,grep,out+rc,match,fixed,matches on replay
+21/g/12,xform,out,match,fixed,matches on replay
+21/g/13,eval,out,match,fixed,matches on replay
+21/g/17,xform,out,match,fixed,matches on replay
+21/g/18,xform,out,match,fixed,matches on replay
+21/g/19,collate,out+rc,out+rc,open bug,invalid usage: different status or text
+21/g/20,xform,out,match,fixed,matches on replay
+21/g/21,xform,out+rc+err,match,fixed,matches on replay
+21/g/23,xform,out,out,intended,Perl double-encodes field text; native treats it as characters
+21/g/24,xform,out+rc+err,match,fixed,matches on replay
+21/g/25,xform,out,out,open bug,"default text handle encodes high bytes as characters, use binmode for raw output"
+21/g/27,xform,out,out,open bug,"default text handle encodes high bytes as characters, use binmode for raw output"
+21/g/28,xform,out,out,open bug,"default text handle encodes high bytes as characters, use binmode for raw output"
+21/g/30,xform,out,match,fixed,matches on replay
+21/g/31,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/g/36,fromcsv,out+rc+err,match,fixed,matches on replay
+21/g/38,SH,err+files,match,fixed,redirected UTF-8 log matches after removing the two requested engine trace lines
+21/g/40,xform,out,out,intended,"regex, case and substr work on characters"
+21/h/1,SH,out,out,intended,"all four pattern probes match, followed by the order-only differences in d/16 and e/22"
+21/s/1,xform,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+21/s/2,collate,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+21/s/3,sort,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+21/s/4,tocsv,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+21/s/5,fromcsv,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+21/s/6,fromsplit,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+21/s/7,fromkv,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+21/s/8,fromre,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+21/s/9,fromre,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+21/s/11,SH,out+err+files,out+err+files,intended,malformed UTF-8 rejected with status 2
+21/s/12,SH,out+rc+err+files,out+rc+err+files,intended,malformed UTF-8 rejected with status 2
+21/s/13,SH,out,out,intended,Perl writes Latin-1 bytes; native writes UTF-8
+21/s/14,SH,files,files,intended,Perl writes Latin-1 bytes; native writes UTF-8
+21/s/15,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/s/16,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/s/19,chain,out+err,out+err,open bug,chain --show-chain: Perl feeds its own banner to the next stage; native works
+21/s/20,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+21/s/21,xform,out,out,open bug,invalid usage: different status or text

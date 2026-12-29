@@ -206,12 +206,16 @@ on Windows but does not test interactive interpreter I/O there.
 
 Perl snippets keep Perl's default byte-oriented file handles. Binary
 writes and reads preserve octets. Use explicit layers such as `<:utf8`
-for text handles. For programs using file and command I/O or byte-oriented
-modules such as Digest, the worker passes string values as UTF-8 bytes
-and converts well-formed byte strings back to text at the record boundary.
-It selects this behavior from the source and imports. It cannot infer
-the encoding requirements of every dynamically loaded module. Test
-mixed binary and text programs on representative input.
+for text handles. STDOUT and STDERR normally write text as UTF-8.
+Use `binmode STDOUT` for raw output, including high bytes printed with
+escape sequences. For programs using raw file and command I/O or
+byte-oriented functions such as `uri_escape`, `Encode::decode` and digest
+helpers, the worker supplies string keys and values as UTF-8 bytes. It
+converts well-formed byte strings back to text at the record boundary.
+This choice applies to the whole snippet and depends on its source and
+imports. It can change the result of `length` or `ord` in the same snippet.
+Dynamically loaded modules and mixed binary and text programs need
+testing on representative input.
 
 An expression such as `collate -A 'p= my $n=90; perc($n,"latency")'`
 runs its Perl setup once to build the aggregation plan. Rust evaluates
