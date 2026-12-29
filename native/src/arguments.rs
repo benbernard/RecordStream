@@ -133,9 +133,16 @@ pub fn normalize(args: &mut Vec<String>) {
             out.push(word.clone());
             continue;
         };
-        // The special filename option is registered with leading
-        // hyphens. Perl leaves single-dash forms in the positional list.
-        if perl && spec.starts_with("--filename-key|") && !word.starts_with("--") {
+        // Only commands using Getopt::Long bundling treat -fk as
+        // separate short switches. Other commands accept it as an alias.
+        if perl
+            && spec.starts_with("--filename-key|")
+            && !word.starts_with("--")
+            && matches!(
+                cmd.as_str(),
+                "xform" | "grep" | "assert" | "annotate" | "eval" | "generate"
+            )
+        {
             out.extend(["--".into(), word.clone()]);
             out.extend(it.cloned());
             break;

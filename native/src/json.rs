@@ -187,6 +187,11 @@ impl<'a> Parser<'a> {
                 Some(Value::Array(list))
             }
             b'n' if self.take("null") => Some(Value::Null),
+            // JSON::PP emits bare NaN in replies from the private Perl
+            // worker. External JSON must still reject that token.
+            b'N' if INTERNAL_INPUT.get() && self.take("NaN") => {
+                Some(Value::Number(Number::Float(f64::NAN)))
+            }
             b'f' | b't' => {
                 let value = self.take("true");
                 if !value && !self.take("false") {

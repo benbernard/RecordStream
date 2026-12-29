@@ -267,9 +267,6 @@ fn kv(args: &[String]) -> Option<Operation> {
             _ => return None,
         } = it.next()?.clone();
     }
-    if pair.is_empty() || entry.is_empty() || record.is_empty() {
-        return None;
-    }
     let re = Regex::new(&pair).ok()?;
     if re.captures_len() != 1 {
         return None;
@@ -297,7 +294,7 @@ fn kv(args: &[String]) -> Option<Operation> {
                 let mut pair: Vec<_> = if pair == " " {
                     field.split_whitespace().collect()
                 } else {
-                    re.split(field).collect()
+                    re.split(field).skip(usize::from(pair.is_empty())).collect()
                 };
                 while pair.last() == Some(&"") {
                     pair.pop();

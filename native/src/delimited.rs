@@ -97,6 +97,9 @@ impl Csv {
                 if self.state == State::Plain {
                     if let Some(next) = chars.next() {
                         self.value.push(next);
+                    } else if end == "\r\n" {
+                        // The escape consumes CR only. LF still ends this row.
+                        self.value.push('\r');
                     } else {
                         self.value.push_str(end);
                         return Some(None);
@@ -182,6 +185,10 @@ fn input(args: &[String], csv: bool) -> Option<Operation> {
                             .filter(|k| !k.is_empty() && k.as_str() != "0")
                             .cloned()
                             .unwrap_or_else(|| i.to_string());
+                        if let Err(e) = crate::groups::check_index(&key, &row) {
+                            eprintln!("{e}");
+                            return Some(Flow::Exit(255));
+                        }
                         *crate::expr::path_mut(&mut row, &key)? = v.into();
                     }
                     return json(out, &row);
@@ -239,6 +246,10 @@ fn input(args: &[String], csv: bool) -> Option<Operation> {
                 .strip_prefix('@')
                 .map(|k| crate::expr::fuzzy(&row, k))
                 .unwrap_or(name);
+            if let Err(e) = crate::groups::check_index(&name, &row) {
+                eprintln!("{e}");
+                return Some(Flow::Exit(255));
+            }
             *crate::expr::path_mut(&mut row, &name)? = if undefined.contains(&i) {
                 crate::value::Value::Null
             } else {

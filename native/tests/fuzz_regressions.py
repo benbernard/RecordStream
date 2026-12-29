@@ -1001,3 +1001,12 @@ def cases(Case, tmp):
                '{"s":"café"}\n{"s":"日本"}\n', "review nineteen imported byte function")
     yield case(["xform",'{{x}}=("q{{n}}" / 2); {{y}}=("s{{n}}" / 2)'],
                '{"n":"nan"}\n{"n":"NAN"}\n', "review nineteen nonfinite coercion")
+    for i, (args, text) in enumerate([
+        (["fromcsv","-k","p,q/r,#0"],"a,b\na,b,c\n"),
+        (["fromcsv","--quote",""],'a,"z"\r\nb,c\r\n'),
+        (["fromcsv","--header","-fk","src/f"],"a,b\n1,2\n"),
+        (["fromre","-fk","f","(.*)"],"two\n"),
+        (["fromkv","-f","","-e",""],"ab 1\nEND\n"),
+        (["fromkv","-f",""],"ab\ncd\nEND\n"),
+    ]):
+        yield case(args, text, f"review nineteen parsers {i}")
