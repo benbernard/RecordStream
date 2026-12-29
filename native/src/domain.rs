@@ -191,12 +191,7 @@ pub fn expression(body: &str) -> Option<Cow<'_, str>> {
     {
         return Some(Cow::Borrowed(body));
     }
-    let mut code = String::from("package RecsPlan; use re ();\n");
-    for op in CALLS.split_whitespace() {
-        code.push_str(&format!("sub {op} {{ ['__call','{op}', map {{ ref($_) eq 'Regexp' ? ['__regexp', re::regexp_pattern($_)] : $_ }} @_] }}\n"));
-    }
-    code.push_str(&program);
-    let mut vm = Evaluator::aggregate("", &code, "", false, "code").ok()?;
+    let mut vm = plan_worker(&program)?;
     let value = vm
         .apply("code", &Row::new(), &Value::Null, &Value::Null)
         .ok()?;
@@ -205,4 +200,39 @@ pub fn expression(body: &str) -> Option<Cow<'_, str>> {
         .map(|range| &body[range])
         .collect::<Vec<_>>();
     render(&value, &snippets).map(Cow::Owned)
+}
+
+fn plan_worker(program: &str) -> Option<Evaluator> {
+    let mut code = String::from("package RecsPlan; use re ();\n");
+    for op in CALLS.split_whitespace() {
+        code.push_str(&format!("sub {op} {{ ['__call','{op}', map {{ ref($_) eq 'Regexp' ? ['__regexp', re::regexp_pattern($_)] : $_ }} @_] }}\n"));
+    }
+    code.push_str(program);
+    Evaluator::aggregate("", &code, "", false, "code").ok()
+}
+
+// A for_field factory gets the names as values, never as interpolated
+// source. Its result is a plan. Only the plan runs on subsequent rows.
+pub(crate) struct FieldFactory(std::cell::RefCell<Evaluator>);
+impl FieldFactory {
+    pub(crate) fn new(body: &str) -> Option<Self> {
+        let program = format!("my ($f, $f1, $f2) = @_[6,6,7]; {body}");
+        Some(Self(std::cell::RefCell::new(plan_worker(&program)?)))
+    }
+    pub(crate) fn instantiate(&self, first: &str, second: Option<&str>) -> Option<String> {
+        let result = self
+            .0
+            .borrow_mut()
+            .apply("code", &Row::new(), &first.into(), &Value::from(second))
+            .ok()?;
+        render(&result, &[])
+    }
+}
+
+pub(crate) fn interpolate(template: &str) -> Option<String> {
+    let mut vm = Evaluator::aggregate("", template, "", false, "code").ok()?;
+    vm.apply("code", &Row::new(), &Value::Null, &Value::Null)
+        .ok()?
+        .as_str()
+        .map(str::to_owned)
 }

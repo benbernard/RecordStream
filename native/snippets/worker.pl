@@ -298,7 +298,10 @@ my %installed;
 my $external;
 {
     my $program=join "\n",map {$_//''} @{$init}{qw(imports pre code post)};
-    $octets=!$sdk && $program=~/(?:\b(?:Digest|MIME|Compress|Crypt|IO|IPC|File)::|\b(?:syswrite|sysread|decode_json|pack|unpack|open|qx|binmode|uri_escape|uri_unescape|crypt)\b|`)/;
+    $octets=!$sdk && $program=~/(?:\b(?:Digest|MIME|Compress|Crypt|IO|IPC|File|HTTP)::|\b(?:syswrite|sysread|decode_json|pack|unpack|open|qx|vec|binmode|uri_escape|uri_unescape|crypt)\b|`)/;
+    # A JSON object configured with ->utf8 expects encoded octets in
+    # decode(), even when construction and decoding are separate calls.
+    $octets=1 if !$sdk && $program=~/->\s*utf8\b/ && $program=~/->\s*decode\b/;
     # Percent encoding formats one octet per escape. Plain ord() on a
     # character retains its normal Unicode semantics.
     $octets=1 if !$sdk && $program=~/\bsprintf\b[^;]*%%0?2[xX][^;]*\bord\b/;

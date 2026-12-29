@@ -1085,3 +1085,26 @@ def cases(Case, tmp):
                '{"s":"Málaga"}\n{"s":"Łódź"}\n', "review twenty one percent encoded octets")
     yield case(["grep", '{{s}}=~/$ENV{RECS_UNSET_TEST_PATTERN}/'], '{"s":"ok"}\n',
                "review twenty one empty pattern in environment")
+    for i, template in enumerate([
+        '<<$f eq "tx" ? sum($f) : max($f)>>',
+        '<<my $k=$f; sum($k)>>',
+        '<<perc(50,$f)>>',
+        'sum("$f")',
+        'sum("tx")',
+        r'"sum(\$f)"',
+        "'sum($f)'",
+        'q{sum($f)}',
+        '"sum($f)"',
+    ]):
+        yield case(["collate", "-A", f"r=for_field(qr/^t/, {template})"],
+                   '{"tx":3,"ty":4}\n{"tx":5,"ty":1}\n', f"review twenty two field factory {i}")
+    yield case(["collate", "-A",
+                'r=for_field(qr/^t/, qr/^w/, <<$f1 lt $f2 ? cov($f1,$f2) : ct()>>)'],
+               '{"tx":3,"ty":4,"w":7}\n{"tx":5,"ty":1,"w":8}\n', "review twenty two pair factory")
+    for i, args in enumerate([
+        ["xform", "-MJSON::PP", r'{{id}}=JSON::PP->new->utf8->decode("{\"id\":{{n}},\"s\":\"{{s}}\"}")->{id}'],
+        ["xform", "-MJSON::PP", r'my $j=JSON::PP->new->utf8; {{ok}}=length $j->decode("[\"{{s}}\"]")->[0]'],
+        ["xform", '{{v}}=vec({{s}},3,8)'],
+    ]):
+        yield case(args, '{"s":"José","n":1}\n{"s":"Łódź","n":2}\n',
+                   f"review twenty two byte helpers {i}")

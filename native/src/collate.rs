@@ -349,7 +349,11 @@ enum Op {
 enum Composite {
     Subset(Input),
     Transform(Input),
-    Fields(regex::Regex, Option<regex::Regex>),
+    Fields(
+        regex::Regex,
+        Option<regex::Regex>,
+        Option<Box<crate::domain::FieldFactory>>,
+    ),
 }
 pub(crate) fn field_regex(text: &str, js: bool) -> Option<regex::Regex> {
     let val = unquote(text);
@@ -618,23 +622,64 @@ impl Function {
                     } else {
                         None
                     };
-                    // Parse once. Matched names are input data and must never become code.
-                    let template = if js {
-                        template
-                            .split_once("=>")
-                            .map(|(_, body)| body)
-                            .unwrap_or(template)
+                    // String templates interpolate at setup, whereas <<...>>
+                    // and single quotes defer $f to the per-field factory.
+                    let evaluated;
+                    let template = template.trim();
+                    let body = if js {
+                        snippet_text(
+                            template
+                                .split_once("=>")
+                                .map(|(_, body)| body)
+                                .unwrap_or(template),
+                        )
+                    } else if template.starts_with('"') && template.ends_with('"') {
+                        evaluated = crate::domain::interpolate(template)?;
+                        &evaluated
+                    } else if let Some(q) = template
+                        .strip_prefix("q{")
+                        .and_then(|s| s.strip_suffix('}'))
+                    {
+                        q
+                    } else if template.starts_with("<<") || template.starts_with('\'') {
+                        captured_body(snippet_text(template))
                     } else {
-                        template
+                        // A preconstructed aggregate is not a factory.
+                        return None;
                     };
-                    let code = captured_body(snippet_text(template))
+                    let code = body
                         .replace("$f1", "__field1")
                         .replace("$f2", "__field2")
                         .replace("$f", "__field1");
-                    (
-                        Composite::Fields(first, second),
-                        Self::parse(&code, true, js)?,
-                    )
+                    let (factory, child) = if !js && body.contains("{{") && body.contains("$f") {
+                        // Executor expands record lookups before factory setup.
+                        // There is no current row at that point.
+                        (
+                            Some(Box::new(crate::domain::FieldFactory::new(
+                                "die 'no record in for_field factory'",
+                            )?)),
+                            Self::parse("ct", false, false)?,
+                        )
+                    } else if let Some(child) = Self::parse(&code, true, js) {
+                        (None, child)
+                    } else if !js {
+                        let (op, args) = call(body, true).unwrap_or(("", vec![]));
+                        if !op.is_empty()
+                            && args.is_empty()
+                            && body.ends_with("()")
+                            && op.chars().all(|c| c.is_ascii_alphabetic())
+                        {
+                            (None, Self::parse(&format!("'{op}'"), true, false)?)
+                        } else {
+                            (
+                                Some(Box::new(crate::domain::FieldFactory::new(body)?)),
+                                Self::parse("ct", false, false)?,
+                            )
+                        }
+                    } else {
+                        return None;
+                    };
+                    (Composite::Fields(first, second, factory), child)
                 }
                 _ => return None,
             };
@@ -849,6 +894,12 @@ impl Function {
     }
 }
 #[derive(Default)]
+struct FieldState {
+    count: u64,
+    cell: Cell,
+    plan: Option<Box<Function>>,
+}
+#[derive(Default)]
 struct Cell {
     value: Value,
     chosen: Value,
@@ -859,7 +910,7 @@ struct Cell {
     origin: [i128; 2],
     observations: u64,
     nested: Option<Box<Cell>>,
-    fields: std::collections::BTreeMap<String, (u64, Cell)>,
+    fields: std::collections::BTreeMap<String, FieldState>,
 }
 fn arithmetic(v: &Value) -> Number {
     let n = v.num();
@@ -927,22 +978,39 @@ impl Cell {
                 Composite::Subset(test) if !crate::expr::truth(test.get(row)?.as_ref()) => {
                     return Ok(())
                 }
-                Composite::Fields(first, second) => {
+                Composite::Fields(first, second, factory) => {
                     for (key, x) in row.iter().filter(|(k, _)| first.is_match(k)) {
                         let mut r = row.clone();
                         r.insert("__field1".into(), x.clone());
-                        let mut add = |key: String, r: &Row| -> io::Result<()> {
-                            let (n, cell) = self.fields.entry(key).or_default();
-                            *n += 1;
-                            cell.update(child, r, *n)
+                        let mut add = |name: Option<&str>, r: &Row| -> io::Result<()> {
+                            let id =
+                                name.map_or_else(|| key.clone(), |name| format!("{key},{name}"));
+                            let state = self.fields.entry(id).or_default();
+                            if state.count == 0 {
+                                if let Some(factory) = factory {
+                                    let plan = factory
+                                        .instantiate(key, name)
+                                        .ok_or_else(expression_error)?;
+                                    state.plan = Some(Box::new(
+                                        Function::parse(&plan, true, false)
+                                            .ok_or_else(expression_error)?,
+                                    ));
+                                }
+                            }
+                            state.count += 1;
+                            state.cell.update(
+                                state.plan.as_deref().unwrap_or(child),
+                                r,
+                                state.count,
+                            )
                         };
                         if let Some(re) = second {
                             for (name, y) in row.iter().filter(|(k, _)| re.is_match(k)) {
                                 r.insert("__field2".into(), y.clone());
-                                add(format!("{key},{name}"), &r)?;
+                                add(Some(name), &r)?;
                             }
                         } else {
-                            add(key.clone(), &r)?
+                            add(None, &r)?
                         }
                     }
                     return Ok(());
@@ -1122,8 +1190,13 @@ impl Cell {
             let (wrapper, child) = inner.as_ref();
             if let Composite::Fields(..) = wrapper {
                 let mut values = Row::new();
-                for (key, (count, cell)) in &mut self.fields {
-                    values.insert(key.clone(), cell.result(child, *count)?);
+                for (key, state) in &mut self.fields {
+                    values.insert(
+                        key.clone(),
+                        state
+                            .cell
+                            .result(state.plan.as_deref().unwrap_or(child), state.count)?,
+                    );
                 }
                 return Ok(values.into());
             }
