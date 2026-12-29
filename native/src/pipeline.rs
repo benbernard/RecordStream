@@ -559,6 +559,20 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
     if dry {
         return Ok(0);
     }
+    crate::expr::in_chain(ts, || {
+        run_chain(stages, files, csv_source, array_source, args, out, ts)
+    })
+}
+
+fn run_chain(
+    mut stages: Vec<Stage>,
+    files: Vec<String>,
+    csv_source: bool,
+    array_source: Option<crate::array::Import>,
+    args: &[String],
+    out: &mut impl Write,
+    ts: bool,
+) -> io::Result<i32> {
     let result = (|| {
         if let Some(import) = array_source {
             let mut sink = ChainInput {
@@ -635,6 +649,9 @@ fn finish_chain(
         let mut spool = spooled_tempfile(SPOOL);
         let stage = stages.remove(0);
         let typed = !matches!(stage, Stage::Program(..));
+        if !typed {
+            crate::expr::reset_chain_keys();
+        }
         parent &= typed;
         let internal = !matches!(stages.first(), None | Some(Stage::Program(..)));
         let code = crate::value::intermediate(internal, || stage.close(&mut spool))?;

@@ -863,6 +863,13 @@ impl Expr {
                     mappings.push((k.clone(), dest));
                 }
             }
+            CHAIN_KEYS.with_borrow_mut(|keys| {
+                if let Some(keys) = keys {
+                    for (key, name) in &mappings {
+                        keys.entry(key.clone()).or_insert_with(|| name.clone());
+                    }
+                }
+            });
             mappings
         });
     }
@@ -1101,9 +1108,35 @@ pub fn fuzzy(row: &Row, k: &str) -> String {
     output
 }
 
+// Perl caches the resolved path by key spec, even when a later
+// reader in the same process uses a literal instead of a fuzzy key.
+// Keep only aliases, scoped to a contiguous run of in-memory stages.
+type ChainKeys = std::collections::HashMap<String, String>;
+thread_local! {
+    static CHAIN_KEYS: std::cell::RefCell<Option<ChainKeys>> = const { std::cell::RefCell::new(None) };
+}
+
+pub fn in_chain<T>(ts: bool, run: impl FnOnce() -> T) -> T {
+    let outer = CHAIN_KEYS.replace((!ts).then(ChainKeys::new));
+    let result = run();
+    CHAIN_KEYS.replace(outer);
+    result
+}
+
+pub fn reset_chain_keys() {
+    CHAIN_KEYS.with_borrow_mut(|keys| {
+        if let Some(keys) = keys {
+            keys.clear();
+        }
+    });
+}
+
 pub fn lookup<'a>(row: &'a Row, k: &str) -> Option<&'a Value> {
     if let Some(s) = k.strip_prefix('@') {
         return path(row, &fuzzy(row, s));
     }
-    path(row, k)
+    CHAIN_KEYS.with_borrow(|keys| {
+        let alias = keys.as_ref().and_then(|keys| keys.get(k));
+        path(row, alias.map_or(k, String::as_str))
+    })
 }

@@ -389,7 +389,9 @@ def cases(Case, tmp):
     yield case(["annotate", "-k", "id", "{{cpu}}={{cpu_total}}*2"], sparse,
                "review eight tied target binding")
     yield case(["chain", "recs-xform", "{{cpu}}={{cpu_total}}*2", "|", "recs-collate",
-                "-a", "sum,cpu_total"], sparse, "review eight chained target binding")
+                "-a", "sum,cpu_total", "-a", "sum,cpu"], sparse, "review eight chained target binding")
+    yield case(["chain", "recs-xform", "{{cpu}}={{cpu_total}}*2", "|", "cat", "|",
+                "recs-collate", "-a", "sum,cpu"], sparse, "review eight shell resets alias")
     slashes = '{"id":1,"a/b":"lit","a":{"b":"nest"}}\n{"id":2,"a/b":"diff","a":{"b":"nest"}}\n'
     for n, args in enumerate([
         ["collate", "-k", r"a\/b", "-a", "ct"],
