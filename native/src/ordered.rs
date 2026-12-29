@@ -644,8 +644,9 @@ fn decollate(args: &[String]) -> Option<Operation> {
             return None;
         }
         let specs = it.next()?;
-        for s in specs.split(':') {
-            let dl = matches!(flag.as_str(), "--dldeaggregator" | "-D") && s.contains('(');
+        let domain = matches!(flag.as_str(), "--dldeaggregator" | "-D");
+        for s in specs.split(|ch| ch == ':' && !domain) {
+            let dl = domain && s.contains('(');
             let (name, raw) = crate::collate::call(s, dl)?;
             let perl = dl && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default();
             // In Perl DL, split(...) calls the built-in at compile time.
@@ -655,6 +656,11 @@ fn decollate(args: &[String]) -> Option<Operation> {
             {
                 return None;
             }
+            let name = if perl {
+                name.strip_prefix('_').unwrap_or(name)
+            } else {
+                name
+            };
             let args = raw
                 .iter()
                 .map(|x| x.trim_matches(['\'', '"']))
@@ -670,7 +676,7 @@ fn decollate(args: &[String]) -> Option<Operation> {
                     k.to_string(),
                     args.get(2).map(|s| s.to_string()),
                 ),
-                ("_split", [src, delim, dst]) if perl => Step::Split(
+                ("split", [src, delim, dst]) if perl => Step::Split(
                     source(src)?,
                     crate::collate::field_regex(delim, false)?,
                     dst.to_string(),
@@ -840,7 +846,8 @@ fn join(args: &[String]) -> Option<Operation> {
     };
     let input = input.split(',').map(str::to_owned).collect::<Vec<_>>();
     let db = db.split(',').map(str::to_owned).collect::<Vec<_>>();
-    let mut program = if let Some(code) = operation {
+    // Perl installs the override only for a true option value.
+    let mut program = if let Some(code) = operation.filter(|s| js || (!s.is_empty() && s != "0")) {
         let keys = input.iter().chain(&db).cloned().map(Value::from).collect();
         Some(crate::snippets::Evaluator::join(code, js, keys).ok()?)
     } else {

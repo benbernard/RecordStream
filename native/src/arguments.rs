@@ -235,6 +235,12 @@ pub fn sources(args: &[String]) -> Option<(Vec<String>, Vec<String>, Option<Stri
             }
             remaining -= 1;
             options.push(arg.clone());
+            if cmd == "fromre" && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+                // Getopt stops at the positional regex, including when a
+                // subsequent filename happens to be an option name.
+                files.extend(it.cloned());
+                break;
+            }
             continue;
         }
         if arg == "--fk" || arg == "--filename-key" {
@@ -297,6 +303,13 @@ pub fn fast_options(opts: &[String]) -> Option<Vec<String>> {
 /// clumpers go through Getopt's callback and use the enclosing command's
 /// help. The TS aliases are validated by the TS parser instead.
 pub fn registry_error(cmd: &str, flags: &[String]) -> std::io::Result<Option<i32>> {
+    if cmd == "multiplex" {
+        if let Some(i) = flags.iter().position(|s| s.starts_with("recs-")) {
+            if flags[i] == "recs-decollate" {
+                return registry_error("decollate", &flags[i + 1..]);
+            }
+        }
+    }
     if !matches!(cmd, "collate" | "decollate") {
         return Ok(None);
     }
@@ -386,13 +399,14 @@ pub(crate) fn invalid_multiplex_child(flags: &[String]) -> bool {
         let nested = &flags[i..];
         // A multiplex child has no input files of its own. Leftover
         // arguments are an error before the first group is opened.
-        if (nested[0] == "recs-topn"
-            && nested[1..].chunks(2).any(|pair| {
-                !matches!(
-                    pair[0].as_str(),
-                    "--key" | "-k" | "--topn" | "-n" | "--delimiter"
-                )
-            }))
+        if (nested[0] == "recs-chain" && nested.len() > 1)
+            || (nested[0] == "recs-topn"
+                && nested[1..].chunks(2).any(|pair| {
+                    !matches!(
+                        pair[0].as_str(),
+                        "--key" | "-k" | "--topn" | "-n" | "--delimiter"
+                    )
+                }))
             || (nested[0] == "recs-tocsv"
                 && nested[1..]
                     .iter()

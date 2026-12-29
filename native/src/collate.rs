@@ -203,6 +203,16 @@ fn arguments(s: &str) -> Vec<&str> {
             }
             continue;
         }
+        // A qr/.../ delimiter can itself contain commas, quotes or
+        // parentheses. Bracketed regexes already use the depth counter.
+        if s[start..i].trim() == "qr"
+            && !ch.is_alphanumeric()
+            && !ch.is_whitespace()
+            && !matches!(ch, '(' | '[' | '{' | '_')
+        {
+            quote = Some(ch);
+            continue;
+        }
         match ch {
             '\'' | '"' => quote = Some(ch),
             '(' | '{' | '[' => depth += 1,

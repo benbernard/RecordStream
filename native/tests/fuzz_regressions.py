@@ -277,6 +277,20 @@ def cases(Case, tmp):
                    "review six pivot " + args[-1])
     yield case(["stream2table", "--field", "dc"], pivot_data, "review six null pivot key")
     yield case(["collate", "-a", "linreg,v,v"], pivot_data, "review six whole regression")
+    for call in ["_unarray(l,v)", "_unhash(h,k,v)", "_split(hosts,qr/, */,host)",
+                 "_split(hosts,qr/:/,host)", '_split("hosts",qr{, *},"host")']:
+        yield case(["decollate", "--dldeaggregator", call],
+                   '{"hosts":"a, b:c","l":[1,2],"h":{"k":3}}\n', "review six DL alias " + call)
+    join_db = tmp / "review-six.json"
+    join_db.write_text('{"id":1,"label":"db"}\n')
+    for code in ["", "0"]:
+        yield case(["join", "--inner", "--operation", code, "n", "id", str(join_db)],
+                   '{"n":1,"x":7}\n', "review six false join operation " + repr(code))
+    yield case(["fromre", "(.*)", "-k", "no-file-here"], "sample\n",
+               "review six options after regex")
+    for child in [["recs-chain", "recs-topn", "-n", "2"],
+                  ["recs-decollate", "-d", "split,t,/,/,w"]]:
+        yield case(["multiplex", "-k", "a", *child], pair, "review six child " + child[0])
     segments = '{"i":1,"b":1,"e":1}\n{"i":2,"b":0,"e":0}\n{"i":3,"b":1,"e":1}\n'
     segment = ["recs-substream", "-b", "{{b}}", "-e", "{{e}}"]
     yield case(["multiplex", "-k", "g", *segment],
