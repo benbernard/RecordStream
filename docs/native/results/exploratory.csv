@@ -12261,3 +12261,212 @@ id,command,at_review,replay,classification,reason
 19/s/15,xform,out,out,intended,Unicode text model
 19/s/18,chain,out+rc+err,out+rc+err,intended,malformed UTF-8 refused
 19/s/32,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/a/9,xform,out,match,fixed,matches on replay
+20/a/12,eval,out,match,fixed,matches on replay
+20/a/13,eval,out,match,fixed,matches on replay
+20/a/15,collate,out+rc,out+rc,open bug,invalid usage: status or usage text
+20/a/19,eval,out,out,intended,Unicode character values and length instead of Perl byte characters. Encode to UTF-8 before percent escaping
+20/a/20,eval,out,out,intended,Unicode character values and length instead of Perl byte characters. Encode to UTF-8 before percent escaping
+20/a/21,xform,out,out,intended,Unicode character values and length instead of Perl byte characters. Encode to UTF-8 before percent escaping
+20/a/23,xform,out+err,out+err,intended,Unicode correction
+20/a/33,xform,out,match,fixed,matches on replay
+20/a/35,xform,out,out,intended,Unicode correction
+20/a/50,xform,files,files,intended,Unicode correction
+20/a/52,xform,out+files,out+files,intended,Unicode correction
+20/a/53,eval,files,match,fixed,matches on replay
+20/a/56,chain,out+rc+err,out+rc+err,open bug,unsupported hook on grep or eval is accepted instead of rejected
+20/a/58,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/a/70,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/a/73,eval,out+files,match,fixed,matches on replay
+20/a/74,xform,out,out,intended,Unicode correction
+20/a/75,xform,out+err,out+err,intended,Unicode correction
+20/a/80,multiplex,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/a/82,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/a/84,eval,out,out,intended,Unicode character values and length instead of Perl byte characters. Encode to UTF-8 before percent escaping
+20/b/2,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/b/9,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/b/57,xform,err,err,intended,write UTF-8 without a Perl wide character warning
+20/b/58,xform,out,out,intended,Unicode correction
+20/b/59,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/b/63,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/b/66,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/b/67,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/b/68,xform,out,out,intended,preserve the actual eval exception instead of clearing it during the first key lookup
+20/b/69,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/b/70,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/b/72,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/b/73,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/b/77,xform,out,out,intended,Unicode correction
+20/b/78,xform,out+err,out+err,intended,Unicode correction
+20/b/80,xform,out,out,open bug,__LINE__
+20/b/82,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/b/87,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/b/91,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/b/92,eval,out+err,out+err,intended,Unicode correction
+20/b/93,xform,out+err,out+err,intended,Unicode correction
+20/b/94,eval,out+err,out+err,intended,Unicode correction
+20/b/98,eval,out,out,intended,Unicode correction
+20/b/99,xform,out,out,intended,Unicode correction
+20/b/102,eval,out,out,intended,Unicode correction
+20/b/104,eval,out,out,intended,Unicode correction
+20/b/105,xform,out,out,open bug,1e10-style number spelling (plus Unicode)
+20/b/107,xform,out,out,intended,Unicode correction
+20/b/108,eval,out,out,intended,Unicode correction
+20/b/111,xform,out,out,intended,Unicode correction
+20/b/112,eval,out,out,intended,Unicode correction
+20/b/114,eval,out,out,intended,Unicode correction
+20/b/117,xform,err,err,intended,write UTF-8 without a Perl wide character warning
+20/b/119,xform,out,out,intended,Unicode correction
+20/b/121,xform,out,out,intended,Unicode correction
+20/c/1,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/c/2,fromcsv,out+rc+err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/c/3,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/c/6,fromcsv,out+err,out+err,intended,Unicode correction
+20/c/7,fromcsv,out,out,intended,Unicode correction
+20/c/8,fromcsv,out,out,intended,Unicode correction
+20/c/9,fromcsv,out,out,intended,Unicode correction
+20/c/10,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/c/12,fromcsv,out+err,out+err,intended,Unicode correction
+20/c/14,fromcsv,err,err,intended,write UTF-8 without a Perl wide character warning
+20/c/15,fromcsv,out+err,out+err,intended,preserve all four tab-separated rows and write é as UTF-8 instead of a Latin-1 octet
+20/c/16,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/c/17,fromcsv,err,err,intended,write UTF-8 without a Perl wide character warning
+20/c/18,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/c/19,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/c/20,fromcsv,out,out,intended,Unicode correction
+20/c/21,fromcsv,out,out,intended,Unicode correction
+20/c/22,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/c/23,fromcsv,out+err,out+err,intended,Unicode correction
+20/c/28,fromcsv,out+err,out+err,intended,Unicode correction
+20/c/29,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/c/30,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/c/36,fromsplit,out,out,intended,Unicode correction
+20/c/39,fromsplit,out+rc,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/c/41,fromre,out,out,intended,Unicode correction
+20/c/45,fromre,out,out,intended,Unicode correction
+20/c/48,fromre,out,out,intended,Unicode correction
+20/c/51,fromre,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/c/62,fromxml,out,out,intended,Unicode correction
+20/c/63,fromxml,out,out,intended,Unicode correction
+20/c/64,fromxml,out,out,intended,Unicode correction
+20/c/65,fromxml,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/c/66,fromxml,out,out,intended,Unicode correction
+20/c/69,fromapache,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/c/73,fromjsonarray,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/c/75,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/c/77,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/c/78,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/c/79,xform,err,err,intended,write UTF-8 without a Perl wide character warning
+20/c/80,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/c/81,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/c/82,xform,out,out,intended,memory address in value or arithmetic
+20/c/83,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/c/84,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/c/85,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/c/89,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/c/90,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/c/92,grep,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/c/93,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/d/1,collate,out,out,intended,memory address in value or arithmetic
+20/d/2,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/d/3,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/d/7,collate,out,out,intended,memory address in value or arithmetic
+20/d/8,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/d/9,collate,out,out,intended,memory address in value or arithmetic
+20/d/10,collate,out,out,intended,memory address in value or arithmetic
+20/d/11,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/d/12,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/d/14,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/d/15,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/d/16,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/d/17,sort,out,out,intended,memory address in value or arithmetic
+20/d/18,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/d/19,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/d/20,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/d/21,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/d/22,sort,out,out,intended,memory address in value or arithmetic
+20/d/25,collate,out,out,intended,memory address in value or arithmetic
+20/d/32,normalizetime,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/d/34,delta,out,out,intended,memory address in value or arithmetic
+20/d/35,topn,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/e/1,tocsv,out,out,intended,memory address in value or arithmetic
+20/e/4,tocsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/e/6,totable,out,out,intended,Unicode correction
+20/e/12,tohtml,out,out,intended,memory address in value or arithmetic
+20/e/18,toptable,err,err,open bug,missing warning when a pivot compares ALL numerically
+20/e/26,join,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/e/27,join,out,out,intended,Perl hash order
+20/e/28,SH,out+files,out+files,intended,Unicode correction
+20/e/29,SH,out+files,out+files,intended,Unicode correction
+20/e/30,SH,files,files,intended,Unicode correction
+20/e/31,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/e/32,SH,out+files,out+files,intended,memory address in value or arithmetic
+20/e/33,fromdb,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/f/1,xform,files,match,fixed,matches on replay
+20/f/2,xform,files,match,fixed,matches on replay
+20/f/3,xform,files,match,fixed,matches on replay
+20/f/4,xform,files,match,fixed,matches on replay
+20/f/5,xform,files,match,fixed,matches on replay
+20/f/8,xform,files,files,intended,Unicode correction
+20/f/9,xform,files,match,fixed,matches on replay
+20/f/10,xform,files,match,fixed,matches on replay
+20/f/11,xform,files,match,fixed,matches on replay
+20/f/12,xform,files,match,fixed,matches on replay
+20/f/13,xform,files,match,fixed,matches on replay
+20/f/15,xform,out+rc+err+files,match,fixed,matches on replay
+20/f/16,eval,files,match,fixed,matches on replay
+20/f/18,eval,out,match,fixed,matches on replay
+20/f/19,xform,out,match,fixed,matches on replay
+20/f/20,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/f/23,xform,out,match,fixed,matches on replay
+20/f/24,xform,out,match,fixed,matches on replay
+20/f/25,xform,out,match,fixed,matches on replay
+20/f/26,xform,out,match,fixed,matches on replay
+20/f/27,xform,out,match,fixed,matches on replay
+20/f/28,xform,out,match,fixed,matches on replay
+20/f/30,xform,out,match,fixed,matches on replay
+20/f/31,xform,out,out,intended,Unicode correction
+20/f/32,xform,out,out,intended,retain literal and field text without double encoding the command output
+20/f/36,xform,out,match,fixed,matches on replay
+20/f/40,xform,out,out,intended,Unicode correction
+20/f/41,xform,out,out,open bug,$. after close ARGV
+20/f/44,fromcsv,out+rc+err,match,fixed,matches on replay
+20/f/46,fromcsv,out,match,fixed,matches on replay
+20/f/47,fromcsv,out,match,fixed,matches on replay
+20/g/3,grep,out+rc,match,fixed,matches on replay
+20/g/4,grep,out+rc,match,fixed,matches on replay
+20/g/5,grep,out+rc,match,fixed,matches on replay
+20/g/6,grep,out+rc,match,fixed,matches on replay
+20/g/7,grep,out+err,out+rc+err,open bug,unsupported hook on grep or eval is accepted instead of rejected
+20/g/9,xform,out,match,fixed,matches on replay
+20/g/11,xform,out,match,fixed,matches on replay
+20/g/13,xform,out,match,fixed,matches on replay
+20/g/14,xform,out,match,fixed,matches on replay
+20/g/16,xform,files,match,fixed,matches on replay
+20/g/19,fromcsv,out,match,fixed,matches on replay
+20/g/22,fromcsv,out+rc+err,match,fixed,matches on replay
+20/g/23,fromcsv,out,match,fixed,matches on replay
+20/g/24,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/h/6,annotate,out,match,fixed,matches on replay
+20/s/1,xform,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+20/s/2,grep,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+20/s/3,sort,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+20/s/4,collate,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+20/s/5,tocsv,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+20/s/6,totable,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+20/s/7,tojsonarray,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+20/s/8,topn,rc+err,rc+err,intended,malformed UTF-8 rejected with status 2
+20/s/9,eval,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+20/s/10,toprettyprint,rc+err,rc+err,intended,malformed UTF-8 rejected with status 2
+20/s/12,chain,rc+err,rc+err,intended,malformed UTF-8 rejected with status 2
+20/s/13,fromcsv,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+20/s/14,fromsplit,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+20/s/15,fromre,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+20/s/16,fromkv,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+20/s/17,xform,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+20/s/18,SH,out+rc+err+files,out+rc+err+files,intended,malformed UTF-8 rejected with status 2
+20/s/19,fromsplit,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+20/s/20,xform,out,out,intended,Unicode correction
+20/s/22,eval,out,match,fixed,matches on replay
+20/s/30,assert,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+20/s/32,grep,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"

@@ -982,6 +982,40 @@ column, process name, numeric spelling and sort order on NaN strings.
 The new tests do not establish a general encoding rule for dynamically
 loaded Perl modules or snippets that mix byte and character operations.
 
+### Twentieth independent review
+
+A fresh reviewer compared 478 cases on
+[6d80a3b](https://github.com/benbernard/RecordStream/tree/6d80a3b4c68e414350852a1a34cf2ef7b41a5f25)
+(SHA-256 `6a767621d481ecca4c69d18a3cc916dc2ba94a97f79c8536f521e7fb5c1bb892`).
+The 400 initial cases and 78 follow-ups included 139 differences beyond
+diagnostic wording and another 70 in wording alone. TypeScript differed
+from Perl on 435 cases. The reviewer found **three high and two medium
+issues**, plus 16 low-severity cases and 79 intentional differences.
+
+| Severity | Finding | Cases | Change |
+|---|---|---:|---|
+| High | A literal accent in a pattern, comparison or key could stop matching when the snippet also performed byte operations. | 13 | Compile byte-oriented programs with literals in the same UTF-8 byte representation as their input. |
+| High | Raw file writes could silently emit Latin-1 or fail on wide characters. | 15 | Preserve the UTF-8 bytes of source literals for file handles and system calls. |
+| High | Digest and Base64 operations received the wrong bytes for literals. | 6 | Use the same literal representation for byte-oriented helpers. |
+| Medium | A space after a closing quote before a tab could merge cells or rows. | 7 | Preserve the tab as a delimiter and follow each reference CSV decoder's handling of loose quotes. |
+| Medium | Binary standard output could be re-encoded as UTF-8. | 3 | Carry byte output separately from character output, including evaluation results and `END` blocks. |
+
+On [742fed3](https://github.com/benbernard/RecordStream/tree/742fed3f0873e42a71067e7aa0a2d39236b2c077)
+all 34 high cases and nine medium cases matched Perl on replay. The
+remaining tab-delimited case produced the same four records with an
+intentional UTF-8 correction for `é`. Of 73 open rows, 66 differ in
+diagnostic wording. The others cover invalid options, a missing pivot
+warning, source and input line numbers, and number spelling. Character
+operations can still differ from byte operations. For example, percent
+escaping a character's code point gives `%FC` for `ü`. Encode the string
+as UTF-8 first to escape the two bytes as `%C3%BC`.
+
+Small SQLite read, append, drop and query probes passed. Forty probes
+produced no output or files in either implementation. Eight array cases
+included process-specific addresses. A malformed command-line argument
+was rejected by the test launcher before reaching either implementation.
+This review did not exercise database servers or other platforms.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -998,9 +1032,9 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Reviews ten through nineteen were replayed on `a4bb344`, `101edf1`,
-`72326c7`, `a592fda`, `78bd2a7`, `33aa15a`, `c30d2a6`, `a0248a8`, `14fec1b` and
-`6d80a3b` respectively.
+Reviews ten through twenty were replayed on `a4bb344`, `101edf1`,
+`72326c7`, `a592fda`, `78bd2a7`, `33aa15a`, `c30d2a6`, `a0248a8`, `14fec1b`,
+`6d80a3b` and `742fed3` respectively.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -1026,6 +1060,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 17 | 47 | 97 | 70 |
 | 18 | 41 | 51 | 99 |
 | 19 | 46 | 55 | 92 |
+| 20 | 45 | 91 | 73 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes
