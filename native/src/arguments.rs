@@ -64,13 +64,13 @@ pub fn normalize(args: &mut Vec<String>) {
         let perl = !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default();
         if perl
             && ((cmd == "decollate" && matches!(word.as_str(), "-A" | "-D" | "-o" | "--only"))
-                || (cmd == "collate" && word == "--perfect")
+                || (cmd == "collate" && matches!(word.as_str(), "--perfect" | "--cube-default"))
                 || (cmd == "frommultire" && matches!(word.as_str(), "--post-re" | "--pre-re"))
                 || (cmd == "tocsv" && matches!(word.as_str(), "--header" | "--no-header"))
-                || (cmd == "flatten" && word == "--all")
+                || (cmd == "flatten" && matches!(word.as_str(), "--all" | "-0"))
                 || (cmd == "delta" && word == "--no-verbose"))
         {
-            // These are TS options. Getopt::Long pass_through leaves
+            // These options have no Perl entry. Getopt::Long pass_through leaves
             // unknown operands in Perl's input file list.
             out.push("--".into());
             out.push(word.clone());

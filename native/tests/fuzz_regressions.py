@@ -359,6 +359,15 @@ def cases(Case, tmp):
                    f"review seven shell stage {n}")
     for cmd in ["toprettyprint", "totable"]:
         yield case([cmd, "-k", "!m!d2!"], checks, f"review seven invalid key group {cmd}")
+    for sep in ["&", "||", "->"]:
+        data = f"a=1{sep}b=2\n{sep}\n\nb=3{sep}\n{sep}{sep}\n{sep}c=1\n"
+        yield case(["fromkv", "-f", "=", "-e", sep, "-r", "\n"], data,
+                   f"review eight trailing delimiters {sep}")
+    yield case(["fromsplit", "--header"], "a,b,,d\nx,y,z,w\n", "review eight blank split key")
+    yield case(["tocsv"], '{"":1,"a":2}\n', "review eight blank CSV key")
+    yield case(["flatten", "-0", "missing-input"], pair, "review eight flatten operand")
+    yield case(["collate", "-k", "a", "--cube", "--cube-default", "ZZ", "-a", "ct"], pair,
+               "review eight cube operand")
     array_file = tmp / "review-eight-array.json"
     array_file.write_text('[{"a":5},{"a":3}]')
     first = ["chain", "recs-fromjsonarray"]

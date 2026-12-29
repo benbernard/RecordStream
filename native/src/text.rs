@@ -284,9 +284,12 @@ fn kv(args: &[String]) -> Option<Operation> {
         } else {
             std::mem::take(&mut buf)
         };
-        if !chunk.trim().is_empty() {
+        // Perl's split discards every trailing empty field. A record
+        // containing only separators has no entries and emits no row.
+        let entries = chunk.trim().trim_end_matches(entry.as_str());
+        if !entries.is_empty() {
             let mut row = Row::new();
-            for field in chunk.trim().split_terminator(&entry) {
+            for field in entries.split(&entry) {
                 let mut pair: Vec<_> = if pair == " " {
                     field.split_whitespace().collect()
                 } else {

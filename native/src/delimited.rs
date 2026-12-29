@@ -232,6 +232,9 @@ fn input(args: &[String], csv: bool) -> Option<Operation> {
                 .filter(|k| !csv || !(k.is_empty() || k.as_str() == "0"))
                 .cloned()
                 .unwrap_or_else(|| i.to_string());
+            if name.is_empty() && !crate::value::TYPESCRIPT.get().copied().unwrap_or_default() {
+                eprintln!("Use of uninitialized value $key in hash element");
+            }
             let name = name
                 .strip_prefix('@')
                 .map(|k| crate::expr::fuzzy(&row, k))
@@ -312,6 +315,9 @@ fn output(args: &[String]) -> Option<Operation> {
         }
         if let Err(e) = fields.iter().try_for_each(|k| {
             crate::groups::check_index(k, &row)?;
+            if k.is_empty() && !crate::value::TYPESCRIPT.get().copied().unwrap_or_default() {
+                eprintln!("Use of uninitialized value $key in hash element");
+            }
             // The first record bound the fields. A later missing
             // parent gives an empty cell, but a scalar is an error.
             if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
