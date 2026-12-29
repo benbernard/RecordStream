@@ -86,3 +86,6 @@ sysinfo = { version = "0.40.5", default-features = false, features = ["system", 
 
 [dev-dependencies]
 sysinfo = { version = "0.40.5", default-features = false, features = ["system", "user"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+rustix = { version = "1", features = ["time"] }

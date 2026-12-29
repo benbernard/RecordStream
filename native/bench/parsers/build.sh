@@ -13,6 +13,7 @@ sha256sum -c ../../native/bench/parsers/SHA256SUMS
 gcc -O3 -DNDEBUG -c yyjson.c
 g++ -O3 -DNDEBUG -std=c++20 -pthread -c simdjson.cpp
 g++ -O3 -DNDEBUG -std=c++20 -pthread -I. ../../native/bench/parsers/bench.cpp simdjson.o yyjson.o -o cpp
+g++ -O3 -DNDEBUG -std=c++20 -pthread -I. ../../native/bench/parsers/reference.cpp simdjson.o -o simdjson
 cd ../..
 cargo build --release --locked --manifest-path native/bench/parsers/Cargo.toml
 cp native/bench/parsers/target/release/recs-parser-bench .cache/parser/rust
