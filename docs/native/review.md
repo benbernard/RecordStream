@@ -665,6 +665,44 @@ platforms. For the saved stream comparisons, `--stdin` on the archive
 reader recreates the original input. A shell command with `$GEN` in its
 arguments used a generator for that input.
 
+### Thirteenth independent review
+
+A fresh read-only reviewer tested
+[72326c7](https://github.com/benbernard/RecordStream/tree/72326c7407a98d8902f215a3068fd5c5cfa509ca)
+(SHA-256 `b643112932f46ea46d56edac537fa939fffe39459edd509d5f1b9d14c866fdd7`).
+Of 494 comparisons, 99 differed from Perl on output, status, generated
+files or the presence of diagnostics. Another 61 differed in diagnostic
+wording alone. TypeScript differed from Perl in 434. **Two high and
+three medium issues** account for 60 examples. The reviewer rated 20
+other differences low and 19 intentional.
+
+| Severity | Finding | Cases | Change |
+|---|---|---:|---|
+| High | Dates such as `7/4/23` and `Jul 2023` silently selected the wrong year. | 7 | Separate date and clock parsing and apply the two-digit year window. |
+| High | A filter on `$filename` inside `chain` could silently discard all the records. | 5 | Share the current reader name until a shell boundary. Annotate sorted output at emission. |
+| Medium | `normalizetime` rejected valid dates. | 23 | Handle additional named dates, ordinal days, clock suffixes and offsets. |
+| Medium | `toptable` and `stream2table` chose a new fuzzy field on every record. | 13 | Share the field binding across records. |
+| Medium | `collate -A` rejected setup code from its own help and failed on array or hash results. | 12 | Capture setup variables and bind the transformed value directly. |
+
+All 60 agreed on the review criteria on
+[a592fda](https://github.com/benbernard/RecordStream/tree/a592fdaaab91acdad29c256c19541d821e89e047).
+The 13 pivot cases still differed in diagnostic text. The ledger counts
+them as open. Seven low cases now match, including both plots with
+`long_ticks` or `show_values`. A nested aggregate timed out in Perl
+and returned a result in Rust on replay. We do not emulate a hang.
+The timeout gives no evidence of agreement on the aggregate value.
+
+There were 400 main comparisons, 82 follow-ups (including two extra
+hash seeds) and 12 approved replacement probes. Some original chains
+read no input because filenames came after the final stage. The
+replacement probes put them on the first stage. Neither the multiplex
+file probes nor the SQLite invocations established valid data handling
+in this round because of argument mistakes. Seven stream cases used
+up to 3,000 records. The six transport comparisons agreed within each
+engine across redirects, pipes and paced writes. The named-file mode
+was invalid for the chains. The archive reader recreates the six
+generated inputs with `--stdin` or `--file in`.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -681,8 +719,8 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Reviews ten, eleven and twelve were replayed on `a4bb344`, `101edf1` and
-`72326c7` respectively.
+Reviews ten through thirteen were replayed on `a4bb344`, `101edf1`,
+`72326c7` and `a592fda` respectively.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -701,6 +739,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 10 | 35 | 39 | 265 |
 | 11 | 47 | 27 | 119 |
 | 12 | 26 | 40 | 80 |
+| 13 | 54 | 20 | 86 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes

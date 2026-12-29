@@ -11009,3 +11009,163 @@ id,command,at_review,replay,classification,reason
 12/u/13,totable,out,out,intended,Unicode
 12/u/16,fromcsv,out+err,out+err,intended,Unicode
 12/u/18,xform,out+rc+err,out+rc+err,intended,malformed UTF-8
+13/a/15,chain,out,match,fixed,matches on replay
+13/a/17,xform,out,match,fixed,matches on replay
+13/a/22,assert,rc,rc,open bug,assert exit status 255 vs 25; -v record dump format
+13/a/25,multiplex,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/a/27,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/a/30,toptable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/a/33,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/b/1,chain,out,match,fixed,matches on replay
+13/b/2,chain,out,match,fixed,matches on replay
+13/b/3,chain,out,match,fixed,matches on replay
+13/b/4,chain,out+rc+err,match,fixed,matches on replay
+13/b/5,chain,out,match,fixed,matches on replay
+13/b/9,chain,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+13/b/10,chain,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+13/b/11,grep,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+13/b/12,SH,out+err,out+err,intended,malformed UTF-8 rejected with status 2
+13/c/2,collate,out+rc+err,match,fixed,matches on replay
+13/c/7,collate,out,out,open bug,covariance prints 0 vs 0.0
+13/c/9,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/c/11,collate,out+rc+err,match,fixed,matches on replay
+13/c/19,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/c/25,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/c/37,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/c/40,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/d/17,normalizetime,out+rc+err,match,fixed,matches on replay
+13/d/18,normalizetime,out+rc+err,match,fixed,matches on replay
+13/d/19,normalizetime,out+rc+err,match,fixed,matches on replay
+13/d/21,normalizetime,out+rc+err,match,fixed,matches on replay
+13/d/22,normalizetime,out,match,fixed,matches on replay
+13/d/23,normalizetime,out+rc+err,match,fixed,matches on replay
+13/d/25,normalizetime,out+rc+err,match,fixed,matches on replay
+13/d/26,normalizetime,out+rc+err,match,fixed,matches on replay
+13/d/27,normalizetime,out,match,fixed,matches on replay
+13/d/30,normalizetime,out+rc+err,match,fixed,matches on replay
+13/d/31,normalizetime,out+rc+err,match,fixed,matches on replay
+13/d/34,normalizetime,out+rc+err,match,fixed,matches on replay
+13/d/37,normalizetime,out+rc+err,match,fixed,matches on replay
+13/d/38,normalizetime,out+rc+err,match,fixed,matches on replay
+13/d/39,normalizetime,out+rc+err,match,fixed,matches on replay
+13/d/41,normalizetime,out+rc+err,match,fixed,matches on replay
+13/d/42,normalizetime,out+rc+err,match,fixed,matches on replay
+13/g/21,togdgraph,rc+files+err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/g/24,togdgraph,files,match,fixed,matches on replay
+13/g/26,togdgraph,files,match,fixed,matches on replay
+13/g/27,togdgraph,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/h/1,toptable,out,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/h/2,toptable,out,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/h/3,toptable,out,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/h/4,toptable,out,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/h/7,toptable,out,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/h/8,toptable,out,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/h/9,toptable,out,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/h/10,toptable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/h/11,toptable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/h/12,toptable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/h/13,toptable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/h/14,toptable,out,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/h/15,toptable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/h/16,toptable,out,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/h/17,toptable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/h/18,toptable,out+rc,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/h/19,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/h/24,stream2table,out+err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/k/1,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/k/2,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/k/3,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/k/4,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/k/5,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/k/6,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/k/7,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/k/13,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/k/14,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/k/17,collate,out,match,fixed,matches on replay
+13/k/19,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/k/23,tocsv,out,out,intended,memory address in output or used as array sort order
+13/k/24,tocsv,out,out,intended,memory address in output or used as array sort order
+13/k/25,tocsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/k/32,toprettyprint,out,out,intended,memory address in output or used as array sort order
+13/k/35,toprettyprint,out,out,open bug,literal slash key presentation differs in addition to address text
+13/k/37,tohtml,out,out,intended,memory address in output or used as array sort order
+13/k/51,stream2table,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/k/52,stream2table,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/k/53,toptable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/k/54,toptable,out,err,open bug,header value now matches but missing uninitialized key warning
+13/k/55,toptable,out,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/k/56,toptable,out,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/k/60,todb,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/k/61,join,err,err,open bug,--left accepted after positionals in native
+13/o/7,join,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/o/12,join,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/o/13,todb,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/o/14,todb,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/o/15,todb,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/o/16,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/o/23,tognuplot,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/o/36,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/o/37,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/o/38,xform,out,out,intended,memory address as key from an array record
+13/o/39,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/o/40,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/o/41,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/o/43,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/o/45,xform,out,out,open bug,usage text on stdout for a bad option
+13/o/48,topn,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/o/49,grep,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/o/51,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/o/53,grep,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/o/55,chain,out+err,out+err,open bug,chain --show-chain: Perl feeds its own banner to the shell stage and fails; native runs
+13/o/56,chain,out,out,open bug,chain -n describes an unknown recs command differently
+13/p/5,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/p/8,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/p/37,fromjsonarray,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/p/40,fromjsonarray,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/p/49,fromxml,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/p/50,fromdb,files,files,open bug,failed fromdb leaves an empty database file in Perl only
+13/q/6,toptable,out,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/q/7,toptable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/q/8,toptable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/q/9,toptable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/q/12,toprettyprint,out,out,intended,memory address in output or used as array sort order
+13/q/13,toprettyprint,out,out,intended,memory address in output or used as array sort order
+13/q/14,toprettyprint,out,out,intended,memory address in output or used as array sort order
+13/q/15,toprettyprint,out,out,intended,memory address in output or used as array sort order
+13/r/2,normalizetime,out,match,fixed,matches on replay
+13/r/3,normalizetime,out+rc+err,match,fixed,matches on replay
+13/r/4,normalizetime,out,match,fixed,matches on replay
+13/r/5,normalizetime,out,match,fixed,matches on replay
+13/r/6,normalizetime,out,match,fixed,matches on replay
+13/r/8,normalizetime,out,match,fixed,matches on replay
+13/r/9,normalizetime,out+rc+err,match,fixed,matches on replay
+13/r/10,normalizetime,out+rc+err,match,fixed,matches on replay
+13/r/11,normalizetime,out+rc+err,match,fixed,matches on replay
+13/r/13,normalizetime,out+rc+err,match,fixed,matches on replay
+13/r/14,normalizetime,out+rc+err,match,fixed,matches on replay
+13/r/15,normalizetime,out+rc+err,match,fixed,matches on replay
+13/r/16,normalizetime,out+rc+err,match,fixed,matches on replay
+13/r/18,normalizetime,out+rc+err,match,fixed,matches on replay
+13/r/24,normalizetime,out+rc+err,match,fixed,matches on replay
+13/s/4,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/s/8,xform,out,out,intended,memory address in output or used as array sort order
+13/s/20,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/t/1,SH,err,err,open bug,"warning missing: Argument """" is not numeric"
+13/t/2,SH,out,out,intended,Unicode: table width in characters; \u00e9 written as UTF-8 where Perl writes byte e9
+13/t/3,SH,out,out,intended,Unicode: table width in characters; \u00e9 written as UTF-8 where Perl writes byte e9
+13/t/6,fromcsv,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+13/t/7,totable,out,out,intended,Unicode: table width in characters; \u00e9 written as UTF-8 where Perl writes byte e9
+13/t/8,SH,out,out,intended,Unicode: table width in characters; \u00e9 written as UTF-8 where Perl writes byte e9
+13/t/9,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/t/10,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+13/v/1,collate,out+rc+err,match,fixed,matches on replay
+13/v/2,collate,out+rc+err,match,fixed,matches on replay
+13/v/3,collate,out+rc+err,match,fixed,matches on replay
+13/v/4,collate,out+rc+err,match,fixed,matches on replay
+13/v/6,collate,out+rc+err,match,fixed,matches on replay
+13/v/9,collate,out+rc+err,match,fixed,matches on replay
+13/v/10,collate,out+rc+err,match,fixed,matches on replay
+13/v/11,collate,out+rc+err,match,fixed,matches on replay
+13/v/14,collate,out+rc+err,match,fixed,matches on replay
+13/v/17,collate,rc+err,out+rc,intended,"Perl timed out on nested aggregation, no attempt to emulate a stalled process"
+13/v/18,collate,out+rc+err,match,fixed,matches on replay

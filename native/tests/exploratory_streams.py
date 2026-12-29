@@ -546,3 +546,33 @@ def review_twelve(seed, rows, kind):
             raise ValueError(kind)
         data.extend((json.dumps(row, separators=(",", ":")) + "\n").encode())
     return bytes(data)
+
+
+def review_thirteen(seed, rows):
+    """Generate the service records used for file, pipe and paced reads."""
+    rng = random.Random(seed)
+    data = bytearray()
+    for i in range(rows):
+        row = {
+            "id": i,
+            "h": rng.choice(["web1", "web2", "db"]),
+            "lat": rng.choice([
+                rng.randint(0, 500), round(rng.random() * 9, 2),
+                str(rng.randint(1, 99)), None,
+            ]),
+            "u": {
+                "nm": rng.choice(["ann", "bob", "é", ""]),
+                "tags": rng.sample(["a", "b", "c"], rng.randint(0, 3)),
+            },
+        }
+        if i > rows // 2 and rng.random() < 0.3:
+            row["latency"] = rng.randint(1, 9)
+        if rng.random() < 0.1:
+            del row["lat"]
+        if rng.random() < 0.2:
+            row["path/x"] = rng.choice(["p", "q"])
+        keys = list(row)
+        rng.shuffle(keys)
+        text = json.dumps({k: row[k] for k in keys}, ensure_ascii=rng.random() < 0.5)
+        data.extend((text + "\n").encode())
+    return bytes(data)

@@ -51,6 +51,13 @@ def main():
             if case["id"] != args.id:
                 continue
             stream = case.get("stream")
+            if stream == "services" and (args.stdin or args.file):
+                from exploratory_streams import review_thirteen
+
+                if args.file and args.file != "in":
+                    parser.error("input file is absent from this case")
+                sys.stdout.buffer.write(review_thirteen(case["seed"], case["rows"]))
+                return
             if stream in ("hosts", "servers") and (args.stdin or args.file):
                 from exploratory_streams import review_eleven, review_twelve
 
