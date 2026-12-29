@@ -1519,6 +1519,50 @@ be buffered. A JSON array could be left open. Several invalid programs
 only tested rejection. The reviewer did not exercise live databases,
 feeds, packet capture, process listings, graphs or performance.
 
+### Thirty-first independent review
+
+The reviewer ran 382 initial comparisons and 97 follow-ups against
+[b86da9a](https://github.com/benbernard/RecordStream/tree/b86da9a64cf5b72133c142e78cee024bdfca2a76)
+(SHA-256 `1fd586607b850f330012fd6fc4c27c05caee650372f21ae62bc26c7b3b065772`).
+The seed was 3717081775. The reviewer saw recent commit subjects but read
+no code or patches. The follow-up set exceeded the requested size by
+17 cases. Eighty-five probes differed from Perl in output, status or
+files and 98 more in diagnostics alone. TypeScript differed from Perl
+in 424 probes plus 11 with different diagnostics only.
+
+The review found **two medium issues and no high issues**.
+
+| Cases | Finding | Change |
+|---|---|---|
+| 15 | The default Apache reader dropped requests without a protocol, rejected nonnumeric status or byte counts and lost pairs of bare or quoted fields. | Parse a common prefix with optional protocol and accept each extra token independently. Preserve the distinction between a missing field and an empty quoted field. |
+| 3 | Nested whole records from `collate` lost their methods at the next `chain` stage. Calling `->get` terminated with status 255. | Carry the record type on internal frames. Ordinary input JSON cannot select this type. |
+
+On [a5c0929](https://github.com/benbernard/RecordStream/tree/a5c0929369b5f4bf3634526b89fc04ca849a4c86)
+all 18 affected comparisons matched Perl, including diagnostics. The
+focused tests passed 1,962 comparisons across four decoder profiles
+and all 455 upstream Perl cases. The replay also covered XML whitespace
+around comments, processing instructions and CDATA, plus the side
+effects of `has_key_spec`. The Perl helper creates a missing final key
+with value `null`, even when used in a predicate. The native Perl
+snippet interface now does the same.
+
+Of 183 differences, 34 matched exactly on replay, 42 were intended
+and 107 remain open. The intended cases include Unicode corrections,
+hash order and process addresses. They also include preserving an
+exception on the first row and keeping a chain description out of the
+shell stage's input. In 95 open cases only the diagnostic text differs.
+Six invalid programs fail differently. Three aggregate cases differ in
+numeric spelling, including `-0` versus `-0.0`. In two cases, a chain
+emits independent copies where Perl shares mutable records. For example,
+after `push_output($r,$r)` and an increment, an initial 3 becomes 4 then
+5 in Perl and 4 then 4 in native. One chain fails when a Perl regular
+expression or scalar reference must cross a stage boundary.
+
+The review included a 20,000-row pipeline, filenames with spaces and
+punctuation, seven valid multiplex forms and five valid SQLite commands.
+Some invalid programs tested diagnostics alone. This round did not
+exercise remote databases, packet capture, feeds or other platforms.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -1535,9 +1579,9 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Reviews ten through thirty were replayed on `a4bb344`, `101edf1`,
+Reviews ten through thirty-one were replayed on `a4bb344`, `101edf1`,
 `72326c7`, `a592fda`, `78bd2a7`, `33aa15a`, `c30d2a6`, `a0248a8`, `14fec1b`,
-`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314` and `b86da9a` respectively.
+`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a` and `a5c0929` respectively.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -1574,6 +1618,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 28 | 39 | 40 | 122 |
 | 29 | 23 | 55 | 126 |
 | 30 | 30 | 63 | 72 |
+| 31 | 34 | 42 | 107 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes
