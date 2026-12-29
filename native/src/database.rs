@@ -90,6 +90,7 @@ impl Database {
         };
         let mut has_table = false;
         let mut has_path = false;
+        let mut sqlite_connection = false;
         let mut it = args[1..].iter().map(String::as_str);
         while let Some(a) = it.next() {
             let (k, v) = if a.starts_with("--") {
@@ -97,6 +98,17 @@ impl Database {
             } else {
                 (a, None)
             };
+            // Getopt stops parsing operation options when the connection
+            // parser takes over. Unknown words then name input files. In
+            // particular a late --drop must never delete an existing table.
+            if insert
+                && sqlite_connection
+                && !matches!(k, "--dbfile" | "--user" | "--password" | "--type")
+            {
+                d.inputs.push(a.to_owned());
+                d.inputs.extend(it.map(str::to_owned));
+                break;
+            }
             let mut next = || v.or_else(|| it.next());
             match k {
                 "--sqlite" | "--dbfile" => {
@@ -115,6 +127,7 @@ impl Database {
                 }
                 "--type" => {
                     d.driver = next()?.into();
+                    sqlite_connection = !ts && !d.easy && d.driver == "sqlite";
                     if !ts && !insert && !has_table && d.sql.is_none() && !d.easy {
                         // Perl parses query options before it delegates the
                         // connection flags to DBHandle. A later --sql must
@@ -160,7 +173,16 @@ impl Database {
                 }
                 // DBHandle consumes connection options and leaves positional
                 // arguments in ARGV. The Perl fromdb reader needs no input.
-                arg if !insert && !ts && !d.easy && !arg.starts_with('-') => (),
+                arg if !ts && !d.easy && !arg.starts_with('-') => {
+                    if insert && d.driver == "sqlite" {
+                        d.inputs.push(arg.into());
+                        d.inputs.extend(it.map(str::to_owned));
+                        break;
+                    }
+                    if insert {
+                        return None;
+                    }
+                }
                 _ => return None,
             }
         }
@@ -327,6 +349,7 @@ impl Database {
             input.consume(3)
         }
         let name = self.driver.clone();
+        let legacy_query = !self.ts && !self.easy && name == "sqlite" && self.sql.is_some();
         let result = if name != "sqlite" {
             #[cfg(feature = "server-db")]
             {
@@ -348,6 +371,11 @@ impl Database {
                 return Err(e);
             }
             eprintln!("{name} error: {e}");
+            // The Perl SQLite driver exits with ENOENT for an absent
+            // table, but with 255 for syntax errors in the query.
+            if legacy_query && e.to_string().starts_with("no such table:") {
+                return Ok(2);
+            }
             return Ok(255);
         }
         Ok(0)

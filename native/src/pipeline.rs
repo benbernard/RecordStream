@@ -527,6 +527,10 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
             continue;
         }
         let mut cmd = normal(stage).ok_or_else(invalid)?;
+        // Perl runs the same Getopt parser for each member of a chain.
+        if !ts && matches!(cmd[0].as_str(), "collate" | "decollate") {
+            crate::arguments::normalize(&mut cmd);
+        }
         if !ts && cmd[0] == "decollate" {
             if let Some(code) = crate::arguments::registry_error(&cmd[0], &cmd[1..])? {
                 return Ok(code);

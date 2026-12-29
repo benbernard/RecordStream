@@ -70,7 +70,7 @@ pub fn normalize(args: &mut Vec<String>) {
                 || (cmd == "tocsv" && matches!(word.as_str(), "--header" | "--no-header"))
                 || (cmd == "flatten" && matches!(word.as_str(), "--all" | "-0"))
                 || (cmd == "tohtml" && word == "--pretty")
-                || (cmd == "toprettyprint" && matches!(word.as_str(),"--nested"|"--n"))
+                || (cmd == "toprettyprint" && matches!(word.as_str(), "--nested" | "--n"))
                 || (cmd == "delta" && word == "--no-verbose"))
         {
             // These options have no Perl entry. Getopt::Long pass_through leaves
@@ -245,7 +245,9 @@ pub fn sources(args: &[String]) -> Option<(Vec<String>, Vec<String>, Option<Stri
             }
             remaining -= 1;
             options.push(arg.clone());
-            if matches!(cmd, "fromre"|"assert"|"eval"|"annotate") && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+            if matches!(cmd, "fromre" | "assert" | "eval" | "annotate")
+                && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default()
+            {
                 // Getopt stops at the positional code or regex, including when a
                 // subsequent filename happens to be an option name.
                 files.extend(it.cloned());

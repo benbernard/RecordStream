@@ -61,7 +61,7 @@ pub fn expression(body: &str) -> Option<Cow<'_, str>> {
           | [\s(,]\s*\$\w | "[\@\$]\w | \)\s+(?:if|unless|for)\b
           | [0-9]\s*(?:[-+*/%]|\*\*)\s*[0-9]
           | ["']\s*x\s*\d | \b(?:int|chr|sprintf|uc|lc|substr|join|length)\s*\(
-          | [(,]\s*\(\s*[-+0-9] "#,
+          | \)\s*(?:\|\||&&|//|or\b|and\b) | [(,]\s*\(\s*[-+0-9] "#,
         )
         .unwrap()
     });
@@ -86,7 +86,8 @@ pub fn expression(body: &str) -> Option<Cow<'_, str>> {
     });
     // Captured lexical variables are bound by the persistent valuation
     // worker. Keep their setup and that snippet in the same interpreter.
-    if program.contains("val(sub")
+    if program.contains("for_field(")
+        || program.contains("val(sub")
         || program.contains("valuation(sub")
         || !DYNAMIC.is_match(&syntax)
         || snippets.iter().any(|range| {

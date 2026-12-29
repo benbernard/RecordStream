@@ -306,6 +306,14 @@ pub fn parse(args: &[String]) -> Option<Operation> {
             }) {
                 continue;
             }
+            // A regex may discover a nested column only on a later row.
+            // Check all rows under the final schema before rendering.
+            for k in x.names.iter().chain(&y.names).chain(&values) {
+                if let Err(error) = crate::groups::container_exists(&row, k) {
+                    eprintln!("{error}");
+                    return Some(Flow::Exit(255));
+                }
+            }
             for k in &values {
                 if pins.get("FIELD").is_some_and(|v| v != k) {
                     continue;

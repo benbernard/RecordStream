@@ -68,6 +68,10 @@ def main():
         call('todb','--table','sample','--dbfile','guard.db','one.json','two.json')
         with sqlite3.connect(work/'guard.db') as conn:
             assert conn.execute('select s from sample order by id').fetchall()==[('keep',),('first',),('second',)]
+        call('todb','--type','sqlite','one.json')
+        call('todb','--type','sqlite','--table','q','--drop','two.json',warn=True)
+        assert call('fromdb','--table','recs','--type','sqlite') == [
+            {'id':1, 's':'first'}, {'id':2, 's':'second'}]
         call('todb','required.db',rows=[{'id':1,'field':'ok'},{'id':2}],error=True)
         assert call('fromdb','required.db')==[] # rollback the first insert too
         call('todb','sample.sqlite','--drop',rows=[{'n':1.25}])

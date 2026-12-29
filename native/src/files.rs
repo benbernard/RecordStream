@@ -80,7 +80,8 @@ pub fn run(args: &[String], out: &mut impl Write) -> io::Result<Option<i32>> {
     if (field.is_none() && names.is_empty())
         || code.starts_with('-')
         || Expr::parse(code, false).is_none()
-        || names.iter().any(|n| n.starts_with('-') && n != "-")
+        || (crate::groups::TYPESCRIPT.get().copied().unwrap_or_default()
+            && names.iter().any(|n| n.starts_with('-') && n != "-"))
     {
         return Ok(None);
     }

@@ -885,3 +885,13 @@ def cases(Case, tmp):
                    f"review fifteen argument {i}")
     yield case(["assert", "0", "-d", "not-a-file"], pair, "review fifteen positional diagnostic")
     yield case(["toprettyprint", "--n", "-k", "a,b"], pair, "review fifteen unknown nested")
+    yield case(["grep", "{{a}}>1", "-v"], pair, "review fifteen grep late flag")
+    yield case(["chain", "recs-collate", "-k", "g", "--dla", 'v=perc(100-50,"t")',
+                "|", "recs-sort", "-k", "g"], setup_data, "review fifteen chained alias")
+    yield case(["collate", "-k", "g", "-A", 'v=$c=1; for_field(qr/^t/, <<sum($f)>>)'],
+               setup_data, "review fifteen field setup")
+    yield case(["toptable", "-x", "!q!d=2", "-y", "g", "-v", "ct"],
+               '{"g":"a","bb":[0,5],"ct":2}\n{"g":"b","bb":{"q":1},"ct":1}\n',
+               "review fifteen incompatible pivot")
+    yield case(["collate", "-A", 'v=min("t") || max("t")'], setup_data,
+               "review fifteen alternate constructor")
