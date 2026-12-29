@@ -1505,10 +1505,15 @@ def cases(Case, tmp):
         [*annotation, "|", "recs-tohtml", "-k", "id,n1,an"],
         [*annotation, "|", "recs-toprettyprint", "-k", "id,n1,an"],
         [*annotation, "|", "recs-collate", "-k", "n1", "-a", "ct"],
+        [*annotation, "|", "recs-topn", "-n", "1", "-k", "k,n1"],
+        [*annotation, "|", "recs-delta", "-k", "id,n1"],
         ["recs-collate", "-c", "window,2", "-a", "recs", "|", "recs-xform", "{{recs/#0/s}}.=$line", "|", "recs-sort", "-k", "id=n"],
     ]):
         yield case(["chain", *steps], grouped, f"review forty one last reference {i}")
     for i, steps in enumerate([
+        ["recs-xform", "-B", "1", "$B->[0]{nx}={{g}} if @$B", "|", "recs-flatten", "--key", "h", "|", "recs-xform", "-A", "1", "{{z}}=1"],
+        ["recs-xform", "-B", "1", "$x={{h/v}}; $B->[0]{nx}=$x if @$B", "|", "recs-flatten", "--deep", "h"],
+        ["recs-xform", "-B", "1", "$B->[0]{nx}={{h/v}} if @$B", "|", "recs-flatten", "--separator", ":", "--deep", "h"],
         ["recs-xform", "$h->{nx}={{h/v}} if $h; $h=$r->{h}"],
         ["recs-xform", "push @$list, {{h/v}} if $list; $list=$r->{a}"],
         ["recs-xform", "-B", "1", "$B->[0]{nx}={{h/v}} if @$B", "|", "recs-flatten", "--deep", "h"],

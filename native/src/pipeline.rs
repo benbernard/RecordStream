@@ -900,10 +900,12 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
             Stage::Deferred(b, _) if b.flat_sort() => linked,
             _ => false,
         };
-        after = if let Stage::Script(r) = stage {
-            r.lookahead()
-        } else {
-            0
+        // A native transform that forwards a row does not end the
+        // lifetime of references needed by a later lookahead.
+        after = match stage {
+            Stage::Script(r) => r.lookahead(),
+            _ if forward.contains(&index) => after,
+            _ => 0,
         };
         buffered = match stage {
             Stage::Deferred(..) => true,
@@ -941,6 +943,11 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
     }
     ChainPerl::running(segments, || {
         crate::expr::in_chain(ts, || {
+            for stage in &stages {
+                if let Stage::Script(r) = stage {
+                    r.register_keys();
+                }
+            }
             run_chain(
                 stages,
                 (files, source),

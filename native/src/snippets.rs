@@ -1415,6 +1415,9 @@ pub(crate) fn sync_assignment(row: &mut Row, dest: &str) {
     }
 }
 thread_local! {
+    // Downstream native writes to the first tied record of a group
+    // become part of the annotation replayed for later members.
+    static ANNOTATION_WRITES:std::cell::RefCell<HashMap<u64,Row>>=std::cell::RefCell::new(HashMap::new());
     static REVISIONS:std::cell::RefCell<Revisions>=std::cell::RefCell::new(HashMap::new());
     static EPOCH:std::cell::Cell<u64>=const {std::cell::Cell::new(0)};
     static RUNNING: std::cell::RefCell<VecDeque<ChainPerl>>=const {std::cell::RefCell::new(VecDeque::new())};
@@ -1425,14 +1428,27 @@ impl ChainPerl {
         crate::value::RESOLVE.get_or_init(|| Self::operand);
         let prior = RUNNING.replace(segments);
         let revisions = REVISIONS.take();
+        let annotations = ANNOTATION_WRITES.take();
         let result = run();
+        ANNOTATION_WRITES.set(annotations);
         REVISIONS.set(revisions);
         drop(RUNNING.replace(prior));
         result
     }
     pub(crate) fn next_segment() {
         REVISIONS.with_borrow_mut(HashMap::clear);
+        ANNOTATION_WRITES.with_borrow_mut(HashMap::clear);
         drop(RUNNING.with_borrow_mut(VecDeque::pop_front));
+    }
+    pub(crate) fn apply_writes(id: u64, row: &mut Row) -> Option<()> {
+        ANNOTATION_WRITES.with_borrow(|cache| {
+            if let Some(changes) = cache.get(&id) {
+                for (k, v) in changes {
+                    *crate::expr::path_mut(row, k)? = v.clone();
+                }
+            }
+            Some(())
+        })
     }
     // Write only the fields touched by the native operation. Replacing
     // the whole row could undo an unrelated edit to a shared reference.
@@ -1442,6 +1458,18 @@ impl ChainPerl {
         keys: impl Iterator<Item = &'a String>,
     ) -> io::Result<()> {
         let Some(vm) = RUNNING.with_borrow(|stages| stages.front()?.0.borrow().clone()) else {
+            if Value::is_annotation(id) {
+                ANNOTATION_WRITES.with_borrow_mut(|cache| {
+                    for key in keys {
+                        if let Some(value) = crate::expr::lookup(row, key) {
+                            cache
+                                .entry(id)
+                                .or_default()
+                                .insert(key.clone(), value.clone());
+                        }
+                    }
+                });
+            }
             return Ok(());
         };
         let mut changes = vec![];
@@ -1637,6 +1665,18 @@ impl Runner {
                 "grep" | "assert" | "xform" | "annotate"
             )
             && ((self.options.mode == "grep" && self.options.before > 0) || downstream)
+    }
+    pub fn register_keys(&self) {
+        let o = &self.options;
+        if o.language == Language::Perl && !o.typescript {
+            static SPEC: std::sync::LazyLock<Regex> =
+                std::sync::LazyLock::new(|| Regex::new(r"\{\{(.*?)\}\}").unwrap());
+            for code in [&o.code, &o.pre, &o.post] {
+                for m in SPEC.captures_iter(code) {
+                    crate::expr::register_nested_key(&m[1]);
+                }
+            }
+        }
     }
     pub fn lookahead(&self) -> usize {
         if self.options.language == Language::Perl && self.options.mode == "xform" {

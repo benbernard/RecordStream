@@ -1113,6 +1113,7 @@ pub fn fuzzy_name(row: &Row, k: &str) -> String {
 #[derive(Default)]
 struct ChainKeys {
     readers: std::collections::HashMap<String, String>,
+    nested: std::collections::HashMap<String, Vec<String>>,
     guesses: std::collections::HashMap<String, String>,
 }
 thread_local! {
@@ -1133,6 +1134,40 @@ pub fn reset_chain_keys() {
             keys.guesses.clear();
         }
     });
+}
+
+// Perl indexes compiled lookups by joining path components with
+// hyphens. A flattened literal "a-b" and "a/b" can therefore share
+// a reader. Index only paths present in the program, never arbitrary
+// input keys, so the cache stays bounded on changing schemas.
+pub fn register_nested_key(spec: &str) {
+    if spec.contains('/') && !spec.contains(['@', '$', '\\']) {
+        CHAIN_KEYS.with_borrow_mut(|keys| {
+            if let Some(keys) = keys {
+                keys.nested
+                    .entry(spec.replace('/', "-"))
+                    .or_default()
+                    .push(spec.to_owned());
+            }
+        });
+    }
+}
+
+pub fn flattened_name(name: String) -> String {
+    CHAIN_KEYS.with_borrow_mut(|keys| {
+        let Some(keys) = keys else { return name };
+        if let Some(specs) = keys.nested.get(&name) {
+            for spec in specs {
+                if let Some(bound) = keys.readers.get(spec) {
+                    return bound.clone();
+                }
+            }
+            for spec in specs {
+                keys.readers.insert(spec.clone(), name.clone());
+            }
+        }
+        keys.readers.get(&name).cloned().unwrap_or(name)
+    })
 }
 
 pub fn bind_chain_key(key: &str, name: &str) {

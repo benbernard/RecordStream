@@ -118,7 +118,7 @@ impl Value {
         Self::new_id(true) + 4
     }
     pub fn is_annotation(id: u64) -> bool {
-        id.is_multiple_of(8)
+        id != 0 && id.is_multiple_of(8)
     }
     pub fn share_fields(row: &mut Row, retained: bool) {
         for v in row.values_mut() {

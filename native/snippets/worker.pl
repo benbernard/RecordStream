@@ -850,7 +850,7 @@ while(1){
             } else {
                 # Even a live object must stay pinned until all copies
                 # sent in this batch have traversed the pipeline.
-                $$slot=$batch{$id} //= $live{$id} // $$slot;
+                $$slot=$batch{$id} //= $previous{$id} // $live{$id} // $$slot;
             }
             $identity{$$slot}=$id;
         }

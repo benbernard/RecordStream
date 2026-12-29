@@ -180,7 +180,7 @@ fn flatten(row: &mut Row, name: String, value: Value, depth: i32, sep: &str) -> 
             _ => {}
         }
     }
-    let name = crate::expr::chain_alias(&name).unwrap_or(name);
+    let name = crate::expr::flattened_name(name);
     *crate::expr::path_mut(row, &name)? = value;
     Some(())
 }
@@ -306,13 +306,22 @@ fn top(args: &[String]) -> Option<Operation> {
                 };
                 selected
             };
+            crate::groups::annotation_keys(&row, &mut fields, crate::json::row_id(data));
             bind_group_names(&mut fields, &mut row)?;
             bound = true;
         }
         let mut group = String::new();
         let mut reference = false;
         for k in &fields {
-            let value = crate::expr::path_mut(&mut row, k)?;
+            let mut missing = Value::Null;
+            let value = if crate::json::row_id(data).is_some_and(Value::is_annotation)
+                && !k.contains('/')
+                && !row.contains_key(k)
+            {
+                &mut missing
+            } else {
+                crate::expr::path_mut(&mut row, k)?
+            };
             if value.is_null() {
                 eprintln!("Use of uninitialized value in concatenation (.) or string");
             }
@@ -368,6 +377,7 @@ fn delta(args: &[String]) -> Option<Operation> {
         let mut row = decode(data, false)?;
         if previous.is_none() {
             fields = crate::groups::select(&fields.join(","), &mut row).ok()?;
+            crate::groups::annotation_keys(&row, &mut fields, crate::json::row_id(data));
             bind_group_names(&mut fields, &mut row)?;
         }
         if let Some((mut last, id)) = previous.take() {
@@ -614,7 +624,11 @@ fn annotate(args: &[String]) -> Option<Operation> {
         .filter(|k| !k.starts_with(['!', '@']) && k.contains(r"\/"))
         .map(|k| (k.clone(), k.replace(r"\/", "/")))
         .collect();
-    let mut cache: HashMap<String, Vec<(String, Value)>> = HashMap::new();
+    struct Annotation {
+        values: Vec<(String, Value)>,
+        id: Option<u64>,
+    }
+    let mut cache: HashMap<String, Annotation> = HashMap::new();
     let mut line = 0;
     Some(records(move |mut row, out| {
         let keys = groups.select(&fields, &mut row).ok()?;
@@ -647,8 +661,11 @@ fn annotate(args: &[String]) -> Option<Operation> {
         }
         match cache.entry(group) {
             std::collections::hash_map::Entry::Occupied(e) => {
-                for (key, change) in e.get() {
+                for (key, change) in &e.get().values {
                     *crate::expr::path_mut(&mut row, key)? = change.clone();
+                }
+                if let Some(id) = e.get().id {
+                    crate::snippets::ChainPerl::apply_writes(id, &mut row)?;
                 }
             }
             std::collections::hash_map::Entry::Vacant(e) => {
@@ -667,12 +684,14 @@ fn annotate(args: &[String]) -> Option<Operation> {
                     let change = crate::expr::lookup(&row, &key)?.clone();
                     changes.push((key, change));
                 }
-                e.insert(changes);
-                if crate::value::is_intermediate()
-                    && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default()
-                {
-                    return forward(out, row, Some(Value::annotation_id()));
-                }
+                let id = (crate::value::is_intermediate()
+                    && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default())
+                .then(Value::annotation_id);
+                e.insert(Annotation {
+                    values: changes,
+                    id,
+                });
+                return forward(out, row, id);
             }
         }
         json(out, &row)
