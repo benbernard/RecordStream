@@ -106,6 +106,13 @@ pub fn normalize(args: &mut Vec<String>) {
             out.push(word.clone());
             continue;
         };
+        // The special filename option is registered with leading
+        // hyphens. Perl leaves single-dash forms in the positional list.
+        if perl && spec.starts_with("--filename-key|") && !word.starts_with("--") {
+            out.extend(["--".into(), word.clone()]);
+            out.extend(it.cloned());
+            break;
+        }
         // A few Getopt definitions have a leading hyphen in the name itself.
         let flag = if alias.len() == 1 {
             format!("-{alias}")

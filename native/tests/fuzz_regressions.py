@@ -320,6 +320,28 @@ def cases(Case, tmp):
         (["recs-collate", "-a", "ct"], [], pair + '{"a":\n', "incomplete aggregate"),
     ]:
         yield case(["chain", *head, "|", cat, *tail], rows, "review six shell prefix " + label)
+    table_rows = [
+        '{"x":"p","y":1,"m":{"v":5}}\n',
+        '{"x":"p","y":2}\n',
+        '{"x":"p","y":3,"m":null}\n',
+        '{"x":"q","y":4,"m":{}}\n',
+    ]
+    for label, rows in [("first", table_rows), ("last", table_rows[::-1]),
+                        ("absent", table_rows[1:3])]:
+        for flags in [[], ["--recs"], ["--pin", "x=p", "--noheaders"]]:
+            yield case(["toptable", "-x", "x", "-y", "y", "-v", "m/v", *flags],
+                       "".join(rows), f"review seven pivot {label} {flags}")
+    for flags in [["-x", "m/v", "-v", "x"], ["-x", "x", "-v", "m/v"]]:
+        yield case(["toptable", "-y", "y", "--recs", *flags], "".join(table_rows),
+                   "review seven pivot axis " + flags[1])
+        yield case(["toptable", "-y", "y", "--recs", *flags],
+                   table_rows[0] + '{"x":"p","y":2,"m":"down"}\n',
+                   "review seven pivot scalar " + flags[1])
+    fk_data = tmp / "review-seven.json"
+    fk_data.write_text(pair)
+    for cmd in [["annotate", "-k", "a"], ["xform"], ["grep"], ["eval"]]:
+        yield case([*cmd, "-fk", "fn", "{{o}}=1", str(fk_data)], "",
+                   "review seven single dash filename " + cmd[0])
     segments = '{"i":1,"b":1,"e":1}\n{"i":2,"b":0,"e":0}\n{"i":3,"b":1,"e":1}\n'
     segment = ["recs-substream", "-b", "{{b}}", "-e", "{{e}}"]
     yield case(["multiplex", "-k", "g", *segment],

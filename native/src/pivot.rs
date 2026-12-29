@@ -28,11 +28,7 @@ impl Axis {
             let v = if k == "FIELD" {
                 field.into()
             } else {
-                if crate::groups::container_exists(row, k).unwrap_or(false) {
-                    lookup(row, k).cloned().unwrap_or_default()
-                } else {
-                    "".into()
-                }
+                lookup(row, k).cloned().unwrap_or_default()
             };
             if v.is_null() {
                 eprintln!("Use of uninitialized value $key in hash element");
@@ -116,11 +112,11 @@ fn natural(a: &str, b: &str) -> std::cmp::Ordering {
     }
     a.len().cmp(&b.len())
 }
-fn fields(specs: &[String], rows: &[Row]) -> Option<Vec<String>> {
+fn fields(specs: &[String], rows: &[Row]) -> std::io::Result<Vec<String>> {
     let mut names = vec![];
     for row in rows {
         for spec in specs {
-            for name in crate::groups::available(spec, row).ok()? {
+            for name in crate::groups::available(spec, row)? {
                 if !names.contains(&name) {
                     names.push(name)
                 }
@@ -130,7 +126,7 @@ fn fields(specs: &[String], rows: &[Row]) -> Option<Vec<String>> {
             break;
         }
     }
-    Some(names)
+    Ok(names)
 }
 fn place(row: &mut Row, names: &[String], tuple: &[Value], value: Value) -> Option<()> {
     if let Some((k, tail)) = names.split_first() {
@@ -225,12 +221,25 @@ pub fn parse(args: &[String]) -> Option<Operation> {
                 Err(e) => eprintln!("Can't open {path}: {e}"),
             }
         }
+        let [x_names, y_names, v_names] = match (|| -> std::io::Result<_> {
+            Ok([
+                fields(&xs, &rows)?,
+                fields(&ys, &rows)?,
+                fields(&vs, &rows)?,
+            ])
+        })() {
+            Ok(names) => names,
+            Err(error) => {
+                eprintln!("{error}");
+                return Some(Flow::Exit(255));
+            }
+        };
         let mut x = Axis {
-            names: fields(&xs, &rows)?,
+            names: x_names,
             ..Default::default()
         };
         let mut y = Axis {
-            names: fields(&ys, &rows)?,
+            names: y_names,
             ..Default::default()
         };
         if all {
@@ -255,7 +264,7 @@ pub fn parse(args: &[String]) -> Option<Operation> {
                 .into_iter()
                 .collect()
         } else {
-            fields(&vs, &rows)?
+            v_names
         };
         let mut cells = HashMap::new();
         for row in rows.drain(..) {
@@ -277,9 +286,9 @@ pub fn parse(args: &[String]) -> Option<Operation> {
                 if pins.get("FIELD").is_some_and(|v| v != k) {
                     continue;
                 }
-                if !crate::groups::container_exists(&row, k).ok()? {
-                    continue;
-                }
+                // Field selection above scans the entire input. Once any
+                // row binds the key, absent parents contribute a null
+                // cell and still create the row and column coordinates.
                 let v = lookup(&row, k).cloned().unwrap_or_default();
                 cells.insert((x.touch(&row, k), y.touch(&row, k)), v);
             }
