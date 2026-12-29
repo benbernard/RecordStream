@@ -368,3 +368,30 @@ def review_six(seed, rows, kind):
     elif kind == "utf8":
         lines[-rows // 20] = '{"id":-1,"region":"\udcff"}'
     return ("\n".join(lines) + "\n").encode("utf-8", "surrogateescape")
+
+
+def review_seven(seed, rows, kind):
+    """Recreate the sparse records in the seventh independent review."""
+    rng = random.Random(seed)
+    lines = []
+    for i in range(1, rows + 1):
+        row = {
+            "id": i,
+            "g": rng.choice("abcdefgh"),
+            "n": rng.randint(-50, 500),
+            "f": round(rng.random() * 100, 3),
+            "s": rng.choice(["x", "y z", "", "10", "é" if seed % 2 else "e", None]),
+        }
+        if rng.random() < 0.7:
+            row["m"] = {
+                "v": rng.choice([1, 2.5, "3", "007", None]),
+                "w": rng.choice(["p", "q"]),
+            }
+        if rng.random() < 0.3:
+            row["l"] = [rng.randint(0, 9) for _ in range(rng.randint(0, 4))]
+        lines.append(json.dumps(row, ensure_ascii=False))
+    if kind == "badjson":
+        lines[rows - rows // 10] = '{"id":'
+    elif kind == "badutf":
+        lines[rows - rows // 10] = '{"id":9,"g":"\udcff"}'
+    return ("\n".join(lines) + "\n").encode("utf-8", "surrogateescape")

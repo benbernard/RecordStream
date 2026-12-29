@@ -33,7 +33,7 @@ id,command,at_review,replay,classification,reason
 1/xs1/747,eval,out,match,fixed,matches on replay
 1/xs1/749,xform,out,out,open bug,xform expression or field coercion
 1/xs1/776,xform,out,out,open bug,xform expression or field coercion
-1/xs1/782,xform,panic on ddb3cdb,out+rc+diagnostic,open bug,xform valid invocation rejected
+1/xs1/782,xform,panic on ddb3cdb,match,fixed,matches on replay
 1/xs1/788,grep,out,out,open bug,grep expression or field coercion
 1/xs1/801,xform,out,out,open bug,xform regex semantics
 1/xs1/849,eval,out,match,fixed,matches on replay
@@ -483,7 +483,7 @@ id,command,at_review,replay,classification,reason
 1/mix/578,sort,out,match,fixed,matches on replay
 1/mix/579,collate,diagnostic,match,fixed,matches on replay
 1/mix/580,toptable,diagnostic,match,fixed,matches on replay
-1/mix/583,toptable,diagnostic,diagnostic,open bug,undefined value diagnostic
+1/mix/583,toptable,diagnostic,match,fixed,matches on replay
 1/mix/585,toprettyprint,out+rc,out,open bug,toprettyprint formatting or field selection
 1/mix/586,collate,out+rc+diagnostic,out,open bug,grouping or aggregate value
 1/mix/589,normalizetime,out,match,fixed,matches on replay
@@ -500,7 +500,7 @@ id,command,at_review,replay,classification,reason
 1/mix/618,collate,out,match,fixed,matches on replay
 1/mix/622,sort,out+diagnostic,match,fixed,matches on replay
 1/mix/624,flatten,out+rc+diagnostic,match,fixed,matches on replay
-1/mix/625,toptable,diagnostic,diagnostic,open bug,undefined value diagnostic
+1/mix/625,toptable,diagnostic,match,fixed,matches on replay
 1/mix/632,toprettyprint,out+rc,match,fixed,matches on replay
 1/mix/633,collate,diagnostic,match,fixed,matches on replay
 1/mix/634,toprettyprint,out+rc+diagnostic,match,fixed,matches on replay
@@ -531,7 +531,7 @@ id,command,at_review,replay,classification,reason
 1/mix/722,collate,diagnostic,match,fixed,matches on replay
 1/mix/727,stream2table,diagnostic,match,fixed,matches on replay
 1/mix/732,chain,rc,match,fixed,matches on replay
-1/mix/734,toptable,diagnostic,diagnostic,open bug,undefined value diagnostic
+1/mix/734,toptable,diagnostic,match,fixed,matches on replay
 1/mix/740,toprettyprint,out+rc,match,fixed,matches on replay
 1/mix/747,collate,out+rc,match,fixed,matches on replay
 1/mix/749,collate,out+rc+diagnostic,match,fixed,matches on replay
@@ -638,7 +638,7 @@ id,command,at_review,replay,classification,reason
 1/mix/1023,toprettyprint,out+rc,out,open bug,toprettyprint formatting or field selection
 1/mix/1026,eval,out+diagnostic,match,fixed,matches on replay
 1/mix/1039,flatten,out+rc,match,fixed,matches on replay
-1/mix/1043,toptable,diagnostic,diagnostic,open bug,undefined value diagnostic
+1/mix/1043,toptable,diagnostic,match,fixed,matches on replay
 1/mix/1045,toprettyprint,out+rc,out,open bug,toprettyprint formatting or field selection
 1/mix/1051,collate,out+diagnostic,match,fixed,matches on replay
 1/mix/1052,eval,out+diagnostic,match,fixed,matches on replay
@@ -658,7 +658,7 @@ id,command,at_review,replay,classification,reason
 1/mix/1099,decollate,out+diagnostic,match,fixed,matches on replay
 1/mix/1101,collate,out,match,fixed,matches on replay
 1/mix/1105,collate,out+diagnostic,match,fixed,matches on replay
-1/mix/1106,toptable,diagnostic,diagnostic,open bug,undefined value diagnostic
+1/mix/1106,toptable,diagnostic,match,fixed,matches on replay
 1/mix/1107,sort,out,match,fixed,matches on replay
 1/mix/1108,stream2table,out+rc,match,fixed,matches on replay
 1/mix/1113,sort,diagnostic,match,fixed,matches on replay
@@ -820,7 +820,7 @@ id,command,at_review,replay,classification,reason
 1/mix/1646,sort,diagnostic,match,fixed,matches on replay
 1/mix/1653,sort,diagnostic,match,fixed,matches on replay
 1/mix/1654,multiplex,out+rc+diagnostic,match,fixed,matches on replay
-1/mix/1657,toptable,diagnostic,diagnostic,open bug,undefined value diagnostic
+1/mix/1657,toptable,diagnostic,match,fixed,matches on replay
 1/mix/1660,collate,out+rc+diagnostic,match,fixed,matches on replay
 1/mix/1667,collate,out+rc+diagnostic,match,fixed,matches on replay
 1/mix/1670,normalizetime,out,match,fixed,matches on replay
@@ -1576,7 +1576,7 @@ id,command,at_review,replay,classification,reason
 1/misc/114,flatten,out+rc+diagnostic,match,fixed,matches on replay
 1/misc/121,topn,out+diagnostic,match,fixed,matches on replay
 1/misc/125,normalizetime,rc,rc,intended,Perl die inherited unrelated errno
-1/misc/127,toptable,diagnostic,diagnostic,open bug,undefined value diagnostic
+1/misc/127,toptable,diagnostic,match,fixed,matches on replay
 1/misc/133,flatten,out+rc+diagnostic,match,fixed,matches on replay
 1/misc/136,normalizetime,out,match,fixed,matches on replay
 1/misc/137,flatten,out+rc+diagnostic,match,fixed,matches on replay
@@ -1630,7 +1630,7 @@ id,command,at_review,replay,classification,reason
 1/misc/315,multiplex,out,match,fixed,matches on replay
 1/misc/318,flatten,out+rc+diagnostic,match,fixed,matches on replay
 1/misc/329,flatten,out+rc+diagnostic,match,fixed,matches on replay
-1/misc/334,toptable,diagnostic,diagnostic,open bug,undefined value diagnostic
+1/misc/334,toptable,diagnostic,match,fixed,matches on replay
 1/misc/336,toptable,diagnostic,match,fixed,matches on replay
 1/misc/341,normalizetime,out,match,fixed,matches on replay
 1/misc/349,flatten,out+rc+diagnostic,match,fixed,matches on replay
@@ -1651,7 +1651,7 @@ id,command,at_review,replay,classification,reason
 1/misc/416,chain,rc,match,fixed,matches on replay
 1/misc/417,stream2table,out+rc+diagnostic,match,fixed,matches on replay
 1/misc/421,stream2table,diagnostic,match,fixed,matches on replay
-1/misc/426,toptable,diagnostic,diagnostic,open bug,undefined value diagnostic
+1/misc/426,toptable,diagnostic,match,fixed,matches on replay
 1/misc/427,grep,out,out,open bug,grep expression or field coercion
 1/misc/434,normalizetime,out,match,fixed,matches on replay
 1/misc/437,decollate,rc+diagnostic,match,fixed,matches on replay
@@ -1687,7 +1687,7 @@ id,command,at_review,replay,classification,reason
 1/misc/592,normalizetime,rc,rc,intended,Perl die inherited unrelated errno
 1/misc/600,stream2table,diagnostic,match,fixed,matches on replay
 1/misc/605,flatten,out+rc+diagnostic,match,fixed,matches on replay
-1/misc/607,toptable,diagnostic,diagnostic,open bug,undefined value diagnostic
+1/misc/607,toptable,diagnostic,match,fixed,matches on replay
 1/misc/611,decollate,diagnostic,match,fixed,matches on replay
 1/misc/616,stream2table,out+rc,match,fixed,matches on replay
 1/misc/623,stream2table,out+rc,match,fixed,matches on replay
@@ -3521,7 +3521,7 @@ id,command,at_review,replay,classification,reason
 2/cli/ascii3/4,grep,out+rc+err,out+rc+err,intended,explicit language extension
 2/cli/ascii3/5,multiplex,out+rc,out+rc,open bug,multiplex invalid input or invocation
 2/cli/ascii3/9,multiplex,out+rc+err,out+rc+err,open bug,multiplex delimiter status
-2/cli/ascii3/10,toptable,warn,warn,open bug,undefined value diagnostic
+2/cli/ascii3/10,toptable,warn,match,fixed,matches on replay
 2/cli/ascii3/14,multiplex,out+rc+err,out+rc+err,open bug,multiplex delimiter status
 2/cli/ascii3/15,collate,out+rc,match,fixed,matches on replay
 2/cli/ascii3/16,totable,out+rc+err,out+rc+err,open bug,totable valid invocation rejected
@@ -3669,7 +3669,7 @@ id,command,at_review,replay,classification,reason
 2/cli/r1/94,topn,out+rc+err,err,open bug,topn diagnostic class
 2/cli/r1/95,fromsplit,out+rc+err,out+rc+err,open bug,fromsplit valid invocation rejected
 2/cli/r1/98,collate,out+rc+err,err,open bug,collate diagnostic class
-2/cli/r1/100,toptable,warn,warn,open bug,undefined value diagnostic
+2/cli/r1/100,toptable,warn,match,fixed,matches on replay
 2/cli/r1/102,xform,out,match,fixed,matches on replay
 2/cli/r1/103,collate,out+err,match,fixed,matches on replay
 2/cli/r1/105,sort,out+rc+err,match,fixed,matches on replay
@@ -3897,7 +3897,7 @@ id,command,at_review,replay,classification,reason
 2/collate/smoke/22,collate,err,match,fixed,matches on replay
 2/collate/smoke/23,collate,err,match,fixed,matches on replay
 2/collate/smoke/29,collate,err,match,fixed,matches on replay
-2/collate/smoke/32,collate,out+err,match,fixed,matches on replay
+2/collate/smoke/32,collate,out+err,out,open bug,grouping or aggregate value
 2/collate/smoke/34,collate,out,match,fixed,matches on replay
 2/collate/smoke/37,collate,err,match,fixed,matches on replay
 2/collate/smoke/42,collate,err,match,fixed,matches on replay
@@ -4309,10 +4309,10 @@ id,command,at_review,replay,classification,reason
 2/curated-fmt/9,tocsv,out,match,fixed,matches on replay
 2/curated-fmt/12,totable,out,out,intended,Unicode display width
 2/curated-fmt/14,totable,out,out,intended,Unicode display width
-2/curated-fmt/41,toptable,warn,warn,open bug,undefined value diagnostic
+2/curated-fmt/41,toptable,warn,match,fixed,matches on replay
 2/curated-fmt/42,toptable,out,out,intended,Unicode display width
-2/curated-fmt/43,toptable,warn,warn,open bug,undefined value diagnostic
-2/curated-fmt/44,toptable,out+warn,out+warn,intended,Unicode display width
+2/curated-fmt/43,toptable,warn,match,fixed,matches on replay
+2/curated-fmt/44,toptable,out+warn,out,intended,Unicode display width
 2/curated-fmt/46,toptable,out,out,intended,Unicode display width
 2/curated-fmt/48,toptable,out,out,intended,Unicode display width
 2/curated-fmt/49,toptable,out,out,intended,Unicode display width
@@ -4394,20 +4394,20 @@ id,command,at_review,replay,classification,reason
 2/curated-misc2/43,grep,out,match,fixed,matches on replay
 2/curated-misc2/66,eval,out+rc+err,match,fixed,matches on replay
 2/curated-misc3/9,tocsv,out+rc+err,err,open bug,tocsv diagnostic class
-2/curated-misc3/15,toptable,warn,warn,open bug,undefined value diagnostic
-2/curated-misc3/16,toptable,warn,warn,open bug,undefined value diagnostic
-2/curated-misc3/17,toptable,warn,warn,open bug,undefined value diagnostic
-2/curated-misc3/18,toptable,warn,warn,open bug,undefined value diagnostic
+2/curated-misc3/15,toptable,warn,match,fixed,matches on replay
+2/curated-misc3/16,toptable,warn,match,fixed,matches on replay
+2/curated-misc3/17,toptable,warn,match,fixed,matches on replay
+2/curated-misc3/18,toptable,warn,match,fixed,matches on replay
 2/curated-misc3/20,toptable,out,match,fixed,matches on replay
-2/curated-misc3/21,toptable,warn,warn,open bug,undefined value diagnostic
-2/curated-misc3/22,toptable,warn,warn,open bug,undefined value diagnostic
-2/curated-misc3/23,toptable,warn,warn,open bug,undefined value diagnostic
-2/curated-misc3/24,toptable,warn,warn,open bug,undefined value diagnostic
+2/curated-misc3/21,toptable,warn,match,fixed,matches on replay
+2/curated-misc3/22,toptable,warn,match,fixed,matches on replay
+2/curated-misc3/23,toptable,warn,match,fixed,matches on replay
+2/curated-misc3/24,toptable,warn,match,fixed,matches on replay
 2/curated-misc3/25,toptable,warn,match,fixed,matches on replay
 2/curated-misc3/26,toptable,out+warn,match,fixed,matches on replay
-2/curated-misc3/27,toptable,warn,warn,open bug,undefined value diagnostic
-2/curated-misc3/28,toptable,warn,warn,open bug,undefined value diagnostic
-2/curated-misc3/29,toptable,warn,warn,open bug,undefined value diagnostic
+2/curated-misc3/27,toptable,warn,match,fixed,matches on replay
+2/curated-misc3/28,toptable,warn,match,fixed,matches on replay
+2/curated-misc3/29,toptable,warn,match,fixed,matches on replay
 2/curated-misc3/30,toptable,out+warn,out,open bug,toptable formatting or field selection
 2/curated-misc3/42,annotate,out,match,fixed,matches on replay
 2/curated-misc3/55,flatten,out,match,fixed,matches on replay
@@ -4496,7 +4496,7 @@ id,command,at_review,replay,classification,reason
 2/curated-more/118,sort,out+rc+err,match,fixed,matches on replay
 2/curated-more/126,decollate,warn,match,fixed,matches on replay
 2/curated-more/130,decollate,rc+err,match,fixed,matches on replay
-2/curated-more/132,toptable,warn,warn,open bug,undefined value diagnostic
+2/curated-more/132,toptable,warn,match,fixed,matches on replay
 2/curated-more/141,collate,out,match,fixed,matches on replay
 2/curated-more/143,collate,out,match,fixed,matches on replay
 2/curated-more/144,collate,out+rc+err,match,fixed,matches on replay
@@ -6235,10 +6235,10 @@ id,command,at_review,replay,classification,reason
 2/keyspec/ascii3/195,topn,out,match,fixed,matches on replay
 2/keyspec/ascii3/196,collate,out,match,fixed,matches on replay
 2/keyspec/ascii3/199,xform,out+rc+err,match,fixed,matches on replay
-2/keyspec/ascii3/201,totable,out,out,open bug,totable formatting or field selection
+2/keyspec/ascii3/201,totable,out,match,fixed,matches on replay
 2/keyspec/ascii3/206,flatten,out,out,open bug,flatten record bytes
 2/keyspec/ascii3/210,eval,warn,match,fixed,matches on replay
-2/keyspec/ascii3/212,toprettyprint,out+rc,out+rc,open bug,toprettyprint invalid input or invocation
+2/keyspec/ascii3/212,toprettyprint,out+rc,match,fixed,matches on replay
 2/keyspec/ascii3/214,totable,out,match,fixed,matches on replay
 2/keyspec/ascii3/215,totable,out+rc+err,match,fixed,matches on replay
 2/keyspec/ascii3/217,decollate,rc+err,rc+err,open bug,decollate valid invocation rejected
@@ -6803,19 +6803,19 @@ id,command,at_review,replay,classification,reason
 2/pretty/r1/198,toprettyprint,out+rc+err,match,fixed,matches on replay
 2/ptable/ascii3/0,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/2,toptable,warn,err,open bug,toptable diagnostic class
-2/ptable/ascii3/3,toptable,warn,warn,open bug,undefined value diagnostic
+2/ptable/ascii3/3,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/5,toptable,warn,err,open bug,toptable diagnostic class
 2/ptable/ascii3/6,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/7,toptable,out,match,fixed,matches on replay
 2/ptable/ascii3/8,toptable,warn,match,fixed,matches on replay
-2/ptable/ascii3/10,toptable,out+warn,warn,open bug,undefined value diagnostic
+2/ptable/ascii3/10,toptable,out+warn,match,fixed,matches on replay
 2/ptable/ascii3/11,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/12,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/13,toptable,out+warn,match,fixed,matches on replay
 2/ptable/ascii3/15,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/17,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/18,toptable,out+warn,err,open bug,toptable diagnostic class
-2/ptable/ascii3/19,toptable,warn,warn,open bug,undefined value diagnostic
+2/ptable/ascii3/19,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/20,toptable,out+warn,out,open bug,toptable formatting or field selection
 2/ptable/ascii3/23,toptable,out+warn,match,fixed,matches on replay
 2/ptable/ascii3/25,toptable,out+warn,err,open bug,toptable diagnostic class
@@ -6824,8 +6824,8 @@ id,command,at_review,replay,classification,reason
 2/ptable/ascii3/31,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/32,toptable,warn,err,open bug,toptable diagnostic class
 2/ptable/ascii3/35,toptable,warn,err,open bug,toptable diagnostic class
-2/ptable/ascii3/36,toptable,out+warn,out+warn,open bug,toptable formatting or field selection
-2/ptable/ascii3/37,toptable,warn,warn,open bug,undefined value diagnostic
+2/ptable/ascii3/36,toptable,out+warn,out,open bug,toptable formatting or field selection
+2/ptable/ascii3/37,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/38,toptable,warn,err,open bug,toptable diagnostic class
 2/ptable/ascii3/42,toptable,out+warn,match,fixed,matches on replay
 2/ptable/ascii3/44,toptable,warn,match,fixed,matches on replay
@@ -6835,7 +6835,7 @@ id,command,at_review,replay,classification,reason
 2/ptable/ascii3/50,toptable,out+warn,match,fixed,matches on replay
 2/ptable/ascii3/54,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/55,toptable,warn,match,fixed,matches on replay
-2/ptable/ascii3/57,toptable,warn,warn,open bug,undefined value diagnostic
+2/ptable/ascii3/57,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/58,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/59,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/60,toptable,warn,match,fixed,matches on replay
@@ -6843,62 +6843,62 @@ id,command,at_review,replay,classification,reason
 2/ptable/ascii3/63,toptable,out+warn,match,fixed,matches on replay
 2/ptable/ascii3/65,toptable,out+warn,out,open bug,toptable formatting or field selection
 2/ptable/ascii3/68,toptable,warn,err,open bug,toptable diagnostic class
-2/ptable/ascii3/69,toptable,warn,warn,open bug,undefined value diagnostic
+2/ptable/ascii3/69,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/71,toptable,out+warn,match,fixed,matches on replay
 2/ptable/ascii3/72,toptable,out+warn,match,fixed,matches on replay
 2/ptable/ascii3/73,toptable,out,out,open bug,toptable formatting or field selection
 2/ptable/ascii3/75,toptable,out+warn,match,fixed,matches on replay
 2/ptable/ascii3/76,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/79,toptable,warn,match,fixed,matches on replay
-2/ptable/ascii3/80,toptable,warn,warn,open bug,undefined value diagnostic
+2/ptable/ascii3/80,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/81,toptable,out+warn,err,open bug,toptable diagnostic class
 2/ptable/ascii3/82,toptable,out,out,open bug,toptable formatting or field selection
 2/ptable/ascii3/83,toptable,warn,match,fixed,matches on replay
-2/ptable/ascii3/84,toptable,warn,warn,open bug,undefined value diagnostic
+2/ptable/ascii3/84,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/85,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/86,toptable,warn,match,fixed,matches on replay
-2/ptable/ascii3/87,toptable,out+warn,out,open bug,toptable formatting or field selection
+2/ptable/ascii3/87,toptable,out+warn,match,fixed,matches on replay
 2/ptable/ascii3/88,toptable,warn,err,open bug,toptable diagnostic class
-2/ptable/ascii3/90,toptable,warn,warn,open bug,undefined value diagnostic
-2/ptable/ascii3/92,toptable,warn,warn,open bug,undefined value diagnostic
+2/ptable/ascii3/90,toptable,warn,match,fixed,matches on replay
+2/ptable/ascii3/92,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/93,toptable,warn,err,open bug,toptable diagnostic class
 2/ptable/ascii3/94,toptable,out+warn,out+err,open bug,toptable formatting or field selection
 2/ptable/ascii3/96,toptable,warn,match,fixed,matches on replay
-2/ptable/ascii3/98,toptable,warn,warn,open bug,undefined value diagnostic
+2/ptable/ascii3/98,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/99,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/100,toptable,out+warn,match,fixed,matches on replay
 2/ptable/ascii3/101,toptable,out+warn,match,fixed,matches on replay
 2/ptable/ascii3/102,toptable,warn,err,open bug,toptable diagnostic class
-2/ptable/ascii3/103,toptable,warn,warn,open bug,undefined value diagnostic
+2/ptable/ascii3/103,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/104,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/105,toptable,out,match,fixed,matches on replay
-2/ptable/ascii3/106,toptable,warn,warn,open bug,undefined value diagnostic
+2/ptable/ascii3/106,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/107,toptable,warn,match,fixed,matches on replay
-2/ptable/ascii3/108,toptable,warn,warn,open bug,undefined value diagnostic
+2/ptable/ascii3/108,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/110,toptable,out+warn,match,fixed,matches on replay
-2/ptable/ascii3/112,toptable,out+warn,out,open bug,toptable formatting or field selection
-2/ptable/ascii3/114,toptable,warn,warn,open bug,undefined value diagnostic
+2/ptable/ascii3/112,toptable,out+warn,match,fixed,matches on replay
+2/ptable/ascii3/114,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/115,toptable,warn,err,open bug,toptable diagnostic class
 2/ptable/ascii3/116,toptable,warn,err,open bug,toptable diagnostic class
-2/ptable/ascii3/117,toptable,warn,warn,open bug,undefined value diagnostic
-2/ptable/ascii3/118,toptable,out+warn,out+warn,open bug,toptable formatting or field selection
+2/ptable/ascii3/117,toptable,warn,match,fixed,matches on replay
+2/ptable/ascii3/118,toptable,out+warn,out,open bug,toptable formatting or field selection
 2/ptable/ascii3/121,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/122,toptable,warn,match,fixed,matches on replay
-2/ptable/ascii3/123,toptable,warn,warn,open bug,undefined value diagnostic
+2/ptable/ascii3/123,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/124,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/126,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/130,toptable,out+warn,match,fixed,matches on replay
-2/ptable/ascii3/132,toptable,warn,warn,open bug,undefined value diagnostic
+2/ptable/ascii3/132,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/134,toptable,warn,match,fixed,matches on replay
-2/ptable/ascii3/135,toptable,warn,warn,open bug,undefined value diagnostic
-2/ptable/ascii3/136,toptable,out+warn,out+warn,open bug,toptable formatting or field selection
+2/ptable/ascii3/135,toptable,warn,match,fixed,matches on replay
+2/ptable/ascii3/136,toptable,out+warn,match,fixed,matches on replay
 2/ptable/ascii3/137,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/139,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/141,toptable,warn,err,open bug,toptable diagnostic class
 2/ptable/ascii3/142,toptable,out+warn,match,fixed,matches on replay
-2/ptable/ascii3/143,toptable,warn,warn,open bug,undefined value diagnostic
+2/ptable/ascii3/143,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/145,toptable,out,match,fixed,matches on replay
-2/ptable/ascii3/146,toptable,warn,warn,open bug,undefined value diagnostic
+2/ptable/ascii3/146,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/147,toptable,warn,err,open bug,toptable diagnostic class
 2/ptable/ascii3/149,toptable,warn,err,open bug,toptable diagnostic class
 2/ptable/ascii3/150,toptable,warn,err,open bug,toptable diagnostic class
@@ -6911,9 +6911,9 @@ id,command,at_review,replay,classification,reason
 2/ptable/ascii3/163,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/167,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/168,toptable,warn,match,fixed,matches on replay
-2/ptable/ascii3/169,toptable,warn,warn,open bug,undefined value diagnostic
+2/ptable/ascii3/169,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/172,toptable,warn,match,fixed,matches on replay
-2/ptable/ascii3/173,toptable,warn,warn,open bug,undefined value diagnostic
+2/ptable/ascii3/173,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/174,toptable,out,out,open bug,toptable formatting or field selection
 2/ptable/ascii3/175,toptable,out+warn,out+err,open bug,toptable formatting or field selection
 2/ptable/ascii3/177,toptable,warn,match,fixed,matches on replay
@@ -6925,7 +6925,7 @@ id,command,at_review,replay,classification,reason
 2/ptable/ascii3/185,toptable,out+warn,match,fixed,matches on replay
 2/ptable/ascii3/187,toptable,warn,err,open bug,toptable diagnostic class
 2/ptable/ascii3/188,toptable,warn,match,fixed,matches on replay
-2/ptable/ascii3/189,toptable,warn,warn,open bug,undefined value diagnostic
+2/ptable/ascii3/189,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/190,toptable,out+warn,out,open bug,toptable formatting or field selection
 2/ptable/ascii3/194,toptable,out+warn,match,fixed,matches on replay
 2/ptable/ascii3/197,toptable,out+warn,out,open bug,toptable formatting or field selection
@@ -6933,10 +6933,10 @@ id,command,at_review,replay,classification,reason
 2/ptable/ascii3/200,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/201,toptable,warn,err,open bug,toptable diagnostic class
 2/ptable/ascii3/205,toptable,out+warn,match,fixed,matches on replay
-2/ptable/ascii3/206,toptable,warn,warn,open bug,undefined value diagnostic
+2/ptable/ascii3/206,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/207,toptable,warn,err,open bug,toptable diagnostic class
 2/ptable/ascii3/208,toptable,warn,match,fixed,matches on replay
-2/ptable/ascii3/209,toptable,out+warn,out,open bug,toptable formatting or field selection
+2/ptable/ascii3/209,toptable,out+warn,match,fixed,matches on replay
 2/ptable/ascii3/210,toptable,out+warn,match,fixed,matches on replay
 2/ptable/ascii3/211,toptable,out,match,fixed,matches on replay
 2/ptable/ascii3/212,toptable,out+warn,out,open bug,toptable formatting or field selection
@@ -6944,27 +6944,27 @@ id,command,at_review,replay,classification,reason
 2/ptable/ascii3/214,toptable,warn,err,open bug,toptable diagnostic class
 2/ptable/ascii3/215,toptable,out+warn,match,fixed,matches on replay
 2/ptable/ascii3/216,toptable,warn,match,fixed,matches on replay
-2/ptable/ascii3/217,toptable,warn,out+warn,open bug,toptable formatting or field selection
-2/ptable/ascii3/218,toptable,warn,warn,open bug,undefined value diagnostic
+2/ptable/ascii3/217,toptable,warn,match,fixed,matches on replay
+2/ptable/ascii3/218,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/219,toptable,warn,match,fixed,matches on replay
-2/ptable/ascii3/221,toptable,warn,warn,open bug,undefined value diagnostic
+2/ptable/ascii3/221,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/222,toptable,out+warn,out,open bug,toptable formatting or field selection
 2/ptable/ascii3/224,toptable,out,match,fixed,matches on replay
 2/ptable/ascii3/228,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/229,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/230,toptable,warn,err,open bug,toptable diagnostic class
 2/ptable/ascii3/232,toptable,warn,err,open bug,toptable diagnostic class
-2/ptable/ascii3/234,toptable,warn,out+warn,open bug,toptable formatting or field selection
+2/ptable/ascii3/234,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/235,toptable,out+warn,match,fixed,matches on replay
-2/ptable/ascii3/239,toptable,warn,warn,open bug,undefined value diagnostic
+2/ptable/ascii3/239,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/241,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/242,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/243,toptable,warn,match,fixed,matches on replay
-2/ptable/ascii3/244,toptable,warn,warn,open bug,undefined value diagnostic
-2/ptable/ascii3/247,toptable,warn,warn,open bug,undefined value diagnostic
+2/ptable/ascii3/244,toptable,warn,match,fixed,matches on replay
+2/ptable/ascii3/247,toptable,warn,match,fixed,matches on replay
 2/ptable/ascii3/249,toptable,out,match,fixed,matches on replay
-2/ptable/r1/1,toptable,warn,out,open bug,toptable formatting or field selection
-2/ptable/r1/2,toptable,out+warn,out+warn,intended,Unicode display width
+2/ptable/r1/1,toptable,warn,match,fixed,matches on replay
+2/ptable/r1/2,toptable,out+warn,out,intended,Unicode display width
 2/ptable/r1/3,toptable,out+warn,out,intended,Unicode display width
 2/ptable/r1/4,toptable,out+warn,out,intended,Unicode display width
 2/ptable/r1/5,toptable,err,match,fixed,matches on replay
@@ -6981,17 +6981,17 @@ id,command,at_review,replay,classification,reason
 2/ptable/r1/20,toptable,warn,match,fixed,matches on replay
 2/ptable/r1/22,toptable,out+warn,out+err,intended,Unicode display width
 2/ptable/r1/23,toptable,out+warn,match,fixed,matches on replay
-2/ptable/r1/26,toptable,warn,warn,open bug,undefined value diagnostic
+2/ptable/r1/26,toptable,warn,match,fixed,matches on replay
 2/ptable/r1/28,toptable,out,match,fixed,matches on replay
 2/ptable/r1/29,toptable,out,out,intended,Unicode display width
 2/ptable/r1/31,toptable,err,match,fixed,matches on replay
-2/ptable/r1/32,toptable,out+warn,out+warn,intended,Unicode display width
+2/ptable/r1/32,toptable,out+warn,out,intended,Unicode display width
 2/ptable/r1/33,toptable,out+warn,out+err,intended,Unicode display width
 2/ptable/r1/35,toptable,out+warn,out+err,open bug,toptable formatting or field selection
-2/ptable/r1/36,toptable,warn,warn,open bug,undefined value diagnostic
+2/ptable/r1/36,toptable,warn,match,fixed,matches on replay
 2/ptable/r1/38,toptable,warn,match,fixed,matches on replay
 2/ptable/r1/40,toptable,warn,match,fixed,matches on replay
-2/ptable/r1/41,toptable,warn,out+err,open bug,toptable formatting or field selection
+2/ptable/r1/41,toptable,warn,err,open bug,toptable diagnostic class
 2/ptable/r1/45,toptable,warn,match,fixed,matches on replay
 2/ptable/r1/48,toptable,out,out,intended,Unicode display width
 2/ptable/r1/49,toptable,warn,match,fixed,matches on replay
@@ -7005,7 +7005,7 @@ id,command,at_review,replay,classification,reason
 2/ptable/r1/59,toptable,out,match,fixed,matches on replay
 2/ptable/r1/61,toptable,warn,match,fixed,matches on replay
 2/ptable/r1/62,toptable,warn,err,open bug,toptable diagnostic class
-2/ptable/r1/63,toptable,warn,warn,open bug,undefined value diagnostic
+2/ptable/r1/63,toptable,warn,match,fixed,matches on replay
 2/ptable/r1/64,toptable,out+warn,match,fixed,matches on replay
 2/ptable/r1/65,toptable,warn,match,fixed,matches on replay
 2/ptable/r1/66,toptable,warn,match,fixed,matches on replay
@@ -7016,9 +7016,9 @@ id,command,at_review,replay,classification,reason
 2/ptable/r1/72,toptable,out+warn,out+err,open bug,toptable formatting or field selection
 2/ptable/r1/73,toptable,out+warn,out,intended,Unicode display width
 2/ptable/r1/74,toptable,out,match,fixed,matches on replay
-2/ptable/r1/76,toptable,warn,warn,open bug,undefined value diagnostic
+2/ptable/r1/76,toptable,warn,match,fixed,matches on replay
 2/ptable/r1/77,toptable,warn,err,open bug,toptable diagnostic class
-2/ptable/r1/80,toptable,warn,warn,open bug,undefined value diagnostic
+2/ptable/r1/80,toptable,warn,match,fixed,matches on replay
 2/ptable/r1/81,toptable,out+warn,out,open bug,toptable formatting or field selection
 2/ptable/r1/82,toptable,out,out,intended,Unicode display width
 2/ptable/r1/83,toptable,warn,match,fixed,matches on replay
@@ -7029,31 +7029,31 @@ id,command,at_review,replay,classification,reason
 2/ptable/r1/89,toptable,out+warn,match,fixed,matches on replay
 2/ptable/r1/90,toptable,out,out,intended,Unicode display width
 2/ptable/r1/94,toptable,warn,err,open bug,toptable diagnostic class
-2/ptable/r1/95,toptable,out+warn,out+warn,open bug,toptable formatting or field selection
-2/ptable/r1/96,toptable,out+warn,out+warn,intended,Unicode display width
+2/ptable/r1/95,toptable,out+warn,out,intended,Unicode display width
+2/ptable/r1/96,toptable,out+warn,out,intended,Unicode display width
 2/ptable/r1/97,toptable,out,out,intended,Unicode display width
 2/ptable/r1/98,toptable,out,match,fixed,matches on replay
 2/ptable/r1/99,toptable,out+warn,match,fixed,matches on replay
 2/ptable/r1/100,toptable,warn,err,open bug,toptable diagnostic class
 2/ptable/r1/102,toptable,out+warn,out,open bug,toptable formatting or field selection
 2/ptable/r1/104,toptable,out+warn,match,fixed,matches on replay
-2/ptable/r1/105,toptable,warn,warn,open bug,undefined value diagnostic
-2/ptable/r1/106,toptable,warn,warn,open bug,undefined value diagnostic
+2/ptable/r1/105,toptable,warn,match,fixed,matches on replay
+2/ptable/r1/106,toptable,warn,match,fixed,matches on replay
 2/ptable/r1/107,toptable,warn,err,open bug,toptable diagnostic class
 2/ptable/r1/109,toptable,out+warn,out,intended,Unicode display width
-2/ptable/r1/110,toptable,out+warn,out+warn,intended,Unicode display width
+2/ptable/r1/110,toptable,out+warn,out,intended,Unicode display width
 2/ptable/r1/111,toptable,warn,match,fixed,matches on replay
 2/ptable/r1/112,toptable,out+rc+err,out+rc+err,open bug,toptable valid invocation rejected
 2/ptable/r1/113,toptable,out+warn,match,fixed,matches on replay
-2/ptable/r1/114,toptable,warn,warn,open bug,undefined value diagnostic
+2/ptable/r1/114,toptable,warn,match,fixed,matches on replay
 2/ptable/r1/115,toptable,out,out,intended,Unicode display width
-2/ptable/r1/116,toptable,warn,warn,open bug,undefined value diagnostic
+2/ptable/r1/116,toptable,warn,match,fixed,matches on replay
 2/ptable/r1/117,toptable,out,out,intended,Unicode display width
 2/ptable/r1/118,toptable,out,out,open bug,toptable formatting or field selection
 2/ptable/r1/120,toptable,out,out,open bug,toptable formatting or field selection
-2/ptable/r1/123,toptable,out+warn,out+warn,intended,Unicode display width
+2/ptable/r1/123,toptable,out+warn,out,intended,Unicode display width
 2/ptable/r1/126,toptable,out,out,intended,Unicode display width
-2/ptable/r1/128,toptable,warn,warn,open bug,undefined value diagnostic
+2/ptable/r1/128,toptable,warn,match,fixed,matches on replay
 2/ptable/r1/129,toptable,warn,match,fixed,matches on replay
 2/ptable/r1/130,toptable,out,out,intended,Unicode display width
 2/ptable/r1/131,toptable,out,out,intended,Unicode display width
@@ -7066,7 +7066,7 @@ id,command,at_review,replay,classification,reason
 2/ptable/r1/143,toptable,out,out,open bug,toptable formatting or field selection
 2/ptable/r1/144,toptable,out+warn,match,fixed,matches on replay
 2/ptable/r1/145,toptable,out+warn,out,intended,Unicode display width
-2/ptable/r1/146,toptable,warn,warn,open bug,undefined value diagnostic
+2/ptable/r1/146,toptable,warn,match,fixed,matches on replay
 2/ptable/r1/147,toptable,out,out,intended,Unicode display width
 2/ptable/r1/148,toptable,warn,match,fixed,matches on replay
 2/ptable/r1/149,toptable,out,out,intended,Unicode display width
@@ -7087,7 +7087,7 @@ id,command,at_review,replay,classification,reason
 2/ptable/r1/171,toptable,out,out,intended,Unicode display width
 2/ptable/r1/172,toptable,warn,match,fixed,matches on replay
 2/ptable/r1/174,toptable,out,match,fixed,matches on replay
-2/ptable/r1/175,toptable,warn,warn,open bug,undefined value diagnostic
+2/ptable/r1/175,toptable,warn,match,fixed,matches on replay
 2/ptable/r1/176,toptable,out,out,open bug,toptable formatting or field selection
 2/ptable/r1/177,toptable,warn,err,open bug,toptable diagnostic class
 2/ptable/r1/178,toptable,out+warn,match,fixed,matches on replay
@@ -7095,8 +7095,8 @@ id,command,at_review,replay,classification,reason
 2/ptable/r1/182,toptable,warn,match,fixed,matches on replay
 2/ptable/r1/183,toptable,warn,match,fixed,matches on replay
 2/ptable/r1/187,toptable,warn,match,fixed,matches on replay
-2/ptable/r1/188,toptable,out+warn,out+warn,intended,Unicode display width
-2/ptable/r1/189,toptable,warn,warn,open bug,undefined value diagnostic
+2/ptable/r1/188,toptable,out+warn,out,intended,Unicode display width
+2/ptable/r1/189,toptable,warn,match,fixed,matches on replay
 2/ptable/r1/190,toptable,out+warn,match,fixed,matches on replay
 2/ptable/r1/192,toptable,out+warn,out,open bug,toptable formatting or field selection
 2/ptable/r1/194,toptable,out+warn,out+err,intended,Unicode display width
@@ -8047,7 +8047,7 @@ id,command,at_review,replay,classification,reason
 3/g/53,eval,err,err,intended,valid Unicode output
 3/g/54,grep,err,err,intended,valid Unicode output
 3/g/55,collate,err,err,intended,valid Unicode output
-3/g/71,xform,out,match,fixed,matches on replay
+3/g/71,xform,out,out,open bug,xform expression or field coercion
 3/g/171,tocsv,err,err,open bug,undefined value diagnostic
 3/g/182,xform,rc+out+err,rc+out+err,intended,reject invalid UTF-8 at the offending record
 3/g/183,xform,rc+out+err,rc+out+err,intended,reject invalid UTF-8 at the offending record
@@ -8060,7 +8060,7 @@ id,command,at_review,replay,classification,reason
 3/g/278,xform,rc+out+err,rc+out+err,intended,explicit language extension
 3/g/279,xform,out,out,open bug,xform expression result
 3/g/280,delta,rc+out,rc+out,open bug,delta valid invocation rejected
-3/g/297,chain,out+err,out+err,open bug,chain record bytes
+3/g/297,chain,out+err,rc+out+err,open bug,chain invalid input or invocation
 3/g/298,chain,rc+out+err,rc+out+err,open bug,chain invalid input or invocation
 3/g/300,chain,out,match,fixed,matches on replay
 3/g/305,togdgraph,files,files,open bug,togdgraph file contents
@@ -8108,7 +8108,7 @@ id,command,at_review,replay,classification,reason
 3/r4242/21,collate,out,out,open bug,grouping or aggregate value
 3/r4242/27,chain,out,out,open bug,chain record bytes
 3/r4242/30,totable,out,out,intended,Unicode display width
-3/r4242/39,toptable,err,err,open bug,undefined value diagnostic
+3/r4242/39,toptable,err,match,fixed,matches on replay
 3/r4242/48,totable,out,out,intended,Unicode display width
 3/r4242/59,toptable,out,out,intended,Unicode display width
 3/r4242/61,toptable,out,out,intended,Unicode display width
@@ -8164,15 +8164,15 @@ id,command,at_review,replay,classification,reason
 3/r9001/16,collate,out,out,open bug,grouping or aggregate value
 3/r9001/56,chain,out+err,out+err,open bug,chain record bytes
 3/r9001/58,collate,out,match,fixed,matches on replay
-3/r9001/75,chain,err,err,open bug,undefined value diagnostic
+3/r9001/75,chain,err,match,fixed,matches on replay
 3/r9001/80,collate,out,out,open bug,grouping or aggregate value
-3/r9001/117,toptable,err,err,open bug,undefined value diagnostic
+3/r9001/117,toptable,err,match,fixed,matches on replay
 3/r9001/129,chain,err,match,fixed,matches on replay
 3/r9001/150,chain,err,match,fixed,matches on replay
 3/r9001/152,chain,err,match,fixed,matches on replay
 3/r9001/154,chain,out,out,open bug,chain record bytes
 3/r9001/168,chain,err,match,fixed,matches on replay
-3/r9001/177,chain,err,err,open bug,undefined value diagnostic
+3/r9001/177,chain,err,match,fixed,matches on replay
 3/r9001/182,chain,out,out,open bug,chain record bytes
 3/r9001/187,chain,out,out,open bug,chain record bytes
 3/r9001/214,chain,out,match,fixed,matches on replay
@@ -8181,7 +8181,7 @@ id,command,at_review,replay,classification,reason
 3/r9001/255,chain,out,out,open bug,chain record bytes
 3/r9001/256,chain,out,out,open bug,chain record bytes
 3/r9001/259,sort,err,match,fixed,matches on replay
-3/r9001/261,toptable,err,err,open bug,undefined value diagnostic
+3/r9001/261,toptable,err,match,fixed,matches on replay
 3/r9001/262,chain,out,out,open bug,chain record bytes
 3/r9001/297,chain,out,out,open bug,chain record bytes
 3/r9001/332,multiplex,err,match,fixed,matches on replay
@@ -8506,7 +8506,7 @@ id,command,at_review,replay,classification,reason
 4/b77/23,chain,out,out,intended,exact integer arithmetic
 4/b77/27,chain,rc,rc,intended,Perl die inherited unrelated errno
 4/b77/28,sort,err,match,fixed,matches on replay
-4/b77/30,toptable,err,err,open bug,undefined value diagnostic
+4/b77/30,toptable,err,match,fixed,matches on replay
 4/b77/34,chain,out,out,open bug,missing usage output for invalid stage arguments
 4/b77/36,chain,out+rc,match,fixed,matches on replay
 4/b77/38,normalizetime,out,out,intended,arithmetic on process-local reference addresses
@@ -8687,17 +8687,17 @@ id,command,at_review,replay,classification,reason
 4/k/21,tognuplot,out+rc,out+rc,open bug,gnuplot option handling without a renderer
 4/k/23,tognuplot,out+rc,out+rc,open bug,gnuplot option handling without a renderer
 4/k/25,togdgraph,files,files,open bug,PNG renderer output bytes
-4/k/29,toptable,err,err,open bug,undefined value diagnostic
+4/k/29,toptable,err,match,fixed,matches on replay
 4/k/30,toptable,out,out,intended,Unicode display width
-4/k/31,toptable,err,err,open bug,undefined value diagnostic
-4/k/32,toptable,err,err,open bug,undefined value diagnostic
-4/k/33,toptable,out+err,out+err,open bug,pivot regex field order and warning
-4/k/34,toptable,err,err,open bug,undefined value diagnostic
-4/k/35,toptable,err,err,open bug,undefined value diagnostic
-4/k/36,toptable,err,err,open bug,undefined value diagnostic
-4/k/37,toptable,err,err,open bug,undefined value diagnostic
+4/k/31,toptable,err,match,fixed,matches on replay
+4/k/32,toptable,err,match,fixed,matches on replay
+4/k/33,toptable,out+err,out,open bug,pivot regex field order and warning
+4/k/34,toptable,err,match,fixed,matches on replay
+4/k/35,toptable,err,match,fixed,matches on replay
+4/k/36,toptable,err,match,fixed,matches on replay
+4/k/37,toptable,err,match,fixed,matches on replay
 4/k/39,toptable,out,out,intended,Unicode display width
-4/k/41,toptable,err,err,open bug,undefined value diagnostic
+4/k/41,toptable,err,match,fixed,matches on replay
 4/k/42,stream2table,err,match,fixed,matches on replay
 4/k/48,stream2table,err,match,fixed,matches on replay
 4/k/50,stream2table,err,match,fixed,matches on replay
@@ -9147,3 +9147,251 @@ id,command,at_review,replay,classification,reason
 6/g7313/43,eval,out+rc+err,out+rc+err,intended,reject malformed UTF-8 at the offending request
 6/g7313/44,eval,out+rc+err,out+rc+err,intended,reject malformed UTF-8 at the offending request
 6/g7313/45,eval,out+rc+err,out+rc+err,intended,reject malformed UTF-8 at the offending request
+7/a/11,annotate,out+err,match,fixed,matches on replay
+7/a/15,decollate,out,match,fixed,matches on replay
+7/a/17,decollate,out,match,fixed,matches on replay
+7/a/23,decollate,out,out,intended,process-specific reference address used in computation or stringification
+7/a/34,chain,out,match,fixed,matches on replay
+7/a/38,chain,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/a/43,chain,out,match,fixed,matches on replay
+7/a/90,collate,out,out,intended,process-specific reference address used in computation or stringification
+7/b/1,annotate,out+err,match,fixed,matches on replay
+7/b/4,xform,out+err,match,fixed,matches on replay
+7/b/6,grep,out+rc+err,match,fixed,matches on replay
+7/b/12,eval,out+err,match,fixed,matches on replay
+7/b/17,collate,out,out,intended,process-specific reference address used in computation or stringification
+7/b/18,collate,out,out,intended,process-specific reference address used in computation or stringification
+7/b/30,collate,out,out,intended,process-specific reference address used in computation or stringification
+7/b/31,collate,out,out,intended,process-specific reference address used in computation or stringification
+7/b/36,collate,out,out,intended,process-specific reference address used in computation or stringification
+7/b/37,collate,out,out,intended,process-specific reference address used in computation or stringification
+7/b/38,collate,out,out,intended,process-specific reference address used in computation or stringification
+7/b/80,collate,out,out,open bug,computed key numeric use converts a numeric string in a Perl aggregate
+7/b/101,totable,out,match,fixed,matches on replay
+7/b/107,toptable,out+err,match,fixed,matches on replay
+7/b/108,toptable,out+err,match,fixed,matches on replay
+7/b/109,toptable,out,match,fixed,matches on replay
+7/b/121,toprettyprint,out+rc,match,fixed,matches on replay
+7/c31337/1,chain,out+rc+err,match,fixed,matches on replay
+7/c31337/2,chain,out,out,open bug,numeric comparison converts input string inside a Perl chain
+7/c31337/5,assert,out,out,intended,Unicode character operations or UTF-8 output
+7/c31337/7,chain,out,out,intended,Unicode character operations or UTF-8 output
+7/c31337/8,decollate,out,out,intended,Unicode character operations or UTF-8 output
+7/c31337/9,chain,rc+err,match,fixed,matches on replay
+7/c31337/10,grep,out,out,intended,Unicode character operations or UTF-8 output
+7/c31337/11,topn,out,out,intended,Unicode character operations or UTF-8 output
+7/c31337/14,xform,out,out,intended,Unicode character operations or UTF-8 output
+7/c31337/21,delta,out,out,intended,Unicode character operations or UTF-8 output
+7/c31337/22,chain,out,out,intended,Unicode character operations or UTF-8 output
+7/c31337/24,chain,out+rc+err,match,fixed,matches on replay
+7/c31337/26,chain,out+rc+err,match,fixed,matches on replay
+7/c31337/27,xform,out,out,intended,Unicode character operations or UTF-8 output
+7/c31337/31,chain,out+rc,match,fixed,matches on replay
+7/c31337/36,chain,out,out,open bug,multiplex mutates cached annotation in in-memory Perl chain
+7/c31337/39,chain,out,out,open bug,topn adds null child after tied annotation in chain
+7/c31337/40,sort,out,out,intended,Unicode character operations or UTF-8 output
+7/c31337/41,chain,out,out,intended,Unicode character operations or UTF-8 output
+7/c31337/42,chain,out,out,open bug,chain prints usage on xform compilation failure
+7/c31337/44,chain,out,out,open bug,Perl zero with fractional spelling becomes integer zero
+7/c31337/45,chain,out,out,intended,Unicode character operations or UTF-8 output
+7/c31337/48,chain,rc+err,match,fixed,matches on replay
+7/c31337/49,annotate,out,out,intended,Unicode character operations or UTF-8 output
+7/c31337/52,chain,out,out,intended,Unicode character operations or UTF-8 output
+7/c31337/55,chain,out,out,intended,hash traversal or ordering by process-specific address
+7/c31337/56,chain,out+err,out+err,open bug,extra empty column after tied annotation in Perl chain
+7/c31337/60,chain,out,out,intended,hash traversal or ordering by process-specific address
+7/c7177/2,chain,out,out,intended,Unicode character operations or UTF-8 output
+7/c7177/3,xform,out,out,intended,Unicode character operations or UTF-8 output
+7/c7177/6,grep,out,out,intended,Unicode character operations or UTF-8 output
+7/c7177/7,chain,out,out,intended,Unicode character operations or UTF-8 output
+7/c7177/16,xform,out,out,intended,Unicode character operations or UTF-8 output
+7/c7177/21,chain,out,out,open bug,chain prints usage on xform compilation failure
+7/c7177/22,grep,out,out,intended,Unicode character operations or UTF-8 output
+7/c7177/25,chain,out+rc,match,fixed,matches on replay
+7/c7177/30,chain,out,out,intended,hash traversal or ordering by process-specific address
+7/c7177/38,chain,out,out,intended,Unicode character operations or UTF-8 output
+7/c7177/39,chain,rc,rc,open bug,division by zero in chain exits 29 versus 255
+7/c7177/44,flatten,out,out,intended,Unicode character operations or UTF-8 output
+7/c7177/47,chain,rc,match,fixed,matches on replay
+7/c7177/48,annotate,out,out,intended,Unicode character operations or UTF-8 output
+7/c7177/50,chain,out,out,intended,Unicode character operations or UTF-8 output
+7/c7177/55,flatten,out,out,intended,Unicode character operations or UTF-8 output
+7/c7177/56,grep,out,out,intended,Unicode character operations or UTF-8 output
+7/c7177/57,flatten,out,out,intended,Unicode character operations or UTF-8 output
+7/c7177/58,chain,out,out,intended,Unicode character operations or UTF-8 output
+7/c7177/59,chain,out,out,intended,Unicode character operations or UTF-8 output
+7/c90210/3,grep,out,out,intended,Unicode character operations or UTF-8 output
+7/c90210/6,chain,out,out,intended,Unicode character operations or UTF-8 output
+7/c90210/15,xform,out,out,intended,Unicode character operations or UTF-8 output
+7/c90210/20,delta,out,out,intended,Unicode character operations or UTF-8 output
+7/c90210/21,delta,out,out,intended,Unicode character operations or UTF-8 output
+7/c90210/29,flatten,out,out,intended,Unicode character operations or UTF-8 output
+7/c90210/31,chain,out,out,open bug,pretty printer expands nested record instead of rendering compact JSON in chain
+7/c90210/34,chain,out,out,intended,Unicode character operations or UTF-8 output
+7/c90210/37,topn,out,out,intended,Unicode character operations or UTF-8 output
+7/c90210/38,chain,out+rc,out,intended,UTF-8 instead of Latin-1 output after the same prefix
+7/c90210/41,flatten,out,out,intended,Unicode character operations or UTF-8 output
+7/c90210/46,chain,out,out,intended,Unicode character operations or UTF-8 output
+7/c90210/48,chain,out,out,intended,Unicode character operations or UTF-8 output
+7/c90210/52,chain,rc,match,fixed,matches on replay
+7/c90210/53,chain,out+rc,match,fixed,matches on replay
+7/c90210/54,chain,out,out,open bug,chain prints chain usage instead of annotate usage on compilation failure
+7/c90210/57,chain,out,out,intended,Unicode character operations or UTF-8 output
+7/c90210/60,chain,out,out,intended,Unicode character operations or UTF-8 output
+7/d/13,fromcsv,out+err,out+err,intended,strip one leading UTF-8 BOM before parsing the CSV header
+7/d/43,fromxml,out,out,intended,Unicode character operations or UTF-8 output
+7/d/53,join,out,out,intended,hash traversal or ordering by process-specific address
+7/d/66,normalizetime,rc,rc,open bug,Perl file error exits 25 and native exits 255
+7/d/68,xform,out,out,intended,Unicode character operations or UTF-8 output
+7/d/70,xform,out,out,intended,Unicode character operations or UTF-8 output
+7/d/71,xform,out,out,intended,Unicode character operations or UTF-8 output
+7/d/76,xform,out,out,intended,Unicode character operations or UTF-8 output
+7/d/77,xform,out,out,intended,Unicode character operations or UTF-8 output
+7/d/78,xform,out,out,intended,Unicode character operations or UTF-8 output
+7/d/79,xform,out,out,intended,Unicode character operations or UTF-8 output
+7/d/80,xform,out,out,intended,Unicode character operations or UTF-8 output
+7/d/81,xform,out,out,intended,Unicode character operations or UTF-8 output
+7/d/82,xform,out,out,intended,Unicode character operations or UTF-8 output
+7/d/83,xform,out,out,intended,Unicode character operations or UTF-8 output
+7/d/84,xform,out,out,intended,Unicode character operations or UTF-8 output
+7/d/85,xform,out,out,intended,Unicode character operations or UTF-8 output
+7/d/86,xform,out,out,intended,Unicode character operations or UTF-8 output
+7/d/87,xform,out,out,intended,Unicode character operations or UTF-8 output
+7/d/88,xform,out,out,intended,Unicode character operations or UTF-8 output
+7/d/89,xform,out,out,intended,Unicode character operations or UTF-8 output
+7/d/90,xform,out,out,intended,Unicode character operations or UTF-8 output
+7/d/91,xform,out,out,intended,Unicode character operations or UTF-8 output
+7/d/93,xform,out,out,intended,UTF-8 instead of Latin-1 output after the same prefix
+7/d/94,xform,out,out,intended,Unicode character operations or UTF-8 output
+7/d/95,xform,out,out,intended,Unicode character operations or UTF-8 output
+7/d/96,xform,out,out,intended,Unicode character operations or UTF-8 output
+7/d/97,xform,out,out,intended,Unicode character operations or UTF-8 output
+7/d/98,generate,out,out,intended,Unicode character operations or UTF-8 output
+7/d/99,generate,out,out,intended,Unicode character operations or UTF-8 output
+7/d/102,eval,out,out,intended,Unicode character operations or UTF-8 output
+7/d/104,chain,out+err,out+err,open bug,show-chain diagnostics contaminate the Perl shell pipeline
+7/d/108,chain,out+rc,out+rc,open bug,empty last chain stage passes rows through Perl
+7/d/132,flatten,out+rc,out+rc,open bug,flatten treats unknown short option as usage instead of filename
+7/d/144,xform,err,err,intended,valid Unicode output without wide-character warning
+7/d/154,sort,err,err,intended,valid Unicode output without wide-character warning
+7/d/164,tocsv,err,err,intended,valid Unicode output without wide-character warning
+7/d/167,tocsv,err,err,open bug,empty CSV key diagnostic missing
+7/e/1,xform,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/e/2,xform,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/e/3,xform,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/e/4,xform,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/e/5,xform,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/e/6,xform,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/e/7,xform,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/e/8,xform,out,out,intended,Unicode character operations or UTF-8 output
+7/e/9,xform,out,out,intended,Unicode character operations or UTF-8 output
+7/e/10,xform,out,out,intended,Unicode character operations or UTF-8 output
+7/e/11,xform,out,out,intended,Unicode character operations or UTF-8 output
+7/e/12,xform,out,out,intended,Unicode character operations or UTF-8 output
+7/e/15,xform,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/e/16,xform,rc,rc,intended,reject malformed UTF-8 before the affected record
+7/e/17,xform,rc,rc,intended,reject malformed UTF-8 before the affected record
+7/e/18,grep,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/e/19,topn,rc+err,rc+err,intended,reject malformed UTF-8 before the affected record
+7/e/20,collate,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/e/21,sort,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/e/22,tocsv,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/e/23,totable,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/e/26,eval,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/e/27,annotate,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/e/28,chain,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/e/29,chain,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/e/30,chain,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/e/31,multiplex,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/e/32,decollate,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/e/33,tojsonarray,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/e/34,delta,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/e/35,collate,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/e/36,xform,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/e/37,assert,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/e/38,xform,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/e/39,bash,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/e/40,bash,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/e/41,fromcsv,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/e/42,fromsplit,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/e/43,fromre,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/e/44,fromkv,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/e/45,frommultire,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/e/46,fromjsonarray,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/e/47,join,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/e/48,xform,out+rc+err,out+rc+err,open bug,invalid UTF-8 in snippet file reported as usage
+7/e/49,generate,out+rc+err,out+rc+err,open bug,invalid UTF-8 in generator output reported as malformed JSON
+7/e/50,chain,rc,rc,intended,reject malformed UTF-8 before the affected record
+7/e/51,eval,out,out,intended,Unicode character operations or UTF-8 output
+7/e/52,eval,out,out,intended,Unicode character operations or UTF-8 output
+7/e/53,eval,out,out,intended,Unicode character operations or UTF-8 output
+7/e/54,eval,out,out,intended,Unicode character operations or UTF-8 output
+7/e/55,eval,out,out,intended,Unicode character operations or UTF-8 output
+7/e/56,eval,out,out,intended,Unicode character operations or UTF-8 output
+7/e/57,eval,out,out,intended,Unicode character operations or UTF-8 output
+7/e/58,chain,out+rc,match,fixed,matches on replay
+7/e/59,chain,out+rc,match,fixed,matches on replay
+7/e/60,chain,out+rc,match,fixed,matches on replay
+7/e/61,chain,out+rc,match,fixed,matches on replay
+7/e/63,multiplex,out+rc,match,fixed,matches on replay
+7/e/65,chain,out,match,fixed,matches on replay
+7/e/66,chain,out+rc,match,fixed,matches on replay
+7/e/67,chain,out+rc,match,fixed,matches on replay
+7/e/69,chain,out+rc,match,fixed,matches on replay
+7/e/70,chain,out+rc,match,fixed,matches on replay
+7/e/71,chain,out+rc,match,fixed,matches on replay
+7/e/72,toptable,out+err,match,fixed,matches on replay
+7/e/73,toptable,out,match,fixed,matches on replay
+7/e/74,toptable,out+err,match,fixed,matches on replay
+7/e/75,toptable,err,match,fixed,matches on replay
+7/e/76,toptable,out,match,fixed,matches on replay
+7/e/78,toptable,out,match,fixed,matches on replay
+7/e/79,toptable,out,match,fixed,matches on replay
+7/e/83,chain,out,match,fixed,matches on replay
+7/e/84,chain,err,match,fixed,matches on replay
+7/e/85,chain,out+rc+err,match,fixed,matches on replay
+7/e/86,chain,out+rc+err,match,fixed,matches on replay
+7/e/88,chain,out+rc+err,match,fixed,matches on replay
+7/e/89,chain,out+rc+err,match,fixed,matches on replay
+7/e/90,chain,out+rc+err,match,fixed,matches on replay
+7/e/91,chain,out+rc+files+err,match,fixed,matches on replay
+7/e/92,chain,out+rc+err,match,fixed,matches on replay
+7/e/93,chain,out+rc+err,match,fixed,matches on replay
+7/f/1,chain,out+err,match,fixed,matches on replay
+7/f/2,chain,err,match,fixed,matches on replay
+7/f/3,chain,out+err,match,fixed,matches on replay
+7/f/4,chain,out+rc,match,fixed,matches on replay
+7/f/5,chain,out+rc,match,fixed,matches on replay
+7/f/6,chain,out+rc,match,fixed,matches on replay
+7/f/7,chain,out+rc+err,match,fixed,matches on replay
+7/f/12,chain,out+err,match,fixed,matches on replay
+7/f/13,chain,out+err,match,fixed,matches on replay
+7/f/14,chain,out+err,match,fixed,matches on replay
+7/f/15,chain,out+err,match,fixed,matches on replay
+7/f/17,chain,out+err,match,fixed,matches on replay
+7/f/19,chain,out+err,match,fixed,matches on replay
+7/s5150/10r,chain,out+rc,match,fixed,matches on replay
+7/s5150/10p,chain,out+rc,match,fixed,matches on replay
+7/s5150/12f,xform,rc,rc,open bug,Perl file error exits 25 and native exits 255
+7/s5150/13r,chain,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/s5150/13p,chain,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/s5150/14f,xform,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/s5150/14r,xform,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/s5150/14p,xform,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/s5150/15f,collate,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/s5150/15r,collate,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/s5150/15p,collate,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/s8087/6f,toptable,out,out,intended,pivot aligns Unicode labels by display width
+7/s8087/6r,toptable,out,out,intended,pivot aligns Unicode labels by display width
+7/s8087/6p,toptable,out,out,intended,pivot aligns Unicode labels by display width
+7/s8087/10r,chain,out+rc,match,fixed,matches on replay
+7/s8087/10p,chain,out+rc,match,fixed,matches on replay
+7/s8087/12f,xform,rc,rc,open bug,Perl file error exits 25 and native exits 255
+7/s8087/13r,chain,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/s8087/13p,chain,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/s8087/14f,xform,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/s8087/14r,xform,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/s8087/14p,xform,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/s8087/15f,collate,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/s8087/15r,collate,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record
+7/s8087/15p,collate,out+rc+err,out+rc+err,intended,reject malformed UTF-8 before the affected record

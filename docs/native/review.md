@@ -397,6 +397,50 @@ or source inspection. The round covered Linux x86-64 and excluded
 servers, packet capture, Atom feeds, process listing, MongoDB, Explorer,
 updates and gnuplot image output.
 
+### Seventh independent review
+
+A fresh Claude Opus 5.6 session tested
+[81253d1](https://github.com/benbernard/RecordStream/tree/81253d14f3ceacf7c39cb548202de9ce8c466007)
+on Linux x86-64. It verified the release binary's SHA-256
+`749f4e5bcc63085d95069a4412b42a399e9dd0bd24d8ba11424e4a213f893ed2`
+and used new inputs for the previous three findings. All three held up.
+The reviewer rejected general compatibility after finding one high and
+three medium problems in 790 comparisons. These included 381 matching
+successes, 161 matching failures and 248 disagreements. The comparison
+checked output, exit status, generated files and diagnostic presence,
+masking process addresses. The review exceeded the suggested 200–400
+probes. It covered neither remote services nor the graphical and
+interactive interfaces.
+
+| Severity | Examples | Failure and correction |
+|---|---:|---|
+| High | 19 | An interpreted assertion inside `chain` or `multiplex` printed an error, then kept processing and could report a partial total with status 0. Propagate the failure through the pipeline immediately, including when a group owns the interpreter. |
+| Medium | 11 | A missing file in the first snippet stage could replace all named inputs with stdin. Parse the file arguments before trying to open them. Warn on each missing file and process the remaining operands in order. |
+| Medium | 9 | `toptable -x x -y y -v m/v --recs` dropped rows that lacked an object at `m`. Once a column binds anywhere in the input, keep all coordinates and use null for the missing cells. |
+| Medium | 14 | A single argument like `'tail -n 1'` names a shell stage in Perl. Run that command while preserving separate arguments as literal values. |
+
+Replaying these four groups on
+[8857ba5](https://github.com/benbernard/RecordStream/tree/8857ba5dc29f54315f01d513b1270da46cfc3f57)
+gave 52 exact matches. The remaining shell example (`7/c90210/38`)
+matched after decoding Perl's Latin-1 output and the native UTF-8 output.
+Of all 248 disagreements, 69 matched on replay, 159 were intended and
+20 remain open. The latter include four chain cases the reviewer
+attributed to shared state or nested record display. Three matched when
+Perl used separate processes, but they remain open against Perl's
+in-process chain. Other open cases include diagnostics, exit statuses,
+numeric string promotion and a trailing empty stage. The complete list
+is in the ledger.
+
+Seeds 7177, 90210 and 31337 supplied 180 generated chains and expressions.
+Two more seeds, 5150 and 8087, supplied 6,000 sparse records each in 84
+tests, including a failed assertion on record 5,555 and malformed input
+near the end. The reviewer used file arguments, redirects and pipes with
+variable chunk sizes. The replay checks ordinary pipes against the saved
+output digests. Of 706 small cases, 195 used the Perl snippet interpreter.
+TypeScript and Perl differed in 652 of the small cases and 18 of the 20
+stream comparisons available for both. These counts include key order
+and language differences.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -412,19 +456,20 @@ will always match. `at_review` and `replay` give the differing dimensions.
 classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
-reviews two and four through six on [81253d1](https://github.com/benbernard/RecordStream/tree/81253d14f3ceacf7c39cb548202de9ce8c466007).
+reviews two and four through seven on [8857ba5](https://github.com/benbernard/RecordStream/tree/8857ba5dc29f54315f01d513b1270da46cfc3f57).
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
 
 | Review | Fixed | Intended | Open bug |
 |---|---:|---:|---:|
-| 1 | 2,316 | 409 | 496 |
-| 2 | 3,108 | 551 | 991 |
-| 3 | 268 | 251 | 81 |
-| 4 | 128 | 142 | 50 |
+| 1 | 2,327 | 409 | 485 |
+| 2 | 3,175 | 552 | 923 |
+| 3 | 272 | 251 | 77 |
+| 4 | 137 | 142 | 41 |
 | 5 | 81 | 99 | 20 |
 | 6 | 56 | 81 | 20 |
+| 7 | 69 | 159 | 20 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes
