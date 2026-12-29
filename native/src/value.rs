@@ -119,6 +119,22 @@ impl Value {
     pub fn is_null(&self) -> bool {
         matches!(self, Self::Null)
     }
+    // Perl emits a warning for a malformed number in the built-in
+    // numeric comparators and aggregators, but still uses its prefix.
+    pub fn warn_numeric(&self, operation: &str) -> bool {
+        let Self::String(text) = self else {
+            return false;
+        };
+        if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default()
+            && text != "0 but true"
+            && text.trim_ascii().parse::<f64>().is_err()
+        {
+            eprintln!("Argument {text:?} isn't numeric in {operation}");
+            return true;
+        }
+        false
+    }
+
     pub fn num(&self) -> Number {
         match self {
             Self::Number(n) => *n,

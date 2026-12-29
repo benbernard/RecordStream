@@ -218,6 +218,7 @@ sub App::RecordStream::KeySpec::find_key {
     $compiled_path{$spec}=1;
     return $value;
 }
+my $method_number;
 sub compile_snippet {
     my ($code,$suffix,$scope)=@_;
     # Expose only the arguments passed by the original Executor. Its
@@ -233,6 +234,14 @@ sub compile_snippet {
             ($mode eq "join" ? 'my $i=$_[5]; $r=undef;' : "").
             ($mode eq "aggregate" ? 'local ($a,$b)=@_[6,7];' : "").
             $init->{imports}."\n".$args."\n".$code."\n;".$suffix."\n}";
+    # Named subroutines declared in a snippet can close over the
+    # enclosing method's lexicals. Perl treats an anonymous outer sub
+    # differently. Use a named method, as Executor does, in that case.
+    if (!$sdk && $code =~ /\bsub\s+\w+/) {
+        my $name='recs_snippet_'.++$method_number;
+        $src =~ s/^sub /sub $name /;
+        $src .= '; \\&'.$name;
+    }
     if($scope){
         my $pkg="main::RecsGroup$scope";
         for my $method (qw(slot push_input push_output push_record)){

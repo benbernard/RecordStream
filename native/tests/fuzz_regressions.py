@@ -241,3 +241,11 @@ def cases(Case, tmp):
         yield case(args, data, "late container " + description)
     yield case(["toprettyprint", "-k", "n/a,n,n/l,n/l/#0"],
                '{"n":{"l":[]}}\n', "late container referenced leaves")
+
+    yield case(["xform", "apply_row(); sub apply_row { {{z}}={{a}} }"], pair,
+               "named subroutine lexical binding")
+    data = '{"v":"x"}\n{"v":2}\n'
+    for aggregate in ("min,v", "max,v", "sum,v", "avg,v", "perc,50,v"):
+        yield case(["collate", "-a", aggregate], data, "numeric warning " + aggregate)
+    yield case(["sort", "-k", "v=n"], data, "numeric warning sort")
+    yield case(["sort", "-k", "v=n"], '{"v":"x"}\n', "numeric warning singleton")

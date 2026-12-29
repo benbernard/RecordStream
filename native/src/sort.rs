@@ -147,9 +147,14 @@ impl Sort {
             self.comparable(first)?;
         }
         if let Some(flat) = crate::flat::Flat::parse(line).filter(|r| {
-            self.fields
-                .iter()
-                .all(|f| key(&f.name) && r.get(&f.name).is_some())
+            self.fields.iter().all(|f| {
+                key(&f.name)
+                    && r.get(&f.name).is_some_and(|v| {
+                        // The first comparator call may warn about malformed
+                        // strings. Defer that check until there are two records.
+                        !v.is_null() && (!f.numeric || v.as_str().is_none())
+                    })
+            })
         }) {
             let Some(k) = self.make_key(|name| flat.get(name)) else {
                 return Ok(false);
@@ -192,6 +197,8 @@ impl Sort {
             };
             if v.is_null() {
                 eprintln!("Use of uninitialized value in comparison");
+            } else if field.numeric && !(field.all && v.as_str() == Some("ALL")) {
+                v.warn_numeric("numeric comparison");
             }
         }
         self.push(&row)

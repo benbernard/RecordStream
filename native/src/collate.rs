@@ -785,10 +785,14 @@ impl Cell {
                 self.value = if self.value.is_null() {
                     x.into_owned()
                 } else {
-                    arithmetic(&self.value)
-                        .math(arithmetic(&x), "+")
-                        .unwrap()
-                        .into()
+                    let bad =
+                        self.value.warn_numeric("addition (+)") | x.warn_numeric("addition (+)");
+                    let total = arithmetic(&self.value).math(arithmetic(&x), "+").unwrap();
+                    if bad && total.float().abs() < 1e15 {
+                        total.float().into()
+                    } else {
+                        total.into()
+                    }
                 }
             }
             First if self.value.is_null() => self.value = x.into_owned(),
@@ -797,6 +801,10 @@ impl Cell {
                 let record = matches!(f.op, MaxRow | MinRow);
                 if !record && x.is_null() {
                     return Ok(());
+                }
+                if n > 1 && (record || !self.value.is_null()) {
+                    self.value.warn_numeric("numeric comparison");
+                    x.warn_numeric("numeric comparison");
                 }
                 let cmp = self.value.num().cmp_numeric(x.num());
                 let better = if matches!(f.op, Max | MaxRow) {
@@ -850,10 +858,12 @@ impl Cell {
                 }
             }
             Mean | Variance | Stddev | Covariance | Correlation | Regression => {
+                x.warn_numeric("multiplication (*)");
                 if x.is_null() {
                     eprintln!("Use of uninitialized value $x in multiplication (*)");
                 }
                 let y = f.y.get(row)?;
+                y.warn_numeric("multiplication (*)");
                 if matches!(f.op, Covariance | Correlation | Regression) && y.is_null() {
                     eprintln!("Use of uninitialized value $y in multiplication (*)");
                 }
@@ -955,6 +965,9 @@ impl Cell {
                 .map(|(k, _)| k.clone())
                 .into(),
             Percentile | Percentiles => {
+                for value in &self.values {
+                    value.warn_numeric("sort");
+                }
                 self.values
                     .sort_by(|a, b| a.num().cmp_numeric(b.num()).unwrap_or(Ordering::Equal));
                 let at = |p: &str| {
