@@ -1,10 +1,10 @@
 # Fifteen possible additions to recs
 
-These are proposals. None of these commands or flags has been implemented.
+These are proposals. None of the proposed commands or extensions is implemented.
 I checked the names against the [Perl inventory](../../native/options.tsv) and
 the [TS operation directories](../../src/operations). The first three I
-would try are **fromparquet**, **toparquet** and **dedup**. Together they
-let someone inspect a large export, clean it and keep a smaller, typed copy
+would try are **fromparquet**, **toparquet** and the **dedup clumper**.
+Together they let someone inspect a large export, clean it and keep a smaller, typed copy
 without loading the whole dataset into memory.
 
 The first group covers sinks, meaning commands that write results. If
@@ -12,11 +12,11 @@ The first group covers sinks, meaning commands that write results. If
 sink shows a synchronization operation. These modes need explicit conflict
 and retry rules. None should implicitly delete unmentioned rows.
 
-Each example shows the proposed command, sample input and expected output.
+Each example shows the proposed invocation, sample input and expected output.
 A slash between JSON objects on a line separates records. File examples
 describe logical contents or show hex bytes. Sizes estimate the work for
-one developer, including tests, docs and portable builds. **S** means
-2–4 days, **M** 1–2 weeks and **L** 3–5 weeks. Cross-platform testing of
+one developer, including tests, docs and portable builds. **XS** means
+1–2 days, **S** 2–4 days, **M** 1–2 weeks and **L** 3–5 weeks. Cross-platform testing of
 new file formats and recovery from interrupted writes are the biggest
 sources of uncertainty.
 
@@ -145,21 +145,22 @@ in   dictionary=["Rome","Lima"], city indices=[1,0], id=[8,9]
 out  {"city":"Lima"} / {"city":"Rome"}
 ```
 
-### 8. frommsgpack · S
+### 8. fromlogfmt · S
 
-Read concatenated MessagePack values from instrumentation and queue dumps.
-Delimiter and regex readers cannot recognize framed binary values. Limit
-nesting depth and object size, reject ambiguous non-string map keys, and
-require an explicit destination key for scalar or array roots.
+Read one structured log event per line, including quoted spaces, escaped
+quotes, empty values and repeated keys. Splitting on spaces breaks quoted
+messages, and a fixed regex assumes a field order. Keep values as strings
+by default to preserve request IDs. An optional array policy collects
+duplicate keys in arrival order.
 
 ```text
-recs frommsgpack metrics.bin
-in   81 a1 78 07 81 a1 78 08
-out  {"x":7} / {"x":8}
+recs fromlogfmt requests.log
+in   id=0007 level=warn msg="upstream timed out" elapsed=2.50
+out  {"elapsed":"2.50","id":"0007","level":"warn","msg":"upstream timed out"}
 
-recs frommsgpack --key pair
-in   92 01 02
-out  {"pair":[1,2]}
+recs fromlogfmt --duplicates array
+in   service=api tag=retry tag=slow detail=""
+out  {"detail":"","service":"api","tag":["retry","slow"]}
 ```
 
 ### 9. fromfixed · S
@@ -198,19 +199,26 @@ out  {"file":"e.csv","id":"7"} / {"file":"w.csv","id":"8"}
 
 ## Five transforms
 
-### 11. dedup · M
+Three fit existing extension points. A clumper can choose which records
+enter each group, and a deaggregator can expand one record into several.
+The five sources and five sinks above handle external formats, storage or
+publication. The two remaining transforms need a second ordered input or
+a separate stream of rejected records. None needs a new aggregate value.
 
-Emit the first occurrence of each key in input order, with an exact
-disk-backed set beyond a memory limit. Collate can count keys but changes
-the shape and timing of the output. A separate window mode can deliberately
-expire old keys without changing exact mode.
+### 11. dedup clumper for collate · M
+
+Open and immediately close a one-record group for the first occurrence of
+each key. With `--no-bucket`, this emits the original rows in input order.
+Keep an exact disk-backed set beyond a memory limit. An optional final
+argument limits the lookup to that many preceding input rows. Most of
+the work is in spilling the set and testing eviction.
 
 ```text
-recs dedup -k id
+recs collate --no-bucket -c dedup,id
 in   {"id":7,"v":1} / {"id":7,"v":2} / {"id":8,"v":3}
 out  {"id":7,"v":1} / {"id":8,"v":3}
 
-recs dedup -k id --previous-rows 1
+recs collate --no-bucket -c dedup,id,1
 in   {"id":1} / {"id":2} / {"id":1}
 out  {"id":1} / {"id":2} / {"id":1}
 ```
@@ -249,37 +257,39 @@ in   {"id":"007","qty":"3"}
 out  {"id":"007","qty":3}
 ```
 
-### 14. unpivot · S
+### 14. unpivot deaggregator for decollate · XS
 
-Turn selected columns into name/value rows while retaining identifiers.
-Decollate expands arrays or a hash-valued field. Flatten expands keys
-horizontally. Neither unwinds selected top-level columns in a prescribed order. Preserve missing
-and explicit null values as distinct cases.
+Emit one key/value row for each selected top-level column in the order
+given. Remove all selected columns from each row and keep the other fields.
+Skip absent columns, retain explicit nulls and reject collisions with
+existing `key` or `value` fields. Reuse the existing parser and expansion
+loop. Test removal specifically because decollate normally merges each
+result back into the source row.
 
 ```text
-recs unpivot -k jan,feb --keep id
+recs decollate -d unpivot,feb,jan
 in   {"id":7,"jan":12,"feb":15}
-out  {"id":7,"key":"jan","value":12} / {"id":7,"key":"feb","value":15}
+out  {"id":7,"key":"feb","value":15} / {"id":7,"key":"jan","value":12}
 
-recs unpivot -k a,b --skip-missing
+recs decollate -d unpivot,a,b
 in   {"a":null}
 out  {"key":"a","value":null}
 ```
 
-### 15. sessionize · M
+### 15. session clumper for collate · S
 
-Assign event IDs by inactivity gaps within each key and preserve individual
-rows. Delta computes pairwise changes, and window clumpers group by row
-count. A time-based operation can validate ordering and expire idle state
-without user-written buffering code. Define equality with the threshold as
-part of the same session.
+Within each key, start a new group when the gap between consecutive
+timestamps exceeds the threshold. An equal gap stays in the same session.
+Check time order per key and number sessions from one. The optional last
+argument names the session field. Existing aggregators can then count
+events or summarize the values within each session.
 
 ```text
-recs sessionize -k user --time t --gap 5
+recs collate -k user -c session,t,5 -a events=count
 in   {"user":"a","t":1} / {"user":"a","t":6} / {"user":"a","t":12}
-out  {"session":1,"t":1,"user":"a"} / {"session":1,"t":6,"user":"a"} / {"session":2,"t":12,"user":"a"}
+out  {"events":2,"session":1,"user":"a"} / {"events":1,"session":2,"user":"a"}
 
-recs sessionize -k user --time t --gap 5 --session-key visit
-in   {"user":"a","t":1} / {"user":"b","t":3}
-out  {"t":1,"user":"a","visit":1} / {"t":3,"user":"b","visit":1}
+recs collate -k user -c session,t,5,visit -a last=last,t
+in   {"user":"a","t":1} / {"user":"a","t":3}
+out  {"last":3,"user":"a","visit":1}
 ```
