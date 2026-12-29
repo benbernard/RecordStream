@@ -10,6 +10,7 @@ _recs() {
     'fromatomfeed:Parse Atom/RSS feeds into records'
     'fromcsv:Parse CSV files into records'
     'fromdb:Query SQLite databases into records'
+    'fromfixed:Read fixed-width UTF-8 records'
     'fromjsonarray:Parse a JSON array into records'
     'fromkv:Parse key-value pairs into records'
     'frommongo:Query MongoDB into records'
@@ -81,6 +82,13 @@ _recs() {
         '(--delim -d)'{--delim,-d}'[Field delimiter]:delimiter' \
         '--escape[Escape character]:char' \
         '--quote[Quote character]:char' \
+        '*:file:_files'
+      ;;
+    fromfixed)
+      _arguments \
+        '(--fields --key -k)'{--fields,--key,-k}'[Fixed-width schema]:fields' \
+        '--chars[Count Unicode code points]' \
+        '--no-trim[Preserve field padding]' \
         '*:file:_files'
       ;;
     fromdb)

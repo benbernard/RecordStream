@@ -150,6 +150,8 @@ def probe(command, name, flag, rows, d, ts):
             return [flag, "recs", "--dbfile", "sample.db"], ""
         if name == "sql":
             return replace("--sql"), ""
+    if command == "fromfixed":
+        return (replace("-k") if name == "fields" else [flag, *args]), data
     if command == "fromjsonarray":
         return [flag, "v"], data
     if command == "fromkv":
