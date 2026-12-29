@@ -1,132 +1,131 @@
-# Feature Guide
+# Explorer features
 
-A deeper look at Explorer's features beyond the basics.
+## Inputs and starting pipelines
 
-## Quick Actions
+Run `recs explorer` to pick earlier work, open a file with `o` or start empty with `n`. `recs explorer FILE` looks for saved sessions using that file, including sessions with multiple inputs. Choose one or press `n` to start fresh. `-p` / `--pipeline` starts directly with the supplied stages.
 
-Quick actions let you build stages directly from the data you're looking at. In table view, press `h`/`l` to highlight a column, then:
+| File | Starting view |
+|---|---|
+| `.csv` | `fromcsv --header` |
+| `.tsv` | `fromcsv --header` with a tab delimiter |
+| `.xml` | `fromxml` with the first direct child as the suggested `--element` when detectable. Press `e` to choose a different element |
+| `.json`, `.jsonl`, `.ndjson` | One JSON object per nonblank line, visible without adding a stage |
+| `.log` and plain text | Raw lines. Add a reader such as `fromre`, `fromapache` or `fromsplit` |
 
-- **`g`** — grep: creates a `grep` stage filtering on the highlighted field's current value
-- **`s`** — sort: creates a `sort` stage ordered by the highlighted field
-- **`c`** — collate: creates a `collate` stage grouping by the highlighted field with a count aggregator
+For a JSON array, specify `-p 'fromjsonarray'`. Use a regular file for the data. The terminal supplies keyboard input. File arguments with spaces need quoting in the shell. Type the path itself in the file dialog.
 
-Each quick action opens the edit modal so you can adjust arguments before confirming. This is the fastest way to go from "I wonder what's in this column" to a working pipeline stage.
+`i` opens the input list. Each input has its own cached results for the pipeline. A switch keeps the stage definitions, so use inputs with compatible formats or edit the reader. Removing an input leaves the original file intact. A file change detected on resume or rerun invalidates its old results. Press `r` on the first stage to reload a changed source.
 
-## Field Spotlight
+## Build and edit
 
-Press `F` on a highlighted column to open the Field Spotlight overlay. It shows the value distribution for that field across all records in the current stage's output — unique values, counts, and percentages. Useful for understanding your data before deciding what to filter or group by.
+`a` adds a stage after the selection and `A` inserts before it. Search by name or description. The picker shows operations grouped by input, transformation and output, with usage, examples and options from the binary’s embedded help.
 
-From the spotlight view, you can add stages directly based on what you see.
+- Type a name and `Enter`, then arguments and `Enter`. You can also type the name, a space and its arguments without stopping.
+- `e` opens the selected arguments. `Ctrl+O` lets you change the operation. Review any retained arguments. A complete `recs OPERATION ...` in the argument field also replaces the operation.
+- An unquoted pipe at the end of the argument field applies the draft and opens the next picker. Quote or escape a literal pipe, including one inside a regular expression.
+- A quoting error leaves your draft open. A failing operation remains editable and blocks its descendants. Select the failed stage, fix it with `e` and confirm, or use `u`. Earlier results remain available.
+- Move stages with `J` and `K`. Disable a stage with `Space` to pass its input through. Press `d` to request deletion and `y` to confirm. Each change recomputes the affected suffix.
 
-## Record Detail
+### Preview and external commands
 
-Press `Enter` in the inspector to open a tree view of the current record. This expands nested objects and arrays for full visibility into deeply structured data. Navigate between records with arrow keys inside the detail view.
+The form samples up to 32 input rows within 512 KiB. A short pause after typing starts a preview for local, read-only operations. Press `Tab` to select the sample and `Enter` to inspect a record. A sample can miss rare values, and a global sort or aggregate can give a different result on the full input.
 
-## View Modes
+Use `!program` for an external command, for example `!head -n 10`. You can also remove the `recs ` prefix in the picker. Arguments are passed directly to the executable. To use shell features, run a shell explicitly and quote its script as one argument.
 
-Press `t` in the inspector to cycle through four view modes:
+User code, external programs, network sources and writers can have side effects. Where automatic preview is off, `Ctrl+E` requests a real sample run. This can change files or contact services. A preview has a three-second execution limit. Confirming runs the actual stage again. On resume, a saved command that needs explicit execution is marked stale until you press `r`. Check the command first.
 
-| Mode | Description |
-|------|-------------|
-| **table** | Columnar ASCII table with column highlighting and quick actions |
-| **prettyprint** | Pretty-printed JSON, one record at a time |
-| **json** | Raw JSON lines |
-| **schema** | Field names, inferred types, sample values, and % populated |
+For expressions use `--lang fast` when possible. For example, `grep --lang fast '{{amount}} >= 40'` uses native evaluation. Unqualified snippets use the Explorer’s JavaScript convention and may need Node. The pipeline export includes the language choice.
 
-The schema view is particularly useful for understanding unfamiliar data — it shows you what fields exist, what types they contain, and how complete each field is across the dataset.
+## Read each result
 
-## Forks
+Select a stage on the left. The heading on the right gives a count in records or rendered lines. `cached` means the stage has a reusable result. `ready` is a working result under selective or no caching. `running` means the stage is executing or being indexed. `stale` means a new result is needed. `ERROR` identifies the failure and `blocked` marks its dependents. A count ending in `L` is a line count.
 
-Forks let you branch your pipeline to try different approaches without losing your work.
+`Tab` focuses the inspector. Use `t` to cycle through the following views.
 
-Press `f` to fork at the cursor stage. Everything up to that point is shared; the new fork gets its own stages from there on. Press `b` to switch between forks or manage them.
+| View | What you see |
+|---|---|
+| Table | The selected record, aligned field values and column highlighting. Long cells end with an ellipsis |
+| Prettyprint | Indented JSON with line-by-line scrolling, including within a single record |
+| JSON | One complete record per line, with horizontal scrolling |
+| Schema | Field names, observed types, percentage of non-null values and sample values |
 
-When you have more than one fork, a tab bar appears above the pipeline list showing all fork names.
+`totable`, `tocsv`, `toprettyprint` and `tochart` display their own rendered lines. Scroll with arrows and page keys. `[` / `]` pan horizontally. `Home` resets the horizontal offset. The UI removes terminal control sequences from displayed data. The stage file keeps the original bytes for downstream operations.
 
-Forks share cached results for their common prefix stages, so switching between branches is fast.
+Press `Enter` on a row to explore the full record. Fold nested arrays or objects with `Space`, compare neighboring records with `h` / `l`, or copy one value with `y`. `v` opens a temporary copy of the entire selected stage in `$EDITOR`, defaulting to `vim`. Closing the editor brings you back to Explorer and discards the copy.
 
-## Undo/Redo
+### Work from a field
 
-Every structural change to your pipeline is tracked:
+In a table, use `l` to highlight the first column or `h` for the last. `g` prepares a filter on the selected row’s value. `s` prepares a sort. `c` prepares a `collate` with a count. You can adjust any of these drafts before applying it.
 
-- Adding, deleting, editing, reordering, or toggling stages
-- Creating or deleting forks
-- Adding or removing input sources
+`F` opens Field Spotlight. It counts values across the whole stage, including rows outside the viewport. It reports frequencies, percentages and, for numeric values, minimum, mean and maximum. Select a value to filter, or sort or group by the field.
 
-Press `u` to undo, `Ctrl+R` to redo. The status bar shows the current undo depth. History is capped at 200 entries per session and persists across saves.
+<!-- screen:orders-spotlight -->
 
-Undo tracks pipeline structure only — not UI state like scroll position or panel focus. This means undo restores *what you built*, not where you were looking.
+```text
+ recs explorer  /  orders.csv                                   undo 0  redo 0
+ Field Spotlight · status   8 records · 3 unique
+    Value                                     Count        %
+ ›  "paid"                                        5    62.5%  ██████████
+    "pending"                                     2    25.0%  ████
+    "returned"                                    1    12.5%  ██
 
-## Named Sessions
 
-Explorer auto-saves your pipeline state, undo history, and cached results to disk. Sessions are identified by the input file path by default.
 
-Press `S` to give your session a name. Named sessions appear in the session list (`recs explorer --list`) with their name rather than just a file path.
 
-Session management from the command line:
 
-```bash
-recs explorer --list          # Show all sessions
-recs explorer --session <id>  # Resume a specific session
-recs explorer --clean         # Remove sessions older than 7 days
+
+
+
+
+
+
+
+
+
+
+
+
+ j/k value   Enter filter   s sort   c collate   Esc back
 ```
 
-When you open a file that matches an existing session, Explorer asks if you want to resume or start fresh.
+<!-- end-screen -->
 
-## File Type Auto-Detection
+## Undo, forks and copies
 
-Explorer detects the file type from its extension and inserts the correct `from*` stage automatically:
+`u` and `Ctrl+R` undo and redo up to 200 structural edits, including additions and removals of stages, inputs and forks. The counters appear in the header. A new edit clears the redo history. Cursor moves do not consume undo entries.
 
-- `.csv` → `fromcsv --header`
-- `.tsv` → `fromcsv --header --delim \t`
-- `.xml` → `fromxml`
-- `.jsonl` / `.json` / `.ndjson` → read directly (no stage needed)
+Press `f` to create a fork through the selected stage. The new branch shares immutable cached results with the original. Changing an inherited stage affects only the active branch. `b` switches branches, creates a named fork with `n` or deletes a fork with `d`. The main fork stays available. Each branch remembers its selected stage.
 
-## Caching
+`S` names the current session. Once it has a name, `S` offers Rename and Save as new session. A new session gets its own ID, history and cache references. Subsequent edits to the copy leave the original available.
 
-Explorer caches the output of each stage so navigating between stages is instant. Cache status is shown per stage in the pipeline list:
+## Recovery and storage
 
-- **Cached**: results are available immediately
-- **Stale**: a dependency changed; will re-execute when inspected
-- **Computing**: currently executing
-- **Error**: stage failed; downstream stages are greyed out
-
-### Large file handling
-
-When you open a file larger than 100 MB, Explorer shows a warning. Files over 1 GB prompt you to choose a cache policy:
-
-| Policy | Behavior |
-|--------|----------|
-| **Cache all** | Default. Every stage's output is cached. |
-| **Cache selectively** | Only stages you pin with `p` are cached. |
-| **No caching** | Always re-execute from source. Lowest memory usage. |
-
-### Selective caching
-
-In selective mode, press `p` to pin or unpin individual stages. Only pinned stages keep their cached results; everything else re-executes on demand.
-
-## Export Formats
-
-Press `x` to copy your pipeline as a shell pipe script:
+Explorer writes to `~/.config/recs-explorer/sessions/`. It saves the pipeline, cursor, inspector state, forks, input list, history and cache manifest before drawing a frame acknowledging a change. Quitting during a run preserves completed results. An interrupted stage may need to run again. An unsubmitted draft is temporary.
 
 ```bash
-#!/usr/bin/env bash
-recs fromcsv --header data.csv \
-  | recs grep '{{status}} >= 500' \
-  | recs sort --key count=-n \
-  | recs totable
+recs explorer --list
+recs explorer -s "paid orders"
+recs explorer --session SESSION_ID
 ```
 
-Press `X` to choose between formats:
+Use the ID when old sessions have duplicate names. `recs explorer --clean` **deletes saved sessions and their caches** if they were last accessed more than seven days ago. It leaves the source files alone. Session data can include records, paths and command arguments. Treat the directory and any exported scripts as private.
 
-| Format | Description |
-|--------|-------------|
-| **Pipe script** | Multi-line shell script with `\|` pipes (default) |
-| **Chain command** | Single `recs chain` command |
-| **Save to file** | Write the pipe script to a `.sh` file |
+### Large files
 
-Export copies to your clipboard automatically (via OSC 52, `pbcopy`, or `xclip`).
+Files larger than 100 MiB prompt for a cache policy. The prompt shows a stronger warning from 1 GiB. The row estimate uses an assumed 200 bytes per row. An expanding stage can require considerably more disk than its input.
 
-## Vim/$EDITOR Integration
+| Policy | Results retained after exit |
+|---|---|
+| All | All completed stages |
+| Selective | Stages pinned with `p`, shown with an asterisk |
+| None | No saved stage results |
 
-Press `v` to open the current stage's output records in your `$EDITOR`. Explorer writes the records to a temporary file, launches your editor, and resumes the TUI when you close it. Useful for detailed inspection or quick edits outside the Explorer interface.
+The inspector reads pages using a sparse index. A direct JSONL input can be indexed in place. Processing a stage uses a private working file even under the no-cache policy. While indexing large results, the first page can appear before the final count. You can still navigate, open help or cancel. Operations such as sort have their own memory and time requirements. Individual input lines above 32 MiB are rejected. Spotlight stops above 100,000 distinct values. For higher cardinalities, add a `collate` stage.
+
+## Export and compatibility
+
+`x` copies a Bash script. `c` copies a one-line command unless you have a column highlighted. `X` lets you choose a script, a native `recs chain` command, or a saved script file. Clipboard requests use OSC 52 and may be ignored by the terminal or multiplexer. The file option works independently of the clipboard. Run the saved file with `bash`.
+
+Exports include the active input’s absolute path, the active fork’s full enabled pipeline and shell quoting. With no stages and a file input, the export reads the file directly. Native chain mode uses `recs-` names and escaped pipe separators. When a stage needs the standalone CLI, use the pipe script. The script reruns the operations. Changed files, time-dependent sources and nondeterministic snippets can give different results.
+
+Explorer reads version 1 sessions from the TypeScript and earlier native implementations. Open an old session from its original working directory once if it used relative paths. Explorer indexes intact JSONL caches, reconstructs inherited fork stages where the parent still exists and recomputes missing renderer text where possible. The older programs cannot use the new paged cache format or restore the additional UI state. Keep a separate copy before switching between implementations. See the [baseline inventory](inventory.md) for the original failures and [verification notes](testing.md) for coverage and intentional differences.

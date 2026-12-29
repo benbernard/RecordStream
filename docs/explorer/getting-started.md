@@ -1,133 +1,177 @@
-# Getting Started with Explorer
+# Getting started with Explorer
 
-## Opening a File
+This walkthrough uses the native binary on your `PATH`, a UTF-8 terminal at least 80 columns wide and the eight rows in [orders.csv](./orders.csv). Run the examples from the repository root. The screens are text captured from tmux. Timings will vary.
 
-Pass a file path to `recs explorer`:
-
-```bash
-recs explorer data.csv
-```
-
-Explorer auto-detects file types by extension and inserts the appropriate input stage:
-
-| Extension | Auto-inserted stage |
-|-----------|-------------------|
-| `.csv` | `fromcsv --header` |
-| `.tsv` | `fromcsv --header --delim \t` |
-| `.xml` | `fromxml` |
-| `.jsonl`, `.json`, `.ndjson` | *(none — native format)* |
-
-For JSONL files, Explorer reads records directly. For everything else, it adds a `from*` stage as the first step in your pipeline.
-
-You can also launch Explorer with no arguments to see a welcome screen with your recent sessions:
+## Open and inspect the orders
 
 ```bash
-recs explorer
+recs explorer docs/explorer/orders.csv
 ```
 
-## The Core Loop
+If you see previous work for this file, press `n` for a fresh pipeline. Explorer inserts `fromcsv --header`. The first record is order 401 from Tokyo.
 
-Working in Explorer follows a simple pattern:
+<!-- screen:orders-input -->
 
-### 1. Add a stage
-
-Press `a` to add a stage after the cursor. A categorized picker appears with fuzzy search — type a few characters to filter the 40+ available operations. Select one and you'll be prompted for its arguments.
-
+```text
+ recs explorer  /  orders.csv                                   undo 0  redo 0
+ ▸ Pipeline             1/1 │ Inspector · fromcsv · 8 records · table
+────────────────────────────┼───────────────────────────────────────────────────
+ ›1 fromcsv        8 cached │   #  amount   city       order   status
+    --header                │ › 1  44       東京       401     paid
+                            │   2  12       Boston     402     returned
+                            │   3  27       Paris      403     paid
+                            │   4  19       東京       404     pending
+                            │   5  35       Montréal   405     paid
+                            │   6  82       Paris      406     paid
+                            │   7  60       Boston     407     paid
+                            │   8  22       Montréal   408     pending
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+ fromcsv --header                                            8 cached · 177 ms
+ a add  A before  e edit  d del  Tab inspect  u undo  X export  ? help  q quit
 ```
-+------------------------------------------------------------------+
-|  Add Stage (after: fromcsv)                       [Esc] cancel    |
-+------------------------------------------------------------------+
-|  Search: [gre                   ]                                 |
-|                                                                   |
-|  TRANSFORM                       |  grep                         |
-|  > grep                          |  Filter records matching      |
-|                                  |  an expression.               |
-|                                  |                               |
-|                                  |  Options:                     |
-|                                  |    -e <expr>  Filter expr     |
-|                                  |                               |
-|                                  |  Example:                     |
-|                                  |    recs grep '{{age}} > 21'   |
-+------------------------------------------------------------------+
+
+<!-- end-screen -->
+
+Press `Tab` to focus the inspector. Use `j` and `k` to move the selected record. `Enter` opens its fields. Use the left and right arrows to compare records and `Esc` to close the detail view. Press `Home` to return to the first record.
+
+## Keep paid orders
+
+1. With the inspector focused, press `h`. The last column, `status`, is highlighted.
+2. Press `F` to open Field Spotlight. Five orders are paid, two are pending and one was returned.
+3. With `paid` selected, press `Enter` to prepare a `grep` stage. Explorer fills in the expression for you.
+
+<!-- screen:orders-filter -->
+
+```text
+ recs explorer  /  orders.csv                                   undo 0  redo 0
+ Edit: grep · stage 2    Ctrl+O change operation
+────────────────────────────────────────────────────────────────────────────────
+ Args [insert] --lang fast '{{status}} eq "paid"'▏
+  recs grep [options] <expression> [files...]
+  Filter records where an expression evaluates to true. The expression is
+  evaluated on each record with r set to the current Record object and line
+  set to the current line number (starting at 1). Records for which the
+  expression is truthy are passed through.
+  --lang fast for native expressions, js (default) or python for snippets
+  $ recs grep 'r.name === "John"'
+  $ recs grep -v 'r.ppid === 3456'
+  --invert-match, -v Anti-match: records NOT matching the expression will be
+────────────────────────────────────────────────────── docs 1–9 / 18  PgUp/PgDn
+   Input · 8 rows                       │   Output preview · 5 rows
+   amount=44  city=東京  order=401  sta…│   amount=44  city=東京  order=401  st…
+   amount=12  city=Boston  order=402  s…│   amount=27  city=Paris  order=403  s…
+   amount=27  city=Paris  order=403  st…│   amount=35  city=Montréal  order=405…
+   amount=19  city=東京  order=404  sta…│   amount=82  city=Paris  order=406  s…
+   amount=35  city=Montréal  order=405 …│   amount=60  city=Boston  order=407  …
+   amount=82  city=Paris  order=406  st…│
+   amount=60  city=Boston  order=407  s…│
+
+ Enter apply   | next stage   Tab preview   Esc normal   Esc twice cancel
 ```
 
-### 2. Inspect the output
+<!-- end-screen -->
 
-Move the cursor to any stage with `j`/`k` (or arrow keys). The inspector panel on the right immediately shows that stage's output — record count, field names, and data in table format.
+The input and output samples let you check the filter before committing it. Press `Enter` to apply. To discard a draft, press `Esc` twice from insert mode. The first press enters Vim normal mode.
 
-Press `t` to cycle through view modes: **table** → **prettyprint** → **json** → **schema**.
+## Insert a sort in the middle
 
-### 3. Tweak and repeat
+With the filter selected, press `a`, type `totable` and press `Enter` twice. The first Enter opens the argument field. The second accepts the defaults. The table shows five orders plus its two header lines.
 
-- `e` to edit a stage's arguments
-- `Space` to toggle a stage on/off (disable without deleting)
-- `d` to delete a stage
-- `J`/`K` to reorder stages
-- `u` to undo any change
+Now put the largest orders first.
 
-Every structural change (add, delete, edit, reorder) is undoable. Undo history is preserved across sessions.
+1. Leave `totable` selected and press `A` to insert **before** it.
+2. Type `sort` and press `Enter`.
+3. Type `-k amount=-n` and press `Enter`. The `-n` requests descending numeric order.
+4. Inspect the five sorted records, then press `j` to see the updated table.
 
-### 4. Export your pipeline
+<!-- screen:orders-sort -->
 
-When you're happy with the result, press `x` to copy the pipeline as a shell script to your clipboard:
+```text
+ recs explorer  /  orders.csv                                   undo 3  redo 0
+ ▸ Pipeline             3/4 │ Inspector · sort · 5 records · table
+────────────────────────────┼───────────────────────────────────────────────────
+  1 fromcsv        8 cached │   #  amount   city       order   status
+    --header                │ › 1  82       Paris      406     paid
+  2 grep           5 cached │   2  60       Boston     407     paid
+    --lang fast '{{status}}…│   3  44       東京       401     paid
+ ›3 sort           5 cached │   4  35       Montréal   405     paid
+    -k 'amount=-n'          │   5  27       Paris      403     paid
+  4 totable       7L cached │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+ sort -k 'amount=-n'                                         5 cached · 100 ms
+ a add  A before  e edit  d del  Tab inspect  u undo  X export  ? help  q quit
+```
+
+<!-- end-screen -->
+
+The reader and filter stay cached. The first row of the new table is order 406 from Paris for 82.
+
+## Repair a stage without rebuilding the pipeline
+
+Move back to `sort` with `k`. Press `e`, then `Ctrl+U` to clear its arguments. Try `--not-a-flag` and press `Enter`.
+
+<!-- screen:orders-error -->
+
+```text
+ recs explorer  /  orders.csv                                   undo 4  redo 0
+ ▸ Pipeline             3/4 │ Inspector · sort · ERROR
+────────────────────────────┼───────────────────────────────────────────────────
+  1 fromcsv        8 cached │ ERROR at stage 3 · sort
+    --header                │ recs: invalid arguments for sort
+  2 grep           5 cached │
+    --lang fast '{{status}}…│ e  Edit stage   r  Retry   u  Undo
+ ›3 sort              ERROR │
+    --not-a-flag            │
+  4 totable         blocked │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+ sort --not-a-flag
+ a add  A before  e edit  d del  Tab inspect  u undo  X export  ? help  q quit
+```
+
+<!-- end-screen -->
+
+The sort reports the error. The table is blocked until you fix the sort. Press `e`, `Ctrl+U`, enter `-k amount=-n` and confirm. You can also undo a mistake with `u`. To replace the operation itself, press `e` then `Ctrl+O`. Choose a new operation and check the retained arguments before applying it.
+
+## Save, resume and export
+
+Press `S`, type `paid orders` and press `Enter`. Press `j` to select the table and `q` to quit. Either pick the session on the welcome screen or use its name or ID.
 
 ```bash
-#!/usr/bin/env bash
-recs fromcsv --header data.csv \
-  | recs grep '{{status}} >= 500' \
-  | recs collate --key host -a count \
-  | recs sort --key count=-n \
-  | recs totable
-```
-
-Press `X` for more export options — you can also export as a `recs chain` command or save to a file.
-
-## Sessions
-
-Explorer auto-saves your work. Every 30 seconds — and on every structural change — your pipeline state, undo history, and cached results are written to disk.
-
-### Quitting and resuming
-
-Press `q` to quit. Your session is saved automatically. Next time you open the same file, Explorer offers to resume where you left off:
-
-```bash
-recs explorer data.csv
-# "Resume previous session? (5 stages, last used 2h ago)"
-```
-
-### Named sessions
-
-Press `S` to name your session. Named sessions are easier to find in the session list.
-
-### Session management
-
-```bash
-# List all saved sessions
 recs explorer --list
-
-# Resume a specific session by ID
-recs explorer --session <id>
-
-# Remove sessions older than 7 days
-recs explorer --clean
+recs explorer -s "paid orders"
 ```
 
-## CLI Reference
+You return to the selected table. Press `X`, then `j` twice and `Enter` to save a Bash script. The status bar shows the file path. Check the script, then run it with `bash` and that path, with the same native `recs` on `PATH`. With an unchanged input you should see the same five paid orders. `c` copies a one-line pipeline and `x` copies the script when your terminal supports OSC 52.
 
-```
-Usage: recs explorer [options] [inputfile]
-
-Options:
-  --session, -s <id>     Resume a saved session
-  --pipeline, -p <cmd>   Start with an initial pipeline command
-  --list                 List saved sessions
-  --clean                Remove sessions older than 7 days
-  --help, -h             Show help
-```
-
-Supported file types: `.csv`, `.tsv`, `.xml`, `.jsonl`, `.json`, `.ndjson`
-
-## Next Steps
-
-- **[Keyboard Reference](./keyboard-reference)** — Full list of keyboard shortcuts
-- **[Feature Guide](./features)** — Quick actions, forks, field spotlight, and more
+For a variation, select the filter, press `f` to fork, then add a `collate` stage with `-k city -a count`. Press `b` to switch back to the sorted table. See [features](features.md) for how forks share results and [keyboard reference](keyboard-reference.md) for the complete key list.

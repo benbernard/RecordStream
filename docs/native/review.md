@@ -3351,8 +3351,17 @@ Terminals or multiplexers can ignore or limit these requests. Explorer
 cannot detect that and reports only that the request was sent. The save
 option in the export picker works without clipboard support. Pressing
 `v` explicitly starts the executable named by `EDITOR` or defaults to
-`vim`, as in TS. It receives a private, disposable copy of the records.
-This exits Explorer. It does not replace the original input.
+`vim`. It receives a private, disposable copy of the selected stage's
+records or rendered text. Closing the editor restores the Explorer
+screen and removes the copy. The original input stays unchanged.
+
+The native builder includes the active file, explicit snippet language
+and enabled fork prefix in exported pipelines. The chain command uses
+`recs-` names to select native stages. Some commands, including `tochart`,
+need the pipe script. The [tmux suite](../explorer/testing.md) reads back
+the actual copy requests from a detached server, runs the resulting
+commands in Bash and compares stdout byte for byte with the selected
+pipeline's final output.
 
 ## Randomized annotation checks
 
