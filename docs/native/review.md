@@ -750,6 +750,43 @@ commands produced no output in either engine. Six seeded chains used
 unmatched fuzzy CSV heading. Database servers, packet capture, other
 platforms and larger inputs were outside this round.
 
+### Fifteenth independent review
+
+A new read-only reviewer tested
+[78bd2a7](https://github.com/benbernard/RecordStream/tree/78bd2a753e1a6275c54610c8945538fb8fba1b19)
+(SHA-256 `d58bd9fe07f6d4b997eb14dc67ae8c5ae2ae4d81c5709ac092a97ec8966aa6df`).
+Of 477 comparisons, 95 differed on output, status or files and 69
+differed only on stderr. The reviewer found **two high and three medium
+issues** in 38 cases, plus 26 low and 31 intentional differences.
+The TypeScript index records 416 differences including order and stderr.
+The reviewer counted 379 after excluding stderr and JSON order alone.
+
+| Severity | Finding | Cases | Change |
+|---|---|---:|---|
+| High | Computed arguments silently produced the wrong aggregate. For example, `perc(50+40,"t")` gave 4 instead of 8. | 12 | Evaluate the Perl expression before compiling the resulting aggregate. Leave quoted templates for later evaluation. |
+| High | `subset_agg` lost captured variables and `uconcat` printed a variable name in place of a separator. | 5 | Retain the capture environment and resolve the assigned separator. |
+| Medium | Valid domain language expressions failed, including `val(sub {...})`, constructed regexes and chained `--dla`. | 15 | Pass the record to the valuation, preserve regexes and normalize options in chain members. |
+| Medium | Descending pivot sorts ending in `*` placed `ALL` last. | 4 | Apply the sort direction to the entire comparison, including totals. |
+| Medium | `todb --type sqlite` rejected a file operand without `--dbfile`. | 2 | Use the default `testDb` and treat remaining operands as files. A late `--drop` cannot delete an existing table. |
+
+On [33aa15a](https://github.com/benbernard/RecordStream/tree/33aa15aa264b2566af2f1d3af66a42b18a4b0430)
+all 38 matched Perl on stdout, files, exit and diagnostic presence. Four
+still differ in diagnostic text. The file comparison checks existence
+for SQLite and hashes for PNGs. A separate check queries the database
+after two imports. The same missing-table query exited 2 for a file and
+255 for an in-memory database in Perl. Both cases have regressions.
+The two scatter series now use distinct filled and open square markers.
+
+The reviewer ran 396 main cases and 81 follow-ups, exceeding the
+follow-up allowance by one, plus help probes and a separate pixel
+comparison. The ledger uses the saved per-case results. The report's
+overview counted one fewer stderr-only case than the saved data.
+Both programs exited nonzero in 51 probes. These include invalid
+multiplex invocations and SQLite argument orders. Native commands rejected all ten malformed UTF-8 inputs with status
+2. They can emit complete records before the error, and the diagnostic
+lacks a file and line number. Database servers, packet capture, other
+platforms and performance were outside this review.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -766,8 +803,8 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Reviews ten through fourteen were replayed on `a4bb344`, `101edf1`,
-`72326c7`, `a592fda` and `78bd2a7` respectively.
+Reviews ten through fifteen were replayed on `a4bb344`, `101edf1`,
+`72326c7`, `a592fda`, `78bd2a7` and `33aa15a` respectively.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -788,6 +825,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 12 | 26 | 40 | 80 |
 | 13 | 54 | 20 | 86 |
 | 14 | 55 | 38 | 99 |
+| 15 | 39 | 34 | 91 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes
