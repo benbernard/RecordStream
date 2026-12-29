@@ -454,6 +454,21 @@ impl View {
     }
 
     fn scroll(&mut self, code: K) {
+        if let Some((lines, page)) = self.error_lines() {
+            let last = lines.len().saturating_sub(page);
+            let line = self.line().min(last);
+            let next = match code {
+                K::Home => 0,
+                K::End => last,
+                K::PageDown => line + page,
+                K::PageUp => line.saturating_sub(page),
+                K::Down | K::Char('j') => line + 1,
+                _ => line.saturating_sub(1),
+            };
+            self.s["inspector"]["lineOffset"] = next.min(last).into();
+            self.dirty = true;
+            return;
+        }
         let page = self.height.saturating_sub(7).max(1);
         let mut row = self.row();
         let mut line = self.line();

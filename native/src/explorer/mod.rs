@@ -21,17 +21,23 @@ use std::io::{self, Write};
 const HELP: &str = "Usage: recs explorer [options] [inputfile]
 
 Options:
-  --session, -s <id>     Resume a saved session
+  --session, -s <id|name>  Resume a saved session
   --pipeline, -p <cmd>   Start with an initial pipeline command
   --list                 List saved sessions
   --clean                Remove sessions older than 7 days
+  --match-json KEY JSON  Filter stdin by a literal field and JSON value
 
 Supported file types: .csv, .tsv, .xml, .jsonl, .json, .ndjson";
 
 pub fn age(m: &V) -> String {
-    let age = now().saturating_sub(m["lastAccessedAt"].as_i64().unwrap_or_default());
+    elapsed(&m["lastAccessedAt"])
+}
+
+fn elapsed(timestamp: &V) -> String {
+    let age = now().saturating_sub(timestamp.as_i64().unwrap_or_default());
     match age {
-        ..60000 => "just now".to_string(),
+        ..1000 => "just now".to_string(),
+        1000..60000 => format!("{}s ago", age / 1000),
         60000..3600000 => format!("{}m ago", age / 60000),
         3600000..86400000 => format!("{}h ago", age / 3600000),
         _ => format!("{}d ago", age / 86400000),
@@ -77,6 +83,16 @@ pub fn input_action(path: &str) -> V {
 }
 
 pub fn run(args: &[String]) -> io::Result<i32> {
+    if args.first().is_some_and(|s| s == "--match-json") {
+        let (field, value) = command::match_args(args)?;
+        data::match_json(
+            io::stdin().lock(),
+            io::BufWriter::new(io::stdout().lock()),
+            field,
+            &value,
+        )?;
+        return Ok(0);
+    }
     let base = session::base()?;
     let mut options = args.iter().map(String::as_str);
     let (mut key, mut pipeline, mut file) = (None, None, None);

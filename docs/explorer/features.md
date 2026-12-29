@@ -38,7 +38,7 @@ For expressions use `--lang fast` when possible. For example, `grep --lang fast 
 
 ## Read each result
 
-Select a stage on the left. The heading on the right gives a count in records or rendered lines. `cached` means the stage has a reusable result. `ready` is a working result under selective or no caching. `running` means the stage is executing or being indexed. `stale` means a new result is needed. `ERROR` identifies the failure and `blocked` marks its dependents. A count ending in `L` is a line count.
+Select a stage on the left. The heading on the right gives a count in records or rendered lines. The status row shows how long ago the result was cached and how long it took. When a stage changes the record count, it shows the fraction remaining relative to the first stage. For long error messages, focus the inspector with `Tab` and use the arrows, page keys or `End`. `cached` means the stage has a reusable result. `ready` is a working result under selective or no caching. `running` means the stage is executing or being indexed. `stale` means a new result is needed. `ERROR` identifies the failure and `blocked` marks its dependents. A count ending in `L` is a line count.
 
 `Tab` focuses the inspector. Use `t` to cycle through the following views.
 
@@ -56,6 +56,8 @@ Press `Enter` on a row to explore the full record. Fold nested arrays or objects
 ### Work from a field
 
 In a table, use `l` to highlight the first column or `h` for the last. `g` prepares a filter on the selected row’s value. `s` prepares a sort. `c` prepares a `collate` with a count. You can adjust any of these drafts before applying it.
+
+Quick filters run natively. Simple values use `grep --lang fast`. Objects, arrays and literal field names the expression parser cannot represent use `explorer --match-json KEY JSON`. This is a streaming filter, so exporting a filter such as `recs explorer --match-json 'a/b' '[1,2]'` does not start another terminal UI. It looks for a field named `a/b` containing the array `[1,2]`.
 
 `F` opens Field Spotlight. It counts values across the whole stage, including rows outside the viewport. It reports frequencies, percentages and, for numeric values, minimum, mean and maximum. Select a value to filter, or sort or group by the field.
 
@@ -126,6 +128,6 @@ The inspector reads pages using a sparse index. A direct JSONL input can be inde
 
 `x` copies a Bash script. `c` copies a one-line command unless you have a column highlighted. `X` lets you choose a script, a native `recs chain` command, or a saved script file. Clipboard requests use OSC 52 and may be ignored by the terminal or multiplexer. The file option works independently of the clipboard. Run the saved file with `bash`.
 
-Exports include the active input’s absolute path, the active fork’s full enabled pipeline and shell quoting. With no stages and a file input, the export reads the file directly. Native chain mode uses `recs-` names and escaped pipe separators. When a stage needs the standalone CLI, use the pipe script. The script reruns the operations. Changed files, time-dependent sources and nondeterministic snippets can give different results.
+Exports include the active input’s absolute path, the active fork’s full enabled pipeline and shell quoting. With no stages and a file input, the export reads the file directly. For a version 1 session that captured standard input, the script includes those records as quoted JSON. Check for private data before sharing it. Native chain mode uses `recs-` names and escaped pipe separators. When a stage needs the standalone CLI, use the pipe script. The script reruns the operations. Changed files, time-dependent sources and nondeterministic snippets can give different results.
 
 Explorer reads version 1 sessions from the TypeScript and earlier native implementations. Open an old session from its original working directory once if it used relative paths. Explorer indexes intact JSONL caches, reconstructs inherited fork stages where the parent still exists and recomputes missing renderer text where possible. The older programs cannot use the new paged cache format or restore the additional UI state. Keep a separate copy before switching between implementations. See the [baseline inventory](inventory.md) for the original failures and [verification notes](testing.md) for coverage and intentional differences.

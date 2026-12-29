@@ -360,25 +360,18 @@ impl View {
                 } else {
                     format!("{{{{{field}}}}} eq {}", json!(inspect::display(&value)))
                 };
-                if !field.contains('/')
+                if !field.contains(['/', '{', '}'])
                     && !value.is_object()
                     && !value.is_array()
                     && crate::expr::Expr::parse(&expr, true).is_some()
                 {
                     ("grep", vec!["--lang".into(), "fast".into(), expr])
                 } else {
-                    // JSON encoding prevents field names or values from
-                    // becoming code in a generated expression.
+                    // Arrays, objects and literal keys such as "a/b" are
+                    // data, never generated user code or path expressions.
                     (
-                        "grep",
-                        vec![
-                            "--lang".into(),
-                            "js".into(),
-                            format!(
-                                "JSON.stringify(r.get({})) === JSON.stringify({value})",
-                                json!(field)
-                            ),
-                        ],
+                        "explorer",
+                        vec!["--match-json".into(), field, value.to_string()],
                     )
                 }
             }

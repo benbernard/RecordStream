@@ -37,6 +37,18 @@ impl View {
     fn left_width(&self) -> usize {
         (self.width * 35 / 100).clamp(23, 51).min(self.width / 2)
     }
+    pub(super) fn error_lines(&self) -> Option<(Vec<String>, usize)> {
+        let error = &self.s["lastError"];
+        if !error.is_object()
+            || (error["stageId"] != self.current() && self.status(self.current()) != "blocked")
+        {
+            return None;
+        }
+        let w = self.width.saturating_sub(self.left_width() + 3);
+        let tab = usize::from(self.s["forks"].as_object().is_some_and(|f| f.len() > 1));
+        let available = self.height.saturating_sub(7 + tab).max(1);
+        Some((wrap(text(&error["message"]), w), available))
+    }
     fn title(&self, w: usize) -> String {
         let name = text(&self.s["sessionName"]);
         let input = if self.input().is_null() {
@@ -180,7 +192,7 @@ impl View {
         let error = &self.s["lastError"];
         if !self.page_error.is_empty() {
             lines.extend(wrap(&self.page_error, w));
-        } else if error["stageId"] == id || status == "blocked" {
+        } else if let Some((diagnostic, available)) = self.error_lines() {
             let error_id = text(&error["stageId"]);
             let name = text(&self.s["stages"][error_id]["config"]["operationName"]);
             let stage = path(&self.s)
@@ -191,13 +203,24 @@ impl View {
                     |n| format!("stage {} · {name}", n + 1),
                 );
             lines.push(format!(" ERROR at {stage}"));
+            let last = diagnostic.len().saturating_sub(available);
+            let start = self.line().min(last);
             lines.extend(
-                wrap(text(&error["message"]), w.saturating_sub(2))
-                    .into_iter()
+                diagnostic
+                    .iter()
+                    .skip(start)
+                    .take(available)
                     .map(|s| format!(" {s}")),
             );
-            lines.push(String::new());
-            lines.push(" e  Edit stage   r  Retry   u  Undo".into());
+            lines.push(if last > 0 {
+                format!(
+                    " ↑↓ {}/{}  ·  e edit   r retry   u undo",
+                    start + available,
+                    diagnostic.len()
+                )
+            } else {
+                " e  Edit stage   r  Retry   u  Undo".into()
+            });
         } else if meta.is_null() || meta["legacy"] == true {
             lines.push(if self.worker.is_some() {
                 " Running…   Esc cancels".into()
@@ -426,9 +449,24 @@ impl View {
             } else if self.deferred {
                 "  Saved command paused · press r to run  ".into()
             } else if !m.is_null() {
+                let first = num(&output(&self.s, &path_first(&self.s))["recordCount"]);
+                let n = num(&m["recordCount"]);
+                let ratio = if first > 0 && n != first && !data::is_text(m) {
+                    format!(
+                        "{n}/{first} ({}%) · ",
+                        (100.0 * n as f64 / first as f64).round()
+                    )
+                } else {
+                    String::new()
+                };
+                let status = self.status(self.current());
+                let age = if status.ends_with(" cached") {
+                    format!(" {}", super::super::elapsed(&m["computedAt"]))
+                } else {
+                    String::new()
+                };
                 format!(
-                    "  {} · {:.0} ms  ",
-                    self.status(self.current()),
+                    "  {ratio}{status}{age} · {:.0} ms  ",
                     m["computeTimeMs"].as_f64().unwrap_or_default()
                 )
             } else {
@@ -450,8 +488,12 @@ impl View {
             .width
             .saturating_sub(if self.modal == Add { 26 } else { 4 });
         match doc {
-            Some(d)=>d.help.iter().flat_map(|line|wrap(line,w)).collect(),
-            None=>wrap("External program. Pass arguments as words, with quotes for whitespace. No shell expansion. Ctrl+E explicitly runs a sample.",w),
+            Some(d) => d.help.iter().flat_map(|line| wrap(line, w)).collect(),
+            None if self.form.op == "explorer" && self.modal == Edit =>
+                wrap("--match-json KEY JSON compares a literal field name with a JSON value. Quote arrays, objects and strings as one argument.", w),
+            None if self.modal == Edit && !self.form.op.starts_with('!') =>
+                wrap("Unknown operation. Ctrl+O chooses an operation. Use !program for an external command.", w),
+            None => wrap("External program. Pass arguments as words, with quotes for whitespace. No shell expansion. Ctrl+E explicitly runs a sample.",w),
         }
     }
     fn field_line(&self, label: &str, w: usize) -> String {

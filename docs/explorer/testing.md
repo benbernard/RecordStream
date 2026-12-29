@@ -1,0 +1,62 @@
+# Verifying native Explorer
+
+## Run the checks
+
+Use a checkout with Rust, Python 3, Bash and tmux. The terminal tests create private, detached tmux servers. They work without an attached terminal, a desktop, a real clipboard or a configured editor. Node is needed for the case that explicitly supplies JavaScript. Run from the repository root.
+
+```bash
+cargo test --locked --manifest-path native/Cargo.toml explorer
+cargo build --release --locked --manifest-path native/Cargo.toml
+python3 native/tests/exports.py
+python3 native/tests/explorer_tmux.py --large --captures .cache/explorer-frames
+```
+
+Without `--large` the driver skips the two disk-intensive cases. The largest writes 262,144 JSON objects of 4 KiB each, exactly 1 GiB. It measures the first records, opens Help during indexing, resizes the window, checks the final count, seeks to the last row and resumes there. On Linux it checks the Explorer process’s peak memory against 256 MiB. This measures interactive inspection, not the memory of an arbitrary user operation.
+
+To run a subset or point the driver at another binary, use the following pattern.
+
+```bash
+python3 native/tests/explorer_tmux.py \
+  --binary native/target/release/recs \
+  --filter 'walkthrough|middle|resume|kill|export' \
+  --captures .cache/explorer-focused
+```
+
+Each test has its own directory of `capture-pane` text files and a `keys.txt` transcript. The driver uses `send-keys`, literal input, bracketed paste and actual resizes. It waits for observable conditions and saves the failing frame on timeout. The Linux x64 native workflow runs the large cases and uploads **explorer-frames**, including failed runs. The screens in these guides come from the `walkthrough` case. Use its `orders-*.txt` frames to check the examples against the current binary.
+
+The existing compatibility checks also run with Bun as a test harness. `native/tests/explorer.py` replays the original model, session, Vim and executor assertions through the Rust test executable. `native/tests/wiring.py` checks the native source connections. `native/tests/terminal.py` runs the original ten terminal smoke cases. The new tmux driver exercises the shipped executable, including the paged execution path and its subprocesses.
+
+## From baseline to regression tests
+
+The [inventory](inventory.md) contains reproduction steps and the [TypeScript](captures/typescript.txt), [additional TypeScript](captures/typescript-audit.txt) and [native baseline](captures/native-baseline.txt) terminal captures. The table lists search terms for `--filter`. Tests check actual data, saved state or command output in addition to the UI where possible. A changed prompt can also make a test fail on an older binary. The recorded reproduction, rather than a timeout alone, identifies the original behavior.
+
+| Finding | Driver case or check |
+|---|---|
+| T1, N1 | `import_T1` and `auto_readers` load prefixed commands, adjacent stages, literal pipes and a pasted reader |
+| T2, N2, N3 | `resume_T2`, `kill_and_recover`, `v1_session_import` and `missing_metadata` exercise pickers, IDs, cursor, forks, lost caches and interruption |
+| T3, N2 | `save_T3` and `copy_session` distinguish naming, renaming and copying, and verify listing by ID |
+| T4, N2, N6 | `render_T4` and `formatters` check line counts and restored output for all four renderers |
+| T5 | `open_T5` and `empty_bad_and_log` cover direct records, empty input, invalid JSON and raw logs |
+| T6, N5 | `large_notice`, `cache_policy`, `gibibyte` and `inputs_N4` exercise warnings, cancellation, all policies and pins |
+| T7, T12, N10 | `help`, `long_T7`, `scroll_T12`, `wide_and_unicode`, `text_and_scroll` and `detail_N10` test small and large windows, scrolling, record selection and folding |
+| T8, N7 | `cancel_T8`, `edit_operation` and `errors_N6` verify cancellable drafts, quoted arguments, operation replacement and error repair |
+| T9, T10 | `burst_T9`, `literal_T10`, `paste_T9` and `rapid_preview` exercise batched and quoted input, paste and preview replacement |
+| T11, N9 | `prefix_T11` and `fork_manager` check inherited input, independent edits, remembered cursors, deletion and undo |
+| T13, N11 | `quick` and `spotlight` check filter, sort, count, numeric stats, quoting and frequencies beyond the first page |
+| T14, N12 | `export` and `walkthrough` run the copied commands and saved script, with a quoted filename, JavaScript and disabled or forked stages |
+| T15, N13 | `editor_T15` and `native/tests/exports.py` check terminal restoration, editor input bytes, private-file cleanup and return to the UI |
+| N4 | `inputs_N4` and `welcome_paths` add, switch and remove files, recover from errors and cancel a second large input |
+| N6 | `slow_N6`, `script_exit`, `terminal_killed` and `preview_after_slow` check running, stale, failed and blocked states, child termination and preview recovery |
+| N8 | `middle_N7` and `rerun_N8` assert unchanged upstream file tokens, replaced downstream tokens, move, disable, confirm/cancel delete, undo and redo |
+| Additional regressions | `relative_count_and_age`, `long_error_message`, `saved_stdin_capture` and `quick_nested_without_runtime` verify status information, diagnostic scrolling, embedded input export and exact field matching |
+| Other key paths | `vim`, `preview`, `picked_operation`, `long_arguments`, `clipboard_detail`, `no_implicit_external`, `clean_and_list` and `no_interpreters` |
+
+## Compatibility choices
+
+- **Saving** uses atomic snapshots before an acknowledged change reaches the screen. An additional idle 30-second rewrite would not capture any newer pipeline state. In-progress form text stays private to the dialog.
+- **Caching** uses paged files and sparse indexes instead of retaining whole record arrays and spilling only after a memory threshold. Version 1 JSONL caches can be indexed. Missing formatter text from an old empty cache must be regenerated. A deleted source cannot be reconstructed from a missing cache.
+- **Clipboard** follows the native terminal’s OSC 52 convention. Explorer does not launch `pbcopy` or `xclip` on the remote host, where a desktop clipboard can belong to a different machine. The export picker can save to disk without clipboard support.
+- **Execution** requires explicit external commands. An unknown name from an old session or `-p` is an editable error. Use `!program` to opt into running that program. Commands that can have side effects require explicit sample execution. The native chain syntax differs from the TypeScript serializer. The pipe script covers stages the chain parser cannot represent.
+- **Editor** uses a temporary copy. Changes made there do not mutate an input, invalidate a shared cache or change what the pipeline exports.
+
+The audit could not reproduce a blanket failure to insert between existing stages or edit an existing argument in TypeScript. Right-arrow navigation in an already-open detail tree worked as well. The original JS input-loss failure was intermittent. The inventory gives the specific confirmed failures independently of those broader reports.

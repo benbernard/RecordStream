@@ -461,7 +461,7 @@ pub fn export(s: &V, input: &V, mode: &str) -> String {
         }
         let name = text(&cfg["operationName"]);
         let mut args = vec![];
-        if mode != "chain" && known(name) && cfg["external"] != true {
+        if mode != "chain" && (known(name) || name == "explorer") && cfg["external"] != true {
             args.push("recs".into());
         }
         args.push(escape(name));

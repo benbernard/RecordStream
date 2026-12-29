@@ -2,6 +2,8 @@
 
 This records the behavior **before** the builder changes. The comparison is between the TypeScript tree and native PR 111 at `ddb3cdb`. It includes the four Explorer guides, CLI, React handlers (including keys absent from Help), hooks, engine and persistence. **Present** means wired in the implementation. **Broken** includes partial implementations. **Missing** means no such control or facility. A row can list working and broken parts separately. The cases below distinguish terminal observations from code findings.
 
+See the [verification guide](testing.md) for a regression test index and deliberate changes in the new native version.
+
 ## Launch and sessions
 
 | Feature and keys | TypeScript | Native baseline |
@@ -26,6 +28,7 @@ This records the behavior **before** the builder changes. The comparison is betw
 | Feature and keys | TypeScript | Native baseline |
 |---|---|---|
 | Stage list, args, selected stage, counts and status | Broken T4, T7 | Broken N6 |
+| Selected output relative to first-stage count, cache age | Present for record outputs | Missing |
 | Stage ↑/← or `k h`, ↓/→ or `j l` | Present | Present vertically, missing horizontal equivalents |
 | `a` insert after, `A` before, fuzzy name/description picker, ↑/↓ and Enter | Broken T8, T9 | Broken N7, name only |
 | Groups, operation synopsis, flags, examples, input sample | Present | Missing |
@@ -96,7 +99,7 @@ Build with `bun install --frozen-lockfile --ignore-scripts && bun run build`. Ru
 
 ## Native baseline cases
 
-These additional findings follow from the native handlers, executor and serialization at `ddb3cdb`. Run the same recipes with the native executable. The regression suite exercises them with a private home.
+These additional findings follow from the native handlers, executor and serialization at `ddb3cdb`. Run the same recipes with the native executable. The regression suite exercises them with a private home. The [native baseline captures](captures/native-baseline.txt) show the input, deletion, replacement and chart failures.
 
 | ID | Reproduction and failure |
 |---|---|

@@ -50,7 +50,10 @@ pub fn widths(fields: &[V], rows: &[V]) -> Vec<usize> {
     fields
         .iter()
         .map(|key| {
-            let width = |v: &V| display(v).width();
+            let width = |v: &V| {
+                v.as_str()
+                    .map_or_else(|| display(v).width(), UnicodeWidthStr::width)
+            };
             let widest = rows
                 .iter()
                 .map(|row| width(&row[text(key)]))

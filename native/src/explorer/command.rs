@@ -131,6 +131,17 @@ pub fn argv(cfg: &V) -> Vec<String> {
     command
 }
 
+pub fn match_args(args: &[String]) -> io::Result<(&str, V)> {
+    if let [flag, key, value] = args {
+        if flag == "--match-json" {
+            let value = serde_json::from_str(value)
+                .map_err(|e| invalid(format!("Expected a JSON value: {e}")))?;
+            return Ok((key, value));
+        }
+    }
+    Err(invalid("Expected --match-json KEY JSON"))
+}
+
 pub fn valid(cfg: &V) -> io::Result<()> {
     let name = text(&cfg["operationName"]);
     if name.is_empty() || name.contains('\0') || name.starts_with('-') {
@@ -138,6 +149,10 @@ pub fn valid(cfg: &V) -> io::Result<()> {
     }
     if cfg["external"] == true {
         return Ok(());
+    }
+    // Never launch the interactive program recursively as a stage.
+    if name == "explorer" {
+        return match_args(&argv(cfg)[1..]).map(|_| ());
     }
     if !known(name) || matches!(name, "help" | "story" | "examples" | "chain") || name.contains('/')
     {
@@ -190,6 +205,7 @@ pub fn previewable(cfg: &V) -> bool {
         return false;
     }
     match name {
+        "explorer" => valid(cfg).is_ok(),
         "grep" | "xform" | "eval" => crate::arguments::fast_options(&argv(cfg)[1..]).is_some(),
         "collate" => !args
             .iter()
@@ -214,10 +230,10 @@ pub fn export(s: &V, mode: &str) -> io::Result<String> {
             continue;
         }
         valid(cfg)?;
-        if enabled == 0 && input["source"]["kind"] == "file" {
+        if enabled == 0 {
             if independent(cfg) {
                 input = json!({});
-            } else {
+            } else if input["source"]["kind"] == "file" {
                 input["source"]["redirect"] = json!(!file_argument(cfg));
             }
         }
@@ -227,7 +243,8 @@ pub fn export(s: &V, mode: &str) -> io::Result<String> {
                 || list(&cfg["args"]).iter().any(|v| v == "|")
                 || matches!(
                     text(&cfg["operationName"]),
-                    "fromatomfeed"
+                    "explorer"
+                        | "fromatomfeed"
                         | "fromdb"
                         | "frommongo"
                         | "fromxml"
@@ -265,7 +282,36 @@ pub fn export(s: &V, mode: &str) -> io::Result<String> {
             });
         }
     }
-    Ok(super::model::export(&plan, &input, mode))
+    let pipeline = super::model::export(&plan, &input, mode);
+    if let Some(records) = input["source"]["records"].as_array() {
+        // A v1 stdin capture has no source file after the original process
+        // exits. Use a fixed printf format, with every JSON row shell-quoted.
+        let mut cmd = if records.is_empty() {
+            ":".to_owned()
+        } else {
+            let args = records
+                .iter()
+                .map(|r| escape(&r.to_string()))
+                .collect::<Vec<_>>();
+            format!(r"printf '%s\n' {}", args.join(" "))
+        };
+        const HEADER: &str = "#!/usr/bin/env bash\n";
+        if enabled > 0 {
+            cmd.push_str(" | ");
+            cmd.push_str(
+                pipeline
+                    .strip_prefix(HEADER)
+                    .unwrap_or(&pipeline)
+                    .trim_end(),
+            );
+        }
+        return Ok(if mode == "script" {
+            format!("{HEADER}{cmd}\n")
+        } else {
+            cmd
+        });
+    }
+    Ok(pipeline)
 }
 
 #[cfg(test)]
@@ -300,5 +346,33 @@ mod tests {
         assert!(!previewable(&parse("!echo me").unwrap()[0]));
         assert!(valid(&parse("!head -1").unwrap()[0]).is_ok());
         assert!(valid(&parse("typo").unwrap()[0]).is_err());
+    }
+
+    #[test]
+    fn literal_filter_never_opens_a_nested_terminal() {
+        for line in [
+            "explorer",
+            "explorer --clean",
+            "explorer -s saved",
+            "explorer --match-json foo",
+            "explorer --match-json a invalid",
+        ] {
+            let cfg = parse(line).unwrap().remove(0);
+            assert!(valid(&cfg).is_err(), "{line}");
+            assert!(!previewable(&cfg), "{line}");
+        }
+        let cfg = parse(r#"explorer --match-json a/b '[true,2]'"#)
+            .unwrap()
+            .remove(0);
+        assert!(previewable(&cfg));
+        let args = argv(&cfg);
+        let (field, value) = match_args(&args[1..]).unwrap();
+        let mut filtered = Vec::new();
+        let rows = b"{\"a\":{\"b\":[true,2]}}\n{\"a/b\": [true,2]}\n\n{\"a/b\": [true,\"2\"]}\n";
+        crate::explorer::data::match_json(&rows[..], &mut filtered, field, &value).unwrap();
+        assert_eq!(filtered, b"{\"a/b\": [true,2]}\n");
+        assert!(
+            crate::explorer::data::match_json(&b"bad\n"[..], &mut filtered, field, &value).is_err()
+        );
     }
 }

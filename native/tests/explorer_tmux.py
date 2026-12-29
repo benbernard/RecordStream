@@ -78,9 +78,11 @@ class Explorer(unittest.TestCase):
         if self.live:
             self.tmux("kill-session", "-t", "ui", check=False)
         self.log(size, "recs explorer", shlex.join(args))
-        settings = [s for k, v in (env or {}).items() for s in ("-e", f"{k}={v}")]
+        # A tmux server can put its own PATH back before it invokes the shell.
+        # Set overrides in the child, after shell startup.
+        settings = ["/usr/bin/env", *(f"{k}={v}" for k, v in env.items())] if env else []
         self.tmux("new-session", "-ds", "ui", "-x", str(size[0]), "-y", str(size[1]),
-                  *settings, "exec " + shlex.join(["./recs", "explorer", *args]))
+                  "exec " + shlex.join([*settings, "./recs", "explorer", *args]))
         self.live = True
 
     def pane(self):
@@ -1409,6 +1411,58 @@ class Explorer(unittest.TestCase):
         self.assertEqual((self.d / "orders.csv").read_text(), ORDERS)
 
 
+    def test_quick_nested_without_runtime(self):
+        rows = [{"payload": {"name": "東京"}, "a/b": "x"},
+                {"payload": {"name": "Paris"}, "a/b": "y"}]
+        (self.d / "nested.jsonl").write_text(jsonlines(rows))
+        self.start("nested.jsonl", env=dict(PATH=str(self.d)))
+        self.see("input", "2 records", "東京", "Paris")
+        self.keys("Tab", "l", "g", "Enter")
+        self.see("nested", "1 record", "東京", absent=("ERROR", "Paris", "--lang js"))
+        self.compare_exports(chain=False)
+        self.keys("u")
+        self.see("undo", "empty pipeline", "Paris")
+        self.keys("Tab", "h", "g", "Enter")
+        self.see("slash", "1 record", "東京", absent=("ERROR", "Paris", "--lang js"))
+        self.compare_exports(chain=False)
+
+    def test_long_error_message(self):
+        program = self.d / "diagnostic"
+        program.write_text("#!/bin/sh\n" + "".join(f"echo 'detail number {i}' >&2\n" for i in range(1, 40)) +
+                           "echo 'trailing diagnostic' >&2\nexit 1\n")
+        program.chmod(0o700)
+        self.start("-p", "!diagnostic", "orders.csv")
+        self.see("error", "ERROR at stage 2", "detail number 1", absent=("trailing diagnostic",))
+        self.keys("Tab", "End")
+        self.see("tail", "ERROR at stage 2", "trailing diagnostic")
+        self.keys("Home")
+        self.see("first", "detail number 1", absent=("trailing diagnostic",))
+
+    def test_relative_count_and_age(self):
+        self.csv()
+        self.keys("a", "grep", "Enter", "--lang fast '{{price}} >= 7'", "Enter")
+        self.see("percent", "2 records", r"2/3 \(67%\)", "cached (now|just now|\\d+s ago)")
+
+    def test_saved_stdin_capture(self):
+        self.pipeline()
+        self.quit()
+        saved = self.active()
+        p = saved["pipeline"]
+        for _, info in p["inputs"]:
+            info["source"] = {"kind": "stdin-capture", "records": [
+                {"name": "O'Brien", "price": 12}, {"name": "Paris", "price": 4},
+                {"name": "東京", "price": 7}]}
+            info["label"] = "saved records"
+            info.pop("stamp", None)
+        first = self.active_stages()[0]["id"]
+        dict(p["stages"])[first]["config"]["enabled"] = False
+        saved["cacheManifest"] = []
+        (self.sessions / saved["sessionId"] / "session.json").write_text(json.dumps(saved))
+        self.start("-s", saved["sessionId"], size=(146, 32))
+        self.see("capture", "saved records", "5 lines", "東京", "Paris")
+        self.compare_exports()
+
+
 if __name__ == "__main__":
     tests = unittest.TestSuite(Explorer(n) for n in unittest.defaultTestLoader.getTestCaseNames(Explorer)
                                if re.search(ARGS.filter, n))
@@ -1416,4 +1470,3 @@ if __name__ == "__main__":
         PARSER.error("no matching tests")
     result = unittest.TextTestRunner(verbosity=2).run(tests)
     raise SystemExit(not result.wasSuccessful())
-

@@ -6,7 +6,7 @@ use serde_json::{json, Value as V};
 use std::{
     collections::{BTreeSet, HashMap},
     fs::{self, File},
-    io::{self, BufRead, BufReader, Read, Seek, SeekFrom},
+    io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     time::{Instant, UNIX_EPOCH},
 };
@@ -71,7 +71,7 @@ struct Index {
 
 impl Index {
     fn add(&mut self, offset: u64, row: Option<&V>) {
-        if self.count % STRIDE == 0 {
+        if self.count.is_multiple_of(STRIDE) {
             self.offsets.push(offset);
         }
         self.count += 1;
@@ -128,7 +128,7 @@ impl Index {
     }
 }
 
-fn read_line(reader: &mut BufReader<File>, line: &mut Vec<u8>) -> io::Result<usize> {
+fn read_line(reader: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<usize> {
     line.clear();
     let n = reader.take(LINE_LIMIT + 1).read_until(b'\n', line)?;
     if n as u64 > LINE_LIMIT {
@@ -162,6 +162,26 @@ fn decode(line: &[u8], number: usize) -> io::Result<Option<V>> {
         )));
     }
     Ok(Some(row))
+}
+
+/// Stream the literal-field comparison used by quick filters that cannot
+/// be expressed by the scalar fast language. Keep the original JSON bytes.
+pub fn match_json(
+    mut input: impl BufRead,
+    mut output: impl Write,
+    field: &str,
+    value: &V,
+) -> io::Result<()> {
+    let mut bytes = Vec::new();
+    let mut number = 0;
+    while read_line(&mut input, &mut bytes)? > 0 {
+        number += 1;
+        if decode(&bytes, number)?.is_some_and(|row| row[field] == *value) {
+            output.write_all(&bytes)?;
+            output.write_all(b"\n")?;
+        }
+    }
+    output.flush()
 }
 
 /// A progress frame contains just the first page and is never marked reusable.
