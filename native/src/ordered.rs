@@ -709,8 +709,8 @@ fn decollate(args: &[String]) -> Option<Operation> {
             })
         }
     }
-    fn apply(steps: &[Step], row: &Row, out: &mut Vec<u8>, only: bool) -> Option<Flow> {
-        let Some((op, rest)) = steps.split_first() else {
+    fn apply(steps: &mut [Step], row: &Row, out: &mut Vec<u8>, only: bool) -> Option<Flow> {
+        let Some((op, rest)) = steps.split_first_mut() else {
             return json(out, row);
         };
         let mut emit = |k: &String, v: Value, more: Option<(&String, &Value)>| -> Option<Flow> {
@@ -732,6 +732,15 @@ fn decollate(args: &[String]) -> Option<Operation> {
         let source = match op {
             Step::Array(src, _) | Step::Hash(src, ..) | Step::Split(src, ..) => src,
         };
+        if let crate::collate::Input::Key(key) = source {
+            if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+                if let Some(spec) = key.strip_prefix('@') {
+                    let resolved = crate::expr::fuzzy(row, spec);
+                    crate::expr::bind_chain_key(spec, &resolved);
+                    *key = resolved;
+                }
+            }
+        }
         let value = match source.get(row) {
             Ok(value) => value,
             Err(err) => {
@@ -814,7 +823,7 @@ fn decollate(args: &[String]) -> Option<Operation> {
         }
         Some(Flow::Next)
     }
-    Some(records(move |row, out| apply(&steps, &row, out, only)))
+    Some(records(move |row, out| apply(&mut steps, &row, out, only)))
 }
 
 // The DB file is Perl's left-hand side. Within a key, matches retain DB

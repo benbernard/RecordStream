@@ -790,3 +790,19 @@ def cases(Case, tmp):
     ]):
         yield case(["chain", *source, "|", "recs-xform", "{{name}}=$filename; {{n}}=$line"],
                    raw, f"review fourteen source {i}")
+
+    for i, rows in enumerate([
+        [{"c":"x"}, {"c":{"v":1}}, {"c":[1,2]}],
+        [{"z":1}, {"c":{"v":1234}}, {"c":1}],
+        [{"cpu":5,"cpu_max":{"x":1}}, {"cpu":{"x":1},"cpu_max":7}],
+    ]):
+        data = "".join(json.dumps(r) + "\n" for r in rows)
+        for flag in ([], ["--no-header"], ["--spreadsheet"]):
+            yield case(["totable", "-k", "!^c!", *flag], data,
+                       f"review fourteen mixed column {i} {flag}")
+    for n, data in enumerate([
+        '{"i":0}\n{"label":"a-b"}\n',
+        '{"lab":"a-b"}\n{"i":0}\n{"label":"c-d"}\n',
+    ]):
+        yield case(["decollate", "-d", "split,@la,-,out"], data,
+                   f"review fourteen split binding {n}")

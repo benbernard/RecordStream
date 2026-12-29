@@ -1316,4 +1316,3 @@ The TS and new CLI columns name the comparisons that differed from Perl. A dash 
 | `SQLite --table recs` | stdout | — | rust |  |
 | `SQLite --sql select * from recs where foo > 5` | stdout | — | rust |  |
 | `MongoDB cursor` | stdout, stderr | — | rust |  |
-

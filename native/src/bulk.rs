@@ -18,6 +18,7 @@ use crate::collate::Aggregate;
 
 struct Table {
     patterns: Vec<String>,
+    dynamic: bool,
     names: Vec<String>,
     widths: Vec<usize>,
     lines: BufWriter<SpooledTempFile>,
@@ -25,6 +26,14 @@ struct Table {
     separator: Option<String>,
     clear: bool,
 }
+fn table_text(row: &Row, key: &str) -> String {
+    let v = crate::expr::lookup(row, key).unwrap_or(&Value::Null);
+    match v {
+        Value::Bool(_) | Value::Object(_) | Value::Array(_) => v.to_string(),
+        _ => scalar(v).unwrap(),
+    }
+}
+
 impl Table {
     fn push(&mut self, row: &Row) -> io::Result<bool> {
         let mut probe = std::borrow::Cow::Borrowed(row);
@@ -43,21 +52,29 @@ impl Table {
             for name in new_names {
                 crate::groups::check_index(&name, row)?;
                 if !self.names.contains(&name) {
-                    self.names.push(name);
+                    self.names.push(name.clone());
                     self.widths.push(0)
                 }
+                if self.dynamic {
+                    let i = self.names.iter().position(|k| k == &name).unwrap();
+                    self.widths[i] = self.widths[i].max(table_text(row, &name).width());
+                }
             }
+        }
+        if self.dynamic {
+            // Perl sizes only fields selected on this record, then displays
+            // every selected column on every row. A scalar on a later row
+            // can reveal arrays and hashes omitted by an earlier regex walk.
+            crate::value::write_operands(&mut self.lines, row)?;
+            writeln!(self.lines)?;
+            return Ok(true);
         }
         // A later record may introduce columns. Earlier records implicitly
         // supply empty cells for those columns, without rewriting the spool.
         self.lines
             .write_all(&(self.names.len() as u64).to_le_bytes())?;
         for (k, w) in self.names.iter().zip(&mut self.widths) {
-            let v = crate::expr::lookup(row, k).unwrap_or(&Value::Null);
-            let text = match v {
-                Value::Bool(_) | Value::Object(_) | Value::Array(_) => v.to_string(),
-                _ => scalar(v).unwrap(),
-            };
+            let text = table_text(row, k);
             *w = (*w).max(text.width());
             self.lines.write_all(&(text.len() as u64).to_le_bytes())?;
             self.lines.write_all(text.as_bytes())?;
@@ -112,10 +129,22 @@ impl Table {
         let mut last = vec![String::new(); self.names.len()];
         while !buf.fill_buf()?.is_empty() {
             let mut size = [0; 8];
-            buf.read_exact(&mut size)?;
+            let row = if self.dynamic {
+                storage.clear();
+                buf.read_until(b'\n', &mut storage)?;
+                Some(
+                    crate::json::internal_input(true, || decode(&storage, false))
+                        .ok_or_else(|| io::Error::other("invalid table spool"))?,
+                )
+            } else {
+                buf.read_exact(&mut size)?;
+                None
+            };
             let count = u64::from_le_bytes(size) as usize;
             for i in 0..self.names.len() {
-                if i < count {
+                if let Some(row) = &row {
+                    storage = table_text(row, &self.names[i]).into_bytes();
+                } else if i < count {
                     buf.read_exact(&mut size)?;
                     storage.resize(u64::from_le_bytes(size) as usize, 0);
                     buf.read_exact(&mut storage)?;
@@ -153,7 +182,7 @@ impl Table {
                         out,
                         "{value}{:pad$}",
                         "",
-                        pad = self.widths[i] - value.width()
+                        pad = self.widths[i].saturating_sub(value.width())
                     )?;
                 }
             }
@@ -230,6 +259,10 @@ impl Bulk {
                     patterns.clear();
                 }
                 Kind::Table(Table {
+                    dynamic: !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default()
+                        && patterns
+                            .iter()
+                            .any(|s| s.starts_with('!') && s != "!.!returnrefs!sort"),
                     patterns,
                     widths: vec![0; names.len()],
                     names,
