@@ -722,6 +722,25 @@ def cases(Case, tmp):
         yield case(["xform", "-A", str(n), "{{src}}=$filename", str(plot1), str(plot2)],
                    "", f"review thirteen lookahead filename {n}")
 
+    empty = tmp / "chain-empty"
+    empty.write_text("")
+    files = [str(plot1), str(plot2), str(empty)]
+    for i, stages in enumerate([
+        ["recs-substream", "-b", '$filename =~ /plot-two$/', *files, "|",
+         "recs-xform", "{{src}}=$filename; {{i}}=$line"],
+        ["recs-xform", "{{src}}=$filename", *files, "|", "recs-substream",
+         "-b", '$filename =~ /plot-one$/', "-e", '$filename =~ /plot-two$/'],
+        ["recs-grep", "1", *files, "|", "recs-substream", "-b", '$filename =~ /two$/',
+         "|", "recs-eval", '"$filename:$line"'],
+        ["recs-sort", "--fk", "src/f", "-k", "a=-n", *files, "|",
+         "recs-xform", "{{name}}=$filename"],
+        ["recs-grep", "--fk", "src", "1", *files, "|", cat, "|",
+         "recs-xform", "{{name}}=$filename"],
+        ["recs-grep", "1", *files, "|", "recs-sort", "--filename-key", "file", "-k", "a"],
+        ["recs-collate", "-a", "ct", "|", "recs-xform", "{{src}}=$filename"],
+    ]):
+        yield case(["chain", *stages], "", f"review thirteen chain source {i}")
+
     early, late = '{"n":"a","lat":1}\n', '{"name":"b","latency":8}\n'
     for i, opts in enumerate([["-y","n","-v","@lat"], ["-y","@n","-v","lat"],
                               ["-y","n","-x","FIELD","-v","@lat"],

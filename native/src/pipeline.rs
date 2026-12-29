@@ -14,6 +14,7 @@ use std::{
     fs::File,
     io::{self, BufRead, BufReader, Read, Seek, Write},
     process::{Command, Stdio},
+    rc::Rc,
 };
 use tempfile::{spooled_tempfile, SpooledTempFile};
 const SPOOL: usize = 4 * 1024 * 1024;
@@ -30,7 +31,10 @@ fn normal(args: &[String]) -> Option<Vec<String>> {
     cmd[0] = name;
     Some(cmd)
 }
+type Filename = Rc<RefCell<String>>;
+
 pub enum Stage {
+    Annotated(Box<Stage>, Filename, String),
     Ordered(Operation),
     Bulk(Box<Bulk>),
     Deferred(Box<Bulk>, SpooledTempFile),
@@ -55,6 +59,15 @@ impl Stage {
     }
     pub(crate) fn feed(&mut self, line: &[u8], out: &mut Vec<u8>) -> io::Result<Flow> {
         match self {
+            Self::Annotated(op, source, key) => {
+                let mut buf = Vec::new();
+                let flow = crate::value::intermediate(true, || op.feed(line, &mut buf));
+                crate::json::internal_input(true, || {
+                    crate::files::Output::new(out, Some(key.clone()), &source.borrow())
+                        .write_all(&buf)
+                })?;
+                return flow;
+            }
             Self::Ordered(op) => {
                 let failed = || crate::status_error(crate::json::invalid(line, false));
                 return match op(Some(line), out).ok_or_else(failed)? {
@@ -83,6 +96,16 @@ impl Stage {
         let mut status = 0;
         let mut buf = vec![];
         match self {
+            Self::Annotated(op, source, key) => {
+                // A sort or aggregate emits after EOF. Annotate its output
+                // with the last successful read, not each row's origin.
+                let mut spool = spooled_tempfile(SPOOL);
+                let code = crate::value::intermediate(true, || op.close(&mut spool))?;
+                spool.rewind()?;
+                let mut sink = crate::files::Output::new(out, Some(key), &source.borrow());
+                crate::json::internal_input(true, || io::copy(&mut spool, &mut sink))?;
+                return Ok(code);
+            }
             Self::Ordered(mut op) => {
                 if let Flow::Exit(code) = op(None, &mut buf).ok_or_else(invalid)? {
                     status = code;
@@ -324,6 +347,7 @@ fn pump(
     stream: impl Read,
     out: &mut impl Write,
     typed: bool,
+    mut source: Option<(&Filename, &str)>,
 ) -> io::Result<Flow> {
     let mut reader = BufReader::new(stream);
     let mut line = vec![];
@@ -334,6 +358,9 @@ fn pump(
         crate::stream::before_line(&reader, out)?;
         if reader.read_until(10, &mut line)? == 0 {
             break;
+        }
+        if let Some((current, name)) = source.take() {
+            name.clone_into(&mut current.borrow_mut());
         }
         let flow = feed(
             stages,
@@ -403,6 +430,10 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
         return Ok(1);
     }
     let mut stages = vec![];
+    // Every directly connected Perl operation observes the same input
+    // reader. A shell stage starts a new segment whose input is stdin.
+    let source = Rc::new(RefCell::new(if ts { "-" } else { "NONE" }.to_owned()));
+    let mut current = source.clone();
     let mut files = vec![];
     let mut csv_source = false;
     let mut array_source = None;
@@ -492,6 +523,7 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
                 stage.to_vec()
             };
             stages.push(Stage::Program(command, tempfile::tempfile()?));
+            current = Rc::new(RefCell::new("-".to_owned()));
             continue;
         }
         let mut cmd = normal(stage).ok_or_else(invalid)?;
@@ -556,7 +588,27 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
         if i > 0 && !ts {
             crate::arguments::discard_stage_files(&mut cmd);
         }
-        let mut parsed = Stage::parse(&cmd);
+        let mut key = None;
+        if !ts {
+            if let Some((options, _, Some(field))) = crate::arguments::sources(&cmd) {
+                if !matches!(cmd[0].as_str(), "eval" | "assert" | "annotate") {
+                    cmd = options;
+                    if !matches!(
+                        cmd[0].as_str(),
+                        "totable" | "tocsv" | "tohtml" | "toprettyprint" | "tojsonarray"
+                    ) && (cmd[0] != "toptable"
+                        || cmd.iter().any(|s| s == "--records" || s == "--recs"))
+                    {
+                        key = Some(field);
+                    }
+                }
+            }
+        }
+        let mut parsed = if !ts && cmd[0] == "substream" {
+            ordered::substream(&cmd[1..], current.clone()).map(Stage::Ordered)
+        } else {
+            Stage::parse(&cmd)
+        };
         if i > 0 && !ts && cmd[0] != "join" {
             while cmd.len() > 1
                 && cmd.last().is_some_and(|s| crate::files::is_input(s))
@@ -580,22 +632,38 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
         let defer = !ts
             && !matches!(stages.last(), None | Some(Stage::Program(..)))
             && matches!(cmd[0].as_str(), "sort" | "totable");
-        stages.push(match stage {
+        let stage = match stage {
+            Stage::Script(mut runner) if !ts => {
+                runner.source = Some(current.clone());
+                Stage::Script(runner)
+            }
             Stage::Bulk(op) if defer => Stage::Deferred(op, spooled_tempfile(SPOOL)),
             stage => stage,
+        };
+        stages.push(match key {
+            Some(field) => Stage::Annotated(Box::new(stage), current.clone(), field),
+            None => stage,
         });
     }
     if dry {
         return Ok(0);
     }
     crate::expr::in_chain(ts, || {
-        run_chain(stages, files, csv_source, array_source, args, out, ts)
+        run_chain(
+            stages,
+            (files, source),
+            csv_source,
+            array_source,
+            args,
+            out,
+            ts,
+        )
     })
 }
 
 fn run_chain(
     mut stages: Vec<Stage>,
-    files: Vec<String>,
+    (files, source): (Vec<String>, Filename),
     csv_source: bool,
     array_source: Option<crate::array::Import>,
     args: &[String],
@@ -604,6 +672,7 @@ fn run_chain(
 ) -> io::Result<i32> {
     let result = (|| {
         if let Some(import) = array_source {
+            *source.borrow_mut() = "-".into();
             let mut sink = ChainInput {
                 stages: &mut stages,
                 out,
@@ -614,15 +683,15 @@ fn run_chain(
                 return Err(crate::status_error(code));
             }
         } else if files.is_empty() {
-            pump(&mut stages, io::stdin(), out, false)?;
+            pump(&mut stages, io::stdin(), out, false, Some((&source, "-")))?;
         } else {
             for name in files {
                 let flow = if name == "-" && !csv_source {
-                    pump(&mut stages, io::stdin(), out, false)?
+                    pump(&mut stages, io::stdin(), out, false, Some((&source, "-")))?
                 } else {
                     match File::open(&name) {
                         Ok(f) if f.metadata().is_ok_and(|m| m.is_dir()) => continue,
-                        Ok(f) => pump(&mut stages, f, out, false)?,
+                        Ok(f) => pump(&mut stages, f, out, false, Some((&source, &name)))?,
                         Err(e) if ts => return Err(e),
                         Err(e) if csv_source => {
                             eprintln!("Could not open file: {e}");
@@ -691,7 +760,7 @@ fn finish_chain(
         if stages.is_empty() {
             io::copy(&mut spool, out)?;
         } else {
-            pump(stages, spool, out, typed)?;
+            pump(stages, spool, out, typed, None)?;
         }
     }
     Ok(status)

@@ -892,6 +892,7 @@ fn objects(value: Option<Value>) -> Vec<Row> {
     }
 }
 pub struct Runner {
+    pub(crate) source: Option<std::rc::Rc<std::cell::RefCell<String>>>,
     options: Options,
     vm: std::rc::Rc<std::cell::RefCell<Evaluator>>,
     scope: u64,
@@ -930,6 +931,7 @@ impl Runner {
             options,
             vm,
             scope: 0,
+            source: None,
             before: VecDeque::new(),
             pending: VecDeque::new(),
             line: 0,
@@ -945,6 +947,7 @@ impl Runner {
             options: self.options.clone(),
             vm: self.vm.clone(),
             scope: id,
+            source: None,
             before: VecDeque::new(),
             pending: VecDeque::new(),
             line: 0,
@@ -962,7 +965,11 @@ impl Runner {
         if self.line == 0 && self.pending.is_empty() && !self.options.pre.is_empty() {
             self.evaluate(&Row::new(), "-", "pre", out)?;
         }
-        self.pending.push_back((row, "-".into()));
+        let name = self
+            .source
+            .as_ref()
+            .map_or_else(|| "-".into(), |s| s.borrow().clone());
+        self.pending.push_back((row, name));
         self.drain(false, out)?;
         Ok(())
     }
