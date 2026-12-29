@@ -931,6 +931,57 @@ Perl to run a command. Malformed UTF-8 still stops processing with status
 2. A streaming writer may already have emitted partial output, including
 an unfinished JSON array. Buffered commands may have written nothing.
 
+### Nineteenth independent review
+
+A different reviewer tested
+[14fec1b](https://github.com/benbernard/RecordStream/tree/14fec1b0e3084e4b76a9f32b75b8f62690dc7c1c)
+(SHA-256 `a0e793730d6e44e92cc97b597f520707e0b10dc55bc6167e5ca239cb66bcc683`).
+Of 479 comparisons, 118 differed beyond stderr wording. Another 75 had
+different diagnostic text, including 22 with different line counts.
+TypeScript differed from Perl in 441 cases. The reviewer identified
+**three high and six medium issues**. Another 23 examples were rated low
+and 51 were intentional differences. The reviewer reproduced the earlier
+fixes and found related problems with different inputs.
+
+| Severity | Finding | Cases | Change |
+|---|---|---:|---|
+| High | Byte functions could receive characters, yielding incorrect checksums or losing a matching record. | 10 | Pass UTF-8 bytes at the record boundary for byte-oriented programs, including qualified calls, method calls and imports. |
+| High | Text from directory calls, raw or in-memory handles, and external modules could be encoded twice. | 12 | Convert well-formed byte strings back to characters on return. Remove the special case that changed decoding when a field or comment contained `decode` or `unpack`. |
+| High | An implicit UTF-8 output layer corrupted binary files. | 3 | Keep Perl's native file layers. Test binary copies and packed bytes on disk. |
+| Medium | A pipeline lost the exit status set by a Perl `END` block. | 2 | Retain the worker status until the command exits. |
+| Medium | Remaining filenames, localized `@ARGV` and line numbers after closing `ARGV` differed. | 4 | Track file transitions and allow a localized list to supply more input. |
+| Medium | Defining helper names in a snippet lost records. | 3 | Install the two reserved xform callbacks after compilation and pass scalar and array outputs through the queue. |
+| Medium | Byte reads, writes, embedded JSON and scalar handles could fail. | 4 | Retain byte-oriented I/O and support partial reads in the input adapter. |
+| Medium | Several parsers and multiplex misread `-fk` as a file or rejected it. | 4 | Resolve it as an alias outside the six commands using short-option bundling. |
+| Medium | Binary reads returned incorrect lengths. | 2 | Do not add a decoding layer to command output and file reads. |
+
+The initial 400 probes and 79 follow-ups used base seeds 90417733,
+55120639, 7733184 and 314607. The reviewer read embedded source in the
+binary to select some follow-ups. Initial smoke and help calls were
+outside the counts. Both processes failed without output in 36 cases.
+Some invocations were invalid, including SQLite probes with misplaced
+options or a duplicate `id` column. This round provides little evidence
+on database writes. Slow input, a 3,000-record pipeline, early closure
+and chains with shell stages matched. Server databases, live capture,
+large-file performance and other operating systems were outside scope.
+
+On [6d80a3b](https://github.com/benbernard/RecordStream/tree/6d80a3b4c68e414350852a1a34cf2ef7b41a5f25)
+all 25 high and 16 of the 19 medium cases matched Perl on replay. The
+other three now have the expected behavior with intentional Unicode
+corrections. I verified both source filenames and the header after a
+byte order mark in the second CSV file, the decoded fields of embedded
+JSON containing `café` and `Łódź`, and the table contents and exit status
+2 of the chain. The table measures characters instead of encoded bytes.
+Additional tests check binary output directly, compare three digest
+calling conventions with Python, and verify numeric types on four
+reference decoder profiles.
+
+Of the 92 remaining open rows, 80 differ in diagnostic text. The other
+12 cover invalid invocations, SQLite error status with a duplicate
+column, process name, numeric spelling and sort order on NaN strings.
+The new tests do not establish a general encoding rule for dynamically
+loaded Perl modules or snippets that mix byte and character operations.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -947,9 +998,9 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Reviews ten through eighteen were replayed on `a4bb344`, `101edf1`,
-`72326c7`, `a592fda`, `78bd2a7`, `33aa15a`, `c30d2a6`, `a0248a8` and `14fec1b`
-respectively.
+Reviews ten through nineteen were replayed on `a4bb344`, `101edf1`,
+`72326c7`, `a592fda`, `78bd2a7`, `33aa15a`, `c30d2a6`, `a0248a8`, `14fec1b` and
+`6d80a3b` respectively.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -974,6 +1025,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 16 | 22 | 50 | 66 |
 | 17 | 47 | 97 | 70 |
 | 18 | 41 | 51 | 99 |
+| 19 | 46 | 55 | 92 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes
