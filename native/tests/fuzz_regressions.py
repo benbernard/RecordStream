@@ -229,6 +229,14 @@ def cases(Case, tmp):
     ]:
         yield case(args, pair, "argument binding " + description)
 
+    for opts in (
+        ["toprettyprint", "--aligned", "l", "-n", "1"],
+        ["toprettyprint", "-k", "a,s", "--aligned", "right"],
+        ["collate", "-a", "x/y=ct:x/z=sum,a"],
+        ["decollate", "--list", "unused.json"],
+        ["decollate", "-A", 'split("a",",","b")'],
+    ):
+        yield case(opts, pair, "registry syntax " + " ".join(opts))
     mixed = '{"nest":{"p":1},"v":3}\n{"nest":100,"v":4}\n{"nest":{"p":3},"v":5}\n'
     for description, args in [
         ("scalar in worker", ["xform", "{{nest/new}} = {{v}} if {{v}}"]),

@@ -101,6 +101,21 @@ pub fn show(args: &[String]) -> io::Result<Option<i32>> {
         .and_then(|s| s.parse().ok())
         .filter(|n| *n > 0)
         .unwrap_or(80);
+    // Registry listings exit during initialization, before the command
+    // opens any input files. Keep file operands out of the help lookup.
+    let args = match args {
+        [cmd, option, rest @ ..]
+            if matches!(cmd.as_str(), "decollate" | "collate")
+                && matches!(
+                    option.as_str(),
+                    "--list-deaggregators" | "--list-aggregators" | "--list-clumpers"
+                )
+                && rest.first().is_some_and(|s| !s.starts_with('-')) =>
+        {
+            &args[..2]
+        }
+        _ => args,
+    };
     if let Some((code, page)) = render(&args.join("\t"), width)? {
         io::stdout().lock().write_all(page.as_bytes())?;
         return Ok(Some(code));

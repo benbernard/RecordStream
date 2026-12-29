@@ -365,10 +365,15 @@ impl Function {
     }
     fn parse(spec: &str, dl: bool, js: bool) -> Option<Self> {
         use Op::*;
-        let (name, s) = if let Some((name, s)) = spec
-            .split_once('=')
-            .filter(|(name, _)| !name.contains(['(', ',']))
-        {
+        // make_aggregators uses a greedy name capture. The domain
+        // language instead splits before code that may contain '='.
+        let named = if !dl && !js {
+            spec.rsplit_once('=')
+        } else {
+            spec.split_once('=')
+                .filter(|(name, _)| !name.contains(['(', ',']))
+        };
+        let (name, s) = if let Some((name, s)) = named {
             (name.to_owned(), s)
         } else {
             (

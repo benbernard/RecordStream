@@ -63,7 +63,7 @@ pub fn normalize(args: &mut Vec<String>) {
         }
         let perl = !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default();
         if perl
-            && ((cmd == "decollate" && matches!(word.as_str(), "-D" | "-o" | "--only"))
+            && ((cmd == "decollate" && matches!(word.as_str(), "-A" | "-D" | "-o" | "--only"))
                 || (cmd == "collate" && word == "--perfect")
                 || (cmd == "frommultire" && matches!(word.as_str(), "--post-re" | "--pre-re"))
                 || (cmd == "tocsv" && matches!(word.as_str(), "--header" | "--no-header"))
@@ -112,6 +112,16 @@ pub fn normalize(args: &mut Vec<String>) {
         } else {
             format!("--{alias}")
         };
+        if perl
+            && alias == "aligned"
+            && value.is_none()
+            && it.as_slice().first().is_some_and(|s| !s.starts_with('-'))
+        {
+            // Accept --aligned left and --aligned=left identically, even
+            // if another option or a file name follows the alignment.
+            out.push(format!("{flag}={}", it.next().unwrap()));
+            continue;
+        }
         if spec.contains(':') {
             out.push(value.map_or_else(|| flag.clone(), |v| format!("{flag}={v}")));
             continue;
