@@ -339,13 +339,23 @@ binmode STDERR,':utf8' unless $octets || $sdk;
 # Convert keys and values together. Do not rewrite a caller's hash in
 # place. It may still be referenced from a closure on the next record,
 # and changing keys in place can overwrite another key mid-conversion.
+# A round trip through Encode or utf8::decode can return the very same
+# octets with the UTF-8 flag set. Keep their input spelling for this
+# record only. Arbitrary character strings must not be decoded again.
+my %input_octets;
 sub transport_text {
     my ($seen,$encode,$value)=@_;
     if (!ref($value)) {
         return undef unless defined($value);
         if ($encode) {
-            utf8::encode($value) if utf8::is_utf8($value);
-        } elsif (!utf8::is_utf8($value)) {
+            if (utf8::is_utf8($value)) {
+                my $text = $value;
+                utf8::encode($value);
+                $input_octets{$value} = $text if $octets && length($text) != length($value);
+            }
+        } elsif (utf8::is_utf8($value)) {
+            return $input_octets{$value} if $octets && exists $input_octets{$value};
+        } else {
             # Matching on the original can turn an integer into a string
             # for JSON::PP. Test a separate scalar for UTF-8 lead bytes.
             my $copy=$value;
@@ -507,7 +517,10 @@ while(1){
     my $functions=$scopes{$scope} //= {map {$_=>compile_snippet($init->{$_},$_ eq 'code'?$suffix:'',$scope)} qw(pre code post)};
     # Re-key before installing annotation ties so conversion is not
     # recorded as a write by the user's program.
-    $q=transport_text({},1,$q) if $octets;
+    if ($octets) {
+        %input_octets=();
+        $q=transport_text({},1,$q);
+    }
     $paths=$q->{paths} if exists $q->{paths};
     $chain_keys=$q->{chain_keys} if exists $q->{chain_keys};
     my $changes;

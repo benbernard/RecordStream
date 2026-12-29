@@ -1098,6 +1098,29 @@ def cases(Case, tmp):
     ]):
         yield case(["collate", "-A", f"r=for_field(qr/^t/, {template})"],
                    '{"tx":3,"ty":4}\n{"tx":5,"ty":1}\n', f"review twenty two field factory {i}")
+    for i, code in enumerate([
+        'my $k="n"; sum(val(sub { $_[0]{$k} }))',
+        '$k="n"; my $v=val(sub { $_[0]{$k} }); sum($v)',
+        'my @k=("n","q"); sum(val(sub { my $t=0; $t+=$_[0]{$_} for @k; $t }))',
+        'do { my $k="n"; sum(val(sub { $_[0]{$k} })) }',
+        'sub mul { $_[0]*3 } sum(val(sub { mul($_[0]{n}) }))',
+        '{a=>1,b=>[2,3]}', '[sum("n")]', '{n=>sum("n")}', '[]', '{}',
+    ]):
+        yield case(["collate", "-k", "g", "-A", "r="+code],
+                   '{"g":"a","n":4,"q":1}\n{"g":"b","n":7,"q":9}\n',
+                   f"review twenty four domain valuation {i}")
+    yield case(["decollate", "--dldeaggregator", 'my $k="l"; unarray(val(sub { $_[0]{$k} }),"z")'],
+               '{"l":[1,2]}\n{"l":[3]}\n', "review twenty four deaggregation closure")
+    for i, code in enumerate([
+        'my $m="encode"; {{n}}=length Encode->can($m)->("UTF-8",{{w}}); {{d}}=decode("UTF-8",encode("UTF-8",{{w}}))',
+        '{{d}}=decode_utf8(encode_utf8({{w}}))',
+        'my $b=encode("UTF-8",{{w}}); {{d}}=decode("UTF-8",$b)',
+        'my $t={{w}}; utf8::encode($t); utf8::decode($t); {{d}}=$t; {{eq}}=$t eq {{w}} ? 1 : 0',
+    ]):
+        yield case(["xform", "-MEncode", code], '{"w":"Zoë"}\n{"w":"日本"}\n{"w":"plain"}\n',
+                   f"review twenty four UTF-8 round trip {i}")
+    for i, data in enumerate(["", "x\n"]):
+        yield case(["frommultire", "--re", "a=("], data, f"review twenty four invalid multire {i}")
     yield case(["xform", "push_record({q=>1}); push_output({q=>2})"], '{"x":1}\n',
                "review twenty four undefined push_record")
     for i, factory in enumerate([

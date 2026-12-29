@@ -22,6 +22,14 @@ pub(crate) enum Input {
     Empty,
 }
 impl Input {
+    pub(crate) fn bind_closure(&mut self, factory: &crate::domain::FieldFactory) {
+        if let Self::Key(key) = self {
+            if let Some(closure) = factory.closure(key) {
+                *self = Self::FieldValuation(Box::new(closure));
+            }
+        }
+    }
+
     fn snippet(s: &str, js: bool) -> Option<Self> {
         if let Some(expr) = (!js).then(|| Expr::parse(s, false)).flatten() {
             return Some(Self::Expression(Box::new(expr)));
@@ -502,17 +510,50 @@ impl Function {
             inner: None,
         })
     }
+    fn constant(name: String, value: Value) -> Self {
+        Self {
+            name,
+            op: Op::Constant,
+            x: Input::Constant(value),
+            y: Input::Empty,
+            param: String::new(),
+            percentiles: Vec::new(),
+            reduce: None,
+            script: None,
+            inner: None,
+        }
+    }
+
+    fn domain(spec: &str) -> Option<Self> {
+        let (name, body) = spec.split_once('=')?;
+        let body = body.trim().trim_end_matches(';').trim_end();
+        if ((body.starts_with('{') && body.ends_with('}'))
+            || (body.starts_with('[') && body.ends_with(']')))
+            && !body.starts_with("{{")
+        {
+            return Some(Self::constant(name.into(), crate::domain::container(body)?));
+        }
+        if crate::domain::has_valuation(body) {
+            // A top-level valuation can close over setup variables in the
+            // same way a per-field valuation closes over its field name.
+            let factory = crate::domain::FieldFactory::new(body)?;
+            let plan = factory.instantiate("", None)?;
+            let mut child = Self::parse(&format!("{name}={plan}"), true, false)?;
+            child.bind_closures(&factory);
+            return Some(child);
+        }
+        Self::parse(
+            &format!("{name}={}", crate::domain::expression(body)?),
+            true,
+            false,
+        )
+    }
     fn parse(spec: &str, dl: bool, js: bool) -> Option<Self> {
         Self::parse_bound(spec, dl, js, false)
     }
     fn bind_closures(&mut self, factory: &crate::domain::FieldFactory) {
-        for input in [&mut self.x, &mut self.y] {
-            if let Input::Key(key) = input {
-                if let Some(closure) = factory.closure(key) {
-                    *input = Input::FieldValuation(Box::new(closure));
-                }
-            }
-        }
+        self.x.bind_closure(factory);
+        self.y.bind_closure(factory);
         if let Some(inner) = &mut self.inner {
             if let Child::Fixed(child) = &mut inner.1 {
                 child.bind_closures(factory);
@@ -616,17 +657,7 @@ impl Function {
                 None
             };
             if let Some(value) = constant {
-                return Some(Self {
-                    name,
-                    op: Constant,
-                    x: Input::Constant(value),
-                    y: Input::Empty,
-                    param: String::new(),
-                    percentiles: Vec::new(),
-                    reduce: None,
-                    script: None,
-                    inner: None,
-                });
+                return Some(Self::constant(name, value));
             }
         }
         let (op, args) = call(s, dl)?;
@@ -1852,18 +1883,11 @@ impl Aggregate {
                 "-a" | "--a" | "--aggregator" | "-A" | "--dlaggregator" => {
                     let spec = it.next()?;
                     let dl = matches!(opt, "-A" | "--dlaggregator");
-                    if dl && !js && !spec.contains('=') {
-                        return None;
-                    }
-                    let lowered;
-                    let spec = if dl && !js {
-                        let (name, body) = spec.split_once('=')?;
-                        lowered = format!("{name}={}", crate::domain::expression(body)?);
-                        &lowered
+                    let f = if dl && !js {
+                        Function::domain(spec)?
                     } else {
-                        spec
+                        Function::parse(spec, dl, js)?
                     };
-                    let f = Function::parse(spec, dl, js)?;
                     a.plan.functions.retain(|v| v.name != f.name);
                     a.plan.functions.push(f);
                 }

@@ -659,15 +659,23 @@ fn decollate(args: &[String]) -> Option<Operation> {
         let domain = matches!(flag.as_str(), "--dldeaggregator" | "-D");
         for s in specs.split(|ch| ch == ':' && !domain) {
             let dl = domain && s.contains('(');
+            let perl = dl && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default();
+            let factory = if perl && crate::domain::has_valuation(s) {
+                Some(crate::domain::FieldFactory::new(s)?)
+            } else {
+                None
+            };
             let lowered;
-            let s = if dl && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+            let s = if let Some(vm) = &factory {
+                lowered = std::borrow::Cow::Owned(vm.instantiate("", None)?);
+                &lowered
+            } else if perl {
                 lowered = crate::domain::expression(s)?;
                 &lowered
             } else {
                 s
             };
             let (name, raw) = crate::collate::call(s, dl)?;
-            let perl = dl && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default();
             // In Perl DL, split(...) calls the built-in at compile time.
             // A bare {{key}} also runs before a current record exists.
             // The <<...>> form delays the lookup until each input row.
@@ -686,7 +694,11 @@ fn decollate(args: &[String]) -> Option<Operation> {
                 .collect::<Vec<_>>();
             let source = |s: &str| {
                 let spec = if perl { *raw.first()? } else { s };
-                crate::collate::Input::parse(spec, dl, false)
+                let mut source = crate::collate::Input::parse(spec, dl, false)?;
+                if let Some(factory) = &factory {
+                    source.bind_closure(factory);
+                }
+                Some(source)
             };
             steps.push(match (name, args.as_slice()) {
                 ("unarray", [src, dst]) => Step::Array(source(src)?, dst.to_string()),

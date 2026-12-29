@@ -182,7 +182,10 @@ pub fn multi(args: &[String], ts: bool) -> Option<Operation> {
         };
         let spec = it.next()?;
         let (names, pattern) = spec.split_once('=').unwrap_or(("", spec));
-        let re = Pattern::new(pattern)?;
+        let re = Pattern::new(pattern);
+        if ts && re.is_none() {
+            return None;
+        }
         let fields = if names.is_empty() {
             vec![]
         } else {
@@ -205,6 +208,12 @@ pub fn multi(args: &[String], ts: bool) -> Option<Operation> {
         };
         let line = std::str::from_utf8(line).ok()?;
         for (index, (re, names, before, after)) in rules.iter().enumerate() {
+            // Perl compiles a rule on its first use, after any earlier
+            // rules for this line have already had a chance to flush.
+            let Some(re) = re else {
+                eprintln!("frommultire: invalid regular expression");
+                return Some(Flow::Exit(255));
+            };
             let Some(caps) = re.captures(line) else {
                 continue;
             };

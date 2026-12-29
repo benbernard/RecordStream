@@ -292,6 +292,27 @@ impl Drop for FieldClosure {
     }
 }
 
+pub(crate) fn has_valuation(body: &str) -> bool {
+    static VAL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bval(?:uation)?\s*\(").unwrap());
+    !body.contains("<<")
+        && !body.contains("for_field")
+        && body.contains("sub")
+        && VAL.is_match(body)
+}
+
+// A reference as the complete domain expression is a constant. Perl
+// serializes any aggregator objects nested in that data as null.
+pub(crate) fn container(body: &str) -> Option<Value> {
+    let mut program = String::from("package RecsConstant;\n");
+    for name in CALLS.split_whitespace() {
+        program.push_str(&format!("sub {name} {{ bless {{}}, 'RecsConstant' }}\n"));
+    }
+    program.push_str(&format!("scalar({body})"));
+    let mut vm = Evaluator::aggregate("", &program, "", false, "pre").ok()?;
+    vm.apply("code", &Row::new(), &Value::Null, &Value::Null)
+        .ok()
+}
+
 pub(crate) fn interpolate(template: &str) -> Option<String> {
     let mut vm = Evaluator::aggregate("", template, "", false, "code").ok()?;
     vm.apply("code", &Row::new(), &Value::Null, &Value::Null)
