@@ -485,7 +485,7 @@ fn annotate(args: &[String]) -> Option<Operation> {
     let expr = Expr::ordered(code)?;
     expr.dest()?;
 
-    let mut cache: HashMap<String, (String, Value)> = HashMap::new();
+    let mut cache: HashMap<String, Vec<(String, Value)>> = HashMap::new();
     Some(records(move |mut row, out| {
         let keys = groups.select(&fields, &mut row).ok()?;
         let group = keys
@@ -499,25 +499,26 @@ fn annotate(args: &[String]) -> Option<Operation> {
         let line = cache.len() as u64 + 1;
         match cache.entry(group) {
             std::collections::hash_map::Entry::Occupied(e) => {
-                let (key, change) = e.get();
-                *crate::expr::path_mut(&mut row, key)? = change.clone();
+                for (key, change) in e.get() {
+                    *crate::expr::path_mut(&mut row, key)? = change.clone();
+                }
             }
             std::collections::hash_map::Entry::Vacant(e) => {
-                let value = expr.annotation(&row, line)?;
+                let mut stores = Vec::new();
+                let value = expr.annotation(&mut row, line, &mut stores)?;
                 let dest = expr.dest()?;
-                // A tied hash or array sees a STORE at the first absent
-                // parent. The new subtree itself is untied, so replay the
-                // whole subtree in that case and just the leaf otherwise.
-                let key = dest
-                    .match_indices('/')
-                    .map(|(i, _)| &dest[..i])
-                    .find(|prefix| {
-                        !prefix.ends_with('\\')
-                            && crate::expr::lookup(&row, prefix).is_none_or(Value::is_null)
-                    })
-                    .unwrap_or(dest);
+                stores.push(
+                    crate::expr::absent_parent(&row, dest)
+                        .unwrap_or(dest)
+                        .to_owned(),
+                );
                 *crate::expr::path_mut(&mut row, dest)? = value;
-                e.insert((key.to_owned(), crate::expr::lookup(&row, key)?.clone()));
+                let mut changes = Vec::with_capacity(stores.len());
+                for key in stores {
+                    let change = crate::expr::lookup(&row, &key)?.clone();
+                    changes.push((key, change));
+                }
+                e.insert(changes);
             }
         }
         json(out, &row)

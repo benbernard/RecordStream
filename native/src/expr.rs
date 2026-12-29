@@ -430,6 +430,11 @@ pub fn components(mut k: &str) -> impl Iterator<Item = std::borrow::Cow<'_, str>
         })
     })
 }
+pub fn absent_parent<'a>(row: &Row, key: &'a str) -> Option<&'a str> {
+    key.match_indices('/')
+        .map(|(i, _)| &key[..i])
+        .find(|prefix| !prefix.ends_with('\\') && lookup(row, prefix).is_none_or(Value::is_null))
+}
 pub fn path_mut<'a>(row: &'a mut Row, k: &str) -> Option<&'a mut Value> {
     let mut parts = components(k);
     let mut v = row.entry(parts.next()?.into_owned()).or_default();
@@ -833,12 +838,20 @@ impl Expr {
     // Perl annotate reads through a tied hash. FETCH returns a copy, so a
     // numeric read must not change the source field's JSON type or spelling.
     // Only an explicit STORE changes the row and is replayed on cache hits.
-    pub fn annotation(&self, row: &Row, line: u64) -> Option<Value> {
+    pub fn annotation(&self, row: &mut Row, line: u64, stores: &mut Vec<String>) -> Option<Value> {
         self.bind(row);
         let value = self.result(&mut |k, create, _| {
             let k = if create { self.resolution(k) } else { k };
             if k == "$line" {
                 return Some(line.into());
+            }
+            // FETCH alone does not modify a tied leaf. Descending into
+            // a missing parent, however, stores an untied subtree.
+            if create {
+                if let Some(prefix) = absent_parent(row, k) {
+                    stores.push(prefix.to_owned());
+                    path_mut(row, k)?;
+                }
             }
             Some(path(row, k).cloned().unwrap_or_default())
         })?;

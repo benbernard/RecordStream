@@ -109,6 +109,12 @@ def cases(Case, tmp):
                          ["recs-eval", '"<{{v}}><{{b}}>"'], ["recs-xform", '{{w}}="$r->{v}"']):
             yield case(["chain", *producer, "{{v}} = {{a}} > 1", "|", *consumer], flags,
                        "scalar comparison " + producer[0] + " " + consumer[0])
+    collision = '{"a":1,"n":{"p":"one"}}\n{"a":3,"n":{"p":"one"}}\n'
+    yield case(["collate", "-k", "n/p", "-a", "n/p=sum,a"], collision, "nested group wins")
+    yield case(["collate", "-k", "n/p", "-a", "n=ct"], collision, "nested group conflicts with scalar")
+    holes = '{"id":0,"n":{"x":1,"y":[4]}}\n{"id":1,"n":{"x":2}}\n{"id":1,"n":{"x":3,"y":[5]}}\n'
+    for expr in ("{{q/w}}={{n/y/#0}}", "{{q}}={{n/z/p}}"):
+        yield case(["annotate", "-k", "id", expr], holes, "read absent parent " + expr)
     epoch = '{"t":1700000000.123456,"g":"x"}\n{"t":1700000000.123459,"g":"x"}\n'
     for label, argv in [
         ("compare", ["grep", "my $c=1700000000.123457; {{t}} > $c"]),
