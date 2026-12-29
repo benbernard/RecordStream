@@ -144,6 +144,9 @@ sub record_writes {
 }
 my %bound;
 sub slot {
+    # Cached keys still dereference every parent on the current record.
+    # A scalar is not the name of a Perl package variable.
+    use strict 'refs';
     my ($node,$index)=@_;
     my $ref=\$node;
     my $path=ref($index) ? $index : $paths->[$index];

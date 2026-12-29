@@ -463,8 +463,15 @@ fn substream(args: &[String]) -> Option<Operation> {
             json(out, &row)?;
             if let Some(expr) = &mut end {
                 end_line += 1;
-                if expr.test(&mut row, end_line)? {
-                    return Some(Flow::Exit(0));
+                // Perl pushes the record before testing the end predicate.
+                // Keep that output even if the predicate then dies.
+                match expr.test(&mut row, end_line) {
+                    Some(true) => return Some(Flow::Exit(0)),
+                    Some(false) => {}
+                    None => {
+                        eprintln!("substream: end predicate failed");
+                        return Some(Flow::Exit(255));
+                    }
                 }
             }
         }

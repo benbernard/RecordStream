@@ -449,6 +449,20 @@ fn pretty(args: &[String]) -> Option<Operation> {
             }
         };
         names.sort();
+        // KeyGroups takes a reference for each selected leaf before
+        // printing any parent. A selected missing array element or hash
+        // entry must therefore appear as null inside the parent too.
+        if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+            for name in &names {
+                if name.contains('/') && crate::expr::lookup(&row, name).is_none() {
+                    if let Err(error) = crate::groups::container_exists(&row, name) {
+                        eprintln!("{error}");
+                        return Some(Flow::Exit(255));
+                    }
+                    crate::expr::path_mut(&mut row, name)?;
+                }
+            }
+        }
         if align {
             fmt.width = fmt
                 .width

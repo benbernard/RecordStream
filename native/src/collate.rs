@@ -103,7 +103,18 @@ impl Input {
                         .apply("code", row, &Value::Null, &Value::Null)?,
                 )
             }
-            Input::Key(k) => Borrowed(lookup(row, k).unwrap_or(&Value::Null)),
+            Input::Key(k) => {
+                let value = lookup(row, k);
+                if value.is_none()
+                    && k.contains('/')
+                    && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default()
+                {
+                    // A missing parent yields undef. A defined parent of
+                    // the wrong type must abort, even after successful use.
+                    crate::groups::container_exists(row, k)?;
+                }
+                Borrowed(value.unwrap_or(&Value::Null))
+            }
             Input::Expression(e) => {
                 e.bind(row);
                 Owned(e.json_result(&mut row.clone()).unwrap_or_default())

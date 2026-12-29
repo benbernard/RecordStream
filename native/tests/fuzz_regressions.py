@@ -228,3 +228,16 @@ def cases(Case, tmp):
         ("squish without record", ["collate", "--mr-agg", "t", "{{a}}", "$a+$b", "{{b}}"]),
     ]:
         yield case(args, pair, "argument binding " + description)
+
+    mixed = '{"nest":{"p":1},"v":3}\n{"nest":100,"v":4}\n{"nest":{"p":3},"v":5}\n'
+    for description, args in [
+        ("scalar in worker", ["xform", "{{nest/new}} = {{v}} if {{v}}"]),
+        ("scalar in worker array", ["xform", "{{list/#1}}++"]),
+        ("scalar in aggregate", ["collate", "-a", "sum,nest/p"]),
+        ("scalar in group", ["collate", "-k", "nest/p", "-a", "ct"]),
+        ("scalar in end", ["substream", "-b", "1", "-e", "{{nest/p}} == 3"]),
+    ]:
+        data = '{"list":[1,2]}\n{"list":42}\n' if "array" in description else mixed
+        yield case(args, data, "late container " + description)
+    yield case(["toprettyprint", "-k", "n/a,n,n/l,n/l/#0"],
+               '{"n":{"l":[]}}\n', "late container referenced leaves")
