@@ -1323,6 +1323,18 @@ class Explorer(unittest.TestCase):
         self.keys("a", "sort", "Enter", "-k name", "Enter")
         self.see("still-works", "sort.*3 cached", "東京", "Paris", absent=("ERROR",))
 
+    def test_preview_after_slow_predecessor(self):
+        gate = self.d / "delayed"
+        gate.write_text('#!/bin/sh\nwhile ! test -f ready; do sleep .05; done\ncat\n')
+        gate.chmod(0o700)
+        self.csv()
+        self.keys("a", "!delayed", "Enter", "|", "sort", "Enter", "-k name")
+        self.see("wait", "Edit: sort", "Waiting for stage 2")
+        (self.d / "ready").touch()
+        self.see("refreshed", "Output preview · 3 rows", "Paris", absent=("Waiting",))
+        self.keys("Enter")
+        self.see("complete", "sort.*3 cached", "Paris")
+
     def test_rapid_preview_and_cancel(self):
         self.csv()
         self.keys("a", "grep", "Enter", "--lang fast '{{price}} > 9'")

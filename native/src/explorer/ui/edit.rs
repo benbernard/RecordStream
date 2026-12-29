@@ -43,21 +43,31 @@ impl View {
     }
     fn schedule_preview(&mut self) {
         self.auxiliary = None;
+        self.form.waiting_for = None;
         self.form.sample = None;
         self.form.row = 0;
         self.form.due = Some(Instant::now() + Duration::from_millis(160));
     }
     pub(super) fn start_preview(&mut self) {
         self.form.due = None;
+        self.form.waiting_for = None;
         let i = self.stage_number().saturating_sub(1);
         let (source, text) = if i > 0 {
             let id = &path(&self.s)[i - 1];
             let meta = output(&self.s, super::text(id));
             if meta.is_null() {
+                let waiting = self.worker.is_some() && self.s["lastError"].is_null();
+                if waiting {
+                    self.form.waiting_for = Some(super::text(id).to_owned());
+                }
                 self.form.sample = Some(Preview {
                     input: vec![],
                     output: vec![],
-                    message: "Upstream output unavailable".into(),
+                    message: if waiting {
+                        format!("Waiting for stage {i}…")
+                    } else {
+                        "Upstream output unavailable".into()
+                    },
                 });
                 return;
             }
@@ -212,6 +222,8 @@ impl View {
             return Ok(());
         }
         self.form.query = text(&result["value"]).to_owned();
+        // Consent to preview a command applies only to those arguments.
+        self.form.opt_in = false;
         if self.modal == Add {
             self.selected = 0;
             self.form.doc = 0;

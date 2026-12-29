@@ -110,6 +110,7 @@ struct Form {
     opt_in: bool,
     due: Option<Instant>,
     sample: Option<Preview>,
+    waiting_for: Option<String>,
 }
 
 struct View {
@@ -146,6 +147,8 @@ impl View {
     fn new(base: &Path, s: V) -> io::Result<Self> {
         let dir = session::directory(base, &s)?;
         let owned = tokens(&s);
+        #[cfg(target_os = "linux")]
+        session::clean_interrupted(&dir, &owned);
         Ok(Self {
             base: base.into(),
             dir,
@@ -188,6 +191,7 @@ impl View {
         self.form.zoom = None;
         self.form.due = None;
         self.form.sample = None;
+        self.form.waiting_for = None;
         self.form.vim = vim::initial(0);
         self.form.query.clear();
         if modal == Welcome {
@@ -459,6 +463,9 @@ impl View {
                 }
                 ResultEvent::Ready(artifact) => {
                     let meta = artifact.commit()?;
+                    if self.form.waiting_for.as_deref() == meta["stageId"].as_str() {
+                        self.form.due = Some(Instant::now());
+                    }
                     if let Some(token) = meta["token"].as_str() {
                         self.owned.insert(token.to_owned());
                     }
@@ -476,7 +483,14 @@ impl View {
                     self.message = message;
                     self.open(Main);
                 }
-                ResultEvent::Error(stage, message) => self.fail(stage, message),
+                ResultEvent::Error(stage, message) => {
+                    if self.form.waiting_for.take().is_some() {
+                        if let Some(sample) = self.form.sample.as_mut() {
+                            sample.message = format!("Upstream error: {message}");
+                        }
+                    }
+                    self.fail(stage, message)
+                }
                 ResultEvent::Preview(view) => self.form.sample = Some(view),
                 ResultEvent::Spotlight(v) => self.spotlight = v,
             }

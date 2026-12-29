@@ -545,8 +545,8 @@ impl View {
         if !self.deferred
             && self.worker.is_none()
             && self.s["lastError"].is_null()
-            && (self.meta().is_null()
-                || !cache::retain(&self.s["cacheConfig"], &self.s["cursorStageId"]))
+            && !self.meta().is_null()
+            && !cache::retain(&self.s["cacheConfig"], &self.s["cursorStageId"])
         {
             self.refresh(false)?;
         }

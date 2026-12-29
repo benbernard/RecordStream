@@ -27,6 +27,46 @@ pub fn artifact(dir: &Path, token: &str) -> io::Result<PathBuf> {
     safe(&safe(dir, "cache")?, token)
 }
 
+/// Only collect our own unpublished files, never arbitrary manifest paths,
+/// legacy caches or the working files of an active Explorer.
+#[cfg(target_os = "linux")]
+pub fn clean_interrupted(dir: &Path, live: &std::collections::HashSet<String>) {
+    if !Path::new("/proc/self").is_dir() {
+        return;
+    }
+    let Ok(entries) = safe(dir, "cache").and_then(fs::read_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let Some((pid, nonce)) = name
+            .strip_prefix("data-worker-")
+            .and_then(|v| v.strip_suffix(".jsonl"))
+            .and_then(|v| v.split_once('-'))
+        else {
+            continue;
+        };
+        let Ok(pid) = pid.parse::<u32>() else {
+            continue;
+        };
+        if nonce.len() != 6
+            || !nonce.bytes().all(|b| b.is_ascii_alphanumeric())
+            || live.contains(&name)
+            || !matches!(
+                Path::new("/proc").join(pid.to_string()).try_exists(),
+                Ok(false)
+            )
+        {
+            continue;
+        }
+        if let Ok(file) = artifact(dir, &name) {
+            let _ = fs::remove_file(file);
+        }
+    }
+}
+
 pub fn absolute(file: &str) -> PathBuf {
     let path = Path::new(file);
     path.canonicalize()

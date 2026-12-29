@@ -142,6 +142,23 @@ impl Worker {
         {
             use std::os::unix::process::CommandExt;
             cmd.process_group(0);
+            // A hard kill bypasses Job::drop. Ask Linux to terminate the
+            // child if its spawning thread disappears, including the race
+            // between fork and installing the parent-death signal.
+            let parent = std::process::id() as libc::pid_t;
+            // SAFETY: only raw Linux syscalls and allocation-free errno
+            // handling are used between fork and exec.
+            unsafe {
+                cmd.pre_exec(move || {
+                    if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    if libc::getppid() != parent {
+                        return Err(io::Error::from_raw_os_error(libc::EINTR));
+                    }
+                    Ok(())
+                });
+            }
         }
         let mut child = cmd
             .spawn()
@@ -349,7 +366,7 @@ impl Plan {
 
 fn new_cache(dir: &Path) -> io::Result<NamedTempFile> {
     tempfile::Builder::new()
-        .prefix("data-")
+        .prefix(&format!("data-worker-{}-", std::process::id()))
         .suffix(".jsonl")
         .tempfile_in(session::cache_dir(dir)?)
 }
