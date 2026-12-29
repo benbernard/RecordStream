@@ -39,7 +39,7 @@ impl Csv {
         self.fields.push(std::mem::take(&mut self.value));
         self.state = State::Start;
     }
-    fn line(&mut self, text: &str) -> Option<Option<Vec<String>>> {
+    fn line(&mut self, text: &str, eof: bool) -> Option<Option<Vec<String>>> {
         let end = if text.ends_with('\r') { "\r\n" } else { "\n" };
         let mut chars = text.strip_suffix('\r').unwrap_or(text).chars().peekable();
         while let Some(c) = chars.next() {
@@ -54,6 +54,11 @@ impl Csv {
                 {
                     self.value.push(chars.next()?);
                 } else if Some(c) == self.quote {
+                    if eof && c == self.escape && chars.peek().is_none() {
+                        // CSV_XS looks ahead for a doubled quote. EOF
+                        // before that lookahead is an unterminated field.
+                        return None;
+                    }
                     // With loose quotes, a non-delimiter immediately after
                     // the quote keeps it inside the quoted value.
                     if !self.strict && chars.peek().is_some_and(|&n| n != self.sep) {
@@ -104,11 +109,18 @@ impl Csv {
             } else if c == self.escape && Some(c) != self.quote && self.state != State::End {
                 // Text::CSV_XS processes a distinct escape in plain fields,
                 // including an escaped separator or physical line break.
-                if self.state == State::Plain {
+                if *crate::value::PURE {
+                    // CSV_PP keeps distinct escapes in plain text, but
+                    // rejects one at the end of an already-open field.
+                    if self.state == State::Plain && chars.peek().is_none() {
+                        return None;
+                    }
+                    self.value.push(c);
+                    self.state = State::Plain;
+                } else if self.state == State::Plain {
                     if let Some(next) = chars.next() {
                         self.value.push(next);
-                    } else if *crate::value::PURE {
-                        // Text::CSV_PP rejects a trailing unquoted escape.
+                    } else if eof {
                         return None;
                     } else if end == "\r\n" {
                         // The escape consumes CR only. LF still ends this row.
@@ -138,7 +150,7 @@ impl Csv {
 
 // The general reader strips line terminators. On the last physical
 // line only, a distinct escape can reach EOF instead of consuming LF.
-pub(crate) fn escaped_eof(args: &[String], line: &[u8]) -> bool {
+pub(crate) fn invalid_csv_eof(args: &[String], line: &[u8]) -> bool {
     let mut quote = Some('"');
     let mut escape = '"';
     let mut sep = ',';
@@ -153,9 +165,6 @@ pub(crate) fn escaped_eof(args: &[String], line: &[u8]) -> bool {
                 it.next();
             }
         }
-    }
-    if quote == Some(escape) {
-        return false;
     }
     let Ok(s) = std::str::from_utf8(line) else {
         return false;
@@ -175,7 +184,7 @@ pub(crate) fn escaped_eof(args: &[String], line: &[u8]) -> bool {
         fields: vec![],
         value: String::new(),
     };
-    matches!(parser.line(s), Some(None)) && parser.state == State::Plain
+    parser.line(s, true).is_none()
 }
 
 fn input(args: &[String], csv: bool) -> Option<Operation> {
@@ -289,7 +298,7 @@ fn input(args: &[String], csv: bool) -> Option<Operation> {
                 fields.push(line[start..].to_owned())
             }
             fields
-        } else if let Some(v) = parser.line(line)? {
+        } else if let Some(v) = parser.line(line, false)? {
             v
         } else {
             return Some(Flow::Next);

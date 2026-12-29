@@ -18,6 +18,8 @@ pub static PURE: LazyLock<bool> = LazyLock::new(|| {
         Ok("PP" | "JSONXS")
     )
 });
+pub static LEGACY_XS: LazyLock<bool> =
+    LazyLock::new(|| std::env::var("RECS_JSON_BACKEND").as_deref() == Ok("XS37"));
 /// JSON::XS uses different flags and signed integer bounds from Cpanel::JSON::XS.
 pub static JSON_XS: LazyLock<bool> =
     LazyLock::new(|| std::env::var("RECS_JSON_BACKEND").as_deref() == Ok("JSONXS"));

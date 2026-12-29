@@ -298,11 +298,21 @@ my %installed;
 my $external;
 {
     my $program=join "\n",map {$_//''} @{$init}{qw(imports pre code post)};
-    $octets=!$sdk && $program=~/(?:\b(?:Digest|MIME|Compress|Crypt|IO|IPC|File)::|\b(?:syswrite|sysread|decode_json|pack|unpack|open|qx|uri_escape|uri_unescape|crypt)\b|`)/;
+    $octets=!$sdk && $program=~/(?:\b(?:Digest|MIME|Compress|Crypt|IO|IPC|File)::|\b(?:syswrite|sysread|decode_json|pack|unpack|open|qx|binmode|uri_escape|uri_unescape|crypt)\b|`)/;
+    # Percent encoding formats one octet per escape. Plain ord() on a
+    # character retains its normal Unicode semantics.
+    $octets=1 if !$sdk && $program=~/\bsprintf\b[^;]*%%0?2[xX][^;]*\bord\b/;
+    # Encode::decode expects bytes and returns character strings.
+    # encode(), uri_escape_utf8() and handles with explicit encoding
+    # layers expect character strings on input.
+    $octets=1 if !$sdk && $program=~/\bEncode(?:::|\b)/ && $program=~/\bdecode(?:_utf8)?\b/;
     $octets=0 if $program=~/:(?:utf8|encoding)\b/;
     $external=!$sdk && ($octets || $program=~/(?:\b(?:glob|readdir|readlink|ENV|getcwd|ARGV|open|require|use)\b|<[^>]*\*[^>]*>)/);
 }
 binmode STDOUT,':raw' if $octets;
+# Diagnostics and user prints must use the same encoding as stdout.
+# Explicit binmode calls in user code still take precedence.
+binmode STDERR,':utf8' unless $octets || $sdk;
 # Convert keys and values together. Do not rewrite a caller's hash in
 # place. It may still be referenced from a closure on the next record,
 # and changing keys in place can overwrite another key mid-conversion.

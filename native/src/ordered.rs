@@ -55,10 +55,7 @@ pub fn resume(
             && !*crate::value::PURE
             && !eof
             && !line.ends_with(b"\n")
-            && (line.ends_with(b"\r")
-                || crate::delimited::escaped_eof(args, &line)
-                || (line.ends_with(b"\"")
-                    && !args.iter().any(|s| s == "--quote" || s == "--escape")));
+            && (line.ends_with(b"\r") || crate::delimited::invalid_csv_eof(args, &line));
         let Some(flow) = (!unterminated).then(|| op(data, &mut bytes)).flatten() else {
             if matches!(
                 args[0].as_str(),

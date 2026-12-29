@@ -100,6 +100,8 @@ impl Pattern {
         if values.len() == 1 {
             values.push(if *crate::value::PURE {
                 "1".into()
+            } else if *crate::value::LEGACY_XS {
+                Value::from(1_i64)
             } else {
                 Value::Bool(true)
             });

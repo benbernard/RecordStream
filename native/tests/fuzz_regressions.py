@@ -1071,3 +1071,17 @@ def cases(Case, tmp):
         yield case(["fromre", pattern], data, f"review twenty one fromre {i}")
     for i, data in enumerate(['a,""', 'a, """"', 'a,"""', 'a","', 'a""']):
         yield case(["fromcsv", "--quote", "'"], data, f"review twenty one escaped EOF {i}")
+    for i, code in enumerate([
+        'my $u=Encode::decode("UTF-8", {{s}}); {{n}}=length $u',
+        'my $u=decode("UTF-8", {{s}}); {{n}}=length $u',
+    ]):
+        yield case(["xform", "-MEncode", code], '{"s":"Málaga"}\n{"s":"Łódź"}\n',
+                   f"review twenty one decode {i}")
+    for i, data in enumerate(['a,b""', 'a,b"', 'a,"b"', 'a,""']):
+        yield case(["fromcsv"], data, f"review twenty one final loose quote {i}")
+    yield case(["xform", 'binmode STDOUT; print {{s}},"\\n"; 1'], '{"s":"Zoë"}\n',
+               "review twenty one raw stdout field")
+    yield case(["xform", '{{u}}={{s}}; {{u}}=~s/([^A-Za-z0-9])/sprintf("%%%02X",ord($1))/ge'],
+               '{"s":"Málaga"}\n{"s":"Łódź"}\n', "review twenty one percent encoded octets")
+    yield case(["grep", '{{s}}=~/$ENV{RECS_UNSET_TEST_PATTERN}/'], '{"s":"ok"}\n',
+               "review twenty one empty pattern in environment")
