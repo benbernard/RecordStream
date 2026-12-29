@@ -169,6 +169,16 @@ impl Input {
         }
         Some(Self::Key(unquote(s).into()))
     }
+    fn evaluate(&self, row: &Row) -> io::Result<(Value, Option<Row>)> {
+        match self {
+            Self::Snippet(vm) => {
+                vm.borrow_mut()
+                    .apply_with_record("code", row, &Value::Null, &Value::Null)
+            }
+            Self::FieldValuation(vm) => vm.evaluate(row),
+            _ => Ok((self.get(row)?.into_owned(), None)),
+        }
+    }
     pub(crate) fn get<'a>(&self, row: &'a Row) -> io::Result<std::borrow::Cow<'a, Value>> {
         self.get_for_fields(row, [None; 2])
     }
@@ -1284,6 +1294,33 @@ impl Cell {
         }
         (self.sums[0] / n as f64 + self.origin[0] as f64).into()
     }
+    // A map or injection sees the same input object as every other
+    // aggregate in this bucket. A reducer has no current record.
+    fn script_update(
+        &mut self,
+        f: &Function,
+        vm: &RefCell<Evaluator>,
+        row: &Row,
+        n: u64,
+    ) -> io::Result<Option<Row>> {
+        if f.op == Op::Inject {
+            self.seed(f)?;
+        }
+        let mut vm = vm.borrow_mut();
+        if f.op == Op::Reduce {
+            let (mapped, record) = vm.apply_with_record("pre", row, &Value::Null, &Value::Null)?;
+            self.value = if n == 1 {
+                mapped
+            } else {
+                vm.apply("code", row, &self.value, &mapped)?
+            };
+            Ok(record)
+        } else {
+            let (value, record) = vm.apply_with_record("code", row, &self.value, &Value::Null)?;
+            self.value = value;
+            Ok(record)
+        }
+    }
     fn update(
         &mut self,
         f: &Function,
@@ -1408,17 +1445,7 @@ impl Cell {
             return Ok(());
         }
         if let Some(vm) = &f.script {
-            let mut vm = vm.borrow_mut();
-            if n == 1 && f.op == Reduce {
-                self.value = vm.apply("pre", row, &Value::Null, &Value::Null)?;
-                return Ok(());
-            }
-            let mapped = if f.op == Reduce {
-                vm.apply("pre", row, &Value::Null, &Value::Null)?
-            } else {
-                Value::Null
-            };
-            self.value = vm.apply("code", row, &self.value, &mapped)?;
+            self.script_update(f, vm, row, n)?;
             return Ok(());
         }
         if f.op == Constant {
@@ -2022,7 +2049,8 @@ impl Bucket {
             writeln!(out)
         };
         if plan.originals {
-            for (_, row) in &self.history {
+            for (id, row) in &mut self.history {
+                crate::snippets::refresh_row(row, Some(*id));
                 emit(row)?
             }
         } else {
@@ -2043,7 +2071,7 @@ impl Bucket {
                 if self.stage.is_none() {
                     self.stage = Some(Box::new(factory.stage()?))
                 }
-                return factory.feed(self.stage.as_deref_mut().unwrap(), row, &self.keys, out);
+                return factory.feed(self.stage.as_deref_mut().unwrap(), row, id, &self.keys, out);
             }
             self.count += 1;
             if plan.originals {
@@ -2059,19 +2087,21 @@ impl Bucket {
             let mut selected = false;
             let mut assigned = false;
             for (f, state) in plan.functions.iter().zip(&mut self.state) {
+                if let Some(vm) = &f.script {
+                    if let Some(changed) = state.script_update(f, vm, &current, self.count)? {
+                        current = std::borrow::Cow::Owned(changed);
+                        assigned = true;
+                    }
+                    continue;
+                }
                 let evaluated = match &f.x {
-                    Input::Snippet(vm)
+                    Input::Snippet(_) | Input::FieldValuation(_)
                         if f.inner.is_none()
                             && f.script.is_none()
                             && !matches!(f.op, Op::Constant | Op::Count | Op::Inject)
                             && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() =>
                     {
-                        let (value, changed) = vm.borrow_mut().apply_with_record(
-                            "code",
-                            &current,
-                            &Value::Null,
-                            &Value::Null,
-                        )?;
+                        let (value, changed) = f.x.evaluate(&current)?;
                         if let Some(changed) = changed {
                             current = std::borrow::Cow::Owned(changed);
                             assigned = true;
@@ -2125,7 +2155,8 @@ impl Bucket {
                         keys: self.keys.clone(),
                         ..Default::default()
                     };
-                    for (source, r) in &self.history {
+                    for (source, r) in &mut self.history {
+                        crate::snippets::refresh_row(r, Some(*source));
                         inner.push(plan, rest, *source, r, out)?
                     }
                     inner.finish(plan, rest, out)?;
@@ -2137,7 +2168,8 @@ impl Bucket {
                 capacity,
                 cube,
             } => {
-                let key = source.get(row)?;
+                let (key, changed) = source.evaluate(row)?;
+                let row = changed.as_ref().unwrap_or(row);
                 let mut add = |value: &Value| -> io::Result<()> {
                     // Each decoded object or array is a distinct Perl
                     // reference. The parser can reuse the same allocation
@@ -2318,6 +2350,7 @@ impl Aggregate {
 
     pub fn parse(args: &[String]) -> Option<Self> {
         let mut a = Self::default();
+        let mut computed = vec![];
         let js = matches!(args,[flag,lang,..] if flag=="--lang" && matches!(lang.as_str(),"js"|"javascript"|"ts"|"typescript"));
         let mut it = args[if js { 2 } else { 0 }..].iter().map(String::as_str);
         while let Some(opt) = it.next() {
@@ -2332,6 +2365,7 @@ impl Aggregate {
                     {
                         return None;
                     }
+                    computed.push(a.levels.len());
                     a.levels.push(Level::Key {
                         name: name.into(),
                         source: if js {
@@ -2381,6 +2415,12 @@ impl Aggregate {
                 "--bucket" => a.plan.originals = false,
                 "--nobucket" | "--no-bucket" => a.plan.originals = true,
                 _ => return None,
+            }
+        }
+        for index in computed {
+            if let Level::Key { capacity, cube, .. } = &mut a.levels[index] {
+                *capacity = a.size;
+                *cube = a.cube;
             }
         }
         Some(a)
@@ -2509,11 +2549,10 @@ impl Aggregate {
                 }
             }
             self.mutable_valuations = retain
-                && self
-                    .plan
-                    .functions
-                    .iter()
-                    .any(|f| matches!(f.x, Input::Snippet(_)));
+                && self.plan.functions.iter().any(|f| {
+                    f.script.is_some()
+                        || matches!(f.x, Input::Snippet(_) | Input::FieldValuation(_))
+                });
             self.bound = true;
         }
         for key in &self.record_keys {

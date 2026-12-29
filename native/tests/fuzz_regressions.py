@@ -1439,6 +1439,37 @@ def cases(Case, tmp):
     double_db.write_text('{"g":"a","z":1}\n{"g":"a","z":2}\n')
     yield case(["join", "--operation", "$i->{h}{v}++; $d->{n}=$i->{h}{v}", "g", "g", str(double_db)], shared,
                "review thirty eight shared input in join")
+    series = '{"s":"p","n":1}\n{"s":"q","n":2}\n{"s":"p","n":3}\n{"s":"r","n":4}\n'
+    for i, steps in enumerate([
+        [*edit, "|", "recs-toptable", "-x", "s", "-y", "n", "-v", "next"],
+        [*edit, "|", "recs-toptable", "-x", "s", "-y", "n", "--recs"],
+        [*edit, "|", "recs-topn", "-n", "2", "-k", "s", "|", "recs-toptable", "-x", "s", "-y", "n", "-v", "next"],
+        [*edit, "|", "recs-grep", "-B", "1", "{{n}}==3"],
+        [*edit, "|", "recs-grep", "-C", "1", "{{n}}==3"],
+        [*edit, "|", "recs-collate", "--no-bucket", "-k", "s", "-a", "ct"],
+        ["recs-xform", "push_output($r,$r,$r)", "|", "recs-grep", "{{n}}++ % 2", "|", "recs-totable"],
+        ["recs-xform", 'our $sh//={c=>0}; {{sh}}=$sh; $sh->{c}++', "|", "recs-toptable", "-x", "s", "-v", "sh/c"],
+        ["recs-xform", "{{n}}+=1", "|", "recs-toprettyprint", "--n", "2", "--aligned", "left"],
+        ["recs-xform", "1", "|", "recs-tognuplot", "-k", "n", "--dump-to-screen"],
+        [*edit, "|", "recs-tognuplot", "-k", "n,next", "--dump-to-screen"],
+    ]):
+        yield case(["chain", *steps], series, f"review thirty nine chain consumer {i}")
+    yield case(["collate", "-k", "s", "-a", "recs", "--mr-agg", "t", "$r->{z}=1; {{n}}", "$a+$b", "$a"],
+               series, "review thirty nine mapped record changes")
+    yield case(["tohtml", "-k", "s,n", "--nh"], series, "review thirty nine unknown HTML switch")
+    if subprocess.run(["perl", "-MDBD::SQLite", "-e1"], capture_output=True).returncode == 0:
+        db = tmp / "chain.sqlite"
+        for i, steps in enumerate([[], ["recs-xform", "{{n}}*=2", "|"], ["recs-sort", "-k", "n=-n", "|"]]):
+            yield Case(f"review replay review thirty nine chained SQLite writer {i}",
+                       ["chain", *steps, "recs-todb", "--table", "sample", "-k", "s=TEXT,n=REAL", "--dbfile", str(db)],
+                       series.encode(), artifact=db)
+        yield case(["chain", "recs-fromdb", "--sql", "select 1 as n", "--dbfile", ":memory:", "|", "recs-xform", "{{n}}+=2"],
+                   "", "review thirty nine chained SQLite reader")
+    if subprocess.run(["perl", "-MGD::Graph::points", "-e1"], capture_output=True).returncode == 0:
+        png = tmp / "chain-plot.png"
+        yield Case("review replay review thirty nine chained GD graph",
+                   ["chain", "recs-xform", "{{n}}+=1", "|", "recs-togdgraph", "--dump-use-spec", "-k", "n", "--png-file", str(png)],
+                   series.encode(), artifact=png)
     for i, tail in enumerate([
         ["recs-collate", "-k", "lastrec", "-a", "ct"],
         ["recs-topn", "-k", "lastrec", "-n", "1"],

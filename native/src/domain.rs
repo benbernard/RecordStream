@@ -490,6 +490,11 @@ impl FieldClosure {
             .borrow_mut()
             .apply("code", row, &self.1, &Value::Array(operands))
     }
+    pub(crate) fn evaluate(&self, row: &Row) -> io::Result<(Value, Option<Row>)> {
+        self.0
+            .borrow_mut()
+            .apply_with_record("code", row, &self.1, &Value::Null)
+    }
     pub(crate) fn get(&self, row: &Row) -> io::Result<Value> {
         self.0
             .borrow_mut()

@@ -33,7 +33,17 @@ fn normal(args: &[String]) -> Option<Vec<String>> {
 }
 type Filename = Rc<RefCell<String>>;
 
+enum Source {
+    Array(crate::array::Import),
+    Database(Box<crate::database::Database>),
+    Xml(Box<crate::xml::Xml>),
+    Mongo(Box<crate::mongo::Query>),
+}
+// Renderers and database writers consume a complete input stream.
+// The spool uses the same memory limit as other buffered chain stages.
+type Sink = Box<dyn FnOnce(BufReader<SpooledTempFile>, &mut SpooledTempFile) -> io::Result<i32>>;
 pub enum Stage {
+    Sink(Sink, SpooledTempFile),
     Annotated(Box<Stage>, Filename, String),
     Ordered(Operation),
     Bulk(Box<Bulk>),
@@ -46,6 +56,24 @@ impl Stage {
         Self::try_parse(args).ok().flatten()
     }
     fn try_parse(args: &[String]) -> io::Result<Option<Self>> {
+        if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+            let sink: Option<Sink> = match args[0].as_str() {
+                "todb" => crate::database::Database::parse(args, false).map(|db| {
+                    Box::new(move |input, out: &mut SpooledTempFile| db.run_with(false, input, out))
+                        as Sink
+                }),
+                "tognuplot" | "togdgraph" => {
+                    crate::graph::Graph::parse(&args[0], &args[1..]).map(|g| {
+                        Box::new(move |input, out: &mut SpooledTempFile| g.run_with(input, out))
+                            as Sink
+                    })
+                }
+                _ => None,
+            };
+            if let Some(op) = sink {
+                return Ok(Some(Self::Sink(op, spooled_tempfile(SPOOL))));
+            }
+        }
         if let Some(op) = ordered::stage(args) {
             return Ok(Some(Self::Ordered(op)));
         }
@@ -79,7 +107,7 @@ impl Stage {
                 };
             }
             Self::Bulk(b) => b.push(line, out),
-            Self::Deferred(_, input) => {
+            Self::Deferred(_, input) | Self::Sink(_, input) => {
                 input.write_all(line)?;
                 writeln!(input)
             }
@@ -116,6 +144,10 @@ impl Stage {
                 }
             }
             Self::Bulk(b) => return b.finish(out).map(|()| 0),
+            Self::Sink(run, mut input) => {
+                input.rewind()?;
+                return run(BufReader::new(input), out);
+            }
             Self::Deferred(mut b, mut input) => {
                 input.rewind()?;
                 let mut reader = BufReader::new(input);
@@ -226,10 +258,18 @@ impl Factory {
             self.scope.set(id);
             return Ok(Stage::Script(Box::new(template.scoped(id)?)));
         }
-        first
+        let stage = first
             .take()
             .or_else(|| ChainPerl::within(self.perl.clone(), || Stage::parse(&self.args)))
-            .ok_or_else(invalid)
+            .ok_or_else(invalid)?;
+        Ok(match stage {
+            Stage::Bulk(b)
+                if self.perl.is_some() && matches!(self.args[0].as_str(), "sort" | "totable") =>
+            {
+                Stage::Deferred(b, spooled_tempfile(SPOOL))
+            }
+            other => other,
+        })
     }
     fn forward(&self, data: &[u8], keys: &Row, out: &mut impl Write) -> io::Result<()> {
         let target = match &self.destination {
@@ -295,6 +335,7 @@ impl Factory {
         &self,
         stage: &mut Stage,
         row: &Row,
+        id: u64,
         keys: &Row,
         out: &mut impl Write,
     ) -> io::Result<()> {
@@ -304,9 +345,17 @@ impl Factory {
                 let line = lookup(row, k).map(Value::text).unwrap_or_default();
                 stage.feed(line.as_bytes(), &mut buf)?;
             } else if let Stage::Bulk(b) = stage {
-                b.push_row(row, &mut buf)?;
+                b.push_tagged(row, (id != 0).then_some(id), &mut buf)?;
             } else if let Stage::Script(s) = stage {
-                s.push(row.clone(), &mut buf)?;
+                s.push_frame(row.clone(), (id != 0).then_some(id), &mut buf)?;
+            } else if let Stage::Deferred(_, input) = stage {
+                let row = Value::Object(row.clone());
+                if id != 0 {
+                    Value::Shared(id, Box::new(row)).write_frame(input)?;
+                } else {
+                    row.write_frame(input)?;
+                }
+                writeln!(input)?;
             } else {
                 let mut line = vec![];
                 crate::value::write_operands(&mut line, row)?;
@@ -350,7 +399,10 @@ fn feed_record(
         return Ok(Flow::Next);
     };
     let mut buf = vec![];
-    let internal = !matches!(tail.first(), None | Some(Stage::Program(..)));
+    let internal = !matches!(
+        tail.first(),
+        None | Some(Stage::Program(..) | Stage::Sink(..))
+    );
     let flow = match head {
         Stage::Script(generator) if internal && generator.passes_source() => {
             let mut row = crate::json::internal_input(typed, || decode(line, false))
@@ -490,13 +542,14 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
     }
     let mut stages = vec![];
     let mut delayed = Vec::new();
+    let mut forward = Vec::new();
     // Every directly connected Perl operation observes the same input
     // reader. A shell stage starts a new segment whose input is stdin.
     let source = Rc::new(RefCell::new(if ts { "-" } else { "NONE" }.to_owned()));
     let mut current = source.clone();
     let mut files = vec![];
     let mut csv_source = None;
-    let mut array_source = None;
+    let mut record_source = None;
     let mut indent = 1;
     let mut last_recs = true;
     if args.is_empty() {
@@ -591,7 +644,18 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
         }
         let mut cmd = normal(stage).ok_or_else(invalid)?;
         // Perl runs the same Getopt parser for each member of a chain.
-        if !ts && matches!(cmd[0].as_str(), "collate" | "decollate") {
+        if !ts
+            && matches!(
+                cmd[0].as_str(),
+                "collate"
+                    | "decollate"
+                    | "toprettyprint"
+                    | "fromdb"
+                    | "todb"
+                    | "togdgraph"
+                    | "tognuplot"
+            )
+        {
             crate::arguments::normalize(&mut cmd);
         }
         if !ts && cmd[0] == "decollate" {
@@ -599,9 +663,19 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
                 return Ok(code);
             }
         }
-        if i == 0 && !ts && cmd[0] == "fromjsonarray" {
-            if let Some(import) = crate::array::Import::parse(&cmd) {
-                array_source = Some(import);
+        if i == 0 && !ts {
+            record_source = match cmd[0].as_str() {
+                "fromjsonarray" => crate::array::Import::parse(&cmd).map(Source::Array),
+                "fromdb" => crate::database::Database::parse(&cmd, false)
+                    .map(Box::new)
+                    .map(Source::Database),
+                "fromxml" => crate::xml::Xml::parse(&cmd).map(Box::new).map(Source::Xml),
+                "frommongo" => crate::mongo::Query::parse(&cmd[1..])
+                    .map(Box::new)
+                    .map(Source::Mongo),
+                _ => None,
+            };
+            if record_source.is_some() {
                 continue;
             }
         }
@@ -631,7 +705,10 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
             // File operands are determined by option arity, even if every
             // file is missing. Falling back to stdin here can transform the
             // wrong data or hang a command that never requested stdin.
-            let paths = if ts {
+            let paths = if !ts && cmd[0] == "todb" {
+                // The DB file is a switch operand even if it already exists.
+                Some(vec![])
+            } else if ts {
                 None
             } else if matches!(
                 cmd[0].as_str(),
@@ -760,7 +837,10 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
             Stage::Bulk(op) if defer => Stage::Deferred(op, spooled_tempfile(SPOOL)),
             stage => stage,
         };
-        if !ts && matches!(cmd[0].as_str(), "stream2table" | "delta") {
+        if !ts && cmd[0] == "topn" {
+            forward.push(stages.len());
+        }
+        if !ts && matches!(cmd[0].as_str(), "stream2table" | "delta" | "toptable") {
             delayed.push(stages.len());
         }
         stages.push(match key {
@@ -787,7 +867,8 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
         buffered = match stage {
             Stage::Deferred(..) => true,
             Stage::Bulk(op) => op.retains_values(),
-            _ => delayed.contains(&index),
+            Stage::Script(r) => r.retains_input(buffered),
+            _ => delayed.contains(&index) || (buffered && forward.contains(&index)),
         };
     }
     // In a row-at-a-time chain the last consumer has returned before
@@ -823,7 +904,7 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
                 stages,
                 (files, source),
                 csv_source,
-                array_source,
+                record_source,
                 out,
                 ts,
                 SharedInput::new(!ts && args.iter().any(|s| SharedInput::needed(s))),
@@ -861,7 +942,7 @@ fn run_chain(
     mut stages: Vec<Stage>,
     (files, source): (Vec<String>, Filename),
     csv_source: Option<Vec<String>>,
-    array_source: Option<crate::array::Import>,
+    record_source: Option<Source>,
     out: &mut impl Write,
     ts: bool,
     mut shared: SharedInput,
@@ -887,14 +968,20 @@ fn run_chain(
                 }
             }
         }
-        if let Some(import) = array_source {
+        if let Some(import) = record_source {
             let mut sink = ChainInput {
                 stages: &mut stages,
                 out,
                 partial: vec![],
             };
-            let code =
-                import.run_with(&mut sink, |name| name.clone_into(&mut source.borrow_mut()))?;
+            let code = match import {
+                Source::Array(import) => {
+                    import.run_with(&mut sink, |name| name.clone_into(&mut source.borrow_mut()))?
+                }
+                Source::Database(db) => db.run_with(true, io::empty(), &mut sink)?,
+                Source::Xml(xml) => xml.run(&[], &mut sink)?,
+                Source::Mongo(query) => query.run(&mut sink)?,
+            };
             if code != 0 {
                 return Err(crate::status_error(code));
             }
@@ -997,7 +1084,10 @@ fn finish_chain(
             crate::expr::reset_chain_keys();
         }
         parent &= typed;
-        let internal = !matches!(stages.first(), None | Some(Stage::Program(..)));
+        let internal = !matches!(
+            stages.first(),
+            None | Some(Stage::Program(..) | Stage::Sink(..))
+        );
         let code = crate::value::intermediate(internal, || stage.close(&mut spool))?;
         if parent {
             status = code;

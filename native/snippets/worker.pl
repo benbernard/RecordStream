@@ -945,7 +945,8 @@ while(1){
             push @classes,grep { @$_ > $skip } @paths;
             # Preserve top-level xform identities as well. The input
             # may be pushed twice, or edited by a later window.
-            my $root=$mode eq 'xform' && $field =~ /^(?:value|output|history)$/;
+            my $root=($mode eq 'xform' && $field =~ /^(?:value|output|history)$/)
+                     || (($mode eq 'grep' || $mode eq 'assert') && $field eq 'r' && $q->{buffered});
             push @shared,grep { @$_ > $skip+1-($root ? 1 : 0) } @aliases;
         }
         $reply->{revisions}=[keys %revisions] if %revisions;

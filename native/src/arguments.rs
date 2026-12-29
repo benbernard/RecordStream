@@ -69,7 +69,7 @@ pub fn normalize(args: &mut Vec<String>) {
                     && matches!(word.as_str(), "--post-re" | "--pre-re" | "--start"))
                 || (cmd == "tocsv" && matches!(word.as_str(), "--header" | "--no-header"))
                 || (cmd == "flatten" && matches!(word.as_str(), "--all" | "-0"))
-                || (cmd == "tohtml" && word == "--pretty")
+                || (cmd == "tohtml" && matches!(word.as_str(), "--pretty" | "--nh"))
                 || (cmd == "toprettyprint" && word == "--nested")
                 || (cmd == "delta" && word == "--no-verbose"))
         {

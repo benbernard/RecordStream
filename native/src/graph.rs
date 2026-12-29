@@ -155,16 +155,28 @@ impl Graph {
         script.push_str(&plots.join(", "));
         script
     }
-    pub fn run(mut self, _args: &[String], out: &mut impl Write) -> io::Result<i32> {
+    fn available(&self) -> bool {
         // The reference probes the renderer before opening input files.
         if !self.gd && !self.dump {
             match Command::new(&self.command).stdin(Stdio::null()).status() {
                 Ok(_) => {}
                 Err(err) => {
                     eprintln!("Could not run gnuplot command: {}: {err}\nMay want to specify a binary with --gnuplot-command",self.command);
-                    return Ok(0);
+                    return false;
                 }
             }
+        }
+        true
+    }
+    pub(crate) fn run_with(self, input: impl BufRead, out: &mut impl Write) -> io::Result<i32> {
+        if !self.available() {
+            return Ok(0);
+        }
+        self.render(input.split(b'\n'), out)
+    }
+    pub fn run(mut self, _args: &[String], out: &mut impl Write) -> io::Result<i32> {
+        if !self.available() {
+            return Ok(0);
         }
         if self.inputs.is_empty() {
             self.inputs.push("-".into());

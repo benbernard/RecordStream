@@ -358,7 +358,15 @@ impl Database {
         (prefix, sql)
     }
     pub fn run(self, args: &[String], out: &mut impl Write) -> io::Result<i32> {
-        if args[0] == "fromdb" && self.sql.is_none() {
+        self.run_with(args[0] == "fromdb", io::stdin().lock(), out)
+    }
+    pub(crate) fn run_with(
+        self,
+        query: bool,
+        mut input: impl BufRead,
+        out: &mut impl Write,
+    ) -> io::Result<i32> {
+        if query && self.sql.is_none() {
             if let Err(error) = Connection::open(&self.path) {
                 eprintln!("sqlite error: {error}");
                 return Ok(255);
@@ -367,7 +375,6 @@ impl Database {
             crate::help::show(&["fromdb".into(), "--help".into()])?;
             return Ok(1);
         }
-        let mut input = io::stdin().lock();
         if self.sql.is_none()
             && self.inputs.is_empty()
             && input.fill_buf()?.starts_with(b"\xef\xbb\xbf")

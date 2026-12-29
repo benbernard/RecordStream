@@ -258,7 +258,11 @@ fn top(args: &[String]) -> Option<Operation> {
     let mut seen = HashMap::new();
     let spec = fields.join(",");
     let mut bound = false;
-    Some(records(move |mut row, out| {
+    Some(Box::new(move |line, out| {
+        let Some(data) = line else {
+            return Some(Flow::Next);
+        };
+        let mut row = decode(data, false)?;
         if !bound {
             fields = if spec.is_empty() {
                 vec![]
@@ -301,7 +305,15 @@ fn top(args: &[String]) -> Option<Operation> {
             *count
         };
         if position <= n {
-            json(out, &row)?;
+            if let Some(id) = crate::json::row_id(data).filter(|_| crate::value::is_intermediate())
+            {
+                Value::Shared(id, Box::new(Value::Object(row)))
+                    .write_frame(out)
+                    .ok()?;
+                out.push(10);
+            } else {
+                json(out, &row)?;
+            }
         }
         Some(Flow::Next)
     }))
@@ -493,19 +505,27 @@ pub(crate) fn substream(
     }
     let mut line_no = 0;
     let mut end_line = 0;
+    let mut previous = None;
     let mut active = false;
     let mut seen = false;
     Some(Box::new(move |line, out| {
         let Some(line) = line else {
             return Some(Flow::Exit(i32::from(!seen)));
         };
-        let mut row = decode(line, false)?;
+        let id = crate::json::row_id(line);
+        let mut row = match previous.take() {
+            Some((tag, prior)) if id == Some(tag) => prior,
+            _ => decode(line, false)?,
+        };
         line_no += 1;
         if !active {
             active = match &mut begin {
                 None => true,
                 Some(expr) => expr.test(&mut row, line_no, &filename.borrow(), out)?,
             };
+        }
+        if let Some(tag) = id {
+            previous = Some((tag, row.clone()));
         }
         if active {
             seen = true;

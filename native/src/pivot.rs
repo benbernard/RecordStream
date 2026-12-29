@@ -224,9 +224,13 @@ pub fn parse(args: &[String]) -> Option<Operation> {
         return None;
     }
     let mut rows = vec![];
+    let mut ids = vec![];
     Some(Box::new(move |data, out| {
         if let Some(line) = data {
             if files.is_empty() {
+                if crate::json::is_internal() {
+                    ids.push(crate::json::row_id(line));
+                }
                 rows.push(decode(line, false)?)
             }
             return Some(Flow::Next);
@@ -239,6 +243,11 @@ pub fn parse(args: &[String]) -> Option<Operation> {
                     }
                 }
                 Err(e) => eprintln!("Can't open {path}: {e}"),
+            }
+        }
+        if crate::snippets::has_revisions() {
+            for (row, id) in rows.iter_mut().zip(ids.drain(..)) {
+                crate::snippets::refresh_row(row, id);
             }
         }
         // A matching fuzzy key is bound once for the whole table. Regex

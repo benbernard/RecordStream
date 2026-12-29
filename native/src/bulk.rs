@@ -398,8 +398,11 @@ impl Bulk {
         self.push_row(&row, out)
     }
     pub fn push_row(&mut self, row: &Row, out: &mut Vec<u8>) -> io::Result<()> {
+        self.push_tagged(row, None, out)
+    }
+    pub fn push_tagged(&mut self, row: &Row, id: Option<u64>, out: &mut Vec<u8>) -> io::Result<()> {
         match &mut self.kind {
-            Kind::Group(a) => a.push(row, out),
+            Kind::Group(a) => a.push_tagged(row, id, out),
             Kind::Table(t) => t.push(row).map(|_| ()),
             Kind::Sort(s) => {
                 let mut line = vec![];

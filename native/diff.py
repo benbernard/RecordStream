@@ -53,7 +53,7 @@ def invoke(cmd, case):
         if not case.artifact.exists():
             assert cmd == TS or (cmd == PERL and case.reference == "ts"), case.name
             data += b"missing output"
-        elif case.args[0] == "todb":
+        elif case.args[0] == "todb" or (case.args[0] == "chain" and "recs-todb" in case.args):
             with sqlite3.connect(case.artifact) as db:
                 if case.name.startswith("SQLite late"):
                     cursor = db.execute("select name from sqlite_master where type='table' order by name")

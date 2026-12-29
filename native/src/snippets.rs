@@ -1504,6 +1504,7 @@ pub struct Runner {
     input_id: Option<u64>,
     pub(crate) rejected: Option<Row>,
     before: VecDeque<Row>,
+    before_ids: VecDeque<Option<u64>>,
     pending: VecDeque<(Row, String, Option<u64>)>,
     line: u64,
     cache: HashMap<Vec<String>, Row>,
@@ -1551,6 +1552,7 @@ impl Runner {
             rejected: None,
             source: None,
             before: VecDeque::new(),
+            before_ids: VecDeque::new(),
             pending: VecDeque::new(),
             line: 0,
             cache: HashMap::new(),
@@ -1572,6 +1574,11 @@ impl Runner {
             id,
         ))
     }
+    pub fn retains_input(&self, downstream: bool) -> bool {
+        self.options.language == Language::Perl
+            && matches!(self.options.mode.as_str(), "grep" | "assert" | "xform")
+            && ((self.options.mode == "grep" && self.options.before > 0) || downstream)
+    }
     pub fn lookahead(&self) -> usize {
         if self.options.language == Language::Perl && self.options.mode == "xform" {
             self.options.after
@@ -1583,8 +1590,9 @@ impl Runner {
         if self.options.language == Language::Perl && self.options.mode == "xform" {
             self.downstream_after = after;
         }
-        self.buffered =
-            buffered && self.options.language == Language::Perl && self.options.mode == "xform";
+        self.buffered = buffered
+            && self.options.language == Language::Perl
+            && matches!(self.options.mode.as_str(), "xform" | "grep" | "assert");
 
         let perl = self.options.language == Language::Perl
             && !self.options.typescript
@@ -1740,7 +1748,7 @@ impl Runner {
             ("line".into(), self.line.into()),
         ]);
         if phase == "code" {
-            if let Some(id) = self.input_id.take() {
+            if let Some(id) = self.input_id {
                 context.insert("root_id".into(), id.into());
             }
             if self.downstream_after > 0 {
@@ -1791,9 +1799,16 @@ impl Runner {
         }
         let mut result = self.vm.borrow_mut().eval(phase, row, context)?;
         let passed = result.get("truth").is_some_and(truth);
+        let mut id = self.input_id.take();
         let mutated = result
             .remove("r")
             .and_then(|v| {
+                let v = if let Value::Shared(tag, inner) = v {
+                    id = Some(tag);
+                    *inner
+                } else {
+                    v
+                };
                 if let Value::Object(r) = v {
                     Some(r)
                 } else {
@@ -1839,22 +1854,33 @@ impl Runner {
             match o.mode.as_str() {
                 "grep" => {
                     self.rejected = None;
+                    let selected = if o.language == Language::Perl {
+                        &mutated
+                    } else {
+                        row
+                    };
+                    let mut output = |r: &Row, tag: Option<u64>| {
+                        if let Some(tag) =
+                            tag.filter(|_| crate::value::is_intermediate() && o.filename.is_none())
+                        {
+                            Value::Shared(tag, Box::new(Value::Object(r.clone())))
+                                .write_frame(out)?;
+                            writeln!(out)
+                        } else {
+                            emit(out, r, filename, &o.filename)
+                        }
+                    };
                     if passed != o.invert {
                         self.seen = true;
                         self.forced = o.after;
-                        for r in self.before.drain(..) {
-                            emit(out, &r, filename, &o.filename)?
+                        for (mut prior, tag) in self.before.drain(..).zip(self.before_ids.drain(..))
+                        {
+                            if tag.is_some() {
+                                consume_revision(&mut prior, tag);
+                            }
+                            output(&prior, tag)?;
                         }
-                        emit(
-                            out,
-                            if o.language == Language::Perl {
-                                &mutated
-                            } else {
-                                row
-                            },
-                            filename,
-                            &o.filename,
-                        )?;
+                        output(selected, id)?;
                     } else {
                         if o.stage && o.language == Language::Perl && o.before == 0 && o.after == 0
                         {
@@ -1862,27 +1888,18 @@ impl Runner {
                             return Ok(());
                         }
                         if o.before != 0 {
-                            self.before.push_back(if o.language == Language::Perl {
-                                mutated.clone()
-                            } else {
-                                row.clone()
-                            });
+                            self.before.push_back(selected.clone());
+                            self.before_ids.push_back(id);
                             if self.before.len() > o.before {
-                                self.before.pop_front();
+                                let mut discarded = self.before.pop_front().unwrap();
+                                if let Some(Some(tag)) = self.before_ids.pop_front() {
+                                    consume_revision(&mut discarded, Some(tag));
+                                }
                             }
                         }
                         if self.forced > 0 {
                             self.forced -= 1;
-                            emit(
-                                out,
-                                if o.language == Language::Perl {
-                                    &mutated
-                                } else {
-                                    row
-                                },
-                                filename,
-                                &o.filename,
-                            )?;
+                            output(selected, id)?;
                         }
                     }
                 }
@@ -1913,7 +1930,14 @@ impl Runner {
                         // before any later row or partial aggregate can escape.
                         return Err(crate::status_error(255));
                     }
-                    emit(out, &mutated, filename, &o.filename)?;
+                    if let Some(tag) =
+                        id.filter(|_| crate::value::is_intermediate() && o.filename.is_none())
+                    {
+                        Value::Shared(tag, Box::new(Value::Object(mutated))).write_frame(out)?;
+                        writeln!(out)?;
+                    } else {
+                        emit(out, &mutated, filename, &o.filename)?;
+                    }
                 }
                 "annotate" => {
                     let changes = if let Some(Value::Object(fields)) = result.remove("changes") {
