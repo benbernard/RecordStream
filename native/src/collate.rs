@@ -204,7 +204,7 @@ impl Input {
                         .ok_or_else(expression_error)?,
                 )
             }
-            Input::Record => Owned(row.clone().into()),
+            Input::Record => Owned(Value::Record(row.clone())),
             Input::Constant(v) => Owned(v.clone()),
             Input::Empty => Borrowed(&Value::Null),
         })
@@ -616,20 +616,6 @@ impl Function {
         }
     }
 
-    // A transform must distinguish actual Record objects from plain
-    // hashes (for example, a nested input field). Subsets keep that type.
-    fn result_kind(&self) -> &'static str {
-        if let Some((Composite::Subset(_), Child::Fixed(child))) = self.inner.as_deref() {
-            return child.result_kind();
-        }
-        match self.op {
-            Op::MinRow | Op::MaxRow => "record",
-            Op::First | Op::Last if matches!(self.x, Input::Record) => "record",
-            Op::Array if matches!(self.x, Input::Record) => "rows",
-            Op::ToKeys if matches!(self.y, Input::Record) => "map",
-            _ => "",
-        }
-    }
     fn domain(spec: &str) -> Option<Self> {
         let (name, body) = spec.split_once('=')?;
         let unescaped = crate::domain::unescape_snippets(body);
@@ -837,7 +823,7 @@ impl Function {
                         if !body.contains("$r") && Expr::parse(&direct, false).is_some() {
                             direct
                         } else {
-                            format!("do {{ my $r = main::domain_result($r->{{__result}},$r->{{__kind}}); local @_ = (); {body}\n }}")
+                            format!("do {{ my $r = $r->{{__result}}; local @_ = (); {body}\n }}")
                         }
                     };
                     (
@@ -1498,7 +1484,7 @@ impl Cell {
                 {
                     self.value = x.into_owned();
                     if record {
-                        self.chosen = row.clone().into()
+                        self.chosen = Value::Record(row.clone())
                     }
                 }
                 if compared {
@@ -1620,16 +1606,10 @@ impl Cell {
                 .get_or_insert_with(Default::default)
                 .result(child.resolve(None)?, self.observations)?;
             if let Composite::Transform(Input::FieldValuation(callback)) = wrapper {
-                return callback.transform(v, child.resolve(None)?.result_kind());
+                return callback.transform(v);
             }
             if let Composite::Transform(expr) = wrapper {
-                let kind = child.resolve(None)?.result_kind();
-                return Ok(expr
-                    .get(&Row::from([
-                        ("__result".into(), v),
-                        ("__kind".into(), kind.into()),
-                    ]))?
-                    .into_owned());
+                return Ok(expr.get(&Row::from([("__result".into(), v)]))?.into_owned());
             }
             return Ok(v);
         }

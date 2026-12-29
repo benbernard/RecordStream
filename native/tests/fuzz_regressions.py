@@ -1308,6 +1308,20 @@ def cases(Case, tmp):
     ]):
         yield case(["collate", "-A", "r="+code], pair, f"review twenty nine registry alias {i}")
     for i, code in enumerate([
+        'xform(ii_agg(<<undef>>,<<$r>>),<<ref $r>>)',
+        'ii_agg(<<undef>>,<<$r>>,<<$a->rename("a","other"); $a>>)',
+        'mr_agg(<<$r>>,<<$a->{a}>$b->{a}?$a:$b>>,<<ref $a>>)',
+        '1 && ii_agg(<<undef>>,<<$r>>,<<$a->get("s")>>)',
+        'ii_agg(<<[]>>,<<[@$a,$r]>>,<<$a->[0]->get("s")>>)',
+        'ii_agg(<<{}>>,<<$a->{foo}=$r; $a>>,<<$a->{foo}->get("s")>>)',
+        'xform(first("k"),<<ref $r>>)',
+        'xform(firstrec(),<<$r->remove("s"); $r>>)',
+        'xform(recformin("a"),<<{{s}}>>)',
+        'xform(subset_agg(<<{{b}}>2>>,firstrec()),<<$r->prune_to("s"); $r>>)',
+        '1 && mr_agg(<<{{a}}>>,<<$a+$b>>)',
+        '1 && for_field(qr/^a/,<<sum($f)>>)',
+        'sum("a"); # 1 << 2',
+        'my $k=1; sum(<<k|{{a}}+$k>>); # <<k|{{b}}>>',
         'array("s"); # <<x>>',
         '1 && ii_agg(<<[]>>,<<[@$a,{{s}}]>>,<<join "+",@$a>>)',
         '0 or mr_agg(<<{{a}}>>,<<$a+$b>>)',
@@ -1316,7 +1330,7 @@ def cases(Case, tmp):
         'xform(firstrec(),<<$r->get("s")>>)', 'xform(lastrec(),<<ref $r>>)',
         'xform(records(),<<ref $r->[0]>>)', 'xform(array(rec()),<<$r->[1]->get("a")>>)',
         'xform(vk("s",rec()),<<ref $r->{foo}>>)',
-        'xform(first("k"),<<ref $r>>)', 'my $g=firstrec(); xform($g,<<ref $r>>)',
+        'my $g=firstrec(); xform($g,<<ref $r>>)',
     ]):
         yield case(["collate", "-A", "r="+code], pair.replace('{"a":', '{"k":{},"a":'),
                    f"review thirty computed and record values {i}")
@@ -1452,6 +1466,9 @@ def cases(Case, tmp):
     if perl and subprocess.run(
         [perl, "-MApache::Log::Parser", "-e", "1"], capture_output=True
     ).returncode == 0:
+        yield case(["fromapache", "--strict", '["common","combined"]'],
+                   '10.0.0.1 - ann [03/Feb/2025:04:05:06 +0000] "GET /q1 HTTP/1.1" 200 41 1234\n',
+                   "review thirty strict common Apache prefix")
         yield case(["fromapache"],
                    '10.0.0.2 - bob [12/Mar/2024:10:02:01 +0000] "POST /x HTTP/1.0" 404 - "-" "Mo "z""\n'
                    '10.0.0.3 - bob [12/Mar/2024:10:02:01 +0000] "POST /x HTTP/1.0" 404 - 77\n',

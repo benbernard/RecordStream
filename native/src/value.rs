@@ -44,6 +44,9 @@ pub enum Value {
     String(String),
     Array(Vec<Value>),
     Object(Row),
+    // A Perl Record is also a hash, but a later valuation may call
+    // methods on it. The class never appears in user JSON.
+    Record(Row),
 }
 
 impl From<Number> for Value {
@@ -101,7 +104,7 @@ impl Value {
         }
     }
     pub fn as_object(&self) -> Option<&Row> {
-        if let Self::Object(a) = self {
+        if let Self::Object(a) | Self::Record(a) = self {
             Some(a)
         } else {
             None
@@ -115,7 +118,7 @@ impl Value {
         }
     }
     pub fn as_object_mut(&mut self) -> Option<&mut Row> {
-        if let Self::Object(a) = self {
+        if let Self::Object(a) | Self::Record(a) = self {
             Some(a)
         } else {
             None
@@ -147,7 +150,9 @@ impl Value {
             Self::Bool(b) | Self::Comparison(b) => Number::Int(i128::from(*b)),
             Self::Null => Number::Float(0.),
             Self::String(s) => Number::coerce(s),
-            Self::Array(_) | Self::Object(_) => Number::Int(self.identity() as i128),
+            Self::Array(_) | Self::Object(_) | Self::Record(_) => {
+                Number::Int(self.identity() as i128)
+            }
         }
     }
     // Emulate scalar reference identity without publishing process pointers.
@@ -160,7 +165,7 @@ impl Value {
     // reference belongs to one record, even when its contents are equal.
     pub fn group_label(&self, ordinal: u64) -> String {
         match self {
-            Self::Object(_) | Self::Array(_) => {
+            Self::Object(_) | Self::Record(_) | Self::Array(_) => {
                 let kind = if matches!(self, Self::Array(_)) {
                     "ARRAY"
                 } else {
@@ -185,6 +190,7 @@ impl Value {
             Self::Literal(pair) => pair.0.to_string(),
             Self::String(s) => s.clone(),
             Self::Array(_) => format!("ARRAY(0x{:x})", self.identity()),
+            Self::Record(_) => format!("App::RecordStream::Record=HASH(0x{:x})", self.identity()),
             Self::Object(_) => format!("HASH(0x{:x})", self.identity()),
         }
     }
@@ -208,7 +214,11 @@ impl Value {
             Self::Number(n) => n.write(out),
             Self::Literal(pair) => out.write_all(pair.1.as_bytes()),
             Self::String(s) => Ok(serde_json::to_writer(out, s)?),
-            Self::Object(row) => encode_row::<WIRE>(out, row),
+            Self::Record(row) if WIRE => {
+                out.write_all(b"\t")?;
+                encode_row::<WIRE>(out, row)
+            }
+            Self::Object(row) | Self::Record(row) => encode_row::<WIRE>(out, row),
             Self::Array(list) => {
                 out.write_all(b"[")?;
                 for (i, v) in list.iter().enumerate() {

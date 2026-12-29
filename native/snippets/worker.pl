@@ -49,18 +49,26 @@ sub domain_valuation {
     };
 }
 
-# JSON cannot distinguish a Record from an ordinary hash field.
-# Only restore the class where the child aggregator returns records.
-sub domain_result {
-    my ($value, $kind) = @_;
-    if ($kind eq 'record' && ref($value) eq 'HASH') {
-        bless $value, 'App::RecordStream::Record';
-    } elsif ($kind eq 'rows' && ref($value) eq 'ARRAY') {
-        for (@$value) { bless $_, 'App::RecordStream::Record' if ref eq 'HASH' }
-    } elsif ($kind eq 'map' && ref($value) eq 'HASH') {
-        for (values %$value) { bless $_, 'App::RecordStream::Record' if ref eq 'HASH' }
+# An aggregate can return a record or a container of records. Preserve
+# class information separately from ordinary user field names.
+sub record_paths {
+    my ($v,$path,$paths,$active) = @_;
+    return unless ref $v;
+    my $kind = ref $v;
+    return unless $kind eq 'ARRAY' || $kind eq 'HASH' || $kind eq 'App::RecordStream::Record';
+    my $id = Scalar::Util::refaddr($v);
+    return if $active->{$id};
+    local $active->{$id} = 1;
+    if ($kind eq 'ARRAY') {
+        for my $i (0..$#$v) {
+            record_paths($v->[$i], [@$path,$i], $paths,$active) if ref $v->[$i];
+        }
+    } else {
+        push @$paths, $path if $kind eq 'App::RecordStream::Record';
+        for my $key (keys %$v) {
+            record_paths($v->{$key}, [@$path,$key], $paths,$active) if ref $v->{$key};
+        }
     }
-    return $value;
 }
 binmode STDIN, ':raw';
 binmode STDOUT, ':raw';
@@ -597,6 +605,13 @@ while(1){
         %input_octets=();
         $q=transport_text({},1,$q);
     }
+    for my $path (@{delete($q->{record_paths}) || []}) {
+        my $slot=$q;
+        for my $k (@$path) {
+            $slot=ref($slot) eq 'ARRAY' ? $slot->[$k] : $slot->{$k};
+        }
+        bless $slot, 'App::RecordStream::Record' if ref($slot) eq 'HASH';
+    }
     $paths=$q->{paths} if exists $q->{paths};
     $chain_keys=$q->{chain_keys} if exists $q->{chain_keys};
     my $changes;
@@ -659,6 +674,11 @@ while(1){
     $reply->{control}=$control if defined $control;
     $reply->{changes}=$changes if defined $changes;
     $reply->{r}=$r if $mode ne 'xform' && !defined $changes;
+    if ($mode eq 'aggregate' && ref $result) {
+        my @classes;
+        record_paths($result, [], \@classes, {});
+        $reply->{record_paths}=\@classes if @classes;
+    }
     $reply->{value}=$result if defined($result);
     $reply->{output}=\@outputs if @outputs;
     $reply->{input}=\@inputs if @inputs;

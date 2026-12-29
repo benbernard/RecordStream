@@ -320,6 +320,11 @@ pub(crate) fn deferred_plan(body: &str) -> Option<String> {
     // known. Computed control flow and parameter expressions, on the
     // other hand, must be evaluated by Perl as a single setup program.
     let outside = CODE.replace_all(body, "0");
+    if outside.contains("<<") {
+        // Let the expression parser reject unterminated snippets,
+        // including a left shift anywhere in the setup program.
+        return None;
+    }
     let result = crate::collate::split_terms(&outside, ';').pop()?.trim();
     // A plain registry call can be planned directly. Perl must select
     // the actual aggregate for every other expression, regardless of
@@ -406,8 +411,7 @@ $plan"#
         let vm = Evaluator::aggregate(
             &plan_source(&program),
             r"my $call=$RecsPlan::closures{$_[6]}; local ($a,$b);
-              ref($_[7]) eq 'HASH' ? $call->(main::domain_result($_[7]->{value}, $_[7]->{kind}))
-                                    : $call->($r, @{$_[7] // []})",
+              ref($_[7]) eq 'HASH' ? $call->($_[7]->{value}) : $call->($r, @{$_[7] // []})",
             "delete $RecsPlan::closures{$_[6]}; 1",
             false,
             "code",
@@ -475,8 +479,8 @@ pub(crate) struct FieldClosure(Rc<RefCell<Evaluator>>, Value);
 impl FieldClosure {
     // A transform receives the child aggregate as $r. Keep a null,
     // scalar or array distinct from an input record and fold operands.
-    pub(crate) fn transform(&self, value: Value, kind: &str) -> io::Result<Value> {
-        let argument = Row::from([("value".into(), value), ("kind".into(), kind.into())]).into();
+    pub(crate) fn transform(&self, value: Value) -> io::Result<Value> {
+        let argument = Row::from([("value".into(), value)]).into();
         self.0
             .borrow_mut()
             .apply("code", &Row::new(), &self.1, &argument)

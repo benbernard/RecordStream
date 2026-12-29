@@ -430,22 +430,30 @@ fn write_message(buf: &mut Vec<u8>, msg: &Row) -> io::Result<()> {
     let start = buf.len();
     crate::value::write_operands(buf, msg)?;
     // No user string contains a literal tab after JSON encoding.
-    // Send paths only on messages which contain scalar comparisons.
+    // Send paths only on messages which contain scalar comparisons or records.
     if memchr::memchr(b'\t', &buf[start..]).is_some() {
-        fn visit(v: &Value, path: &mut Vec<Value>, paths: &mut Vec<Value>) {
+        fn visit(
+            v: &Value,
+            path: &mut Vec<Value>,
+            paths: &mut Vec<Value>,
+            records: &mut Vec<Value>,
+        ) {
             match v {
                 Value::Comparison(_) => paths.push(Value::Array(path.clone())),
-                Value::Object(map) => {
+                Value::Object(map) | Value::Record(map) => {
+                    if matches!(v, Value::Record(_)) {
+                        records.push(Value::Array(path.clone()));
+                    }
                     for (key, child) in map {
                         path.push(key.clone().into());
-                        visit(child, path, paths);
+                        visit(child, path, paths, records);
                         path.pop();
                     }
                 }
                 Value::Array(list) => {
                     for (index, child) in list.iter().enumerate() {
                         path.push(index.into());
-                        visit(child, path, paths);
+                        visit(child, path, paths, records);
                         path.pop();
                     }
                 }
@@ -453,10 +461,20 @@ fn write_message(buf: &mut Vec<u8>, msg: &Row) -> io::Result<()> {
             }
         }
         let mut paths = Vec::new();
+        let mut records = Vec::new();
         for (key, child) in msg {
-            visit(child, &mut vec![key.clone().into()], &mut paths);
+            visit(
+                child,
+                &mut vec![key.clone().into()],
+                &mut paths,
+                &mut records,
+            );
         }
         buf.pop();
+        if !records.is_empty() {
+            buf.extend_from_slice(br#","record_paths":"#);
+            Value::Array(records).write(buf)?;
+        }
         buf.extend_from_slice(b",\"comparison_paths\":");
         Value::Array(paths).write(buf)?;
         buf.push(b'}');
@@ -980,7 +998,28 @@ impl Evaluator {
         if let Some(text) = take_output(&mut msg, "printed") {
             crate::direct_print(&text)?;
         }
-        let v = msg.remove("value").unwrap_or_default();
+        let mut v = msg.remove("value").unwrap_or_default();
+        // Type metadata travels separately so a user key can never
+        // be mistaken for a type annotation.
+        if let Some(Value::Array(paths)) = msg.remove("record_paths") {
+            for path in paths {
+                let Some(parts) = path.as_array() else {
+                    continue;
+                };
+                let mut current = Some(&mut v);
+                for part in parts {
+                    current = current.and_then(|node| match node {
+                        Value::Array(list) => list.get_mut(part.text().parse::<usize>().ok()?),
+                        _ => node.as_object_mut()?.get_mut(&part.text()),
+                    });
+                }
+                if let Some(slot @ Value::Object(_)) = current {
+                    if let Value::Object(row) = std::mem::take(slot) {
+                        *slot = Value::Record(row);
+                    }
+                }
+            }
+        }
         if let Some(err) = v
             .as_object()
             .and_then(|o| o.get("__exception"))

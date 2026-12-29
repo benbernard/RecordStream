@@ -105,7 +105,11 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
             };
             // A combined log can append timing or proxy fields. The
             // default fast parser also accepts a common-log prefix.
-            let extra = if strict { "" } else { r"|\s+.*" };
+            let extra = if strict && !formats.iter().any(|f| f == "common" || f == "vhost_common") {
+                ""
+            } else {
+                r"|\s+.*"
+            };
             apache = format!(
                 r#"^(?:(?<vhost>\S+) )?(?<rhost>\S+) (?<logname>\S+) (?<user>\S+) \[(?<datetime>(?<date>[^:]+):(?<time>\S+) (?<timezone>[^\]]+))\] "(?<request>(?:\\.|[^"\\])*)" (?<status>\d+) (?<bytes>\d+|-)(?: "(?<referer>(?:\\.|[^"\\])*)" "{agent}{extra})?\s*$"#
             );
