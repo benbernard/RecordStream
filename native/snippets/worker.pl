@@ -58,8 +58,13 @@ my $init=$codec->decode(scalar <$rpc_input>);
         }
         if (defined($v) && !ref($v)) {
             my $flags=B::svref_2object(\$v)->FLAGS;
-            return sprintf('%.17g',$v)
-                if ($flags & B::SVf_NOK()) && !($flags & (B::SVf_POK() | B::SVf_IOK()));
+            if (($flags & B::SVf_NOK()) && !($flags & (B::SVf_POK() | B::SVf_IOK()))) {
+                my $token=sprintf('%.17g',$v);
+                # An integral NV still has a floating representation. The
+                # receiving stage distinguishes it from an integer token.
+                $token.='.0' if $token =~ /^-?[0-9]+$/;
+                return $token;
+            }
         }
         return $self->SUPER::value_to_json($v);
     }
