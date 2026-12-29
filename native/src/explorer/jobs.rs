@@ -1,6 +1,6 @@
 //! Jobs own their subprocesses, temporary files and result channel. Replacing
 //! a job drops the entire channel, so a late result cannot enter a newer plan.
-use super::{command, data, model::*, session};
+use super::{command, data, display, model::*, session};
 use serde_json::{json, Value as V};
 use std::{
     fs::File,
@@ -35,6 +35,7 @@ pub struct Preview {
     pub input: Vec<V>,
     pub input_note: String,
     pub output: Vec<V>,
+    pub chart_extra: Option<usize>,
     pub warning: Option<String>,
     pub message: String,
 }
@@ -408,8 +409,17 @@ impl Plan {
         } else {
             path.file_name().and_then(|n| n.to_str())
         };
+        let mut bar = (rendered && command::bar_chart(cfg)).then_some(0);
         let scanned = data::scan(&path, rendered, start, |sample| match sample {
-            data::Scan::Check => worker.check(),
+            data::Scan::Check(bytes) => {
+                worker.check()?;
+                if let Some(extra) = &mut bar {
+                    let line = String::from_utf8_lossy(bytes);
+                    *extra =
+                        (*extra).max(display::chart_extra(line.trim_end_matches(['\r', '\n'])));
+                }
+                Ok(())
+            }
             data::Scan::Sample(meta) => worker.send(Event::Sample(self.tag(step, meta, token))),
             data::Scan::Progress { percent, rows } => {
                 let unit = if rendered { "lines" } else { "records" };
@@ -431,6 +441,9 @@ impl Plan {
             }
         }
         let mut meta = self.tag(step, scanned, token);
+        if let Some(extra) = bar {
+            meta["chartExtra"] = extra.into();
+        }
         if let Some(message) = warning {
             meta["warning"] = message.into();
         }
@@ -605,6 +618,13 @@ pub fn preview(
                 &mut NamedTempFile::new()?,
                 command::text_output(&cfg),
             )?;
+            if command::bar_chart(&cfg) {
+                view.chart_extra = view
+                    .output
+                    .iter()
+                    .map(|v| display::chart_extra(super::model::text(v)))
+                    .max();
+            }
             Ok(())
         })();
         if let Err(e) = result {

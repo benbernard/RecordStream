@@ -118,6 +118,21 @@ pub fn text_output(cfg: &V) -> bool {
     let name = text(&cfg["operationName"]);
     cfg["external"] != true && ((name.starts_with("to") && name != "topn") || name == "eval")
 }
+pub fn bar_chart(cfg: &V) -> bool {
+    if cfg["external"] == true || cfg["operationName"] != "tochart" {
+        return false;
+    }
+    let mut args = list(&cfg["args"]).iter().map(text);
+    while let Some(arg) = args.next() {
+        match arg {
+            "--dump-spec" => return false,
+            "--type" if args.next() != Some("bar") => return false,
+            _ if arg.starts_with("--type=") && arg != "--type=bar" => return false,
+            _ => {}
+        }
+    }
+    true
+}
 
 // The Explorer has always used JS for unqualified snippets. Do not silently
 // fall through to the compatibility CLI's default interpreter on export.

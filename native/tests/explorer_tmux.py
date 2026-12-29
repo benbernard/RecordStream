@@ -3045,6 +3045,47 @@ class Explorer(unittest.TestCase):
         self.see("last-value", "Record #25000 of 25000", "49999")
 
 
+    def test_chart_label_cells(self):
+        labels = ["中央駅", "Malmo", "서울역", "e\u0301te\u0301", "Montréal"]
+        path = self.d / "trains.ndjson"
+        path.write_text(jsonlines([dict(station=label, minutes=10 + i) for i, label in enumerate(labels)]))
+        self.start("-p", "tochart -k minutes --label-key station --width 34 --color", path.name)
+
+        def aligned(label, *patterns):
+            pane = self.see(label, *patterns, *(re.escape(name) + " +█" for name in labels))
+            starts = []
+            for line in pane.splitlines():
+                if "█" not in line:
+                    continue
+                lead = line.split("█", 1)[0].split("│")[-1]
+                starts.append(len(lead) + sum(ch in "中央駅서울역" for ch in lead) - lead.count("\u0301"))
+            self.assertEqual(len(starts), len(labels))
+            self.assertEqual(len(set(starts)), 1, pane)
+
+        aligned("result", "tochart.*5L cached")
+        original = self.tokens()
+        self.keys("e")
+        self.resize(148, 40)
+        aligned("draft", "Output preview · 5 rows")
+        self.keys("C-c")
+        self.resize(80, 24)
+        aligned("returned", "5 lines")
+        self.quit()
+        self.start("-s", self.active()["sessionId"])
+        aligned("restored", "5 lines")
+        self.assertEqual(self.tokens(), original)
+        # Changing the inspector's padding must not affect exported or downstream bytes.
+        script = self.copied("script", "x")
+        raw = subprocess.check_output(["bash", "-c", script], cwd=self.d, env=self.env)
+        saved = self.active()
+        token = original[saved["pipeline"]["cursorStageId"]]
+        self.assertEqual(raw, (self.sessions / saved["sessionId"] / "cache" / token).read_bytes())
+        self.keys("a", "!cat", "Enter", "Enter")
+        self.see("after", "cat.*5L cached", "5 lines")
+        self.assertEqual(raw, (self.sessions / saved["sessionId"] / "cache" /
+                               self.tokens()[self.active()["pipeline"]["cursorStageId"]]).read_bytes())
+
+
 if __name__ == "__main__":
     tests = unittest.TestSuite(Explorer(n) for n in unittest.defaultTestLoader.getTestCaseNames(Explorer)
                                if re.search(ARGS.filter, n))

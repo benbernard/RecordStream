@@ -116,6 +116,8 @@ Another manual test started with a small CSV, opened an archive and switched bac
 
 `schema_alignment_and_spotlight` checks one-, two- and three-digit percentages, long names and wide characters. It opens Field Spotlight directly from the schema, then filters and groups records.
 
+In a manual test of train delays, the bars for 서울역 and 中央駅 started three cells farther right than the bars for the other stations. `chart_label_cells` checks the starting column in the inspector, argument preview and resumed session. It also compares the original chart bytes with a shell export and the output of a downstream `cat`.
+
 ## Compatibility choices
 
 - **Saving** uses atomic snapshots before an acknowledged change reaches the screen. An additional idle 30-second rewrite would not capture any newer pipeline state. In-progress form text stays private to the dialog.

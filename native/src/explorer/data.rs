@@ -201,8 +201,8 @@ pub fn match_json(
     output.flush()
 }
 
-pub enum Scan {
-    Check,
+pub enum Scan<'a> {
+    Check(&'a [u8]),
     Sample(V),
     Progress { percent: u64, rows: usize },
 }
@@ -228,7 +228,7 @@ pub fn scan(
             break;
         }
         number += 1;
-        check(Scan::Check)?;
+        check(Scan::Check(&bytes))?;
         if text {
             index.add(at, None);
         } else if let Some(row) = decode(&bytes, number)? {

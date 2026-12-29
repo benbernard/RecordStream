@@ -12,33 +12,8 @@ use crossterm::{
     },
 };
 use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
 
-pub fn clean(value: &str) -> String {
-    let mut line = String::with_capacity(value.len());
-    let mut chars = value.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\x1b' && chars.peek() == Some(&'[') {
-            chars.next();
-            for ch in chars.by_ref() {
-                if ('@'..='~').contains(&ch) {
-                    break;
-                }
-            }
-        } else if c == '\t' {
-            line.push_str("  ");
-        } else if c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}') {
-            line.push(' ');
-        } else {
-            line.push(c);
-        }
-    }
-    line
-}
-
-pub fn width(value: &str) -> usize {
-    UnicodeWidthStr::width(value)
-}
+pub use super::super::display::{clean, width};
 
 pub fn slice(value: &str, start: usize, w: usize) -> String {
     if w == 0 {

@@ -9,7 +9,7 @@ mod screen;
 use super::{
     age, cache, command,
     data::{self, num, Page},
-    input_action, inspect,
+    display, input_action, inspect,
     jobs::{self, Event as ResultEvent, Job, Preview},
     model::*,
     search, session, vim,

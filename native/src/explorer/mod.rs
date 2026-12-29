@@ -2,6 +2,7 @@
 mod cache;
 mod command;
 mod data;
+mod display;
 #[cfg(test)]
 mod executor;
 mod inspect;

@@ -65,7 +65,7 @@ You can move into the inspector as soon as you apply a stage. If the first rows 
 | JSON | One complete record per line, with horizontal scrolling |
 | Schema | Field names, observed types, percentage of non-null values and sample values |
 
-`totable`, `tocsv`, `toprettyprint` and `tochart` display their own rendered lines. Scroll with arrows and page keys. `[` / `]` pan horizontally. `Home` resets the horizontal offset. Press `Enter` to see one line across the full width, then `y` to copy the visible text of that line. The UI removes terminal control sequences from displayed data. The stage file keeps the original bytes for downstream operations.
+`totable`, `tocsv`, `toprettyprint` and `tochart` display their own rendered lines. Scroll with arrows and page keys. `[` / `]` pan horizontally. `Home` resets the horizontal offset. Press `Enter` to see one line across the full width, then `y` to copy the visible text of that line. The UI removes terminal control sequences from displayed data. The chart preview and inspector adjust label padding for wide and combining characters so the bars start in the same terminal column. The stage file keeps the original bytes for downstream operations.
 
 Press `Enter` on a row to explore the full record. Fold nested arrays or objects with `Space`, compare neighboring records with `h` / `l`, or copy one value with `y`. `v` opens a temporary copy of the entire selected stage in `$EDITOR`, defaulting to `vim`. Closing the editor brings you back to Explorer and discards the copy.
 

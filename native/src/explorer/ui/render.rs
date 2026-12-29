@@ -443,6 +443,8 @@ impl View {
                 );
             } else if self.mode() == "json" {
                 result.push(row.to_string())
+            } else if let Some(extra) = self.meta()["chartExtra"].as_u64() {
+                result.push(display::chart_line(text(row), extra as usize))
             } else {
                 result.push(text(row).to_owned())
             }
@@ -692,11 +694,15 @@ impl View {
                 0
             };
             for (i, v) in rows.iter().enumerate().skip(start).take(visible) {
+                let value = match (tab, sample.chart_extra) {
+                    (2, Some(extra)) => display::chart_line(text(v), extra),
+                    _ => join(v),
+                };
                 result.push(pad(
                     &format!(
                         " {} {}",
                         pointer(current.tab == tab && i == current.row),
-                        join(v)
+                        value
                     ),
                     w,
                 ));
