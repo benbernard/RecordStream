@@ -349,7 +349,11 @@ impl Database {
             input.consume(3)
         }
         let name = self.driver.clone();
-        let legacy_query = !self.ts && !self.easy && name == "sqlite" && self.sql.is_some();
+        let legacy_query = self.path != ":memory:"
+            && !self.ts
+            && !self.easy
+            && name == "sqlite"
+            && self.sql.is_some();
         let result = if name != "sqlite" {
             #[cfg(feature = "server-db")]
             {
@@ -371,8 +375,8 @@ impl Database {
                 return Err(e);
             }
             eprintln!("{name} error: {e}");
-            // The Perl SQLite driver exits with ENOENT for an absent
-            // table, but with 255 for syntax errors in the query.
+            // The file-backed Perl SQLite driver exits with ENOENT for an absent
+            // table. In-memory queries and syntax errors instead use 255.
             if legacy_query && e.to_string().starts_with("no such table:") {
                 return Ok(2);
             }

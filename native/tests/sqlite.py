@@ -72,6 +72,11 @@ def main():
         call('todb','--type','sqlite','--table','q','--drop','two.json',warn=True)
         assert call('fromdb','--table','recs','--type','sqlite') == [
             {'id':1, 's':'first'}, {'id':2, 's':'second'}]
+        for db, status in [(':memory:',255),('testDb',2)]:
+            for opts in [('--table','absent'),('--sql','select * from absent')]:
+                missing = subprocess.run([exe,'fromdb',*opts,'--dbfile',db],cwd=work,
+                                         capture_output=True,timeout=10)
+                assert missing.returncode == status and b"no such table" in missing.stderr, missing
         call('todb','required.db',rows=[{'id':1,'field':'ok'},{'id':2}],error=True)
         assert call('fromdb','required.db')==[] # rollback the first insert too
         call('todb','sample.sqlite','--drop',rows=[{'n':1.25}])
