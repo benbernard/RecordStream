@@ -530,6 +530,9 @@ impl Function {
         if ((body.starts_with('{') && body.ends_with('}'))
             || (body.starts_with('[') && body.ends_with(']')))
             && !body.starts_with("{{")
+            // A projection such as [ct(),sum("t")]->[1] selects an
+            // aggregator. Arrows inside a literal are ordinary Perl.
+            && split_terms(body, '-').len() == 1
         {
             return Some(Self::constant(name.into(), crate::domain::container(body)?));
         }
