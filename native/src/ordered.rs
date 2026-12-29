@@ -485,7 +485,7 @@ fn annotate(args: &[String]) -> Option<Operation> {
     let expr = Expr::ordered(code)?;
     expr.dest()?;
 
-    let mut cache: HashMap<String, Value> = HashMap::new();
+    let mut cache: HashMap<String, (String, Value)> = HashMap::new();
     Some(records(move |mut row, out| {
         let mut keys = Vec::new();
         for field in &mut fields {
@@ -504,11 +504,29 @@ fn annotate(args: &[String]) -> Option<Operation> {
             .collect::<Option<Vec<_>>>()?
             .join("\x1e");
         let line = cache.len() as u64 + 1;
-        let change = match cache.entry(group) {
-            std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
-            std::collections::hash_map::Entry::Vacant(e) => e.insert(expr.annotation(&row, line)?),
-        };
-        *crate::expr::path_mut(&mut row, expr.dest()?)? = change.clone();
+        match cache.entry(group) {
+            std::collections::hash_map::Entry::Occupied(e) => {
+                let (key, change) = e.get();
+                *crate::expr::path_mut(&mut row, key)? = change.clone();
+            }
+            std::collections::hash_map::Entry::Vacant(e) => {
+                let value = expr.annotation(&row, line)?;
+                let dest = expr.dest()?;
+                // A tied hash or array sees a STORE at the first absent
+                // parent. The new subtree itself is untied, so replay the
+                // whole subtree in that case and just the leaf otherwise.
+                let key = dest
+                    .match_indices('/')
+                    .map(|(i, _)| &dest[..i])
+                    .find(|prefix| {
+                        !prefix.ends_with('\\')
+                            && crate::expr::lookup(&row, prefix).is_none_or(Value::is_null)
+                    })
+                    .unwrap_or(dest);
+                *crate::expr::path_mut(&mut row, dest)? = value;
+                e.insert((key.to_owned(), crate::expr::lookup(&row, key)?.clone()));
+            }
+        }
         json(out, &row)
     }))
 }

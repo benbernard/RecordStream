@@ -1432,11 +1432,25 @@ impl Aggregate {
         Some(a)
     }
     pub fn push(&mut self, row: &Row, out: &mut impl Write) -> io::Result<()> {
+        let mut record = std::borrow::Cow::Borrowed(row);
         if !self.bound {
+            let retain = !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default()
+                && (self.plan.originals
+                    || self.plan.subcommand.is_some()
+                    || self.plan.functions.iter().any(|f| {
+                        matches!(f.x, Input::Record) || matches!(f.op, Op::MinRow | Op::MaxRow)
+                    }));
             for level in std::mem::take(&mut self.levels) {
                 match level {
                     Level::Keys(spec) => {
-                        for name in crate::groups::available(&spec, row)?.into_iter().rev() {
+                        // Binding a nested group reads its prefixes by
+                        // reference even if the field is then dropped.
+                        let fields = if retain && spec.contains('/') {
+                            crate::groups::select(&spec, record.to_mut())?
+                        } else {
+                            crate::groups::available(&spec, &record)?
+                        };
+                        for name in fields.into_iter().rev() {
                             crate::groups::check_index(&name, row)?;
                             self.levels.push(Level::Key {
                                 source: Input::Key(name.clone()),
@@ -1474,12 +1488,7 @@ impl Aggregate {
             }
             // Scalar lookups in the Perl aggregate take references. Only
             // collect them if a retained record can expose that side effect.
-            if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default()
-                && (self.plan.originals
-                    || self.plan.functions.iter().any(|f| {
-                        matches!(f.x, Input::Record) || matches!(f.op, Op::MinRow | Op::MaxRow)
-                    }))
-            {
+            if retain {
                 for level in &self.levels {
                     if let Level::Key {
                         source: Input::Key(k),
@@ -1499,7 +1508,6 @@ impl Aggregate {
             }
             self.bound = true;
         }
-        let mut record = std::borrow::Cow::Borrowed(row);
         for key in &self.record_keys {
             if lookup(&record, key).is_none() {
                 let name = key

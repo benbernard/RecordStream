@@ -89,6 +89,11 @@ def cases(Case):
     yield case(["collate", "-k", "a/#-1", "-a", "count"], '{"a":[5]}\n', "invalid array index")
     for key in ("h/q", "l/#0"):
         yield case(["multiplex", "-k", key, "recs-xform", "{{z}}=1"], grouped, "multiplex nested " + key)
+    for key in ("h/q", "l/#2"):
+        for j, data in enumerate((grouped + '{"x":"p"}\n', '{"x":"p"}\n' + grouped)):
+            yield case(["multiplex", "-k", key, "recs-xform", "{{z}}=1"], data, f"missing multiplex parent {key}/{j}")
+            yield case(["collate", "-k", key, "-a", "records"], data, f"missing group parent {key}/{j}")
+            yield case(["annotate", "-k", "x", "{{" + key + "}}=4"], data, f"missing annotation parent {key}/{j}")
     yield case(["multiplex", "-k", "x", "recs-tojsonarray"], grouped, "multiplex arrays")
     yield case(["decollate", "--dldeaggregator", "unarray(<<$r->{l}>>,'x')"], grouped, "deaggregation snippet")
     yield case(["flatten", "-1", "h", "-k", "!.!rr"], '{"a":1,"h":{"x":{"y":{"z":3}}}}\n', "sequential flatten groups")
@@ -104,6 +109,15 @@ def cases(Case):
     # Keep this failure deterministic by testing the reference type.
     yield case(["xform", "{{q}} = {{s}} =~ /^HASH/ || {{n}} % 0"],
                '{"s":{}}\n{"s":[]}\n', "one failure after emitted prefix")
+
+    for j, stages in enumerate([
+        ["recs-sort", "-k", "a", "|", "recs-grep", "{{a}}>9"],
+        ["recs-sort", "-k", "a", "|", "recs-grep", "my $v = {{a}}; $v > 9"],
+        ["recs-grep", "0", "|", "recs-tojsonarray"],
+        ["recs-grep", "0", "|", "cat", "|", "recs-tojsonarray"],
+        ["recs-grep", "1", "|", "cat", "|", "recs-grep", "0"],
+    ]):
+        yield case(["chain", *stages], pair, f"chain tail status {j}")
 
     for n in (1, 2, 7):
         data = "".join(json.dumps({"key": i // 2, "v": i}) + "\n" for i in range(n))

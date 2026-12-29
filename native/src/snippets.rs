@@ -1213,7 +1213,10 @@ impl Runner {
             self.evaluate(&Row::new(), "-", "post", out)?;
             self.drain(true, out)?;
         }
-        Ok(i32::from(self.options.mode == "grep" && !self.seen))
+        Ok(self.exit_code())
+    }
+    pub(crate) fn exit_code(&self) -> i32 {
+        i32::from(self.options.mode == "grep" && !self.seen)
     }
 }
 pub fn plugin_path(name: &str) -> Option<String> {

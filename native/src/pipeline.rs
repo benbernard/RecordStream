@@ -75,14 +75,20 @@ impl Stage {
             }
         }
     }
-    pub(crate) fn close(self, out: &mut SpooledTempFile) -> io::Result<()> {
+    pub(crate) fn close(self, out: &mut SpooledTempFile) -> io::Result<i32> {
+        let mut status = 0;
         let mut buf = vec![];
         match self {
             Self::Ordered(mut op) => {
-                op(None, &mut buf).ok_or_else(invalid)?;
+                if let Flow::Exit(code) = op(None, &mut buf).ok_or_else(invalid)? {
+                    status = code;
+                }
             }
-            Self::Bulk(b) => return b.finish(out),
-            Self::Script(mut r) => r.finish(&mut buf)?,
+            Self::Bulk(b) => return b.finish(out).map(|()| 0),
+            Self::Script(mut r) => {
+                r.finish(&mut buf)?;
+                status = r.exit_code();
+            }
             Self::Program(cmd, mut f) => {
                 f.rewind()?;
                 let mut child = Command::new(&cmd[0])
@@ -96,7 +102,8 @@ impl Stage {
                 child.wait()?;
             }
         }
-        out.write_all(&buf)
+        out.write_all(&buf)?;
+        Ok(status)
     }
 }
 pub enum Destination {
@@ -399,9 +406,18 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
             pump(&mut stages, File::open(name)?, out)?
         }
     }
+    // The Perl parent owns the first in-memory sequence. Its tail
+    // supplies the status even when a pipe continues in another process.
+    let mut status = 0;
+    let mut parent = !ts;
     while !stages.is_empty() {
         let mut spool = spooled_tempfile(SPOOL);
-        stages.remove(0).close(&mut spool)?;
+        let stage = stages.remove(0);
+        parent &= !matches!(stage, Stage::Program(..));
+        let code = stage.close(&mut spool)?;
+        if parent {
+            status = code;
+        }
         spool.rewind()?;
         if stages.is_empty() {
             io::copy(&mut spool, out)?;
@@ -409,5 +425,5 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
             pump(&mut stages, spool, out)?;
         }
     }
-    Ok(0)
+    Ok(status)
 }
