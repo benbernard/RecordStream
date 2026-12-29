@@ -293,6 +293,10 @@ def cases(Case, tmp):
         yield case(["multiplex", "-k", "a", *child], pair, "review six child " + child[0])
     yield case(["multiplex", "-k", "a", "recs-collate", "-a", "ct", "extra.json"],
                pair, "review six child with own file")
+    yield case(["collate", "-k", "g", "-a", "perc,0,n/v", "-a", "percmap,0 100,n/v"],
+               "".join(json.dumps({"g": i, "n": {"v": v}}) + "\n"
+                       for i, v in enumerate(["94", "0", "6.5", "1.0", "0007", "7up"])),
+               "review six singleton percentile numeric flags")
     segments = '{"i":1,"b":1,"e":1}\n{"i":2,"b":0,"e":0}\n{"i":3,"b":1,"e":1}\n'
     segment = ["recs-substream", "-b", "{{b}}", "-e", "{{e}}"]
     yield case(["multiplex", "-k", "g", *segment],

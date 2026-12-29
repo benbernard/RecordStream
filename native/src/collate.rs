@@ -1019,6 +1019,14 @@ impl Cell {
                         .unwrap_or_default();
                     if len > 1 {
                         promote(&mut v)
+                    } else if let Value::String(s) = &v {
+                        // Perl's numeric sort still inspects the sole
+                        // element. XS writes a canonical numeric string
+                        // through its floating point slot in that case.
+                        let number = Number::coerce(s);
+                        if !*PURE && number.to_string() == *s {
+                            v = number.float().into();
+                        }
                     }
                     v
                 };
