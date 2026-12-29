@@ -3149,6 +3149,82 @@ class Explorer(unittest.TestCase):
         self.assertEqual(bar, next(line.index("█") for line in last.splitlines() if "S409" in line))
 
 
+    @unittest.skipUnless(os.name == "posix", "Unix process groups")
+    def test_cancel_stage_process_group(self):
+        # Checking the grandchild's advisory lock works even before the OS
+        # has reaped its PID. A failed build cannot leave the probe running.
+        import fcntl
+        child = self.d / "writer.py"
+        child.write_text(
+            "import os, fcntl, pathlib, time\n"
+            "with open('working', 'w') as f:\n"
+            "    fcntl.flock(f, fcntl.LOCK_EX)\n"
+            "    pathlib.Path('owner').write_text(f'{os.getppid()} {os.getpgrp()}\\n')\n"
+            "    until = time.monotonic() + 40\n"
+            "    while time.monotonic() < until and pathlib.Path('writer.py').exists():\n"
+            "        time.sleep(.04)\n")
+        stage = self.d / "two-processes"
+        stage.write_text("#!/bin/sh\npython3 writer.py &\nwait\n")
+        stage.chmod(0o700)
+        self.start("-p", "!two-processes | totable", "events.jsonl")
+        self.see("running", "two-processes.*running", "totable.*stale")
+        parent, group = map(int, self.wait_file("owner").split())
+        self.log("parent and child process group", parent, group)
+        self.assertEqual(parent, group)
+        with (self.d / "working").open("r+") as lock:
+            with self.assertRaises(BlockingIOError):
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.keys("Escape")
+            self.see("stopped", "Cancelled", "two-processes.*stale")
+            until = time.monotonic() + 4
+            while True:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    self.assertLess(time.monotonic(), until, "child retained its open files")
+                    time.sleep(.035)
+
+
+    def test_chart_multi_series_padding(self):
+        rows = [
+            dict(stop="東京大阪名古屋", late=7, year=0),
+            dict(stop="Oslo", late=0, year=-1),
+            dict(stop="中央駅", late=-1, year=0),
+            dict(stop="Bern", late=6, year=8),
+        ]
+        for row in rows:
+            row["2025"] = row.pop("year")
+        data = self.d / "trains.jsonl"
+        data.write_text(jsonlines(rows))
+        args = ["tochart", "-k", "late,2025", "--label-key", "stop", "--width", "40",
+                "--title", "Report  2025", "--no-color"]
+        raw = subprocess.check_output(["./recs", *args], cwd=self.d, env=self.env,
+                                      input=data.read_bytes()).decode().splitlines()
+        self.assertEqual(len(raw), 12)
+
+        def verify(label, prompt, skip):
+            pane = self.see(label, prompt, "東京大阪名古屋", "Oslo", "中央駅", "Bern", "Report  2025")
+            body = [line.split("│")[-1][skip:] for line in pane.splitlines() if "│" in line]
+            at = next(i for i, line in enumerate(body) if "Report  2025" in line)
+            body = body[at:at + 12]
+            self.assertEqual(body[:4], raw[:4], "Title and numeric legend must retain their exact padding")
+            # First series labels use 7, 0, 3 or 0 extra display cells.
+            wide = [7, 0, 0, 0, 3, 0, 0, 0]
+            for i, extra in enumerate(wide, 4):
+                self.assertEqual(body[i], " " * (7 - extra) + raw[i], f"line {i + 1}")
+
+        self.start("-p", shlex.join(args), data.name)
+        verify("chart", "tochart.*12L cached", 1)
+        self.resize(156, 52)
+        self.keys("e")
+        verify("preview", "Output preview · 12 rows", 3)
+        self.keys("C-c")
+        self.quit()
+        self.start("-s", self.active()["sessionId"])
+        verify("again", "tochart.*12L cached", 1)
+
+
 if __name__ == "__main__":
     tests = unittest.TestSuite(Explorer(n) for n in unittest.defaultTestLoader.getTestCaseNames(Explorer)
                                if re.search(ARGS.filter, n))

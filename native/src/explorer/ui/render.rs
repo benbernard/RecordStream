@@ -426,6 +426,13 @@ impl View {
             }
             return result;
         }
+        let bars = display::Bars::cached(self.meta()).or_else(|| {
+            // A session created before width metadata can still display its
+            // original chart without executing any commands on resume.
+            (self.mode() == "text"
+                && command::bar_chart(&self.s["stages"][self.current()]["config"]))
+            .then(|| display::Bars::from_rows(self.page.start, &self.page.rows))
+        });
         let start = self.viewport_start().max(self.page.start);
         for i in start..start.saturating_add(h) {
             let Some(row) = self.page.get(i) else {
@@ -443,8 +450,8 @@ impl View {
                 );
             } else if self.mode() == "json" {
                 result.push(row.to_string())
-            } else if let Some(extra) = self.meta()["chartExtra"].as_u64() {
-                result.push(display::chart_line(text(row), extra as usize))
+            } else if let Some(layout) = bars {
+                result.push(layout.line(i, text(row)))
             } else {
                 result.push(text(row).to_owned())
             }
@@ -694,8 +701,8 @@ impl View {
                 0
             };
             for (i, v) in rows.iter().enumerate().skip(start).take(visible) {
-                let value = match (tab, sample.chart_extra) {
-                    (2, Some(extra)) => display::chart_line(text(v), extra),
+                let value = match (tab, sample.bars) {
+                    (2, Some(layout)) => layout.line(i, text(v)),
                     _ => join(v),
                 };
                 result.push(pad(

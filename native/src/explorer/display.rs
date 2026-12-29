@@ -28,41 +28,62 @@ pub fn width(value: &str) -> usize {
     UnicodeWidthStr::width(value)
 }
 
-// Native tochart right-aligns labels in UTF-16 units. For terminal display
-// only, find the two spaces before a bar and align the label in cells. Work
-// from the numeric end so labels themselves can contain spaces and blocks.
-fn bar_label(line: &str) -> Option<&str> {
-    let (left, number) = line.rsplit_once(' ')?;
-    number.parse::<f64>().ok()?;
-    let bar = left.trim_end_matches(' ');
-    let prefix = bar.trim_end_matches(['█', '▉', '▊', '▋', '▌', '▍', '▎', '▏']);
-    if prefix.len() != bar.len() {
-        prefix.strip_suffix("  ")
-    } else {
-        // Zero or negative values have an empty bar and two spaces before it.
-        (left.len() >= bar.len() + 2 && !bar.is_empty()).then_some(bar)
+// Native tochart pads labels in UTF-16 units. All bar glyphs and numeric
+// values occupy one terminal cell per unit. The difference between the
+// two widths of a whole row is therefore exactly the label correction,
+// even for a secondary series with a blank label or an empty bar.
+#[derive(Clone, Copy, Default)]
+pub struct Bars {
+    pub first: usize,
+    pub extra: usize,
+}
+
+impl Bars {
+    pub fn measure(&mut self, index: usize, row: &str) {
+        if row.is_empty() {
+            // Title and legend each end in an empty line. Bar rows always
+            // contain a numeric value, including zero and negative values.
+            self.first = index + 1;
+            self.extra = 0;
+            return;
+        }
+        let line = clean(row);
+        let needed =
+            width(line.trim_start_matches(' ')).saturating_sub(line.encode_utf16().count());
+        self.extra = self.extra.max(needed);
     }
-}
 
-/// Measure over the whole stage so the bars stay put when a wide label
-/// scrolls out of view. The longest label can require extra cells.
-pub fn chart_extra(value: &str) -> usize {
-    let line = clean(value);
-    bar_label(&line).map_or(0, |label| {
-        width(label.trim_start_matches(' ')).saturating_sub(label.encode_utf16().count())
-    })
-}
+    pub fn line(self, index: usize, row: &str) -> String {
+        let line = clean(row);
+        if index < self.first {
+            return line;
+        }
+        let units = line.encode_utf16().count();
+        let content = line.trim_start_matches(' ');
+        // Never allocate based on an unbounded value from a saved manifest.
+        let padding = (units + self.extra.min(units)).saturating_sub(width(content));
+        format!("{}{content}", " ".repeat(padding))
+    }
 
-pub fn chart_line(value: &str, extra: usize) -> String {
-    let line = clean(value);
-    let Some(label) = bar_label(&line) else {
-        return line;
-    };
-    let name = label.trim_start_matches(' ');
-    let units = label.encode_utf16().count();
-    // Bound allocation even for a damaged cache manifest.
-    let spaces = (units + extra.min(units)).saturating_sub(width(name));
-    format!("{}{name}{}", " ".repeat(spaces), &line[label.len()..])
+    pub fn from_rows(start: usize, rows: &[serde_json::Value]) -> Self {
+        let mut bars = Self::default();
+        for (i, row) in rows.iter().enumerate() {
+            bars.measure(start + i, super::model::text(row));
+        }
+        bars
+    }
+
+    pub fn save(self, meta: &mut serde_json::Value) {
+        meta["chartHeader"] = self.first.into();
+        meta["chartExtra"] = self.extra.into();
+    }
+
+    pub fn cached(meta: &serde_json::Value) -> Option<Self> {
+        Some(Self {
+            first: meta["chartHeader"].as_u64()? as usize,
+            extra: meta["chartExtra"].as_u64()? as usize,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -70,16 +91,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bar_labels_use_cells_and_preserve_title_and_values() {
-        let short = "   A  ███ 10";
-        let wide = "東京大駅  █▏ 11";
-        let extra = chart_extra(wide);
-        assert_eq!(extra, 4);
-        assert_eq!(chart_line(short, extra), "       A  ███ 10");
-        assert_eq!(chart_line(wide, extra), wide);
-        assert_eq!(chart_line("   A    0", extra), "       A    0");
-        assert_eq!(chart_line("  e\u{301}  █▌ 1.5", 0), "   e\u{301}  █▌ 1.5");
-        assert_eq!(chart_line("    North 2026", extra), "    North 2026");
-        assert_eq!(chart_line("   北  █▏ 20", 0), "  北  █▏ 20");
+    fn bar_labels_use_cells_and_preserve_headings_and_values() {
+        let mut chart = Bars::default();
+        let rows = [
+            "  North  2026",
+            "",
+            "  █ late  █ 2025",
+            "",
+            "   A  ███ 10",
+            "東京大駅  █▏ 11",
+            "   A    0",
+            "       -1",
+        ];
+        for (i, row) in rows.iter().enumerate() {
+            chart.measure(i, row);
+        }
+        assert_eq!(chart.first, 4);
+        assert_eq!(chart.extra, 4);
+        for (i, row) in rows[..4].iter().enumerate() {
+            assert_eq!(chart.line(i, row), *row);
+        }
+        assert_eq!(chart.line(4, rows[4]), "       A  ███ 10");
+        assert_eq!(chart.line(5, rows[5]), rows[5]);
+        assert_eq!(chart.line(6, rows[6]), "       A    0");
+        assert_eq!(chart.line(7, rows[7]), "           -1");
+        let plain = Bars::default();
+        assert_eq!(plain.line(0, "  e\u{301}  █▌ 1.5"), "   e\u{301}  █▌ 1.5");
+        assert_eq!(plain.line(0, "   北  █▏ 20"), "  北  █▏ 20");
+        assert_eq!(plain.line(0, "\x1b[2m   北\x1b[0m  █▏ 20"), "  北  █▏ 20");
     }
 }

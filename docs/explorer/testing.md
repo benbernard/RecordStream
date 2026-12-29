@@ -28,6 +28,8 @@ Each test has its own directory of `capture-pane` text files and a `keys.txt` tr
 
 The existing compatibility checks also run with Bun as a test harness. `native/tests/explorer.py` replays the original model, session, Vim and executor assertions through the Rust test executable. `native/tests/wiring.py` checks the native source connections. `native/tests/terminal.py` runs the original ten terminal smoke cases. The new tmux driver exercises the shipped executable, including the paged execution path and its subprocesses.
 
+On Unix, `cancel_stage_process_group` starts a command that holds an advisory file lock in a child process. It presses Esc, waits for the cancellation frame and acquires the lock. On Linux, `terminal_killed_with_running_child` also checks the separate case of killing Explorer while a command is running.
+
 ## Free-form sessions
 
 The [native session captures](captures/native-manual.md) include example inputs and keystrokes from three manual sessions during development. One parses a log, uses a Vim edit to change the status threshold from 400 to 500, compares the charts and forks a pretty-printed report. The second aggregates inventory from a TSV file, computes available units, inserts a threshold before the sort, forks to CSV and resumes the chart. The third follows the HTTP log exercise through a chart and a fork. The chart and table let you check the counts and totals by hand.
@@ -119,6 +121,8 @@ Another manual test started with a small CSV, opened an archive and switched bac
 `schema_alignment_and_spotlight` checks one-, two- and three-digit percentages, long names and wide characters. It opens Field Spotlight directly from the schema, then filters and groups records.
 
 In a manual test of train delays, the bars for 서울역 and 中央駅 started three cells farther right than the bars for the other stations. `chart_label_cells` checks the starting column in the inspector, argument preview and resumed session. It also compares the original chart bytes with a shell export and the output of a downstream `cat`.
+
+The ninth review extended this to multiple series. `chart_multi_series_padding` checks a wide label followed by zero and negative values, with a numeric field name in the legend. It compares every visible line against the raw chart with the expected terminal padding. `chart_label_outside_page` checks that scrolling past the widest label keeps the bars in the same column.
 
 ## Compatibility choices
 

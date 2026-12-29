@@ -35,7 +35,7 @@ pub struct Preview {
     pub input: Vec<V>,
     pub input_note: String,
     pub output: Vec<V>,
-    pub chart_extra: Option<usize>,
+    pub bars: Option<display::Bars>,
     pub warning: Option<String>,
     pub message: String,
 }
@@ -184,10 +184,14 @@ impl Worker {
             cmd.stdin(Stdio::null());
         }
         cmd.stdout(file.reopen()?).stderr(err.try_clone()?);
-        #[cfg(target_os = "linux")]
+        #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
             cmd.process_group(0);
+        }
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::process::CommandExt;
             // A hard kill bypasses Job::drop. Ask Linux to terminate the
             // child if its spawning thread disappears, including the race
             // between fork and installing the parent-death signal.
@@ -219,7 +223,7 @@ impl Worker {
             let timed_out = matches!(mode, RunMode::Preview | RunMode::PreviewFile)
                 && started.elapsed() > Duration::from_secs(3);
             if timed_out || self.check().is_err() {
-                #[cfg(target_os = "linux")]
+                #[cfg(unix)]
                 // SAFETY: this unreaped child was put in its own process group
                 // at spawn, so the negative PID addresses only that group.
                 unsafe {
@@ -409,20 +413,19 @@ impl Plan {
         } else {
             path.file_name().and_then(|n| n.to_str())
         };
-        let mut bar = (rendered && command::bar_chart(cfg)).then_some(0);
+        let mut bar = (rendered && command::bar_chart(cfg)).then(display::Bars::default);
         let scanned = data::scan(&path, rendered, start, |sample| match sample {
-            data::Scan::Check(bytes) => {
+            data::Scan::Check(i, bytes) => {
                 worker.check()?;
-                if let Some(extra) = &mut bar {
+                if let Some(layout) = &mut bar {
                     let line = String::from_utf8_lossy(bytes);
-                    *extra =
-                        (*extra).max(display::chart_extra(line.trim_end_matches(['\r', '\n'])));
+                    layout.measure(i, line.trim_end_matches(['\r', '\n']));
                 }
                 Ok(())
             }
             data::Scan::Sample(mut meta) => {
-                if let Some(extra) = bar {
-                    meta["chartExtra"] = extra.into();
+                if let Some(layout) = bar {
+                    layout.save(&mut meta);
                 }
                 worker.send(Event::Sample(self.tag(step, meta, token)))
             }
@@ -446,8 +449,8 @@ impl Plan {
             }
         }
         let mut meta = self.tag(step, scanned, token);
-        if let Some(extra) = bar {
-            meta["chartExtra"] = extra.into();
+        if let Some(layout) = bar {
+            layout.save(&mut meta);
         }
         if let Some(message) = warning {
             meta["warning"] = message.into();
@@ -624,11 +627,7 @@ pub fn preview(
                 command::text_output(&cfg),
             )?;
             if command::bar_chart(&cfg) {
-                view.chart_extra = view
-                    .output
-                    .iter()
-                    .map(|v| display::chart_extra(super::model::text(v)))
-                    .max();
+                view.bars = Some(display::Bars::from_rows(0, &view.output));
             }
             Ok(())
         })();
