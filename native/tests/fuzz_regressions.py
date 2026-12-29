@@ -337,6 +337,16 @@ def cases(Case, tmp):
         yield case(["toptable", "-y", "y", "--recs", *flags],
                    table_rows[0] + '{"x":"p","y":2,"m":"down"}\n',
                    "review seven pivot scalar " + flags[1])
+    checks = '{"id":1,"l":1}\n{"id":2}\n{"id":3,"l":1}\n'
+    for test in ['exists $r->{l}', 'scalar keys %$r > 1', '!grep { !defined $_ } ($r->{l})']:
+        assertion = ["recs-assert", test]
+        for label, args in [
+            ("standalone", ["assert", test]),
+            ("first", ["chain", *assertion, "|", "recs-collate", "-a", "ct"]),
+            ("last", ["chain", "recs-grep", "1", "|", *assertion]),
+            ("group", ["multiplex", "-k", "id", *assertion]),
+        ]:
+            yield case(args, checks, f"review seven assertion {label} {test}")
     fk_data = tmp / "review-seven.json"
     fk_data.write_text(pair)
     for cmd in [["annotate", "-k", "a"], ["xform"], ["grep"], ["eval"]]:

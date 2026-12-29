@@ -297,7 +297,19 @@ pub fn parse(args: &[String]) -> Option<Operation> {
         let lines = y.ordered(&orders);
         if records {
             for (j, tuple) in &lines {
-                let mut r: Row = y.names.iter().cloned().zip(tuple.iter().cloned()).collect();
+                // Hash lookups stringify integer axis keys in PP and JSON::XS.
+                let mut r: Row = y
+                    .names
+                    .iter()
+                    .cloned()
+                    .zip(tuple.iter().map(|v| {
+                        if *crate::value::PURE && matches!(v, Value::Number(Number::Int(_))) {
+                            Value::String(v.text())
+                        } else {
+                            v.clone()
+                        }
+                    }))
+                    .collect();
                 if x.names.is_empty() {
                     eprintln!("Use of uninitialized value $last_x_value in hash element");
                     r.insert(String::new(), "".into());
@@ -332,6 +344,9 @@ pub fn parse(args: &[String]) -> Option<Operation> {
         for (r, (j, _)) in lines.iter().enumerate() {
             for (c, (i, _)) in cols.iter().enumerate() {
                 if let Some(v) = cells.get(&(*i, *j)) {
+                    if v.is_null() {
+                        eprintln!("Use of uninitialized value $l in numeric gt (>)");
+                    }
                     table[top + r][left + c] = v.text()
                 }
             }

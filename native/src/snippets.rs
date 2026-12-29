@@ -945,7 +945,7 @@ impl Runner {
         filename: &str,
         phase: &str,
         out: &mut impl Write,
-    ) -> io::Result<i32> {
+    ) -> io::Result<()> {
         let o = &self.options;
         // TS counts input records. Perl counts snippet executions, so a
         // cached annotation must not advance its $line.
@@ -993,7 +993,7 @@ impl Runner {
                     result.extend(changes.clone());
                 }
                 emit(out, &result, filename, &o.filename)?;
-                return Ok(0);
+                return Ok(());
             }
         }
         if phase == "code" && !o.typescript {
@@ -1050,7 +1050,7 @@ impl Runner {
                 self.stopped = true;
                 self.pending.clear();
             }
-            return Ok(0);
+            return Ok(());
         }
         let value = result.remove("value");
         if phase == "code" {
@@ -1120,7 +1120,9 @@ impl Runner {
                         if o.verbose {
                             eprintln!("Record: $r = {}", Value::Object(mutated));
                         }
-                        return Ok(255);
+                        // A failed assertion must abort the enclosing chain or multiplex
+                        // before any later row or partial aggregate can escape.
+                        return Err(crate::status_error(255));
                     }
                     emit(out, &mutated, filename, &o.filename)?;
                 }
@@ -1147,12 +1149,15 @@ impl Runner {
                     if o.pass {
                         emit(out, row, filename, &o.filename)?
                     }
-                    return crate::generate::generate(
+                    return match crate::generate::generate(
                         &value.unwrap_or_default().text(),
                         &o.key,
                         row,
                         out,
-                    );
+                    )? {
+                        0 => Ok(()),
+                        code => Err(crate::status_error(code)),
+                    };
                 }
                 "generate" => {
                     if o.pass {
@@ -1198,9 +1203,9 @@ impl Runner {
         for r in objects(result.remove("input")).into_iter().rev() {
             self.pending.push_front((r, filename.into()));
         }
-        Ok(0)
+        Ok(())
     }
-    fn drain(&mut self, finish: bool, out: &mut impl Write) -> io::Result<i32> {
+    fn drain(&mut self, finish: bool, out: &mut impl Write) -> io::Result<()> {
         let after = if self.options.mode == "xform" && !finish {
             self.options.after
         } else {
@@ -1208,16 +1213,13 @@ impl Runner {
         };
         while self.pending.len() > after {
             let (row, file) = self.pending.pop_front().unwrap();
-            let code = self.evaluate(&row, &file, "code", out)?;
-            if code != 0 {
-                return Ok(code);
-            }
+            self.evaluate(&row, &file, "code", out)?;
             if self.options.mode == "xform" && self.options.before > 0 {
                 self.before.push_front(row);
                 self.before.truncate(self.options.before);
             }
         }
-        Ok(0)
+        Ok(())
     }
     pub fn run(mut self, out: &mut impl Write) -> io::Result<i32> {
         if !self.options.pre.is_empty() {
@@ -1301,26 +1303,20 @@ impl Runner {
                 }
                 // A Perl snippet can read more lines. Give its callbacks the
                 // active reader, not a second reader past the buffered bytes.
-                let code = if name == "-" && self.options.language == Language::Perl {
+                if name == "-" && self.options.language == Language::Perl {
                     self.vm.borrow_mut().active_stdin = Some(input);
                     let status = self.drain(false, out);
                     input = self.vm.borrow_mut().active_stdin.take().unwrap();
                     status?
                 } else {
                     self.drain(false, out)?
-                };
-                if code != 0 {
-                    return Ok(code);
                 }
                 if self.stopped {
                     break 'files;
                 }
             }
         }
-        let code = self.drain(true, out)?;
-        if code != 0 {
-            return Ok(code);
-        }
+        self.drain(true, out)?;
         if !self.options.post.is_empty() {
             self.evaluate(&Row::new(), "-", "post", out)?;
             self.drain(true, out)?;
