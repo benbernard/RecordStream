@@ -639,7 +639,10 @@ impl View {
                 continue;
             }
             match data::stamp(Path::new(file)) {
-                Err(_) => last_missing = Some(index.max(last_missing.unwrap_or(index))),
+                Err(_) => {
+                    let last = num(&dependency["lastIndex"]).clamp(index, ids.len() - 1);
+                    last_missing = Some(last.max(last_missing.unwrap_or(last)));
+                }
                 Ok(stamp) if stamp != dependency["stamp"] => {
                     first_changed = Some(index.min(first_changed.unwrap_or(index)));
                 }

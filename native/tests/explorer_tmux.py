@@ -712,6 +712,23 @@ class Explorer(unittest.TestCase):
         self.keys("Escape", "Escape")
         self.see("cancelled", "empty pipeline", "東京", absent=("Edit:", "not-a-sort", "ERROR"))
 
+    def test_reverse_tab_at_each_panel(self):
+        self.csv()
+        self.keys("BTab", "j", "l")
+        self.see("choose", "▸ Inspector", "Column name", "Paris")
+        self.keys("BTab")
+        self.see("left", "▸ Pipeline", absent=("Column name",))
+        self.keys("Enter")
+        self.see("row", "▸ Inspector", "row 2/3", absent=("Column name",))
+        self.keys("BTab", "a", "sort", "Enter", "-k name")
+        self.see("preview", "Edit: sort", "Output preview · 3 rows")
+        self.keys("BTab", "Enter")
+        self.see("sorted", "Record #1", "Paris", absent=("東京",))
+        self.keys("q", "BTab", "Enter")
+        self.see("original", "Record #1", "東京", absent=("Paris",))
+        self.keys("q", "BTab", "Enter")
+        self.see("applied", "2 sort.*3 cached", "▸ Pipeline")
+
     def test_external_opt_in(self):
         stage = self.d / "observe"
         stage.write_text('#!/bin/sh\necho run >> calls\ncat\n')
@@ -2502,6 +2519,25 @@ class Explorer(unittest.TestCase):
         self.quit()
         self.start("-s", self.active()["sessionId"])
         self.see("resumed", "4 lines", "Paris", "東京")
+
+    def test_repeated_stage_input(self):
+        extra = self.d / "events2.jsonl"
+        extra.write_text('{"name":"Pisa","price":5}\n')
+        self.start("-p", "sort -k name - events2.jsonl | sort -k price events2.jsonl - | totable",
+                   "orders.csv")
+        self.see("twice", "sort.*4 cached", "sort.*5 cached", "7 lines", "Pisa")
+        original = self.tokens()
+        first = self.active_stages()[0]["id"]
+        extra.unlink()
+        self.keys("k", "r")
+        self.see("offline", "keeping saved output", "5 records", absent=("ERROR",))
+        self.assertEqual(self.tokens(), original)
+        extra.write_text('{"name":"Seattle","price":9}\n')
+        self.keys("End", "r")
+        frame = self.see("restored", "7 lines", "Seattle", absent=("Pisa", "ERROR"))
+        self.assertEqual(frame.count("Seattle"), 2)
+        self.assertEqual(self.tokens()[first], original[first])
+        self.compare_exports(chain=False)
 
     def test_stage_input_offline_with_cache_gap(self):
         extra = self.d / "added.jsonl"

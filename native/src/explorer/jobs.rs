@@ -539,19 +539,25 @@ impl Plan {
         let mut meta = self.tag(step, scanned, token);
         // A pinned result may outlive unpinned steps above it. Carry their
         // file dependencies with it, using positions shared by cloned forks.
-        let mut inputs = self.upstream["stageInputs"].clone();
+        let mut inputs = self.upstream["stageInputs"]
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
         for (file, stamp) in execution.inputs {
-            if data::stamp(Path::new(&file))? != stamp {
+            let input = inputs
+                .entry(file.clone())
+                .or_insert_with(|| json!({"index":self.index, "stamp":stamp}));
+            if data::stamp(Path::new(&file))? != stamp || input["stamp"] != stamp {
                 return Err(io::Error::other(
                     "Stage input changed during execution. Press r to reload.",
                 ));
             }
-            if inputs.get(&file).is_none() {
-                inputs[file] = json!({"index":self.index, "stamp":stamp});
-            }
+            // Rebuild from the first read on change. If a file goes
+            // offline, preserve a result that includes its last read.
+            input["lastIndex"] = self.index.into();
         }
-        if !inputs.is_null() {
-            meta["stageInputs"] = inputs;
+        if !inputs.is_empty() {
+            meta["stageInputs"] = V::Object(inputs);
         }
         if let Some(layout) = bar {
             layout.save(&mut meta);
