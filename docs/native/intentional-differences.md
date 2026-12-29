@@ -11,6 +11,9 @@ show what each program produced.
   successive values `1e18, 3e18, 5e18, 7e18` and joining to `2e18`
   returns three matches. Perl 5.38 can drop the first. Ordering the same
   four values differently can also change how Perl prints a sum and mean.
+  A comparison keeps all the digits of integer microseconds. For example,
+  `1700000000123456` and `1700000000123458` remain distinct in JSON even
+  if Perl prints both as `1.70000000012346e+15`.
   [The arithmetic tests](../../native/tests/arithmetic.py) use exact decimal
   calculations for these cases.
 * **Arithmetic operands.** Reading a quoted number in a native arithmetic

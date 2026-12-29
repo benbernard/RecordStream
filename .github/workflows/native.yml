@@ -50,6 +50,7 @@ jobs:
         if: matrix.platform == 'linux-x64'
         run: |
           python native/tests/sqlite.py
+          python native/tests/session.py
           python native/tests/standalone.py --report standalone.json
           python native/tests/perl_api.py --report perl-api.json
           python native/tests/legacy.py --report legacy.json

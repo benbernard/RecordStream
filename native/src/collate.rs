@@ -1864,6 +1864,11 @@ enum Level {
         cube: bool,
     },
     Window(usize),
+    Session {
+        time: String,
+        gap: f64,
+        field: String,
+    },
 }
 impl Level {
     fn parse(s: &str, dl: bool, js: bool) -> Option<Self> {
@@ -1877,6 +1882,31 @@ impl Level {
             return None;
         }
         match (op, args.as_slice()) {
+            ("session", [key, limit, ..]) if args.len() <= 3 => {
+                let field = args
+                    .get(2)
+                    .copied()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("session");
+                if key.is_empty()
+                    || key.starts_with(['@', '!'])
+                    || limit.starts_with('-')
+                    || limit.trim() != *limit
+                    || field.starts_with(['@', '!', '#'])
+                    || matches!(field, "" | "constructor" | "prototype" | "__proto__")
+                    || field.contains(['/', '\\'])
+                {
+                    return None;
+                }
+                let gap = serde_json::from_str::<serde_json::Number>(limit)
+                    .ok()?
+                    .as_f64()?;
+                Some(Self::Session {
+                    time: key.to_string(),
+                    gap,
+                    field: field.into(),
+                })
+            }
             ("window", [n]) => Some(Self::Window(n.trim().parse().ok()?)),
             ("keyperfect" | "key" | "cubekeyperfect" | "cubekey", [k]) => {
                 let source = Input::parse(k, dl, js)?;
@@ -1925,6 +1955,13 @@ struct Bucket {
     state: Vec<Cell>,
     history: VecDeque<(u64, Row)>,
     groups: LinkedHashMap<GroupKey, Bucket>,
+    session: Option<Box<Session>>,
+}
+
+struct Session {
+    last: f64,
+    number: u64,
+    child: Bucket,
 }
 impl Bucket {
     fn emit(&mut self, plan: &Plan, out: &mut impl Write) -> io::Result<()> {
@@ -2138,6 +2175,50 @@ impl Bucket {
         };
         match first {
             Level::Keys(_) => unreachable!(),
+            Level::Session { time, gap, field } => {
+                if row.contains_key(field) || self.keys.contains_key(field) {
+                    return Err(io::Error::other("Session field already exists"));
+                }
+                let t = crate::expr::path(row, time)
+                    .and_then(Value::as_number)
+                    .map(Number::float)
+                    .filter(|n| n.is_finite())
+                    .ok_or_else(|| io::Error::other("Expected a numeric timestamp"))?;
+                if self.session.as_ref().is_some_and(|s| t < s.last) {
+                    return Err(io::Error::other("Decreasing timestamp"));
+                }
+                if self.session.as_ref().is_none_or(|s| t - s.last > *gap) {
+                    let number = if let Some(previous) = self.session.take() {
+                        previous.child.finish(plan, rest, out)?;
+                        previous.number + 1
+                    } else {
+                        1
+                    };
+                    let mut child = Bucket {
+                        keys: self.keys.clone(),
+                        ..Default::default()
+                    };
+                    child.keys.insert(field.clone(), number.into());
+                    self.session = Some(Box::new(Session {
+                        last: t,
+                        number,
+                        child,
+                    }));
+                }
+                let session = self.session.as_mut().unwrap();
+                session.last = t;
+                let mut event = row.clone();
+                event.insert(field.clone(), session.number.into());
+                // The session label belongs to a new top-level record. Refreshing
+                // the input ID would replace this copy and discard the label.
+                // Cloned nested fields retain their own shared identities.
+                let event_id = if id == 0 {
+                    0
+                } else {
+                    Value::new_id(plan.originals || plan.incremental)
+                };
+                session.child.push(plan, rest, event_id, &event, out)?;
+            }
             Level::Window(n) => {
                 let mut member = row.clone();
                 if crate::value::is_intermediate() {
@@ -2256,6 +2337,9 @@ impl Bucket {
     }
     fn finish(mut self, plan: &Plan, levels: &[Level], out: &mut impl Write) -> io::Result<()> {
         if let Some((_, rest)) = levels.split_first() {
+            if let Some(session) = self.session.take() {
+                session.child.finish(plan, rest, out)?;
+            }
             for (_, child) in self.groups {
                 child.finish(plan, rest, out)?
             }
@@ -2694,8 +2778,20 @@ impl Aggregate {
         self.root.push(&self.plan, &self.levels, id, &record, out)
     }
     pub fn finish(self, out: &mut impl Write) -> io::Result<()> {
-        self.root
-            .finish(&self.plan, if self.bound { &self.levels } else { &[] }, out)?;
+        self.root.finish(
+            &self.plan,
+            if self.bound
+                || self
+                    .levels
+                    .iter()
+                    .any(|l| matches!(l, Level::Session { .. }))
+            {
+                &self.levels
+            } else {
+                &[]
+            },
+            out,
+        )?;
         if let Some(factory) = self.plan.subcommand {
             factory.flush()?;
         }

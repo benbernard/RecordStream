@@ -535,6 +535,7 @@ pub fn registry_error(cmd: &str, flags: &[String]) -> std::io::Result<Option<i32
                 ("deaggregator", "unhash") => (2..=3).contains(&got),
                 ("deaggregator", "unarray") | ("clumper", "keylru") => got == 2,
                 ("deaggregator", "split") => got == 3,
+                ("clumper", "session") => (2..=3).contains(&got),
                 ("clumper", "window" | "keyperfect" | "cubekeyperfect") => got == 1,
                 (
                     "aggregator",
