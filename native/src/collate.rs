@@ -33,6 +33,11 @@ impl Input {
             return Self::parse(code, true, js);
         }
         let code = code.trim().trim_end_matches(';').trim_end();
+        // Inline snippet delimiters are checked before Perl compiles the
+        // key expression. Do not interpret an incomplete snippet as a key.
+        if code.matches("<<").count() > code.matches(">>").count() {
+            return None;
+        }
         let body = *split_terms(code, ';').last()?;
         let init = code.strip_suffix(body)?.trim();
         if init.is_empty() {

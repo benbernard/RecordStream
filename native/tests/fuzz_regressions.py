@@ -1098,6 +1098,16 @@ def cases(Case, tmp):
     ]):
         yield case(["collate", "-A", f"r=for_field(qr/^t/, {template})"],
                    '{"tx":3,"ty":4}\n{"tx":5,"ty":1}\n', f"review twenty two field factory {i}")
+    yield case(["collate", "-K", "n=<<CODE\nlen({{g}})\nCODE", "-a", "ct"],
+               '{"g":"x"}\n', "review twenty two unterminated key snippet")
+    if perl and subprocess.run(
+        [perl, "-MApache::Log::Parser", "-e", "1"], capture_output=True
+    ).returncode == 0:
+        yield case(["fromapache", "--strict"],
+                   "".join(f'1.2.3.4 - - [02/Feb/2021:10:00:00 +0530] "{req}" 200 42\n'
+                           for req in ("GET /x HTTP/2", "POST / HTTP/2.0", "GET  /no-protocol",
+                                       "GET /with spaces HTTP/1.1", "GET /odd HTTP/10.1")),
+                   "review twenty two strict Apache protocol")
     yield case(["collate", "-A",
                 'r=for_field(qr/^t/, qr/^w/, <<$f1 lt $f2 ? cov($f1,$f2) : ct()>>)'],
                '{"tx":3,"ty":4,"w":7}\n{"tx":5,"ty":1,"w":8}\n', "review twenty two pair factory")

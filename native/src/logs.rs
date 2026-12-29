@@ -189,21 +189,37 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
             if row.contains_key("vhost") && formats.is_empty() && !strict {
                 return Some(Flow::Next);
             }
-            let Some((method, rest)) = request.split_once(' ') else {
-                return Some(Flow::Next);
+            let (method, path, proto) = if strict {
+                // Apache::Log::Parser strips only a final HTTP/d.d token.
+                // All other suffixes remain part of the request path.
+                let (req, proto) = request
+                    .rsplit_once(' ')
+                    .filter(|(_, v)| {
+                        matches!(
+                            v.strip_prefix("HTTP/").map(str::as_bytes),
+                            Some([b'0'..=b'9', b'.', b'0'..=b'9'])
+                        )
+                    })
+                    .map_or((request.as_str(), None), |(req, proto)| (req, Some(proto)));
+                let Some((method, path)) = req.split_once(char::is_whitespace) else {
+                    return Some(Flow::Next);
+                };
+                (method, path.trim_start(), proto)
+            } else {
+                let Some((method, rest)) = request.split_once(' ') else {
+                    return Some(Flow::Next);
+                };
+                let Some((path, proto)) = rest.rsplit_once(' ') else {
+                    return Some(Flow::Next);
+                };
+                if path.contains(' ') || !proto.starts_with("HTTP/") || path.is_empty() {
+                    return Some(Flow::Next);
+                }
+                (method, path, Some(proto))
             };
-            let Some((path, proto)) = rest.rsplit_once(' ') else {
-                return Some(Flow::Next);
-            };
-            if !strict && path.contains(' ') {
-                return Some(Flow::Next);
-            }
-            if !proto.starts_with("HTTP/") || path.is_empty() {
-                return Some(Flow::Next);
-            }
-            for (k, v) in [("method", method), ("path", path), ("proto", proto)] {
-                row.insert(k.into(), v.into());
-            }
+            row.insert("method".into(), method.into());
+            row.insert("path".into(), path.into());
+            row.insert("proto".into(), proto.into());
         }
         if let Some(parser) = &parser {
             let ua = row
