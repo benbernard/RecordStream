@@ -1297,6 +1297,58 @@ examples passed. In one, input groups `a, b, a` received line numbers
 Of 104 Perl snippet probes, only a reference address differed. The
 review did not cover remote services, large files or other platforms.
 
+### Twenty-seventh independent review
+
+A new reviewer compared
+[adf76ea](https://github.com/benbernard/RecordStream/tree/adf76ea0495a461dc65c197178a3a2d51dff9674)
+(SHA-256 `b65e0102153c3f2ec5b26813f34353279e408c7c1f75f0780609ddcde248d652`)
+with both CLIs, using seed 289934639. Across 400 initial cases and 79
+follow-ups, 90 Perl versus Rust comparisons differed on output, exit
+status or files and 75 on diagnostics alone. TypeScript differed in 441
+cases. **One high and four medium issues** remained in the domain
+language. The counts below refer to comparisons, some of which ran
+several commands.
+
+| Severity | Cases | Finding and change |
+|---|---:|---|
+| High | 16 | Captured names could collide with interpreter variables or fold operands. For example, `my $code=4; sum(<<code\|{{tb}}*$code>>)` returned 0 for inputs 3, 9, 1. Compile outside the worker's lexical scope and bind only the operands available in each phase. The sum is now 52. |
+| Medium | 5 | A setup variable unused by a fold could cause rejection. Run setup independently of the choice of native or interpreted operands. |
+| Medium | 6 | A loop, conditional or `BEGIN` block could hide a captured variable. Retain the Perl closure built in that scope. |
+| Medium | 8 | Some nested `for_field` transformations returned the snippet text. Evaluate the quoting layer before compiling the inner expression. |
+| Medium | 2 | A captured split delimiter was used literally as a variable name. Evaluate the delimiter and the deferred input in one scope. |
+
+The first replay on [341fc73](https://github.com/benbernard/RecordStream/tree/341fc7373d4419bfed7bce853db9560fd43888d6)
+matched on all 37 high and medium cases. I then tried 28 additional
+combinations of computed expressions, variable scopes and quoting.
+Eleven differed from Perl. In one, a callback saw an uncaptured lexical.
+In another, a loop variable named `$a` was hidden by a fold operand
+during the map phase. The computed plan now retains only the named
+references and passes operands only when supplied by the caller.
+All 28 are included in the differential suite. On
+[ca0592c](https://github.com/benbernard/RecordStream/tree/ca0592c9b077a3667d32ab5bc50486f7ee44e221)
+all 28 matched across four Perl encoder configurations. All 37 high and
+medium comparisons also matched on replay.
+
+Fifteen follow-ups redirected trace output into the result stream. They
+are recorded as harness artifacts. The reviewer repeated the probes with
+separate diagnostics and also corrected the shell quoting for three setup
+forms. A partial stream set was discarded and rerun in full. Sixty-three
+comparisons had no output or only usage text on both sides. The review
+included a successful SQLite write and two reads, and a multiplex test
+with groups `e, w, e, w` and line numbers `1, 1, 2, 2`. It did not test
+remote databases, feeds, packet capture, rendering or other platforms.
+
+Of the 81 open comparisons, 76 differ only in diagnostic text.
+Two invalid expressions fail with different exit codes, and Perl timed out
+on two probes with nested angle delimiters. A filename beginning with a
+pipe is treated as a literal path. Perl can execute it through a shell.
+That incompatibility remains open. During malformed UTF-8 tests, streaming
+commands could emit a valid prefix before status 2. A new SQLite table was
+absent after rollback. Invalid argument bytes produced usage status 1.
+A computed floating value such as `2**60` now keeps its floating type
+across the interpreter connection, including when used by `concat` or
+`array`.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -1313,9 +1365,9 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Reviews ten through twenty-six were replayed on `a4bb344`, `101edf1`,
+Reviews ten through twenty-seven were replayed on `a4bb344`, `101edf1`,
 `72326c7`, `a592fda`, `78bd2a7`, `33aa15a`, `c30d2a6`, `a0248a8`, `14fec1b`,
-`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2` and `adf76ea` respectively.
+`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea` and `ca0592c` respectively.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -1348,6 +1400,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 24 | 19 | 64 | 79 |
 | 25 | 33 | 38 | 85 |
 | 26 | 36 | 29 | 89 |
+| 27 | 42 | 42 | 81 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes
