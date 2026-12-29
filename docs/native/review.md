@@ -2738,6 +2738,43 @@ exit successfully after its producer has rejected a record. In `kd/2`
 the consumer printed a count of 1 instead of 3. Check the producer's
 status too, for example with Bash's `set -o pipefail`.
 
+### Fifty-fifth independent review
+
+A new reviewer ran 396 initial comparisons and 80 follow-ups against
+[d3dd7cb](https://github.com/benbernard/RecordStream/tree/d3dd7cbe760140c49c335a0155b7c4da5d55a8c4)
+(SHA-256 `aa810c96ae53e5893531d6766e15861edc738560d60a4cecb9c9a75b43206b51`,
+seed 35745185). All 476 reported Rust, 150 also used a Perl worker and
+none timed out. Of 109 standalone native expressions, 12 returned errors.
+The reviewer counted 381 TypeScript differences ignoring diagnostics
+and field order. The counts include invalid probes. In particular, 41
+cases in set A and one smoke case used an invalid aggregator separator.
+Most were repeated with corrected arguments.
+
+**One medium finding, no high findings.** The round 54 examples passed.
+In 26 other cases, Perl and Rust differed on when a number acquired a
+second representation. In `ke/1`, two records with the same integer key
+`7000000000000000` and weights 1 and 10 survived `grep '{{v}} < {{u}}'`.
+A pipe into `collate -k u -a ct -a sum,w` produced separate groups instead
+of a sum of 11 because only one instance of the key became `7e+15`.
+
+[4270632](https://github.com/benbernard/RecordStream/tree/4270632324c58394e86db6436b550620d284335f)
+distinguishes whole floating operands below 2^53 from fractional and
+larger operands. It accounts for overflow in multiplication and waits
+for the result of a nested expression before converting a field on
+its left. The regression tests group after multiplication, division
+and comparison with a quotient, in both input orders. When a shell
+stage cannot start, the reader now attempts to decode the preceding
+output as records. This prevents an invalid pipeline from printing
+the entire table.
+
+Of 151 disagreements, **28 matched exactly, 36 were intended and 87
+remain open**. All 26 medium examples and two number spellings match.
+The open cases include 84 diagnostic text differences, two missing
+warnings and one whole-number spelling in a Perl snippet. We open
+`>out` as a literal filename. In `c/8`, inserting an earlier `7e18`
+record changed Perl's grouping of `2e15` after a comparison with 12.
+The native result stays the same for those records in either order.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -2754,9 +2791,9 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Reviews ten through fifty-four were replayed on `a4bb344`, `101edf1`,
+Reviews ten through fifty-five were replayed on `a4bb344`, `101edf1`,
 `72326c7`, `a592fda`, `78bd2a7`, `33aa15a`, `c30d2a6`, `a0248a8`, `14fec1b`,
-`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5`, `aedd513`, `0cfb7eb`, `34f135c`, `aa6fd4d`, `8376d97`, `732465a`, `001f91f`, `35a9749`, `f564133`, `b9e0c60`, `8c1d696`, `6e0119f`, `04cc3c6`, `3def844`, `ffc46bd`, `6e7e168`, `1f00b84`, `279c059`, `15a6cac`, `969c4e6`, `6d66218` and `d3dd7cb` respectively.
+`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5`, `aedd513`, `0cfb7eb`, `34f135c`, `aa6fd4d`, `8376d97`, `732465a`, `001f91f`, `35a9749`, `f564133`, `b9e0c60`, `8c1d696`, `6e0119f`, `04cc3c6`, `3def844`, `ffc46bd`, `6e7e168`, `1f00b84`, `279c059`, `15a6cac`, `969c4e6`, `6d66218`, `d3dd7cb` and `4270632` respectively.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -2817,6 +2854,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 52 | 38 | 55 | 58 |
 | 53 | 32 | 44 | 67 |
 | 54 | 24 | 30 | 71 |
+| 55 | 28 | 36 | 87 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes
