@@ -355,6 +355,17 @@ def cases(Case, tmp):
         yield case([cmd, "-k", "!m!d2!"], checks, f"review seven invalid key group {cmd}")
     fk_data = tmp / "review-seven.json"
     fk_data.write_text(pair)
+    missing = str(tmp / "review-seven-absent")
+    for n, stage in enumerate([
+        ["recs-assert", "exists $r->{l}", missing],
+        ["recs-xform", "-e", "{{b}}=1", str(fk_data), missing],
+        ["recs-grep", "{{id}}", missing],
+        ["recs-sort", "-k", "id", missing, "|", "recs-topn", "-n", "1"],
+        ["recs-fromcsv", "--header", missing, "|", "recs-topn", "-n", "1"],
+        ["recs-annotate", "-k", "a", "{{b}}=1", missing, str(fk_data)],
+        ["recs-grep", "1", str(fk_data), missing, str(fk_data), "|", "recs-tocsv"],
+    ]):
+        yield case(["chain", *stage], checks, f"review seven missing file {n}")
     for cmd in [["annotate", "-k", "a"], ["xform"], ["grep"], ["eval"]]:
         yield case([*cmd, "-fk", "fn", "{{o}}=1", str(fk_data)], "",
                    "review seven single dash filename " + cmd[0])

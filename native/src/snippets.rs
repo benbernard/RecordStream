@@ -133,6 +133,9 @@ struct Options {
 }
 impl Options {
     fn parse(args: &[String]) -> Option<Self> {
+        Self::parse_args(args, true)
+    }
+    fn parse_args(args: &[String], read_scripts: bool) -> Option<Self> {
         let mut o = Options {
             mode: args[0].clone(),
             key: "_chain".into(),
@@ -159,7 +162,14 @@ impl Options {
             match flag {
                 "--lang" | "-l" => o.language = Language::parse(val()?)?,
                 "-e" | "--expr" => code.push(val()?.to_string()),
-                "-E" | "--snippet-file" => code.push(std::fs::read_to_string(val()?).ok()?),
+                "-E" | "--snippet-file" => {
+                    let path = val()?;
+                    code.push(if read_scripts {
+                        std::fs::read_to_string(path).ok()?
+                    } else {
+                        String::new()
+                    });
+                }
                 "-M" | "-m" => {
                     let module = val()?;
                     let (name, imports) = module
@@ -867,6 +877,10 @@ pub struct Runner {
     stopped: bool,
 }
 impl Runner {
+    // Do not open an -E script twice. It can be a FIFO.
+    pub fn stage_files(args: &[String]) -> Option<Vec<String>> {
+        Some(Options::parse_args(args, false)?.files)
+    }
     pub fn for_stage(args: &[String]) -> Option<Self> {
         let mut options = Options::parse(args)?;
         options.stage = true;

@@ -222,7 +222,7 @@ pub fn sources(args: &[String]) -> Option<(Vec<String>, Vec<String>, Option<Stri
         "delta" | "flatten" | "normalizetime" | "decollate" | "frommultire" | "fromkv"
         | "fromxferlog" | "fromapache" | "topn" | "sort" | "collate" | "totable" | "tocsv"
         | "toprettyprint" | "tohtml" | "tojsonarray" | "toptable" | "stream2table"
-        | "substream" => 0,
+        | "substream" | "fromcsv" | "fromsplit" => 0,
         _ => return None,
     };
     let mut options = vec![args[0].clone()];

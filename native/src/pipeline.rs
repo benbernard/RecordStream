@@ -344,6 +344,7 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
     }
     let mut stages = vec![];
     let mut files = vec![];
+    let mut csv_source = false;
     let mut indent = 1;
     let mut last_recs = true;
     if args.is_empty() {
@@ -439,12 +440,31 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
             cmd.splice(1..1, ["--lang".to_string(), "js".to_string()]);
         }
         if i == 0 {
-            while cmd.len() > 1
-                && cmd.last().is_some_and(|s| crate::files::is_input(s))
-                && !matches!(cmd[cmd.len() - 2].as_str(), "-E" | "--snippet-file")
-                && cmd[0] != "join"
-            {
-                files.insert(0, cmd.pop().unwrap());
+            // File operands are determined by option arity, even if every
+            // file is missing. Falling back to stdin here can transform the
+            // wrong data or hang a command that never requested stdin.
+            csv_source = !ts && cmd[0] == "fromcsv";
+            let paths = if ts {
+                None
+            } else if matches!(
+                cmd[0].as_str(),
+                "xform" | "grep" | "eval" | "assert" | "annotate" | "generate"
+            ) {
+                Runner::stage_files(&cmd)
+            } else {
+                crate::arguments::sources(&cmd).map(|(_, paths, _)| paths)
+            };
+            if let Some(paths) = paths {
+                cmd.truncate(cmd.len() - paths.len());
+                files = paths;
+            } else {
+                while cmd.len() > 1
+                    && cmd.last().is_some_and(|s| crate::files::is_input(s))
+                    && !matches!(cmd[cmd.len() - 2].as_str(), "-E" | "--snippet-file")
+                    && cmd[0] != "join"
+                {
+                    files.insert(0, cmd.pop().unwrap());
+                }
             }
         }
         // Only the head reads files. Later operations may have unused
@@ -478,7 +498,24 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
             pump(&mut stages, io::stdin(), out, false)?;
         } else {
             for name in files {
-                if let Flow::Exit(0) = pump(&mut stages, File::open(name)?, out, false)? {
+                let flow = if name == "-" && !csv_source {
+                    pump(&mut stages, io::stdin(), out, false)?
+                } else {
+                    match File::open(&name) {
+                        Ok(f) if f.metadata().is_ok_and(|m| m.is_dir()) => continue,
+                        Ok(f) => pump(&mut stages, f, out, false)?,
+                        Err(e) if ts => return Err(e),
+                        Err(e) if csv_source => {
+                            eprintln!("Could not open file: {e}");
+                            return Ok(2);
+                        }
+                        Err(e) => {
+                            eprintln!("Can't open {name}: {e}");
+                            continue;
+                        }
+                    }
+                };
+                if let Flow::Exit(0) = flow {
                     break;
                 }
             }
