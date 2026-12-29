@@ -6,6 +6,10 @@ publish = false
 
 [dependencies]
 sha2 = "0.10.9"
+arrow-ipc = { version = "60.3.0", default-features = false, features = ["lz4", "zstd"] }
+arrow-array = { version = "60.3.0", features = ["chrono-tz"] }
+arrow-schema = "60.3.0"
+arrow-json = { version = "60.3.0", default-features = false }
 base64 = "0.22"
 zip = { version = "=9.10.1", default-features = false, features = ["deflate-flate2-zlib"] }
 memchr = "2"
