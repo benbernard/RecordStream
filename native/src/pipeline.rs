@@ -78,7 +78,31 @@ impl Stage {
                 return Ok(Some(Self::Sink(op, spooled_tempfile(SPOOL))));
             }
         }
-        if let Some(op) = ordered::stage(args) {
+        if let Some(mut op) = ordered::stage(args) {
+            // A Perl xform can replace its record with a bare hash.
+            // KeySpec methods require a blessed record, even if all the
+            // expected fields happen to be present in that hash.
+            let methods = match args[0].as_str() {
+                "topn" | "flatten" | "decollate" => args.iter().any(|arg| {
+                    matches!(
+                        arg.as_str(),
+                        "-k" | "--key" | "-f" | "--field" | "-d" | "--deaggregator" | "--deep"
+                    ) || arg.starts_with('-') && arg[1..].parse::<u32>().is_ok()
+                }),
+                "join" | "normalizetime" | "stream2table" | "delta" | "toptable" | "annotate" => {
+                    true
+                }
+                _ => false,
+            };
+            if connected && methods {
+                return Ok(Some(Self::Ordered(Box::new(move |line, out| {
+                    if line.is_some_and(crate::json::unblessed) {
+                        eprintln!("Can't call method on unblessed reference");
+                        return Some(Flow::Exit(255));
+                    }
+                    op(line, out)
+                }))));
+            }
             return Ok(Some(Self::Ordered(op)));
         }
         if let Some(b) = Bulk::parse(args) {
@@ -118,7 +142,7 @@ impl Stage {
             Self::Script(r) => r.push_frame(
                 decode(line, false)
                     .ok_or_else(|| crate::status_error(crate::json::invalid(line, false)))?,
-                crate::json::row_id(line),
+                crate::json::frame_id(line),
                 out,
             ),
             Self::Program(_, f, _) => {
@@ -964,6 +988,15 @@ fn plan_chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32
         }
         if !ts && matches!(cmd[0].as_str(), "stream2table" | "delta" | "toptable") {
             delayed.push(stages.len());
+        }
+        // Sink spools contain plain JSON, so the xform must check
+        // whether its output is still a record before serialization.
+        if let (Some(Stage::Script(runner)), Stage::Sink(..)) = (stages.last_mut(), &stage) {
+            runner.sink_record_error = Some(match cmd[0].as_str() {
+                "todb" => 2,
+                "tognuplot" => 25,
+                _ => 255,
+            });
         }
         stages.push(match key {
             Some(field) => Stage::Annotated(Box::new(stage), current.clone(), field),

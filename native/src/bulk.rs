@@ -83,6 +83,21 @@ impl Table {
                 }
                 new_names.push(String::new());
             }
+            if pattern.starts_with('!')
+                && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default()
+            {
+                // A literal key such as "h/v" is selected by the regex
+                // walk, then read back as a path. This can also change
+                // the displayed value of the parent column.
+                for key in &new_names {
+                    if key.contains('/')
+                        && row.contains_key(key)
+                        && !crate::groups::missing_tied(row, key, id)
+                    {
+                        crate::expr::path_mut(probe.to_mut(), key);
+                    }
+                }
+            }
             crate::groups::annotation_keys(row, &mut new_names, id);
             for name in new_names {
                 crate::groups::check_index(&name, row)?;
@@ -100,7 +115,7 @@ impl Table {
             // Perl sizes only fields selected on this record, then displays
             // every selected column on every row. A scalar on a later row
             // can reveal arrays and hashes omitted by an earlier regex walk.
-            crate::value::write_operands(&mut self.lines, row)?;
+            crate::value::write_operands(&mut self.lines, &probe)?;
             writeln!(self.lines)?;
             return Ok(true);
         }
@@ -109,8 +124,15 @@ impl Table {
         self.lines
             .write_all(&(self.names.len() as u64).to_le_bytes())?;
         for (k, w) in self.names.iter().zip(&mut self.widths) {
-            let text = table_text(row, k)?;
-            *w = (*w).max(text.width());
+            let text = table_text(&probe, k)?;
+            // Widths are measured in key order, before a later slash
+            // key can vivify its earlier parent. Rendering happens last.
+            let width = if matches!(probe, std::borrow::Cow::Owned(_)) && !k.contains('/') {
+                table_text(row, k)?.width()
+            } else {
+                text.width()
+            };
+            *w = (*w).max(width);
             self.lines.write_all(&(text.len() as u64).to_le_bytes())?;
             self.lines.write_all(text.as_bytes())?;
         }

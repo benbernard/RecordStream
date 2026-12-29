@@ -739,6 +739,8 @@ impl Atom {
             || matches!(self,Self::Binary(_,op,_) if matches!(op.as_str(),"eq"|"ne"|"lt"|"gt"|"le"|"ge"|"=="|"!="|"<"|">"|"<="|">="))
     }
 }
+type MissingLeaf = fn(&Row, &str) -> bool;
+
 impl Expr {
     pub fn parse(s: &str, fast: bool) -> Option<Self> {
         Self::parse_mode(s, fast, false)
@@ -898,19 +900,25 @@ impl Expr {
         self.run_at(row, 0)
     }
     pub fn run_at(&self, row: &mut Row, line: u64) -> Option<Value> {
-        self.run_in(row, line, false, false)
+        self.run_in(row, line, false, None)
     }
-    pub(crate) fn run_tied(&self, row: &mut Row, line: u64) -> Option<Value> {
-        self.run_in(row, line, false, true)
+    pub(crate) fn run_tied(&self, row: &mut Row, line: u64, missing: MissingLeaf) -> Option<Value> {
+        self.run_in(row, line, false, Some(missing))
     }
 
     /// Values emitted as aggregate fields keep the comparison's JSON
     /// type. Filters and eval use its scalar truth or text instead.
     pub fn json_result(&self, row: &mut Row) -> Option<Value> {
-        self.run_in(row, 0, true, false)
+        self.run_in(row, 0, true, None)
     }
 
-    fn run_in(&self, row: &mut Row, line: u64, json: bool, tied: bool) -> Option<Value> {
+    fn run_in(
+        &self,
+        row: &mut Row,
+        line: u64,
+        json: bool,
+        tied: Option<MissingLeaf>,
+    ) -> Option<Value> {
         let mut read = |k: &str, create: bool, context: Context| {
             let k = if create { self.resolve_at(row, k) } else { k };
             if k == "$line" {
@@ -925,10 +933,15 @@ impl Expr {
             if !create && path(row, k).is_none() {
                 return Some(Value::Null);
             }
+            // Taking a reference to a missing leaf in a tied hash
+            // runs FETCH only. A missing parent still needs a STORE.
+            if tied.is_some_and(|missing| missing(row, k)) {
+                return Some(Value::Null);
+            }
             let v = path_mut(row, k)?;
             // FETCH on an annotation's first tied record returns a
             // copy. Numeric and string conversions cannot change it.
-            if tied {
+            if tied.is_some() {
                 return Some(v.clone());
             }
             if context == Context::Text && *PURE && matches!(v, Value::Number(Number::Int(_))) {
@@ -1130,6 +1143,7 @@ pub fn fuzzy_name(row: &Row, k: &str) -> String {
 // another field. Keep only command-specified keys in this cache.
 #[derive(Default)]
 struct ChainKeys {
+    selected: std::collections::HashSet<String>,
     probes: std::collections::HashSet<String>,
     readers: std::collections::HashMap<String, String>,
     nested: std::collections::HashMap<String, Vec<String>>,
@@ -1151,6 +1165,7 @@ pub fn reset_chain_keys() {
         if let Some(keys) = keys {
             keys.readers.clear();
             keys.probes.clear();
+            keys.selected.clear();
             keys.guesses.clear();
         }
     });
@@ -1161,13 +1176,15 @@ pub fn reset_chain_keys() {
 // a reader. Index only paths present in the program, never arbitrary
 // input keys, so the cache stays bounded on changing schemas.
 pub fn register_nested_key(spec: &str) {
+    // The fuzzy marker is not part of Perl's compiled path key.
+    let spec = spec.strip_prefix('@').unwrap_or(spec);
     if spec.contains('/') && !spec.contains(['@', '$', '\\']) {
         CHAIN_KEYS.with_borrow_mut(|keys| {
             if let Some(keys) = keys {
-                keys.nested
-                    .entry(spec.replace('/', "-"))
-                    .or_default()
-                    .push(spec.to_owned());
+                let paths = keys.nested.entry(spec.replace('/', "-")).or_default();
+                if !paths.iter().any(|path| path == spec) {
+                    paths.push(spec.to_owned());
+                }
             }
         });
     }
@@ -1178,8 +1195,11 @@ pub fn flattened_name(name: String) -> String {
         let Some(keys) = keys else { return name };
         if let Some(specs) = keys.nested.get(&name) {
             for spec in specs {
-                if let Some(bound) = keys.readers.get(spec) {
-                    return bound.clone();
+                if let Some(bound) = keys.readers.get(spec).cloned() {
+                    if bound != name {
+                        keys.readers.insert(name, bound.clone());
+                    }
+                    return bound;
                 }
             }
             for spec in specs {
@@ -1215,6 +1235,19 @@ pub fn chain_bindings(previous_size: &mut Option<usize>) -> Option<Row> {
                 .map(|(k, v)| (k.clone(), v.clone().into()))
                 .collect(),
         )
+    })
+}
+
+// has_key_spec uses a separate cache from an ordinary lookup. Once
+// a literal group path has been selected, that compiled probe can
+// create missing containers in a record passed to a later stage.
+pub(crate) fn selection_cached(key: &str, available: bool) -> bool {
+    CHAIN_KEYS.with_borrow_mut(|keys| {
+        let Some(keys) = keys else { return false };
+        if available {
+            keys.selected.insert(key.to_owned());
+        }
+        keys.selected.contains(key)
     })
 }
 

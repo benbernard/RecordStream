@@ -361,6 +361,11 @@ fn output(args: &[String]) -> Option<Operation> {
             return Some(Flow::Next);
         };
         let row = decode(line, false)?;
+        let unblessed = crate::json::unblessed(line);
+        if first && unblessed && !fields.is_empty() {
+            eprintln!("Can't call method on unblessed reference");
+            return Some(Flow::Exit(255));
+        }
         if first {
             if fields.is_empty() {
                 fields.extend(row.keys().cloned());
@@ -391,6 +396,11 @@ fn output(args: &[String]) -> Option<Operation> {
             }
             out.push(10);
             header = false;
+        }
+
+        if unblessed && !fields.is_empty() {
+            eprintln!("Can't call method on unblessed reference");
+            return Some(Flow::Exit(255));
         }
         if let Err(e) = fields.iter().try_for_each(|k| {
             crate::groups::check_index(k, &row)?;

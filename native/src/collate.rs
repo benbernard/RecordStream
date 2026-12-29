@@ -1245,6 +1245,7 @@ struct Cell {
     counts: Row,
     sums: [f64; 5],
     integer_sum: Option<i128>,
+    integer_squares: Option<u64>,
     overloaded_moments: Option<Box<Value>>,
     origin: [i128; 2],
     observations: u64,
@@ -1641,8 +1642,28 @@ impl Cell {
                 if matches!(f.op, Covariance | Correlation | Regression) && y.is_null() {
                     eprintln!("Use of uninitialized value $y in multiplication (*)");
                 }
+                let integer = x.num().integral();
                 let [x, y] = self.sample(n, x.num(), y.num());
-                for (s, v) in self.sums.iter_mut().zip([x, y, x * x, y * y, x * y]) {
+                let mut square = x * x;
+                if matches!(f.op, Variance | Stddev) && self.origin[0] == 0 {
+                    // Perl accumulates integer products in a UV until
+                    // overflow. Losing low bits before subtracting the
+                    // squared mean can change timestamp variance by 10%.
+                    let before = if n == 1 {
+                        Some(0)
+                    } else {
+                        self.integer_squares
+                    };
+                    let product = integer
+                        .and_then(|x| u64::try_from(x.unsigned_abs()).ok())
+                        .and_then(|x| x.checked_mul(x));
+                    self.integer_squares = before.zip(product).and_then(|(a, b)| a.checked_add(b));
+                    if let Some(sum) = self.integer_squares {
+                        self.sums[2] = sum as f64;
+                        square = 0.;
+                    }
+                }
+                for (s, v) in self.sums.iter_mut().zip([x, y, square, y * y, x * y]) {
                     *s += v;
                 }
             }
@@ -1814,7 +1835,11 @@ impl Cell {
                         .cloned()
                         .unwrap_or_default();
                     if len > 1 {
-                        promote(&mut v)
+                        if let Value::Number(Number::Float(x)) = v {
+                            v = exact(x);
+                        } else {
+                            promote(&mut v)
+                        }
                     } else if let Value::String(s) = &v {
                         // Perl's numeric sort still inspects the sole
                         // element. XS writes a canonical numeric string
@@ -1897,14 +1922,33 @@ impl Cell {
             Variance | Stddev | Covariance | Correlation | Regression => {
                 let [x, y, xx, yy, xy] = self.sums;
                 let n = n as f64;
-                let var = xx / n - (x / n).powi(2);
+                let var = self
+                    .integer_squares
+                    .zip(self.integer_sum)
+                    .and_then(|(xx, x)| {
+                        let n = n as i128;
+                        let xx = i128::from(xx);
+                        if xx % n != 0 || x % n != 0 {
+                            return None;
+                        }
+                        Some((xx / n - (x / n).pow(2)) as f64)
+                    })
+                    .unwrap_or_else(|| xx / n - (x / n).powi(2));
                 let sx = xx * n - x * x;
                 let sy = yy * n - y * y;
                 let sxy = xy * n - x * y;
                 match f.op {
                     // Fractional means of squares retain the floating
                     // slot even if subtracting the squared mean gives 0.
-                    Variance if (xx / n).fract() != 0.0 => var.into(),
+                    Variance
+                        if (xx / n).fract() != 0.0
+                            || xx >= 18_446_744_073_709_551_616.0
+                            || self.integer_squares.is_some_and(|sum| {
+                                sum > (1 << 53) && !sum.is_multiple_of(n as u64)
+                            }) =>
+                    {
+                        var.into()
+                    }
                     Variance => exact(var),
                     Stddev => var.sqrt().into(),
                     Covariance => {
@@ -2038,6 +2082,10 @@ impl Bucket {
             // In particular they can mutate captured variables.
             let mut result = Vec::with_capacity(plan.functions.len());
             for (f, cell) in plan.functions.iter().zip(&mut self.state) {
+                // Incremental output repeats the final accumulator at
+                // EOF. Buffered consumers see two references to that
+                // array, even when neither had been edited on emission.
+                let repeated_array = cell.incremental_array;
                 cell.resume_array();
                 // A callback can return its accumulator directly. Keep
                 // the live value across updates to intervening groups.
@@ -2075,7 +2123,7 @@ impl Bucket {
                     && matches!(f.op, Op::Array)
                     && value.as_array().is_some()
                 {
-                    let id = Value::new_id(false) | (1 << 48);
+                    let id = repeated_array.unwrap_or_else(|| Value::new_id(false) | (1 << 48));
                     cell.incremental_array = Some(id);
                     value = Value::Shared(id, Box::new(value));
                 } else if plan.originals
@@ -2445,7 +2493,9 @@ impl Aggregate {
                 continue;
             }
             if matches!(flag, "-L" | "--line-key") {
-                line_key = Some(opts.get(i + 1)?.clone());
+                let field = opts.get(i + 1)?;
+                crate::expr::register_nested_key(field);
+                line_key = Some(field.clone());
                 i += 2;
                 continue;
             }
@@ -2473,7 +2523,13 @@ impl Aggregate {
         let mut it = args[if js { 2 } else { 0 }..].iter().map(String::as_str);
         while let Some(opt) = it.next() {
             match opt {
-                "-k" | "--key" | "--k" => a.levels.push(Level::Keys(it.next()?.into())),
+                "-k" | "--key" | "--k" => {
+                    let spec = it.next()?;
+                    for key in spec.split(',').filter(|k| !k.starts_with('!')) {
+                        crate::expr::register_nested_key(key);
+                    }
+                    a.levels.push(Level::Keys(spec.into()));
+                }
                 "-K" | "--dlkey" => {
                     let (name, code) = it.next()?.split_once('=')?;
                     if !js
@@ -2582,6 +2638,22 @@ impl Aggregate {
                                 cube: self.cube,
                             });
                         }
+                    }
+                    Level::Key {
+                        name,
+                        source: Input::Key(key),
+                        capacity,
+                        cube,
+                    } => {
+                        // Explicit clumpers read and write through the
+                        // accessor already bound by earlier chain stages.
+                        let name = crate::expr::chain_alias(&name).unwrap_or(name);
+                        self.levels.push(Level::Key {
+                            name,
+                            source: Input::Key(key),
+                            capacity,
+                            cube,
+                        });
                     }
                     level => self.levels.push(level),
                 }
@@ -2715,8 +2787,12 @@ impl Aggregate {
                 .levels
                 .iter()
                 .any(|level| matches!(level, Level::Window(_)));
-        if self.plan.originals && crate::value::is_intermediate() {
-            Value::share_fields(record.to_mut(), true);
+        // The same nested value may be selected both directly and
+        // inside a record, or by more than one cube group.
+        if crate::value::is_intermediate()
+            && (self.plan.originals || self.cube || self.plan.functions.len() > 1)
+        {
+            Value::share_fields(record.to_mut(), self.plan.originals || self.cube);
         }
         let id = if let Some(source) = source {
             if reordered_window

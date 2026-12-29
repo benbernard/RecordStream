@@ -127,8 +127,9 @@ pub fn normalize(args: &mut Vec<String>) {
             if perl
                 && matches!(
                     cmd.as_str(),
-                    "sort" | "topn" | "totable" | "tocsv" | "toptable" | "frommultire"
+                    "sort" | "topn" | "totable" | "tocsv" | "toptable" | "frommultire" | "collate"
                 )
+                && !matches!(key, "no-bucket" | "nobucket")
             {
                 out.push("--".into());
                 out.push(word.clone());
@@ -389,6 +390,10 @@ pub fn usage_error(cmd: &str, flags: &[String]) -> Option<String> {
             "Must at least specify --topn <value>"
         }
         "xform" | "grep" | "eval" | "assert" if flags.is_empty() => "Missing expression.",
+        "normalizetime" if !has(&["-k", "--key"]) => "Must specify --key",
+        "normalizetime" if !has(&["-n", "--threshold"]) => "Must specify --threshold",
+        "collate" if has(&["-K", "--dlkey"]) => "Invalid domain language valuation",
+        "collate" if has(&["-C", "--dlclumper"]) => "Invalid domain language clumper",
         "collate" if has(&["-A", "--dlaggregator"]) => {
             if let Some(value) = flags
                 .windows(2)
@@ -609,7 +614,7 @@ pub(crate) fn multiplex_error(flags: &[String]) -> Option<i32> {
 pub(crate) fn discard_stage_files(cmd: &mut Vec<String>) {
     if !matches!(
         cmd[0].as_str(),
-        "tocsv" | "toptable" | "tohtml" | "totable" | "flatten" | "sort" | "topn"
+        "tocsv" | "toptable" | "tohtml" | "totable" | "flatten" | "sort" | "topn" | "collate"
     ) {
         return;
     }
@@ -619,6 +624,10 @@ pub(crate) fn discard_stage_files(cmd: &mut Vec<String>) {
         let Some(flag) = cmd[end].strip_prefix('-') else {
             break;
         };
+        if cmd[0] == "collate" && matches!(flag, "-no-bucket" | "-nobucket") {
+            end += 1;
+            continue;
+        }
         let Some((_, spec)) = resolve(&cmd[0], flag.trim_start_matches('-')) else {
             break;
         };

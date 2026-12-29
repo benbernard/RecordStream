@@ -1679,6 +1679,7 @@ pub struct Runner {
     buffered: bool,
     downstream_retains: bool,
     downstream_after: usize,
+    pub(crate) sink_record_error: Option<i32>,
     input_id: Option<u64>,
     pub(crate) rejected: Option<Row>,
     before: VecDeque<Row>,
@@ -1727,6 +1728,7 @@ impl Runner {
             buffered: false,
             downstream_retains: false,
             downstream_after: 0,
+            sink_record_error: None,
             input_id: None,
             rejected: None,
             source: None,
@@ -1833,7 +1835,13 @@ impl Runner {
     }
     pub fn push_frame(&mut self, row: Row, id: Option<u64>, out: &mut Vec<u8>) -> io::Result<()> {
         if self.options.language == Language::Perl {
-            self.input_id = id;
+            if self.options.mode == "annotate"
+                && id.is_some_and(|id| id & crate::json::UNBLESSED != 0)
+            {
+                eprintln!("Can't call method on unblessed reference");
+                return Err(crate::status_error(255));
+            }
+            self.input_id = id.map(|id| id & !crate::json::UNBLESSED);
         }
         self.push(row, out)
     }
@@ -2284,6 +2292,13 @@ impl Runner {
                 }
                 "xform" if o.language == Language::Perl => {
                     if !result.get("suppress").is_some_and(truth) {
+                        if let Some(code) = self
+                            .sink_record_error
+                            .filter(|_| result.contains_key("unblessed"))
+                        {
+                            eprintln!("Can't call method on unblessed reference");
+                            return Err(crate::status_error(code));
+                        }
                         match value.unwrap_or_default() {
                             Value::Array(rows) => {
                                 for v in rows {

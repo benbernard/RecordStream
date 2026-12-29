@@ -356,6 +356,11 @@ fn html(args: &[String]) -> Option<Operation> {
         if first {
             first = false;
             out.extend_from_slice(b"<table>\n");
+            if !fields.is_empty() && crate::json::unblessed(data) {
+                eprintln!("Can't call method on unblessed reference");
+                return Some(Flow::Exit(255));
+            }
+
             if fields.is_empty() {
                 fields.extend(row.keys().cloned())
             } else {
@@ -371,6 +376,10 @@ fn html(args: &[String]) -> Option<Operation> {
             }
         }
         writeln!(out, "  <tr {tr}>").ok()?;
+        if !fields.is_empty() && crate::json::unblessed(data) {
+            eprintln!("Can't call method on unblessed reference");
+            return Some(Flow::Exit(255));
+        }
         for k in &fields {
             if let Err(error) = crate::groups::check_index(k, &row) {
                 eprintln!("{error}");
@@ -474,6 +483,14 @@ fn pretty(args: &[String]) -> Option<Operation> {
         };
         limit -= 1;
         let mut row = decode(data, false)?;
+
+        if crate::json::unblessed(data) && (!fields.is_empty() || !row.is_empty()) {
+            if fields.is_empty() {
+                writeln!(out, "{:-<70}", "").ok()?;
+            }
+            eprintln!("Can't call method on unblessed reference");
+            return Some(Flow::Exit(255));
+        }
         let mut names = if fields.is_empty() {
             row.keys().cloned().collect()
         } else {

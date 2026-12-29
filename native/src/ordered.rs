@@ -1246,6 +1246,12 @@ fn join(args: &[String]) -> Option<Operation> {
                         .as_str(),
                     _ => key.as_str(),
                 };
+                if !ts && name.contains('/') {
+                    // Bind before emitting the first match. Otherwise a
+                    // downstream flatten can change the key used for all
+                    // subsequent rows of this same join.
+                    crate::expr::bind_chain_key(name, name);
+                }
                 let alias = crate::expr::chain_alias(name);
                 let name = alias.as_deref().unwrap_or(name);
                 if let Some(value) = crate::expr::lookup(row, name) {
@@ -1430,7 +1436,13 @@ fn ordered_snippet(cmd: &str, opts: &[String]) -> Option<Operation> {
         }
         let tied = crate::json::row_id(data).filter(|id| Value::is_annotation(*id));
         let result = if tied.is_some() {
-            expr.run_tied(&mut row, number)?
+            expr.run_tied(&mut row, number, |row, key| {
+                if key.contains('/') {
+                    crate::groups::missing_tied(row, key, None)
+                } else {
+                    !row.contains_key(key)
+                }
+            })?
         } else {
             expr.run_at(&mut row, number)?
         };

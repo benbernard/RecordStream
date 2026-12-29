@@ -1028,7 +1028,7 @@ while(1){
     $reply->{value}=$result if defined($result);
     # A single replacement hash is passed through as-is. In contrast,
     # records inside a returned array or push_output are blessed by xform.
-    $reply->{unblessed}=1 if $mode eq 'xform' && ref($result) eq 'HASH' && $q->{preserve_refs};
+    $reply->{unblessed}=1 if $mode eq 'xform' && ref($result) eq 'HASH' && ($q->{preserve_refs} || $init->{stage});
     $reply->{output}=\@outputs if @outputs;
     $reply->{input}=\@inputs if @inputs;
     $reply->{history}=$history if $history && @$history;

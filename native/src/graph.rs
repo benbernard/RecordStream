@@ -128,7 +128,7 @@ impl Graph {
             script.push_str(s);
             script.push('\n');
         }
-        if self.using.is_empty() {
+        if self.using.is_empty() && !self.fields.is_empty() {
             self.using.push(if self.bar || self.lines {
                 self.fields
                     .iter()
@@ -151,8 +151,14 @@ impl Graph {
             plots.push(s);
         }
         plots.extend(self.plots.clone());
-        script.push_str("plot ");
-        script.push_str(&plots.join(", "));
+        if plots.is_empty() {
+            // Perl chops the final comma and space even if no fields
+            // survived expansion and no plots were requested.
+            script.push_str("plo");
+        } else {
+            script.push_str("plot ");
+            script.push_str(&plots.join(", "));
+        }
         script
     }
     fn available(&self) -> bool {

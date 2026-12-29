@@ -256,6 +256,9 @@ impl<'a> Parser<'a> {
 // The high bit is private metadata for a single unblessed xform
 // return. Ordinary consumers receive only the underlying reference ID.
 pub(crate) const UNBLESSED: u64 = 1 << 63;
+pub(crate) fn unblessed(line: &[u8]) -> bool {
+    frame_id(line).is_some_and(|id| id & UNBLESSED != 0)
+}
 pub(crate) fn row_id(line: &[u8]) -> Option<u64> {
     frame_id(line).map(|id| id & !UNBLESSED)
 }

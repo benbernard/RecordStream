@@ -296,10 +296,14 @@ fn available_unbound(spec: &str, row: &Row) -> io::Result<Vec<String>> {
     for field in fields.drain(..) {
         // A regex walk already found its containers, also for the
         // literal #index path that Perl rejects only on access.
-        if field.ends_with("/#index")
+        let mut found = (spec.contains('!') && row.contains_key(&field))
+            || field.ends_with("/#index")
             || field.contains("/#index/")
-            || container_exists(row, &field)?
-        {
+            || container_exists(row, &field)?;
+        if field.contains('/') && !spec.contains(['!', '@', '\\']) {
+            found |= crate::expr::selection_cached(&field, found);
+        }
+        if found {
             // KeyGroups joins the resolved components with '/'. It
             // does not re-escape slashes in literal names. Direct
             // aggregate operands bypass KeyGroups and keep the escape.

@@ -396,6 +396,7 @@ impl Database {
             && self.sql.is_some();
         // DBD::SQLite observes ENOENT while creating a new database.
         // On a subsequent open the same invalid query can exit 255.
+        let legacy_file = name == "sqlite" && !self.ts && !self.easy && self.path != ":memory:";
         let mut created = false;
         let result = if name != "sqlite" {
             #[cfg(feature = "server-db")]
@@ -428,6 +429,11 @@ impl Database {
             eprintln!("{name} error: {e}");
             // Resolving a missing table or column can also leave
             // ENOENT set in the driver, even for an existing database.
+            // A legacy insert that collides with the automatically
+            // generated id also fails to find the new table in DBD::SQLite.
+            if legacy_file && !legacy_query && e.to_string().starts_with("duplicate column name:") {
+                return Ok(2);
+            }
             if legacy_query
                 && (created
                     || e.to_string().starts_with("no such table:")

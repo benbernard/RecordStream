@@ -1700,6 +1700,61 @@ def cases(Case, tmp):
     for i, tail in enumerate([[], ["|", cat], ["|", "recs-totable"], ["|", "recs-grep", "1"]]):
         yield case(["chain", "--show-chain", "recs-xform", "{{b}}=1", "|", cat, *tail], pair,
                    f"review forty six shell plan {i}")
+    # A literal x-y accessor also serves x/y in a later chain stage.
+    # Use a different grouping key to check name resolution on output too.
+    for i, tail in enumerate([
+        ["recs-normalizetime", "-k", "@h/x", "-e", "-n", "10", "-s"],
+        ["recs-collate", "--clumper", "keylru,h/x,2", "-a", "ct"],
+        ["recs-collate", "--clumper", "keyperfect,h/x", "-a", "ct"],
+        ["recs-multiplex", "-L", "h/x", "-k", "g", "recs-fromsplit", "-d", " "],
+        ["recs-xform", "$r={%$r}", "|", "recs-join", "h/x", "cpu", str(flattened_db)],
+        ["recs-collate", "--bogus"],
+        ["recs-collate", "-K", 'g="h/x"', "-a", "ct"],
+        ["recs-collate", "--dlclumper", 'keylru("h/x",2)', "-a", "ct"],
+        ["recs-normalizetime", "-n", "10"],
+        ["recs-tognuplot", "-k", "h/x,h/y", "--dump-to-screen"],
+    ]):
+        yield case(["chain", *flattened, *tail], lookup_rows, f"review forty seven downstream accessor {i}")
+    yield case(["collate", "--bogus"], pair, "review forty seven unknown file")
+    observations = ('{"v":4,"k":"a","h":{"p":1},"l":[1]}\n'
+                    '{"v":2,"k":"b","h":{"p":2},"l":[2]}\n'
+                    '{"v":9,"k":"a","h":{"p":9},"l":[9]}\n')
+    for i, steps in enumerate([
+        ["recs-collate", "--incremental", "-a", "array,v", "|", "recs-sort", "-k", "v", "|",
+         "recs-xform", 'push @{$r->{array_v}},"X"'],
+        ["recs-collate", "-a", "first,l", "-a", "last,l", "-a", "firstrec", "|",
+         "recs-xform", 'push @{$r->{first_l}},8'],
+        ["recs-collate", "-k", "k", "--cube", "-a", "first,h", "|", "recs-xform", "{{first_h/p}}*=10"],
+        ["recs-annotate", "-k", "k", "{{m}}=$line", "|", "recs-xform", "{{d}}={{missing}}/3"],
+        ["recs-delta", "-k", "h/p", "|", "recs-stream2table", "-f", "k", "|", "recs-tocsv", "-k", "v,h/p"],
+    ]):
+        yield case(["chain", *steps], observations, f"review forty seven references {i}")
+    for i, consumer in enumerate([
+        ["recs-tocsv"], ["recs-tohtml"], ["recs-tohtml", "-k", "g"], ["recs-toprettyprint"],
+        ["recs-flatten", "-k", "h"], ["recs-annotate", "-k", "g", "{{v}}=1"],
+        ["recs-tognuplot", "-k", "g", "--dump-to-screen"], ["recs-topn", "-n", "1"],
+    ]):
+        yield case(["chain", "recs-xform", "$r={%$r}", "|", *consumer], '{"g":1}\n',
+                   f"review forty seven plain hash consumer {i}")
+    lookup = tmp / "nested-join.json"
+    lookup.write_text('{"id":1}\n{"id":2}\n')
+    repeated = '{"h":{"v":1,"u":1}}\n{"h":{"v":2,"u":2}}\n{"h":{"v":1,"u":3}}\n'
+    for i, (source, target) in enumerate([
+        (["recs-join", "h/v", "id", str(lookup)], ["recs-collate", "-k", "h/v", "-a", "ct"]),
+        (["recs-multiplex", "-k", "h/v", "recs-xform", "{{z}}=1"], ["recs-sort", "-k", "h-v,h-u=-n"]),
+        (["recs-multiplex", "-k", "h/v", "recs-collate", "-a", "sum,h/u"], ["recs-totable"]),
+        (["recs-collate", "-k", "h/v", "-a", "sum,h/u"], ["recs-collate", "-k", "h/v", "-a", "ct"]),
+    ]):
+        yield case(["chain", *source, "|", "recs-flatten", "-k", "h", "|", *target], repeated,
+                   f"review forty seven bound nested key {i}")
+    for cmd in ["collate", "tocsv", "delta"]:
+        yield case([cmd, "-k", "!req!", *(["-a", "ct"] if cmd == "collate" else [])],
+                   '{"req/s":1}\n{"req/s":2}\n', f"review forty seven slash group {cmd}")
+    yield case(["collate", "-A", "m=perc(50,snip(<<{{v}}+{{w}}>>))"], observations,
+               "review forty seven numeric percentile")
+    for i, offsets in enumerate([[1, 2, 4], [8, 272], [154, 300, 338, 119, 198, 284, 351]]):
+        dates = "".join(json.dumps({"t": 1700000000 + offset}) + "\n" for offset in offsets)
+        yield case(["collate", "-a", "var,t", "-a", "stddev,t"], dates, f"review forty seven timestamp moments {i}")
     yield case(["tocsv", "--nope"], pair, "review forty two csv unknown operand")
     yield case(["chain", "recs-stream2table", "--field", "kind", "|", "recs-xform", "{{x}}=$r->{a}; {{y}}={{kind}}"],
                '{"kind":"a","q":1}\n{"kind":"kinder","q":2}\n', "review forty two pivot key")
