@@ -249,22 +249,31 @@ fn capture_setup(init: &str, names: &str, package: &str) -> String {
     setup
 }
 
-fn fold_phase<'a>(arg: &'a str, init: &mut String, js: bool) -> Option<std::borrow::Cow<'a, str>> {
+// The executor installs explicit captures first, then overlays the
+// arguments supplied to the particular phase. A map has no $a or $b,
+// inject's combine and both finalizers have $a, reduce has both.
+fn scoped_code(names: &str, code: &str, operands: &[&str]) -> String {
+    let mut scoped = String::new();
+    for name in names.split(',') {
+        if !operands.contains(&name) {
+            scoped.push_str(&format!("local *main::{name} = *RecsCapture::{name};"));
+        }
+    }
+    scoped.push_str(code);
+    scoped
+}
+
+fn fold_phase<'a>(
+    arg: &'a str,
+    init: &mut String,
+    js: bool,
+    operands: &[&str],
+) -> Option<std::borrow::Cow<'a, str>> {
     let code = deferred_snippet(arg, js)?;
     if !js && !init.is_empty() {
         if let Some((names, _)) = split_capture(snippet_text(arg)) {
-            // Only a phase that requests a variable may see that lexical.
             *init = capture_setup(init, names, "RecsCapture");
-            let mut scoped = String::new();
-            for name in names.split(',') {
-                // Fold operands take precedence over captured variables.
-                if matches!(name, "a" | "b") {
-                    continue;
-                }
-                scoped.push_str(&format!("local *main::{name} = *RecsCapture::{name};"));
-            }
-            scoped.push_str(&code);
-            return Some(scoped.into());
+            return Some(scoped_code(names, &code, operands).into());
         }
     }
     Some(code)
@@ -275,6 +284,9 @@ fn deferred_snippet(s: &str, js: bool) -> Option<std::borrow::Cow<'_, str>> {
     // expression. A quoted Perl argument is evaluated once at
     // setup, including escapes for the fold variables.
     if !js {
+        if s.starts_with('"') && s.ends_with('"') {
+            return Some(crate::domain::interpolate(s)?.into());
+        }
         if let Some(("snip", params)) = call(s, true) {
             let [arg] = params.as_slice() else {
                 return None;
@@ -674,7 +686,8 @@ impl Function {
             && (s.trim_start().starts_with(['$', '@', '%'])
                 || s.trim_start().starts_with("my ")
                 || s.trim_start().starts_with("our ")
-                || s.trim_start().starts_with("local "))
+                || s.trim_start().starts_with("local ")
+                || s.trim_start().starts_with("($"))
         {
             let program = s.trim().trim_end_matches(';').trim_end();
             let parts = split_terms(program, ';');
@@ -917,16 +930,29 @@ impl Function {
                 return None;
             }
             let mut setup = init.to_owned();
+            let inject = op.starts_with('i');
+            let combine: &[&str] = if inject { &["a"] } else { &["a", "b"] };
             let mut f = Self::fold(
                 &name,
-                &fold_phase(args[0], &mut setup, js)?,
-                &fold_phase(args[1], &mut setup, js)?,
-                &fold_phase(args.get(2).copied().unwrap_or("<<$a>>"), &mut setup, js)?,
+                &fold_phase(args[0], &mut setup, js, &[])?,
+                &fold_phase(args[1], &mut setup, js, combine)?,
+                &fold_phase(
+                    args.get(2).copied().unwrap_or("<<$a>>"),
+                    &mut setup,
+                    js,
+                    &["a"],
+                )?,
                 op.starts_with('i'),
                 js,
             )?;
             if !setup.is_empty() {
-                f.script.as_mut()?.get_mut().initialize(&setup).ok()?;
+                if let Some(vm) = f.script.as_mut() {
+                    vm.get_mut().initialize(&setup).ok()?;
+                } else {
+                    // Fully native fold operands do not require a worker,
+                    // but the preceding user setup still runs once.
+                    crate::domain::interpolate(&format!("{setup} 'ok'"))?;
+                }
             }
             return Some(f);
         }
@@ -996,9 +1022,11 @@ impl Function {
                     .and_then(|s| s.strip_suffix(">>"))
                     .and_then(split_capture)
                 {
-                    let mut vm = Evaluator::aggregate("", body, "", false, "code").ok()?;
+                    let code = scoped_code(names, body, &[]);
+                    let mut vm = Evaluator::aggregate("", &code, "", false, "code").ok()?;
                     if !init.is_empty() {
-                        vm.initialize(&capture_setup(init, names, "main")).ok()?;
+                        vm.initialize(&capture_setup(init, names, "RecsCapture"))
+                            .ok()?;
                     }
                     return Some(Input::Snippet(Box::new(RefCell::new(vm))));
                 }

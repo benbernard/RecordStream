@@ -293,8 +293,6 @@ pub(crate) fn deferred_plan(body: &str) -> Option<String> {
     let setup = crate::collate::split_terms(body, ';');
     let result = setup.last()?.trim();
     if !result.starts_with(['$', '{'])
-        && !body.contains("<<a|")
-        && !body.contains("<<b|")
         && !body.starts_with("$::")
         && !body.contains("sub ")
         && !body.contains("sub{")

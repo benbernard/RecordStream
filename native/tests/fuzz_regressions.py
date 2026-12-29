@@ -1148,6 +1148,21 @@ def cases(Case, tmp):
                '{"gate":"n1"}\n{"gate":"s22"}\n', "review twenty six key escaping")
     yield case(["decollate","--dldeaggregator",r'unarray(<<[split /\\s+/, {{l}}]>>,"v")'],
                '{"l":"a b"}\n', "review twenty six deaggregator escaping")
+    for i, code in enumerate([
+        'my ($a,$b)=(3,4); sum(<<a,b|{{n}}*$a-$b>>)',
+        'my $a=2; my $b=3; sum(<<a,b|{{n}}*$a+$b>>)',
+        'our ($a,$b)=(2,3); sum(<<a,b|{{n}}*$a+$b>>)',
+        '($a,$b)=(2,3); sum(<<a,b|{{n}}*$a+$b>>)',
+        'my ($b,$c)=(2,3); sum(<<b,c|{{n}}*$b+$c>>)',
+        'my $a=2; mr_agg(<<a|{{n}}*$a>>,<<$a+$b>>)',
+        'my $b=3; mr_agg(<<b|{{n}}*$b>>,<<$a+$b>>)',
+        'my $a=2; mr_agg(<<{{n}}>>,<<$a+$b>>,<<$a*10>>)',
+        'my $b=2; ii_agg(<<0>>,<<b|$a+{{n}}*$b>>)',
+        'my $b=2; mr_agg(<<{{n}}>>,<<$a+$b>>,<<b|$a*$b>>)',
+        r"""for_field(qr/^n$/,'xform(sum($f),"\$r*2")')""",
+    ]):
+        yield case(["collate", "-A", "r="+code], '{"n":3}\n{"n":5}\n{"n":1}\n',
+                   f"review twenty seven operand bindings {i}")
     for i, (pattern, data) in enumerate([("(a", "a\n"), ("(a", ""), ("", "x\n0\n")]):
         yield case(["fromre", pattern], data, f"review twenty one fromre {i}")
     for i, data in enumerate(['a,""', 'a, """"', 'a,"""', 'a","', 'a""', 'a",x', 'a",x\n']):
