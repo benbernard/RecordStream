@@ -381,6 +381,7 @@ struct Function {
     x: Input,
     y: Input,
     param: String,
+    percentiles: Vec<String>,
     reduce: Option<Box<[Expr; 2]>>,
     script: Option<Box<RefCell<Evaluator>>>,
     inner: Option<Box<(Composite, Function)>>,
@@ -423,6 +424,7 @@ impl Function {
                 x: Input::Expression(Box::new(map)),
                 y: Input::Empty,
                 param: String::new(),
+                percentiles: Vec::new(),
                 reduce: Some(Box::new([combine, end])),
                 script: None,
                 inner: None,
@@ -436,6 +438,7 @@ impl Function {
             x: Input::Empty,
             y: Input::Empty,
             param: String::new(),
+            percentiles: Vec::new(),
             reduce: None,
             script: Some(Box::new(RefCell::new(vm))),
             inner: None,
@@ -544,6 +547,7 @@ impl Function {
                     x: Input::Constant(value),
                     y: Input::Empty,
                     param: String::new(),
+                    percentiles: Vec::new(),
                     reduce: None,
                     script: None,
                     inner: None,
@@ -640,6 +644,7 @@ impl Function {
                 x: Input::Empty,
                 y: Input::Empty,
                 param: String::new(),
+                percentiles: Vec::new(),
                 reduce: None,
                 script: None,
                 inner: Some(Box::new((wrapper, child))),
@@ -718,6 +723,7 @@ impl Function {
             _ => return None,
         };
         let mut param = String::new();
+        let mut percentiles = None;
         let mut y = Input::Empty;
         let argument = |raw: &str| {
             // Perl treats a bare CODE reference in an aggregate argument
@@ -796,11 +802,21 @@ impl Function {
                         return None;
                     }
                 } else if kind == Percentiles && args[0].starts_with('[') {
-                    arguments(args[0].strip_prefix('[')?.strip_suffix(']')?)
-                        .into_iter()
-                        .map(unquote)
-                        .collect::<Vec<_>>()
-                        .join(" ")
+                    // An ARRAY preserves each key verbatim. Only scalar
+                    // percentile lists use Perl's split(' ', ...) rules.
+                    percentiles = Some(
+                        arguments(args[0].strip_prefix('[')?.strip_suffix(']')?)
+                            .into_iter()
+                            .map(|s| {
+                                if s.starts_with('"') {
+                                    serde_json::from_str::<String>(s).ok()
+                                } else {
+                                    Some(unquote(s).to_owned())
+                                }
+                            })
+                            .collect::<Option<Vec<_>>>()?,
+                    );
+                    String::new()
                 } else if args[0].starts_with('"') {
                     serde_json::from_str(args[0]).ok()?
                 } else {
@@ -820,6 +836,11 @@ impl Function {
             op: kind,
             x,
             y,
+            percentiles: if kind == Percentiles {
+                percentiles.unwrap_or_else(|| param.split_whitespace().map(str::to_owned).collect())
+            } else {
+                Vec::new()
+            },
             param,
             reduce: None,
             script: None,
@@ -1174,7 +1195,12 @@ impl Cell {
                     .sort_by(|a, b| a.num().cmp_numeric(b.num()).unwrap_or(Ordering::Equal));
                 let at = |p: &str| {
                     let len = self.values.len();
-                    let i = (len as f64 * (Number::coerce(p).float() / 100.)) as usize;
+                    let index = (len as f64 * (Number::coerce(p).float() / 100.)) as isize;
+                    let i = if index < 0 {
+                        len.wrapping_add_signed(index)
+                    } else {
+                        index as usize
+                    };
                     let mut v = self
                         .values
                         .get(if i == len { i.saturating_sub(1) } else { i })
@@ -1196,12 +1222,7 @@ impl Cell {
                 if f.op == Percentile {
                     at(&f.param)
                 } else {
-                    Value::Object(
-                        f.param
-                            .split_whitespace()
-                            .map(|k| (k.into(), at(k)))
-                            .collect(),
-                    )
+                    Value::Object(f.percentiles.iter().map(|k| (k.clone(), at(k))).collect())
                 }
             }
             Uni | Biv if self.observations == 0 => Value::Null,

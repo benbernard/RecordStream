@@ -260,6 +260,7 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
             return Ok(code);
         }
         if !fast {
+            let mut out = CommandOutput;
             let direct = match command {
                 "tochart" => Some(chart::run(flags, &mut out)?),
                 "fromxls" | "expandjson" | "parsedate" => {
@@ -340,6 +341,32 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
     }
     eprintln!("recs: '{command}' is not a recs command.\n\nUse `recs --list-commands` to see known commands.");
     Ok(1)
+}
+
+// A snippet can print directly to STDOUT while a chain or a grouping
+// operation is writing records to an intermediate stream. Both the final
+// records and those direct writes must share one ordered buffer. Only the
+// coordinator thread runs interpreter callbacks.
+thread_local! {
+    static COMMAND_OUTPUT: std::cell::RefCell<io::BufWriter<io::Stdout>> =
+        std::cell::RefCell::new(io::BufWriter::with_capacity(128 * 1024, io::stdout()));
+}
+struct CommandOutput;
+impl Write for CommandOutput {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        COMMAND_OUTPUT.with_borrow_mut(|out| out.write(bytes))
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        COMMAND_OUTPUT.with_borrow_mut(Write::flush)
+    }
+}
+impl Drop for CommandOutput {
+    fn drop(&mut self) {
+        let _ = self.flush();
+    }
+}
+fn direct_print(text: &str) -> io::Result<()> {
+    COMMAND_OUTPUT.with_borrow_mut(|out| out.write_all(text.as_bytes()))
 }
 
 // A stage may already have emitted its diagnostic. Carry its exit status

@@ -163,7 +163,7 @@ pub fn expression(body: &str) -> Option<Cow<'_, str>> {
     // worker. Keep their setup and that snippet in the same interpreter.
     static DEFERRED: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-            r"\b(?:for_field\s*\(|sub\s*\{|(?:mr|map_reduce|ii|inject_into)_agg(?:regator)?\s*\()",
+            r"\b(?:for_field\s*\(|(?:val|valuation)\s*\(\s*sub\s*\{|(?:mr|map_reduce|ii|inject_into)_agg(?:regator)?\s*\()",
         )
         .unwrap()
     });

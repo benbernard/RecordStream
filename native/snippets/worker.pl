@@ -97,6 +97,10 @@ if ($init->{stage} && !$init->{sdk}) {
 }
 # Only the worker may consume the wire protocol. User code sees the same
 # record input as the outer command, including already-buffered lines.
+# The tie only covers Perl reads. Processes created by backticks, system
+# or open inherit fd 0 and must never consume or block on an RPC request.
+require File::Spec;
+open STDIN,'<',File::Spec->devnull or die $!;
 tie *STDIN,'RecsInput';
 my $mode=$init->{mode};
 # syswrite requires a raw handle. Ordinary Perl print should encode
@@ -409,6 +413,7 @@ while(1){
     $reply->{input}=\@inputs if @inputs;
     $reply->{suppress}=1 if $suppress;
     $reply->{printed}=$printed if length $printed;
+    $reply->{stdout_closed}=1 unless defined fileno(STDOUT);
     # Do not let an unrelated errno from a pipe operation determine the
     # status of a failed JSON encoding.
     local $! = 0;

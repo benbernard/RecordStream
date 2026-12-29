@@ -818,6 +818,9 @@ impl Evaluator {
             row,
             Row::from([("a".into(), a.clone()), ("b".into(), b.clone())]),
         )?;
+        if let Some(Value::String(text)) = msg.remove("printed") {
+            crate::direct_print(&text)?;
+        }
         let v = msg.remove("value").unwrap_or_default();
         if let Some(err) = v
             .as_object()
@@ -851,6 +854,9 @@ impl Evaluator {
                 ]),
             )
             .ok()?;
+        if let Some(Value::String(text)) = msg.remove("printed") {
+            crate::direct_print(&text).ok()?;
+        }
         // A substream begin predicate can mutate the row, including by
         // taking a reference to a missing field. End runs after output.
         if self.language == Language::Perl {
@@ -866,6 +872,9 @@ impl Evaluator {
             db,
             Row::from([("other".into(), input.clone().into())]),
         )?;
+        if let Some(Value::String(text)) = msg.remove("printed") {
+            crate::direct_print(&text)?;
+        }
         let Some(Value::Object(result)) = msg.remove("value") else {
             return Err(io::Error::other("join operation returned no record"));
         };
@@ -1116,7 +1125,14 @@ impl Runner {
             })
             .unwrap_or_else(|| row.clone());
         if let Some(Value::String(text)) = result.remove("printed") {
-            out.write_all(text.as_bytes())?
+            if o.stage && o.language == Language::Perl {
+                crate::direct_print(&text)?;
+            } else {
+                out.write_all(text.as_bytes())?
+            }
+        }
+        if !o.stage && result.contains_key("stdout_closed") {
+            return Ok(());
         }
         if let Some(Value::String(error)) = result.remove("pre_error") {
             // A failing pre-hook runs during operation initialization.

@@ -933,3 +933,20 @@ def cases(Case, tmp):
         ("eval", r'syswrite(STDOUT,"sw\n"); {{a}}'),
     ]):
         yield case([op, code], pair, f"review sixteen child stdout {i}")
+
+    for i, expr in enumerate([
+        'percmap(["10"," 40","1e1",-25],"t")',
+        'sub { sum($_[0]) }->("t")',
+        'mr_agg(<<system("echo mapped"); {{t}}>>,<<$a+$b>>)',
+    ]):
+        yield case(["collate", "-k", "g", "-A", "v=" + expr], setup_data,
+                   f"review seventeen aggregate {i}")
+    for i, code in enumerate([
+        '{{h}}=`head -c 5` if $line==1',
+        'system("cat >/dev/null"); {{k}}=1',
+        'close STDOUT; {{a}}=1',
+    ]):
+        yield case(["xform", code], pair, f"review seventeen descriptors {i}")
+    yield case(["chain", "recs-xform", 'system("echo stage"); {{q}}=1', "|",
+                "recs-grep", 'system(q(echo "{}")); {{a}}>1'], pair,
+               "review seventeen chain side effects")
