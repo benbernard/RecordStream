@@ -52,6 +52,8 @@ def cases(Case):
                     points, '{"corr_x_y":%s,"cov_x_y":-5,"linreg_x_y":{"alpha":2e+16,'
                     '"alpha_se":%s,"beta":-1,"beta_se":%s},"var_x":5}\n' % (neg,z,z))
     yield exact("large delta",["delta","-k","x"],src,'{"x":2}\n')
+    yield exact("large delta reversed", ["delta","-k","x"],
+                "".join(reversed(src.splitlines(keepends=True))), '{"x":-2}\n')
     yield exact("large sort",["sort","-k","x=n"],'{"x":1000000000000000001}\n{"x":1e+18}\n',
                 '{"x":%s}\n{"x":1000000000000000001}\n'%wide_json(Decimal('1e+18'),'1e+18'))
     yield exact("precise decimal digits",["eval","{{x}} + 1"],

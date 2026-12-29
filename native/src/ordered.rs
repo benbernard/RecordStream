@@ -452,9 +452,14 @@ fn delta(args: &[String]) -> Option<Operation> {
                 } else if matches!(old, Value::PerlRef(_)) || matches!(next, Value::PerlRef(_)) {
                     crate::snippets::ChainPerl::operand("subtract", next, old).ok()?
                 } else {
-                    let difference =
-                        crate::expr::numeric(next).math(crate::expr::numeric(old), "-")?;
-                    Value::arithmetic_result(difference, next.wide_decimal() || old.wide_decimal())
+                    let (to, from) = (crate::expr::numeric(next), crate::expr::numeric(old));
+                    let difference = to.math(from, "-")?;
+                    // Floating subtraction can lose the entire difference
+                    // between adjacent counters. Keep an exact delta as
+                    // an integer if an NV calculation would change it.
+                    let as_float = (next.wide_decimal() || old.wide_decimal())
+                        && difference.float() == to.float() - from.float();
+                    Value::arithmetic_result(difference, as_float)
                 };
             }
             if let Some(id) = id {
