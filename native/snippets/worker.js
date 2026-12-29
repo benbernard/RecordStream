@@ -1338,7 +1338,7 @@ Object.defineProperty(Record, "sdk", { value: Object.freeze({
 }) });
 var write = process.stdout.write.bind(process.stdout);
 async function send(data) {
-  if (!write(JSON.stringify(data) + `
+  if (!write("\x1ERECS\t" + JSON.stringify(data) + `
 `))
     await once(process.stdout, "drain");
 }

@@ -77,6 +77,13 @@ def main():
                 missing = subprocess.run([exe,'fromdb',*opts,'--dbfile',db],cwd=work,
                                          capture_output=True,timeout=10)
                 assert missing.returncode == status and b"no such table" in missing.stderr, missing
+        for opts in (['bad-input.db'], ['--dbfile', 'bad-input.db']):
+            invalid = subprocess.run([exe,'todb',*opts],cwd=work,
+                                     input=b'{"a":1}\n{"a":"\xff"}\n',
+                                     capture_output=True,timeout=10)
+            assert invalid.returncode == 2 and b'not valid UTF-8' in invalid.stderr, invalid
+            with sqlite3.connect(work/'bad-input.db') as conn:
+                assert conn.execute("SELECT count(*) FROM sqlite_master WHERE name='recs'").fetchone() == (0,)
         call('todb','required.db',rows=[{'id':1,'field':'ok'},{'id':2}],error=True)
         assert call('fromdb','required.db')==[] # rollback the first insert too
         call('todb','sample.sqlite','--drop',rows=[{'n':1.25}])

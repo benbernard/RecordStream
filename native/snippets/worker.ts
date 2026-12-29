@@ -19,7 +19,7 @@ import {once} from "node:events";
 // for large records, and stop reading on the first exception.
 const write=process.stdout.write.bind(process.stdout);
 async function send(data: unknown) {
-  if (!write(JSON.stringify(data)+"\n")) await once(process.stdout,"drain");
+  if (!write("\x1eRECS\t"+JSON.stringify(data)+"\n")) await once(process.stdout,"drain");
 }
 // A plugin is explicitly supplied user code. Supply its imports from the
 // bundled SDK so an installed recs does not need a TypeScript source tree.

@@ -5,6 +5,11 @@ import json
 import math
 import sys
 
+# A child process can bypass redirect_stdout and write to fd 1 directly.
+def send(frame, *, flush):
+    print("\x1eRECS\t" + frame, flush=flush)
+
+
 init = json.loads(sys.stdin.readline())
 mode = init['mode']
 code = init['code']
@@ -18,7 +23,7 @@ try:
         expression = False
         program = compile(code, '<snippet>', 'exec')
 except SyntaxError as error:
-    print(json.dumps({"error": "SyntaxError: " + str(error)}), flush=True)
+    send(json.dumps({"error": "SyntaxError: " + str(error)}), flush=True)
     sys.exit(0)
 
 
@@ -47,7 +52,7 @@ class BoundFields:
             current = current[part]
 
 
-print('{}', flush=True)
+send('{}', flush=True)
 for line in sys.stdin:
     q = json.loads(line)
     if 'paths' in q:
@@ -63,10 +68,10 @@ for line in sys.stdin:
         with contextlib.redirect_stdout(log):
             result = eval(program, {'__builtins__': __builtins__}, env)
     except Exception as error:
-        print(json.dumps({"error": type(error).__name__ + ": " + str(error)}), flush=True)
+        send(json.dumps({"error": type(error).__name__ + ": " + str(error)}), flush=True)
         continue
     if mode=='eval' and isinstance(result,dict):
         for k,v in result.items():
             record[k] = v
-    print(json.dumps(dict(r=record.to_dict(), truth=int(bool(result)), output=outputs,
+    send(json.dumps(dict(r=record.to_dict(), truth=int(bool(result)), output=outputs,
                           input=[], suppress=1, printed=log.getvalue())),flush=True)

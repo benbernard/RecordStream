@@ -1,6 +1,6 @@
 //! Server drivers. Bind values separately from the SQL statement. Connection
 //! and query errors omit driver-provided strings, which can include secrets.
-use super::{bytes, driver, Database, Row, Value};
+use super::{bytes, input_row, Database, Row, Value};
 use futures_util::TryStreamExt;
 use mysql::prelude::Queryable;
 use std::{
@@ -282,8 +282,7 @@ impl Database {
         }
         let mut insert = None;
         for line in input.split(10) {
-            let row = driver(&line?)
-                .ok_or_else(|| io::Error::other("invalid JSON row for PostgreSQL"))?;
+            let row = input_row(&line?, "PostgreSQL")?;
             if insert.is_none() {
                 self.infer(&row);
                 conn.batch_execute(&self.schema_sql(out)?)
@@ -351,8 +350,7 @@ impl Database {
         }
         let mut insert = None;
         for line in input.split(10) {
-            let row =
-                driver(&line?).ok_or_else(|| io::Error::other("invalid JSON row for MySQL"))?;
+            let row = input_row(&line?, "MySQL")?;
             if insert.is_none() {
                 self.infer(&row);
                 conn.query_drop(self.schema_sql(out)?)
@@ -427,8 +425,7 @@ impl Database {
         }
         let mut insert = None;
         for line in input.split(10) {
-            let row =
-                driver(&line?).ok_or_else(|| io::Error::other("invalid JSON row for Oracle"))?;
+            let row = input_row(&line?, "Oracle")?;
             if insert.is_none() {
                 self.infer(&row);
                 let create = self.create_sql();

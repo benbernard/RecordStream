@@ -609,6 +609,7 @@ impl Evaluator {
     fn receive(&mut self) -> io::Result<Row> {
         let input = self.input.as_mut().unwrap();
         let mut buffer = Vec::new();
+        let mut printed = Vec::new();
         loop {
             buffer.clear();
             if self.output.read_until(10, &mut buffer)? == 0 {
@@ -616,10 +617,32 @@ impl Evaluator {
                     self.child.wait()?.code().unwrap_or(255),
                 ));
             }
-            let response = crate::json::internal_input(self.language == Language::Perl, || {
-                crate::json::decode(&buffer, self.language == Language::Javascript)
+            // JS and Python child processes can bypass console.log and
+            // redirect_stdout. Only a worker frame may advance the queue.
+            // A raw write need not end in a newline before the next frame.
+            let frame = if matches!(self.language, Language::Python | Language::Javascript) {
+                const MARKER: &[u8] = b"\x1eRECS\t";
+                let Some(i) = memchr::memmem::rfind(&buffer, MARKER) else {
+                    printed.extend_from_slice(&buffer);
+                    continue;
+                };
+                printed.extend_from_slice(&buffer[..i]);
+                &buffer[i + MARKER.len()..]
+            } else {
+                &buffer[..]
+            };
+            let mut response = crate::json::internal_input(self.language == Language::Perl, || {
+                crate::json::decode(frame, self.language == Language::Javascript)
             })
             .ok_or_else(|| io::Error::other("invalid snippet response"))?;
+            if !printed.is_empty() {
+                if let Some(Value::String(text)) = response.remove("printed") {
+                    printed.extend_from_slice(text.as_bytes());
+                }
+                let text =
+                    String::from_utf8(std::mem::take(&mut printed)).map_err(io::Error::other)?;
+                response.insert("printed".into(), Value::String(text));
+            }
             let Some(op) = response.get("record_method").and_then(Value::as_str) else {
                 return Ok(response);
             };

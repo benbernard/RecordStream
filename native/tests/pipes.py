@@ -63,6 +63,23 @@ def main():
             PERL_HASH_SEED="0",
             PERL_PERTURB_KEYS="0",
         )
+        # Raw file descriptor writes can look like protocol messages.
+        # Keep all three rows, including the ones after a JSON-looking line.
+        for language, runtime, code in [
+            ("python", "python3", r'import os; os.write(1, b"{}\nx"); emit(r)'),
+            ("js", "node", r'process.getBuiltinModule("fs").writeSync(1,"{}\nx")'),
+        ]:
+            exe = shutil.which(runtime)
+            if not exe:
+                continue
+            result = sp.run(
+                [binary, "xform", "--lang", language, code], cwd=d,
+                env=dict(env, **{"RECS_SNIPPET_"+runtime.upper():exe}),
+                input=b'{"i":1}\n{"i":2}\n{"i":3}\n', capture_output=True, timeout=10,
+            )
+            assert result.returncode == 0 and result.stdout == (
+                b'{}\nx{"i":1}\n{}\nx{"i":2}\n{}\nx{"i":3}\n'
+            ), (language, result)
         perl = ["perl", ROOT / "perl/recs"]
         ts = [ROOT / "bin/recs"]
         path = d / "pipe"

@@ -12,6 +12,16 @@ use std::io::{self, BufRead, Write};
 #[cfg(feature = "server-db")]
 mod server;
 
+fn input_row(line: &[u8], name: &str) -> io::Result<Row> {
+    driver(line).ok_or_else(|| {
+        if simdutf8::basic::from_utf8(line).is_err() {
+            crate::status_error(2)
+        } else {
+            io::Error::other(format!("invalid JSON row for {name}"))
+        }
+    })
+}
+
 #[derive(Default)]
 pub struct Database {
     path: String,
@@ -374,6 +384,10 @@ impl Database {
             if e.kind() == io::ErrorKind::BrokenPipe {
                 return Err(e);
             }
+            if crate::exit_code(&e) == Some(2) {
+                eprintln!("recs: input is not valid UTF-8");
+                return Ok(2);
+            }
             eprintln!("{name} error: {e}");
             // The file-backed Perl SQLite driver exits with ENOENT for an absent
             // table. In-memory queries and syntax errors instead use 255.
@@ -449,8 +463,7 @@ impl Database {
                 }
             };
             for line in reader.split(10) {
-                let row = driver(&line?)
-                    .ok_or_else(|| io::Error::other("invalid JSON row for SQLite"))?;
+                let row = input_row(&line?, "SQLite")?;
                 if insert.is_none() {
                     self.infer(&row);
                     let create = self.create_sql();
@@ -498,8 +511,7 @@ impl Database {
         let infer = self.fields.is_empty();
         let mut stmt = None;
         for line in input.split(10) {
-            let row =
-                driver(&line?).ok_or_else(|| io::Error::other("invalid JSON row for SQLite"))?;
+            let row = input_row(&line?, "SQLite")?;
             if infer {
                 for (k, v) in &row {
                     if !self.fields.iter().any(|(name, _)| name == k) {
