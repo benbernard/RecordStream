@@ -1232,6 +1232,7 @@ struct Cell {
     chosen: Value,
     values: Vec<Value>,
     incremental_array: Option<u64>,
+    incremental_last: Option<u64>,
     shared_array: Option<u64>,
     counts: Row,
     sums: [f64; 5],
@@ -1513,7 +1514,12 @@ impl Cell {
                 }
             }
             First if self.value.is_null() => self.value = x.into_owned(),
-            Last if !x.is_null() => self.value = x.into_owned(),
+            Last if !x.is_null() => {
+                if let Some(id) = self.incremental_last.take() {
+                    crate::snippets::take_revision(id);
+                }
+                self.value = x.into_owned();
+            }
             Min | Max | MaxRow | MinRow => {
                 let record = matches!(f.op, MaxRow | MinRow);
                 if !record && x.is_null() {
@@ -2032,8 +2038,31 @@ impl Bucket {
                         *id |= 1 << 50;
                     }
                 }
+                if plan.incremental && crate::value::is_intermediate() && f.op == Op::First {
+                    cell.value.share_tree(true);
+                }
+                // Last changes on each non-null input. Carry the last
+                // consumer's edits until the next emission without
+                // retaining every superseded object in the interpreter.
+                if plan.incremental && crate::value::is_intermediate() && f.op == Op::Last {
+                    if let Some(id) = cell.incremental_last.take() {
+                        if let Some(previous) = crate::snippets::take_revision(id) {
+                            if cell.value.is_container() {
+                                cell.value = previous;
+                            }
+                        }
+                    }
+                }
                 let mut value = cell.result(f, self.count)?;
                 if plan.incremental
+                    && crate::value::is_intermediate()
+                    && f.op == Op::Last
+                    && matches!(value, Value::Array(_) | Value::Object(_))
+                {
+                    let id = Value::new_id(false) | (1 << 48);
+                    cell.incremental_last = Some(id);
+                    value = Value::Shared(id, Box::new(value));
+                } else if plan.incremental
                     && crate::value::is_intermediate()
                     && matches!(f.op, Op::Array)
                     && value.as_array().is_some()
@@ -2607,6 +2636,20 @@ impl Aggregate {
             }
             // Scalar lookups in the Perl aggregate take references. Only
             // collect them if a retained record can expose that side effect.
+            if !retain && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+                for level in &self.levels {
+                    if let Level::Key {
+                        source: Input::Key(key),
+                        ..
+                    } = level
+                    {
+                        if self.plan.functions.iter().any(|f| matches!(&f.x, Input::Key(parent)
+                            if key.strip_prefix(parent).is_some_and(|suffix| suffix.starts_with('/')))) {
+                            self.record_keys.push(key.clone());
+                        }
+                    }
+                }
+            }
             if retain {
                 for level in &self.levels {
                     if let Level::Key {
@@ -2639,6 +2682,9 @@ impl Aggregate {
                     .strip_prefix('@')
                     .map(|k| crate::expr::fuzzy(&record, k));
                 let path = name.as_deref().unwrap_or(key);
+                if source.is_some_and(Value::is_annotation) && !path.contains('/') {
+                    continue;
+                }
                 if source.is_some() {
                     missing.push(path.to_owned());
                 }

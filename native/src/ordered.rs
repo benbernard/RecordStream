@@ -266,10 +266,24 @@ fn transform(args: &[String]) -> Option<Operation> {
         // A later write through a lookbehind reference must see the
         // flattened shape, including the removal of the source key.
         if let Some((tag, original)) = id.zip(prior) {
+            // Deleting and reconstructing a parent through a slash
+            // separator is a STORE on a tied annotation even when all
+            // the nested values compare equal.
+            let recreated = |key: &str| {
+                sep == "/"
+                    && Value::is_annotation(tag)
+                    && fields.iter().any(|(_, _, keys)| {
+                        keys.as_ref()
+                            .is_some_and(|names| names.iter().any(|name| name == key))
+                    })
+            };
             let fields: Vec<_> = original
                 .keys()
                 .filter(|k| !row.contains_key(*k))
-                .chain(row.keys().filter(|k| row.get(*k) != original.get(*k)))
+                .chain(
+                    row.keys()
+                        .filter(|k| row.get(*k) != original.get(*k) || recreated(k)),
+                )
                 .map(|k| k.replace('/', r"\/"))
                 .collect();
             crate::snippets::ChainPerl::patch(tag, &row, fields.iter()).ok()?;
@@ -533,14 +547,20 @@ pub(crate) fn substream(
     args: &[String],
     filename: std::rc::Rc<std::cell::RefCell<String>>,
 ) -> Option<Operation> {
-    substream_stage(args, filename, Default::default())
+    let (mut push, mut finish) = substream_stage(args, filename, Default::default())?;
+    Some(Box::new(move |line, out| match push(line, out)? {
+        Flow::Next => finish(out),
+        exit => Some(exit),
+    }))
 }
+
+pub(crate) type AfterPush = Box<dyn FnMut(&mut Vec<u8>) -> Option<Flow>>;
 
 pub(crate) fn substream_stage(
     args: &[String],
     filename: std::rc::Rc<std::cell::RefCell<String>>,
     buffered: std::rc::Rc<std::cell::Cell<bool>>,
-) -> Option<Operation> {
+) -> Option<(Operation, AfterPush)> {
     enum Predicate {
         Native(Box<Expr>),
         Script(Box<crate::snippets::Evaluator>),
@@ -552,10 +572,11 @@ pub(crate) fn substream_stage(
             line: u64,
             filename: &str,
             out: &mut Vec<u8>,
+            tied: Option<u64>,
         ) -> Option<bool> {
             match self {
                 Self::Native(e) => Some(truth(&e.run_at(row, line)?)),
-                Self::Script(vm) => vm.matches(row, line, filename, out),
+                Self::Script(vm) => vm.matches(row, line, filename, out, tied),
             }
         }
     }
@@ -586,9 +607,14 @@ pub(crate) fn substream_stage(
     let mut line_no = 0;
     let mut end_line = 0;
     let mut previous = None;
-    let mut active = false;
+    let active = std::rc::Rc::new(std::cell::Cell::new(false));
+    let pending = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let to_finish = pending.clone();
+    let end_active = active.clone();
+    let end_filename = filename.clone();
+    let has_end = end.is_some();
     let mut seen = false;
-    Some(Box::new(move |line, out| {
+    let push: Operation = Box::new(move |line, out| {
         let Some(line) = line else {
             return Some(Flow::Exit(i32::from(!seen)));
         };
@@ -598,14 +624,19 @@ pub(crate) fn substream_stage(
             _ => decode(line, false)?,
         };
         line_no += 1;
+        let tied = id.filter(|tag| Value::is_annotation(*tag));
         let prior = id
-            .filter(|_| !active && begin.is_some())
+            .filter(|_| {
+                !active.get()
+                    && begin.is_some()
+                    && !(tied.is_some() && matches!(begin, Some(Predicate::Script(_))))
+            })
             .map(|_| row.clone());
-        if !active {
-            active = match &mut begin {
+        if !active.get() {
+            active.set(match &mut begin {
                 None => true,
-                Some(expr) => expr.test(&mut row, line_no, &filename.borrow(), out)?,
-            };
+                Some(expr) => expr.test(&mut row, line_no, &filename.borrow(), out, tied)?,
+            });
         }
         if let Some(tag) = id {
             if let Some(original) = prior {
@@ -619,45 +650,59 @@ pub(crate) fn substream_stage(
             }
             previous = Some((tag, row.clone()));
         }
-        if active {
+        if active.get() {
             seen = true;
-            let track = buffered.get() && end.is_some();
+            let track = buffered.get() && has_end;
             let id = id.or_else(|| track.then(|| Value::new_id(false)));
             if id.is_some() && crate::value::is_intermediate() {
                 forward(out, row.clone(), id)?;
             } else {
                 json(out, &row)?;
             }
-            if let Some(expr) = &mut end {
-                end_line += 1;
-                // Perl pushes the record before testing the end predicate.
-                // Keep that output even if the predicate then dies.
-                let before = track.then(|| row.clone());
-                let result = expr.test(&mut row, end_line, &filename.borrow(), out);
-                // A collector still owns the just-pushed record when
-                // the end predicate edits it. Immediate consumers saw
-                // its previous contents and need no saved revision.
-                if let Some(id) = id.filter(|_| before.as_ref().is_some_and(|prior| prior != &row))
-                {
-                    crate::snippets::revise(id, &row);
-                }
-                match result {
-                    Some(true) => {
-                        // A downstream stage may receive more records even
-                        // after requesting its caller stop reading input.
-                        active = false;
-                        return Some(Flow::Exit(0));
-                    }
-                    Some(false) => {}
-                    None => {
-                        eprintln!("substream: end predicate failed");
-                        return Some(Flow::Exit(255));
-                    }
-                }
+            if has_end {
+                pending.replace(Some((id, row, track)));
             }
         }
         Some(Flow::Next)
-    }))
+    });
+    // In a chain, push_record calls the entire downstream pipeline
+    // before the predicate runs. A tied record must not expose an end
+    // edit early, even when the next consumer uses the same interpreter.
+    let finish: AfterPush = Box::new(move |out| {
+        let Some((id, mut row, track)) = to_finish.take() else {
+            return Some(Flow::Next);
+        };
+        let expr = end.as_mut()?;
+        end_line += 1;
+        let tied = id.filter(|tag| Value::is_annotation(*tag));
+        let patch = tied.filter(|_| matches!(expr, Predicate::Native(_)));
+        let before = (track || patch.is_some()).then(|| row.clone());
+        let result = expr.test(&mut row, end_line, &end_filename.borrow(), out, tied);
+        if let Some((tag, original)) = patch.zip(before.as_ref()) {
+            let changes = row
+                .keys()
+                .filter(|k| row.get(*k) != original.get(*k))
+                .map(|k| k.replace('/', r"\/"))
+                .collect::<Vec<_>>();
+            crate::snippets::ChainPerl::patch(tag, &row, changes.iter()).ok()?;
+        }
+        if let Some(id) = id.filter(|_| track && before.as_ref().is_some_and(|prior| prior != &row))
+        {
+            crate::snippets::revise(id, &row);
+        }
+        match result {
+            Some(true) => {
+                end_active.set(false);
+                Some(Flow::Exit(0))
+            }
+            Some(false) => Some(Flow::Next),
+            None => {
+                eprintln!("substream: end predicate failed");
+                Some(Flow::Exit(255))
+            }
+        }
+    });
+    Some((push, finish))
 }
 
 fn annotate(args: &[String]) -> Option<Operation> {
@@ -729,6 +774,21 @@ fn annotate(args: &[String]) -> Option<Operation> {
             }
             std::collections::hash_map::Entry::Vacant(e) => {
                 line += 1;
+                // Perl's recorder recursively copies plain arrays and
+                // hashes before tying them. A later write to a sibling
+                // must not undo the change made to this field.
+                for value in row.values_mut() {
+                    value.detach_annotation();
+                }
+                if crate::value::is_intermediate() {
+                    Value::share_fields(&mut row, true);
+                }
+                let id = (crate::value::is_intermediate()
+                    && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default())
+                .then(Value::annotation_id);
+                if let Some(tag) = id {
+                    crate::snippets::tie_fields(&row, tag);
+                }
                 let mut stores = Vec::new();
                 let value = expr.annotation(&mut row, line, &mut stores)?;
                 let dest = expr.dest()?;
@@ -757,9 +817,6 @@ fn annotate(args: &[String]) -> Option<Operation> {
                     let change = crate::expr::lookup(&row, &key)?.clone();
                     changes.push((key, change));
                 }
-                let id = (crate::value::is_intermediate()
-                    && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default())
-                .then(Value::annotation_id);
                 e.insert(Annotation {
                     values: changes,
                     id,

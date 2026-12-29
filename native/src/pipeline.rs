@@ -46,6 +46,7 @@ pub enum Stage {
     Sink(Sink, SpooledTempFile),
     Annotated(Box<Stage>, Filename, String),
     Ordered(Operation),
+    Substream(Operation, ordered::AfterPush),
     Bulk(Box<Bulk>),
     Deferred(Box<Bulk>, SpooledTempFile),
     Script(Box<Runner>),
@@ -102,7 +103,7 @@ impl Stage {
                 })?;
                 return flow;
             }
-            Self::Ordered(op) => {
+            Self::Ordered(op) | Self::Substream(op, _) => {
                 let failed = || crate::status_error(crate::json::invalid(line, false));
                 return match op(Some(line), out).ok_or_else(failed)? {
                     Flow::Exit(n) if n != 0 => Err(crate::status_error(n)),
@@ -141,7 +142,7 @@ impl Stage {
                 crate::json::internal_input(true, || io::copy(&mut spool, &mut sink))?;
                 return Ok(code);
             }
-            Self::Ordered(mut op) => {
+            Self::Ordered(mut op) | Self::Substream(mut op, _) => {
                 if let Flow::Exit(code) = op(None, &mut buf).ok_or_else(invalid)? {
                     status = code;
                 }
@@ -438,16 +439,31 @@ fn feed_record(
     // when substream tests its end predicate). Forward the prefix first.
     if tail.is_empty() {
         out.write_all(&buf)?;
-        return flow;
+    } else {
+        for next in buf.split_inclusive(|b| *b == 10) {
+            feed_record(
+                tail,
+                next.strip_suffix(b"\n").unwrap_or(next),
+                out,
+                !matches!(head, Stage::Program(..)),
+                source.as_deref_mut(),
+            )?;
+        }
     }
-    for next in buf.split_inclusive(|b| *b == 10) {
-        feed_record(
-            tail,
-            next.strip_suffix(b"\n").unwrap_or(next),
-            out,
-            !matches!(head, Stage::Program(..)),
-            source.as_deref_mut(),
-        )?;
+    let mut stage = head;
+    if let Stage::Annotated(inner, ..) = stage {
+        stage = inner;
+    }
+    if let Stage::Substream(_, finish) = stage {
+        let mut extra = vec![];
+        let result =
+            crate::value::intermediate(internal, || finish(&mut extra)).ok_or_else(invalid)?;
+        out.write_all(&extra)?;
+        match result {
+            Flow::Exit(0) => return Ok(result),
+            Flow::Exit(code) => return Err(crate::status_error(code)),
+            Flow::Next => (),
+        }
     }
     flow
 }
@@ -786,7 +802,7 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
                 if !ts && cmd[0] == "substream" {
                     Ok(
                         ordered::substream_stage(&cmd[1..], current.clone(), substream.clone())
-                            .map(Stage::Ordered),
+                            .map(|(push, finish)| Stage::Substream(push, finish)),
                     )
                 } else {
                     match Stage::try_parse(cmd, !segment_start) {

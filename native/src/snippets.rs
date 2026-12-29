@@ -846,7 +846,7 @@ impl Worker {
             restore_record_classes(&mut response);
             if let Some(Value::Array(ids)) = response.remove("revisions") {
                 let ids = ids.iter().filter_map(|id| id.text().parse().ok()).collect();
-                REVISIONS.with_borrow_mut(|map| remember(&response, &ids, map));
+                REVISIONS.with_borrow_mut(|map| remember(&response, Some(&ids), map));
             }
             response.remove("history");
             if !printed.is_empty() {
@@ -1170,17 +1170,18 @@ impl Evaluator {
         line: u64,
         filename: &str,
         out: &mut Vec<u8>,
+        tied: Option<u64>,
     ) -> Option<bool> {
-        let mut msg = self
-            .eval(
-                "code",
-                row,
-                Row::from([
-                    ("line".into(), line.into()),
-                    ("filename".into(), filename.into()),
-                ]),
-            )
-            .ok()?;
+        let mut context = Row::from([
+            ("line".into(), line.into()),
+            ("filename".into(), filename.into()),
+        ]);
+        // A tied hash records individual nested writes. Replacing its
+        // parent from a snapshot would cache unrelated fields as well.
+        if let Some(id) = tied {
+            context.insert("root_id".into(), id.into());
+        }
+        let mut msg = self.eval("code", row, context).ok()?;
         if let Some(text) = take_output(&mut msg, "printed") {
             out.extend_from_slice(&text);
         }
@@ -1188,6 +1189,11 @@ impl Evaluator {
         // taking a reference to a missing field. End runs after output.
         if self.language == Language::Perl {
             if let Some(changed) = msg.remove("r").and_then(Value::into_row) {
+                // A later --no-bucket copy can still refer to a field
+                // written by annotate on the way into this predicate.
+                if has_revisions() {
+                    REVISIONS.with_borrow_mut(|map| remember(&changed, None, map));
+                }
                 *row = changed;
             }
         }
@@ -1306,10 +1312,10 @@ pub(crate) struct ChainPerl(std::rc::Rc<std::cell::RefCell<Option<Interpreter>>>
 // collector can still see edits made through a reference after that
 // emission. Index only references observed in multiple worker replies.
 type Revisions = HashMap<u64, Value>;
-fn remember(row: &Row, ids: &std::collections::HashSet<u64>, map: &mut Revisions) {
-    fn visit(v: &Value, ids: &std::collections::HashSet<u64>, map: &mut Revisions) {
+fn remember(row: &Row, ids: Option<&std::collections::HashSet<u64>>, map: &mut Revisions) {
+    fn visit(v: &Value, ids: Option<&std::collections::HashSet<u64>>, map: &mut Revisions) {
         if let Value::Shared(id, inner) = v {
-            if ids.contains(id) {
+            if ids.map_or_else(|| map.contains_key(id), |keys| keys.contains(id)) {
                 map.insert(*id, inner.as_ref().clone());
             }
         }
@@ -1397,7 +1403,50 @@ pub(crate) fn consume_revision(row: &mut Row, id: Option<u64>) {
 pub(crate) fn has_revisions() -> bool {
     REVISIONS.with_borrow(|m| !m.is_empty())
 }
+// A shallow copy (for instance decollate) drops the tied root but
+// retains its tied descendants. Follow their identities across stages.
+pub(crate) fn tie_fields(row: &Row, group: u64) {
+    fn visit(v: &Value, path: String, group: u64, fields: &mut HashMap<u64, (u64, String)>) {
+        if let Value::Shared(id, inner) = v {
+            if matches!(**inner, Value::Record(_)) {
+                return;
+            }
+            fields.insert(*id, (group, path.clone()));
+            if let Some(m) = inner.as_object() {
+                for (key, val) in m {
+                    visit(val, format!("{path}/{key}"), group, fields)
+                }
+            } else if let Some(a) = inner.as_array() {
+                for (i, val) in a.iter().enumerate() {
+                    visit(val, format!("{path}/#{i}"), group, fields)
+                }
+            }
+        }
+    }
+    TIED_FIELDS.with_borrow_mut(|fields| {
+        for (k, v) in row {
+            visit(v, k.clone(), group, fields)
+        }
+    })
+}
+
 pub(crate) fn sync_assignment(row: &mut Row, dest: &str) {
+    if let Some((prefix, leaf)) = dest.rsplit_once('/') {
+        if let Some(Value::Shared(id, _)) = crate::expr::lookup(row, prefix) {
+            TIED_FIELDS.with_borrow(|fields| {
+                if let Some((group, path)) = fields.get(id) {
+                    if let Some(v) = crate::expr::lookup(row, dest) {
+                        ANNOTATION_WRITES.with_borrow_mut(|cache| {
+                            cache
+                                .entry(*group)
+                                .or_default()
+                                .insert(format!("{path}/{leaf}"), v.clone());
+                        });
+                    }
+                }
+            });
+        }
+    }
     let updates = sync_aliases(row, dest);
     if !updates.is_empty() {
         REVISIONS.with_borrow_mut(|map| map.extend(updates));
@@ -1420,6 +1469,9 @@ pub(crate) fn sync_aliases(row: &mut Row, dest: &str) -> Revisions {
     }
     updates
 }
+pub(crate) fn take_revision(id: u64) -> Option<Value> {
+    REVISIONS.with_borrow_mut(|map| map.remove(&id))
+}
 pub(crate) fn take_array(id: u64) -> Option<Vec<Value>> {
     REVISIONS.with_borrow_mut(|map| {
         if let Some(Value::Array(a)) = map.remove(&id) {
@@ -1435,6 +1487,7 @@ pub(crate) fn revise(id: u64, row: &Row) {
 thread_local! {
     // Downstream native writes to the first tied record of a group
     // become part of the annotation replayed for later members.
+    static TIED_FIELDS: std::cell::RefCell<HashMap<u64,(u64,String)>> = std::cell::RefCell::new(HashMap::new());
     static ANNOTATION_WRITES:std::cell::RefCell<HashMap<u64,Row>>=std::cell::RefCell::new(HashMap::new());
     static REVISIONS:std::cell::RefCell<Revisions>=std::cell::RefCell::new(HashMap::new());
     static STREAMING:std::cell::Cell<bool>=const {std::cell::Cell::new(false)};
@@ -1452,9 +1505,11 @@ impl ChainPerl {
         let prior = RUNNING.replace(segments);
         let previous = STREAMING.replace(streaming);
         let revisions = REVISIONS.take();
+        let tied_fields = TIED_FIELDS.take();
         let annotations = ANNOTATION_WRITES.take();
         let result = run();
         ANNOTATION_WRITES.set(annotations);
+        TIED_FIELDS.set(tied_fields);
         REVISIONS.set(revisions);
         drop(RUNNING.replace(prior));
         STREAMING.set(previous);
@@ -1463,6 +1518,7 @@ impl ChainPerl {
     pub(crate) fn next_segment() {
         REVISIONS.with_borrow_mut(HashMap::clear);
         ANNOTATION_WRITES.with_borrow_mut(HashMap::clear);
+        TIED_FIELDS.with_borrow_mut(HashMap::clear);
         drop(RUNNING.with_borrow_mut(VecDeque::pop_front));
     }
     pub(crate) fn apply_writes(id: u64, row: &mut Row) -> Option<()> {
@@ -1470,6 +1526,10 @@ impl ChainPerl {
             if let Some(changes) = cache.get(&id) {
                 for (k, v) in changes {
                     *crate::expr::path_mut(row, k)? = v.clone();
+                    let updates = sync_aliases(row, k);
+                    if !updates.is_empty() {
+                        REVISIONS.with_borrow_mut(|map| map.extend(updates));
+                    }
                 }
             }
             Some(())
@@ -1835,8 +1895,22 @@ impl Runner {
             }
         } else if o.mode == "annotate" {
             annotated = row.clone();
+            if self.input_id.is_some_and(|id| id & (1 << 49) != 0) {
+                refresh_row(&mut annotated, None);
+            }
             let fields = self.group_keys.select(&o.group, &mut annotated)?;
+            let tied = self.input_id.is_some_and(Value::is_annotation);
+            if tied {
+                // Looking up an absent leaf on a tied hash invokes
+                // FETCH but does not insert a null into the hash.
+                annotated.retain(|k, v| row.contains_key(k) || !v.is_null());
+            }
             for k in fields {
+                if tied && !k.contains('/') && !annotated.contains_key(&k) {
+                    eprintln!("Use of uninitialized value $key in hash element");
+                    group.push(String::new());
+                    continue;
+                }
                 let value = if o.typescript {
                     crate::expr::lookup(&annotated, &k)
                         .map(Value::text)
@@ -1873,21 +1947,42 @@ impl Runner {
             if let Some((changes, annotation)) = self.cache.get_mut(&group).filter(|_| !reference) {
                 // In a Perl chain the first row stays tied. Later operations
                 // can add writes to the cache after annotate has returned.
+                let mut order = None;
                 if let Some(id) = annotation {
                     let mut reply = self
                         .vm
                         .borrow_mut()
                         .exchange(&Row::from([("annotation".into(), (*id).into())]))?;
+                    order = reply.remove("change_order");
                     if let Some(Value::Object(live)) = reply.remove("changes") {
                         *changes = live;
                     }
                 }
                 let mut result = row.clone();
                 if o.language == Language::Perl && !o.typescript {
-                    for (key, value) in changes.iter() {
+                    // Two distinct paths can address the same array slot.
+                    // Perl applies the tied stores in its hash iteration order.
+                    let mut apply = |key: &str, value: &Value| -> io::Result<()> {
                         *crate::expr::path_mut(&mut result, key).ok_or_else(|| {
                             io::Error::other(format!("Cannot look for {key} in annotation path"))
                         })? = value.clone();
+                        if self.input_id.is_some_and(|id| id & (1 << 49) != 0) {
+                            sync_assignment(&mut result, key);
+                        } else {
+                            sync_aliases(&mut result, key);
+                        }
+                        Ok(())
+                    };
+                    if let Some(Value::Array(names)) = &order {
+                        for key in names.iter().filter_map(Value::as_str) {
+                            if let Some(value) = changes.get(key) {
+                                apply(key, value)?;
+                            }
+                        }
+                    } else {
+                        for (key, value) in changes.iter() {
+                            apply(key, value)?;
+                        }
                     }
                 } else {
                     result.extend(changes.clone());

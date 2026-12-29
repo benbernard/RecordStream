@@ -240,7 +240,7 @@ my $init=$codec->decode(read_request());
     # User objects, compiled regexes and code references cannot be
     # round-tripped through JSON. A private handle keeps the original
     # live in this interpreter, even across a native sort or aggregate.
-    our ($carry,$linked,%nested);
+    our ($carry,$linked,%nested,%encoding);
     sub keep_nested {
         my ($row)=@_;
         return unless ref($row) eq 'HASH' || ref($row) eq 'App::RecordStream::Record';
@@ -260,13 +260,19 @@ my $init=$codec->decode(read_request());
     }
     sub object_to_json {
         my ($self,$v)=@_;
-        if ($carry && ref($v) && ($nested{Scalar::Util::refaddr($v)} ||
-             ref($v) !~ /^(?:HASH|ARRAY|App::RecordStream::Record|JSON::PP::Boolean)$/)) {
-            my $addr=Scalar::Util::refaddr($v);
+        # A private chain can carry a self-reference through a stage
+        # that never serializes it (e.g. collate -a ct). Keep only the
+        # back edge as a handle. The public JSON writer still rejects a
+        # cycle that survives the last operation.
+        return $self->SUPER::object_to_json($v) unless $carry && ref($v);
+        my $addr=Scalar::Util::refaddr($v);
+        if ($encoding{$addr} || $nested{$addr} ||
+             ref($v) !~ /^(?:HASH|ARRAY|App::RecordStream::Record|JSON::PP::Boolean)$/) {
             my $id=$ids{$addr} //= ++$serial;
             $held{$id}=$v;
             return qq{"$id"\t};
         }
+        local $encoding{$addr}=1;
         return $self->SUPER::object_to_json($v);
     }
     our @ISA = ('RecsObjectJSON');
@@ -716,7 +722,7 @@ while(1){
         my (@records,@aliases);
         record_paths($changes,['changes'],\@records,{},\@aliases);
         local $RecsStageJSON::carry=1;
-        send_result({changes=>$changes,record_paths=>\@records,
+        send_result({changes=>$changes,change_order=>[keys %$changes],record_paths=>\@records,
                      shared_paths=>[grep {@$_>2} @aliases]});
         next;
     }

@@ -120,6 +120,20 @@ impl Value {
     pub fn is_annotation(id: u64) -> bool {
         id != 0 && id.is_multiple_of(8)
     }
+    pub(crate) fn detach_annotation(&mut self) {
+        if matches!(self.inner(), Self::Object(_) | Self::Array(_)) {
+            if let Self::Shared(_, _) = self {
+                if let Self::Shared(_, value) = std::mem::take(self) {
+                    *self = *value;
+                }
+            }
+            match self {
+                Self::Object(m) => m.values_mut().for_each(Self::detach_annotation),
+                Self::Array(a) => a.iter_mut().for_each(Self::detach_annotation),
+                _ => (),
+            }
+        }
+    }
     pub fn share_fields(row: &mut Row, retained: bool) {
         for v in row.values_mut() {
             v.share_tree(retained);
