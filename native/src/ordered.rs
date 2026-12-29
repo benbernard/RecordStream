@@ -248,11 +248,13 @@ fn top(args: &[String]) -> Option<Operation> {
             bound = true;
         }
         let mut group = String::new();
+        let mut reference = false;
         for k in &fields {
             let value = crate::expr::path_mut(&mut row, k)?;
             if value.is_null() {
                 eprintln!("Use of uninitialized value in concatenation (.) or string");
             }
+            reference |= matches!(value, Value::Object(_) | Value::Array(_));
             let str_value = value.text();
             group.push_str(&str_value);
             if *crate::value::PURE && matches!(value, Value::Number(crate::value::Number::Int(_))) {
@@ -260,9 +262,17 @@ fn top(args: &[String]) -> Option<Operation> {
             }
             group.push_str(&sep);
         }
-        let count = seen.entry(group).or_insert(0i64);
-        *count += 1;
-        if *count <= n {
+        // Each record owns fresh references. Reusing an allocation
+        // must not suppress a later group, even with identical contents.
+        let position = if reference && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default()
+        {
+            1
+        } else {
+            let count = seen.entry(group).or_insert(0i64);
+            *count += 1;
+            *count
+        };
+        if position <= n {
             json(out, &row)?;
         }
         Some(Flow::Next)
@@ -513,17 +523,26 @@ fn annotate(args: &[String]) -> Option<Operation> {
     expr.dest()?;
 
     let mut cache: HashMap<String, Vec<(String, Value)>> = HashMap::new();
+    let mut line = 0;
     Some(records(move |mut row, out| {
         let keys = groups.select(&fields, &mut row).ok()?;
+        let mut reference = false;
         let group = keys
             .iter()
             .map(|k| {
                 crate::groups::check_index(k, &row).ok()?;
-                scalar(crate::expr::path_mut(&mut row, k)?)
+                let v = crate::expr::path_mut(&mut row, k)?;
+                reference |= matches!(v, Value::Object(_) | Value::Array(_));
+                scalar(v)
             })
             .collect::<Option<Vec<_>>>()?
             .join("\x1e");
-        let line = cache.len() as u64 + 1;
+        if reference && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+            line += 1;
+            let value = expr.annotation(&mut row, line, &mut vec![])?;
+            *crate::expr::path_mut(&mut row, expr.dest()?)? = value;
+            return json(out, &row);
+        }
         match cache.entry(group) {
             std::collections::hash_map::Entry::Occupied(e) => {
                 for (key, change) in e.get() {
@@ -531,6 +550,7 @@ fn annotate(args: &[String]) -> Option<Operation> {
                 }
             }
             std::collections::hash_map::Entry::Vacant(e) => {
+                line += 1;
                 let mut stores = Vec::new();
                 let value = expr.annotation(&mut row, line, &mut stores)?;
                 let dest = expr.dest()?;

@@ -277,3 +277,11 @@ def cases(Case, tmp):
                    "table chain operands " + child[-1])
     yield case(["tohtml", "-k", "n/q/r"], '{"n":{"q":{"r":1}}}\n{"n":{"q":[]}}\n',
                "table chain operands invalid HTML path")
+
+    refs = '{"i":1,"nest":{"p":1}}\n{"i":2,"nest":{"p":2}}\n'
+    for cmd in (["topn", "-k", "nest", "-n", "1"],
+                ["annotate", "-k", "nest", "{{z}}=$line"],
+                ["annotate", "-k", "nest", "my $x=1; {{z}}=$line"]):
+        yield case(cmd, refs, "record references " + cmd[0] + " " + cmd[-1])
+    yield case(["substream", "-b", "my $x = {{m/q}}; {{z}}=2; 1", "-e", "0"],
+               pair, "substream predicate changes")

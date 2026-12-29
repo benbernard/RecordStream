@@ -779,8 +779,8 @@ impl Evaluator {
             ..Default::default()
         })
     }
-    pub fn matches(&mut self, row: &Row, line: u64) -> Option<bool> {
-        let msg = self
+    pub fn matches(&mut self, row: &mut Row, line: u64) -> Option<bool> {
+        let mut msg = self
             .eval(
                 "code",
                 row,
@@ -790,6 +790,13 @@ impl Evaluator {
                 ]),
             )
             .ok()?;
+        // A substream begin predicate can mutate the row, including by
+        // taking a reference to a missing field. End runs after output.
+        if self.language == Language::Perl {
+            if let Some(Value::Object(changed)) = msg.remove("r") {
+                *row = changed;
+            }
+        }
         Some(msg.get("truth").is_some_and(truth))
     }
     pub fn merge(&mut self, db: &Row, input: &Row) -> io::Result<Row> {
@@ -944,6 +951,7 @@ impl Runner {
             self.line += 1;
         }
         let mut group = vec![];
+        let mut reference = false;
         let mut annotated;
         let mut row = row;
         if o.mode == "annotate" {
@@ -956,14 +964,15 @@ impl Runner {
                         .unwrap_or_default()
                 } else {
                     crate::groups::check_index(&k, &annotated)?;
-                    crate::expr::path_mut(&mut annotated, &k)
-                        .ok_or_else(|| io::Error::other("invalid annotation key"))?
-                        .text()
+                    let v = crate::expr::path_mut(&mut annotated, &k)
+                        .ok_or_else(|| io::Error::other("invalid annotation key"))?;
+                    reference |= matches!(v, Value::Object(_) | Value::Array(_));
+                    v.text()
                 };
                 group.push(value);
             }
             row = &annotated;
-            if let Some(changes) = self.cache.get(&group) {
+            if let Some(changes) = self.cache.get(&group).filter(|_| !reference) {
                 let mut result = row.clone();
                 if o.language == Language::Perl && !o.typescript {
                     for (key, value) in changes {
@@ -1113,7 +1122,9 @@ impl Runner {
                             .map(|(k, v)| (k.clone(), v.clone()))
                             .collect()
                     };
-                    self.cache.insert(group, changes);
+                    if !reference {
+                        self.cache.insert(group, changes);
+                    }
                     if o.language == Language::Perl && !o.typescript {
                         emit_perl(out, value.unwrap_or_default(), filename, &o.filename)?;
                     } else {
