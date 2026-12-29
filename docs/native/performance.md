@@ -192,7 +192,7 @@ python3 native/bench/review_snippets.py --output review-snippets.csv
 
 ### Follow-up measurements
 
-The following repeat covers [`389b887`](https://github.com/benbernard/RecordStream/tree/389b887b445c65cd0d83b32eaab5107451039e30)
+The following repeat covers [`0836eab`](https://github.com/benbernard/RecordStream/tree/0836eab6960fe8d4b1573ac635e40b594463c763)
 on the same eight physical cores. The original matrix above was measured
 separately. The [mixed-input runs](results/review-throughput.csv) use the
 same generator and `grep '{{value}} > 49'`. Each median covers three
@@ -201,8 +201,8 @@ fails the run.
 
 | Size | Engine | Rows | Seconds | SD (s) | Records/s | CPU (s) | Peak KiB |
 |---|---|---:|---:|---:|---:|---:|---:|
-| 1GB | Rust | 3,960,832 | 0.937 | 0.087 | 4,225,446 | 6.594 | 28,316 |
-| 10GB | Rust | 39,571,456 | 10.059 | 0.263 | 3,933,881 | 66.814 | 28,780 |
+| 1GB | Rust | 3,960,832 | 0.955 | 0.063 | 4,148,346 | 6.595 | 28,352 |
+| 10GB | Rust | 39,571,456 | 9.920 | 0.795 | 3,988,888 | 65.982 | 28,800 |
 
 These [predicates](results/review-predicates.csv) use nine runs. The
 [reviewer's commands](results/review-commands.csv) use seven. Each time
@@ -214,20 +214,20 @@ longer. A failed reference has no timing.
 
 | Interpreter case | Rows | Rust and worker (ms) | Reference (ms) | Extra ms | Ratio |
 |---|---:|---:|---:|---:|---:|
-| Perl expression filter | 1 | 20.939 | Perl 44.919 | -23.980 | 0.47× |
-| JS filter | 1 | 30.076 | TS 102.511 | -72.435 | 0.29× |
-| Python SDK filter | 1 | 25.812 | TS 134.783 | -108.971 | 0.19× |
-| Perl SDK filter | 1 | 21.640 | TS 121.558 | -99.918 | 0.18× |
-| Perl expression filter | 1,000 | 36.042 | Perl 50.543 | -14.501 | 0.71× |
-| JS filter | 1,000 | 40.207 | TS 103.402 | -63.195 | 0.39× |
-| Python SDK filter | 1,000 | 32.166 | TS 145.529 | -113.363 | 0.22× |
-| Perl SDK filter | 1,000 | 29.427 | TS 170.840 | -141.413 | 0.17× |
-| Perl expression filter | 100,000 | 1288.327 | Perl 456.613 | +831.714 | 2.82× |
-| JS filter | 100,000 | 430.050 | TS 197.774 | +232.276 | 2.17× |
-| Python SDK filter | 100,000 | 863.166 | TS ENOBUFS | — | — |
-| Perl SDK filter | 100,000 | 950.590 | TS ENOBUFS | — | — |
-| JS assignment | 20,000 | 242.719 | TS 127.446 | +115.273 | 1.90× |
-| JS assignment | 100,000 | 898.288 | TS 223.990 | +674.298 | 4.01× |
+| Perl expression filter | 1 | 21.466 | Perl 44.547 | -23.081 | 0.48× |
+| JS filter | 1 | 30.265 | TS 106.611 | -76.346 | 0.28× |
+| Python SDK filter | 1 | 23.879 | TS 132.499 | -108.620 | 0.18× |
+| Perl SDK filter | 1 | 21.310 | TS 121.414 | -100.104 | 0.18× |
+| Perl expression filter | 1,000 | 37.511 | Perl 49.218 | -11.707 | 0.76× |
+| JS filter | 1,000 | 39.533 | TS 103.222 | -63.689 | 0.38× |
+| Python SDK filter | 1,000 | 35.101 | TS 147.461 | -112.360 | 0.24× |
+| Perl SDK filter | 1,000 | 31.687 | TS 173.955 | -142.268 | 0.18× |
+| Perl expression filter | 100,000 | 1356.956 | Perl 446.676 | +910.280 | 3.04× |
+| JS filter | 100,000 | 437.949 | TS 186.950 | +250.999 | 2.34× |
+| Python SDK filter | 100,000 | 821.251 | TS ENOBUFS | — | — |
+| Perl SDK filter | 100,000 | 967.870 | TS ENOBUFS | — | — |
+| JS assignment | 20,000 | 244.522 | TS 131.439 | +113.083 | 1.86× |
+| JS assignment | 100,000 | 892.429 | TS 215.370 | +677.059 | 4.14× |
 
 The automatic predicate, the fast language and the four non-JS review
 commands ran inside Rust. The explicit language cases above kept one
