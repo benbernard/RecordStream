@@ -500,13 +500,16 @@ enum Context {
     // XS leaves a floating field in NV form when its counterpart is an NV.
     FloatOperand,
     FractionalOperand,
+    // The left operand forced floating arithmetic. A right-hand numeric
+    // string keeps its integer form when XS can encode it losslessly.
+    FloatingLeft,
     Text,
 }
 impl Context {
     fn numeric(self) -> bool {
         matches!(
             self,
-            Self::Numeric | Self::FloatOperand | Self::FractionalOperand
+            Self::Numeric | Self::FloatOperand | Self::FractionalOperand | Self::FloatingLeft
         )
     }
 }
@@ -548,11 +551,12 @@ impl Atom {
                     "trim" => s.trim().into(),
                     "abs" if v.is_null() => 0.into(),
                     "abs" => {
-                        if v.num().float() < 0. {
-                            Number::Int(0).math(numeric(&v), "-")?.into()
+                        let magnitude = if v.num().float() < 0. {
+                            Number::Int(0).math(numeric(&v), "-")?
                         } else {
-                            v.num().into()
-                        }
+                            v.num()
+                        };
+                        Value::arithmetic_result(magnitude, v.wide_decimal())
                     }
                     "int" => match numeric(&v) {
                         n @ Number::Int(_) => n.into(),
@@ -627,19 +631,46 @@ impl Atom {
                 } else {
                     Context::Text
                 };
-                // A numeric constant can require NV coercion without
-                // changing the value used for exact whole arithmetic.
-                let operand = |other: &Self| match (context, other) {
-                    (Context::Numeric, Self::Literal(Value::Number(Number::Float(f)))) => {
-                        if f.fract() == 0.0 {
-                            Context::FloatOperand
+                // XS decides whether to cache an IV or NV using both
+                // operands. Read the left field before its counterpart,
+                // but defer changes to its JSON type until both are known.
+                let operand = |v: &Value, left: bool| {
+                    if !num || op == "%" || (op == "/" && left) {
+                        return context;
+                    }
+                    let floating = v.wide_decimal()
+                        || match v {
+                            Value::Number(Number::Float(f)) => f.fract() != 0. || f.abs() >= 1e15,
+                            Value::String(s) => matches!(Number::coerce(s), Number::Float(_)),
+                            Value::Number(Number::Int(i)) => {
+                                op == "*" && i.unsigned_abs() >= 1 << 53
+                            }
+                            _ => false,
+                        };
+                    if floating {
+                        if left {
+                            Context::FloatingLeft
                         } else {
                             Context::FractionalOperand
                         }
+                    } else if matches!(v, Value::Number(Number::Float(_))) {
+                        Context::FloatOperand
+                    } else {
+                        context
                     }
-                    _ => context,
                 };
-                let x = a.eval(read, operand(b))?;
+                let defer = num
+                    && !*PURE
+                    && matches!(a.as_ref(), Self::Field(..))
+                    && matches!(b.as_ref(), Self::Field(..));
+                let mut x = a.eval(
+                    read,
+                    match b.as_ref() {
+                        Self::Literal(v) => operand(v, false),
+                        _ if defer => Context::Scalar,
+                        _ => context,
+                    },
+                )?;
                 if op == "&&" || op == "||" {
                     return if truth(&x) == (op == "||") {
                         Some(x)
@@ -647,7 +678,10 @@ impl Atom {
                         b.eval(read, Context::Scalar)
                     };
                 }
-                let y = b.eval(read, operand(a))?;
+                let y = b.eval(read, operand(&x, true))?;
+                if defer && matches!(x, Value::String(_) | Value::Number(Number::Float(_))) {
+                    x = a.eval(read, operand(&y, false))?;
+                }
                 if op == "." {
                     return Some((x.text() + &y.text()).into());
                 }
@@ -670,7 +704,7 @@ impl Atom {
                     }
                     return Some(Value::arithmetic_result(
                         result?,
-                        x.wide_decimal() || y.wide_decimal(),
+                        op != "%" && (x.wide_decimal() || y.wide_decimal()),
                     ));
                 }
                 // Cpanel::JSON::XS overloads eq/ne for booleans. An
@@ -973,7 +1007,10 @@ impl Expr {
                 match v {
                     Value::String(s) => {
                         let n = Number::coerce(s);
-                        if n.float().is_finite() && n.to_string() == *s {
+                        let wide_string =
+                            matches!(context, Context::FractionalOperand | Context::FloatingLeft)
+                                && n.float().abs() >= 1e15;
+                        if !wide_string && n.float().is_finite() && n.to_string() == *s {
                             *v = if context == Context::FractionalOperand && n.float().abs() < 1e15
                             {
                                 n.float().into()

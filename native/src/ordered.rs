@@ -1,5 +1,5 @@
 //! Stateful streaming operations retain only operation state and the current line.
-use crate::value::Value;
+use crate::value::{Number, Value};
 use crate::{
     expr::{scalar, truth, Expr, Row},
     stream::decode,
@@ -378,6 +378,7 @@ fn top(args: &[String]) -> Option<Operation> {
             let str_value = value.text();
             group.push_str(&str_value);
             if matches!(value, Value::Compared(_))
+                || matches!(value, Value::Number(Number::Float(n)) if !n.is_finite())
                 || *crate::value::PURE
                     && matches!(value, Value::Number(crate::value::Number::Int(_)))
             {
@@ -451,9 +452,9 @@ fn delta(args: &[String]) -> Option<Operation> {
                 } else if matches!(old, Value::PerlRef(_)) || matches!(next, Value::PerlRef(_)) {
                     crate::snippets::ChainPerl::operand("subtract", next, old).ok()?
                 } else {
-                    crate::expr::numeric(next)
-                        .math(crate::expr::numeric(old), "-")?
-                        .into()
+                    let difference =
+                        crate::expr::numeric(next).math(crate::expr::numeric(old), "-")?;
+                    Value::arithmetic_result(difference, next.wide_decimal() || old.wide_decimal())
                 };
             }
             if let Some(id) = id {
@@ -1275,10 +1276,11 @@ fn join(args: &[String]) -> Option<Operation> {
                         .as_str(),
                     _ => key.as_str(),
                 };
-                if !ts && name.contains('/') {
-                    // Bind before emitting the first match. Otherwise a
-                    // downstream flatten can change the key used for all
-                    // subsequent rows of this same join.
+                if !ts {
+                    // Perl opens the lookup file while constructing the
+                    // chain, before upstream snippets resolve {{field}}.
+                    // Bind flat names too, or assigning {{total}} could
+                    // overwrite subtotal on the first input record.
                     crate::expr::bind_chain_key(name, name);
                 }
                 let alias = crate::expr::chain_alias(name);

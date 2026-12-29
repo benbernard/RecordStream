@@ -117,7 +117,12 @@ impl Value {
     /// the same decimal digits can be recovered on a subsequent JSON read.
     /// A result such as 1e18 + 1 must still be encoded as an integer.
     pub fn arithmetic_result(n: Number, decimal_operand: bool) -> Self {
-        if decimal_operand && matches!(n, Number::Int(i) if i.unsigned_abs() >= 1 << 53) {
+        if decimal_operand && matches!(n, Number::Int(_)) {
+            // Subtraction and exact division can bring a wide floating
+            // operand back into the range of exactly representable NVs.
+            if n.float().abs() < 9_007_199_254_740_992. {
+                return n.float().into();
+            }
             let token = decimal(n.float(), true);
             if Number::decimal(&token) == Some(n) {
                 return Self::Literal(Box::new((n, token)));
@@ -390,6 +395,17 @@ impl Value {
             // expression remains floating until the end of a chain.
             Self::Literal(pair) if WIRE && *PURE && !*JSON_XS && self.wide_decimal() => {
                 write!(out, "{}.0\t", pair.0)
+            }
+            // The Perl worker uses JSON::PP for private messages, even
+            // under XS. PP treats integral exponents as integers but
+            // decodes the same digits with a decimal point as an NV.
+            Self::Literal(pair)
+                if WIRE
+                    && self.wide_decimal()
+                    && pair.1.contains(['e', 'E'])
+                    && Some(pair.0.float() as i128) == pair.0.integral() =>
+            {
+                write!(out, "{}.0", pair.0)
             }
             Self::Literal(pair) => out.write_all(pair.1.as_bytes()),
             Self::String(s) => Ok(serde_json::to_writer(out, s)?),

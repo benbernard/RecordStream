@@ -301,6 +301,10 @@ my $init=$codec->decode(read_request());
             }
             if (($flags & B::SVf_NOK()) && !($flags & (B::SVf_POK() | B::SVf_IOK()))) {
                 my $token=sprintf('%.17g',$v);
+                # After an explicit read as text XS uses the cached spelling
+                # of nonfinite numbers instead of its usual JSON null.
+                return $self->SUPER::value_to_json("$v")
+                    if ($flags & B::SVp_POK()) && $token =~ /^-?(?:Inf|NaN)$/;
                 # An integral NV still has a floating representation. The
                 # receiving stage distinguishes it from an integer token.
                 $token.='.0' if $token =~ /^-?[0-9]+$/;

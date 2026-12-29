@@ -1904,6 +1904,36 @@ def cases(Case, tmp):
                "review fifty one true zero")
     yield case(["chain", "recs-xform", "{{x}} = {{v}} / 3", "|", "recs-tojsonarray"],
                '{"v":1}\n{"v":2}\n', "review fifty one array precision")
+    # A join reads its lookup file during chain construction, so a
+    # destination that looks like an existing field must resolve exactly.
+    orders = '{"subtotal":4,"total_tax":3}\n{"subtotal":10.5,"total_tax":2}\n'
+    tiers = tmp / "tier-lookup"
+    tiers.write_text('{"total":8,"tier":"a"}\n{"total":21,"tier":"b"}\n')
+    for i, snippet in enumerate(("my $t = {{subtotal}} * 2; {{total}} = $t", "{{total}} = {{subtotal}} * 2")):
+        yield case(["chain", "recs-xform", snippet, "|", "recs-join", "total", "total", str(tiers)],
+                   orders, f"review fifty two literal join destination {i}")
+    deltas = '{"v":1e18}\n{"v":3e18}\n{"v":5.5e18}\n{"v":6e18}\n'
+    lookup = tmp / "delta-lookup"
+    lookup.write_text('{"v":2e18,"o":"x"}\n{"v":2.5e18,"o":"y"}\n{"v":5e17,"o":"z"}\n')
+    yield case(["delta", "-k", "v"], deltas, "review fifty two delta keys")
+    yield case(["chain", "recs-delta", "-k", "v", "|", "recs-join", "v", "v", str(lookup)],
+               deltas, "review fifty two delta join")
+    yield case(["xform", "{{k}} = abs({{v}})"], '{"v":-2e18}\n{"v":7e18}\n', "review fifty two magnitude")
+    yield case(["xform", "{{k}} = {{v}} / 10"], '{"v":2e16}\n{"v":7.5e16}\n', "review fifty two quotient")
+    yield case(["xform", "{{k}} = {{v}} % 1000"], deltas, "review fifty two remainder")
+    yield case(["chain", "recs-xform", "my $x = {{v}} * 2; {{k}} = $x", "|", "recs-collate", "-k", "k", "-a", "ct"],
+               deltas, "review fifty two Perl stage")
+    yield case(["collate", "--mr-agg", "k", "{{v}}", "$a > $b ? $a : $b", "$a"],
+               deltas, "review fifty two Perl aggregate")
+    yield case(["grep", '{{n}} * 1e18 eq "3e+18"'], '{"n":3}\n{"n":3.0}\n{"n":1.25}\n',
+               "review fifty two numeric operand")
+    yield case(["chain", "recs-xform", "{{o}} = {{v}} * 100", "|", "recs-topn", "-n", "1", "-k", "o"],
+               nonfinite, "review fifty two nonfinite grouping")
+    yield case(["chain", "recs-xform", "{{o}} = {{v}} * 100", "|", "recs-xform",
+                '{{p}} = {{o}} . "x"; {{q}} = {{o}} * 0'], nonfinite, "review fifty two nonfinite text")
+    ids = '{"id":"9007199254740993","ratio":0.25}\n{"id":"1234567890123456","ratio":1.5}\n'
+    yield case(["grep", "{{ratio}} <= {{id}}"], ids, "review fifty two quoted identifiers")
+    yield case(["xform", "{{z}} = 0.1 + {{id}}"], ids, "review fifty two quoted addition")
     yield case(["tocsv", "--nope"], pair, "review forty two csv unknown operand")
     yield case(["chain", "recs-stream2table", "--field", "kind", "|", "recs-xform", "{{x}}=$r->{a}; {{y}}={{kind}}"],
                '{"kind":"a","q":1}\n{"kind":"kinder","q":2}\n', "review forty two pivot key")
