@@ -154,6 +154,11 @@ enum Pending {
     Rerun,
 }
 
+enum StageInputChange {
+    Changed(usize),
+    Unavailable(usize),
+}
+
 struct View {
     base: PathBuf,
     dir: PathBuf,
@@ -174,6 +179,7 @@ struct View {
     from_welcome: bool,
     pending: Option<Pending>,
     estimated_rows: Option<u64>,
+    input_notice: Option<&'static str>,
     message: String,
     dirty: bool,
     owned: HashSet<String>,
@@ -217,6 +223,7 @@ impl View {
             from_welcome: false,
             pending: None,
             estimated_rows: None,
+            input_notice: None,
             message: String::new(),
             dirty: false,
             owned,
@@ -486,18 +493,38 @@ impl View {
         // A missing source changes the cost of an edit: losing the last
         // usable prefix would discard data that undo cannot recompute.
         // Try the reduction transactionally only in this exceptional case.
-        let offline = (self.input()["source"]["path"]
-            .as_str()
-            .is_some_and(|p| data::stamp(Path::new(p)).is_err())
+        let source_missing = self.source_missing();
+        let missing_stage = match self.stage_input_change() {
+            Some(StageInputChange::Unavailable(i)) => Some(path(&self.s)[i].clone()),
+            _ => None,
+        };
+        let offline = ((source_missing || missing_stage.is_some())
             && self.saved_boundary().is_some())
         .then(|| self.s.clone());
         if self.action(action) {
             if let Some(previous) = offline {
+                // Allow repairing, disabling or deleting the stage that
+                // names the file. For other edits keep a usable result at
+                // or after that stage, even if an earlier cache still exists.
+                let boundary = self.saved_boundary();
+                let loses_stage = missing_stage.is_some_and(|id| {
+                    let key = text(&id);
+                    previous["stages"][key]["config"] == self.s["stages"][key]["config"]
+                        && path(&self.s)
+                            .iter()
+                            .position(|s| *s == id)
+                            .is_some_and(|i| boundary.is_none_or(|end| end < i))
+                });
                 if previous["activeInputId"] == self.s["activeInputId"]
                     && previous["activeForkId"] == self.s["activeForkId"]
-                    && self.saved_boundary().is_none()
+                    && (loses_stage || (source_missing && boundary.is_none()))
                 {
                     self.s = previous;
+                    if loses_stage {
+                        return Err(command::invalid(
+                            "Stage input unavailable · restore the file or edit its stage first",
+                        ));
+                    }
                     return Err(command::invalid(
                         "Source unavailable · restore the file before changing the saved input",
                     ));
@@ -592,7 +619,41 @@ impl View {
         self.dirty = true;
     }
 
+    fn source_missing(&self) -> bool {
+        self.input()["source"]["path"]
+            .as_str()
+            .is_some_and(|p| data::stamp(Path::new(p)).is_err())
+    }
+
+    fn stage_input_change(&self) -> Option<StageInputChange> {
+        let ids = path(&self.s);
+        let inputs = ids
+            .iter()
+            .rev()
+            .find_map(|id| output(&self.s, text(id))["stageInputs"].as_object())?;
+        let mut first_changed = None;
+        let mut last_missing = None;
+        for (file, dependency) in inputs {
+            let index = num(&dependency["index"]);
+            if index >= ids.len() {
+                continue;
+            }
+            match data::stamp(Path::new(file)) {
+                Err(_) => last_missing = Some(index.max(last_missing.unwrap_or(index))),
+                Ok(stamp) if stamp != dependency["stamp"] => {
+                    first_changed = Some(index.min(first_changed.unwrap_or(index)));
+                }
+                _ => {}
+            }
+        }
+        // Keep offline results intact until the missing input can be restored.
+        last_missing
+            .map(StageInputChange::Unavailable)
+            .or_else(|| first_changed.map(StageInputChange::Changed))
+    }
+
     fn refresh(&mut self, resume: bool) -> io::Result<()> {
+        self.input_notice = None;
         self.source_available = true;
         self.guard_saved |= resume;
         self.deferred = false;
@@ -622,7 +683,7 @@ impl View {
                         });
                         clear_input_results(&mut self.s, &input);
                         self.s["lastError"] = V::Null;
-                        self.message = "Input changed · rebuilding results".into();
+                        self.input_notice = Some("Input changed");
                     }
                     self.s["inputs"][&input]["stamp"] = stamp;
                 }
@@ -639,6 +700,23 @@ impl View {
                     }
                 }
             }
+        }
+        match self.stage_input_change() {
+            Some(StageInputChange::Changed(index)) if self.source_available => {
+                self.action(
+                    json!({"type":"INVALIDATE_STAGE", "stageId":path(&self.s)[index],
+                    "inputId":self.s["activeInputId"]}),
+                );
+                self.input_notice = Some("Stage input changed");
+            }
+            Some(StageInputChange::Unavailable(_)) => {
+                // Resume after the last saved stage, just as we do for an
+                // offline main input. Earlier unpinned steps cannot be
+                // recomputed from a missing file.
+                self.source_available = false;
+                self.message = "Stage input unavailable · using saved output".into();
+            }
+            _ => {}
         }
         self.sync_page();
         self.schedule();

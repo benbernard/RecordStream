@@ -142,6 +142,8 @@ The script and one-line command must match the cached output when a stage reads 
 
 `unquoted_field_is_missing_input` and `missing_file_blocks_partial_totals` check that unreadable files stop a stage before it can cache partial results. The tests repair the field name or restore the missing file and verify the export.
 
+Run `--filter 'stage_input'` to check files named inside the pipeline. The cases change or remove a second data file, delete an intermediate cache, run a filter without a separate input argument and confirm that changing a snippet's input prompts for explicit execution on resume. They compare the exported output with the cached bytes and check that a missing file stops both Bash exports without closing the calling shell.
+
 `review_filter_float_and_mixed`, `spotlight_typed_values_and_median` and `spotlight_wide_integers` check [numeric and typed value behavior](intentional-differences.md) using source records and the actual output. They cover repeated values, even and odd sample sizes, large adjacent IDs, decimal and integer spellings, strings, booleans, nulls and absent fields. `quick_filter_types_survive_input_switch` builds filters on a single type, then adds a second file containing values that look alike. Only the selected type should match.
 
 `timestamp_spread_across_inputs` switches the same `collate` stage between elapsed times and timestamps with a large epoch offset. The cached variance and standard deviation must agree with Python’s population statistics at both epoch offsets. The driver runs the exports and compares them with each stage result.

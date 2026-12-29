@@ -117,6 +117,12 @@ enum RunMode {
     Replay(PathBuf),
 }
 
+#[derive(Default)]
+struct Execution {
+    warning: Option<String>,
+    inputs: Vec<(String, V)>,
+}
+
 /// Exercise the same batched snippet runner in the upstream model tests.
 /// Their current executable is the Rust test harness, so pass the CLI path.
 #[cfg(test)]
@@ -185,14 +191,30 @@ impl Worker {
         source: Option<&Path>,
         file: &NamedTempFile,
         mode: RunMode,
-    ) -> io::Result<Option<String>> {
+    ) -> io::Result<Execution> {
         command::valid(cfg)?;
         self.check()?;
         let files = command::file_operands(cfg)?;
+        if source.is_none()
+            && !command::independent(cfg)
+            && !command::is_reader(cfg)
+            && cfg["external"] != true
+            && (files.is_empty() || files.iter().any(|f| f == "-"))
+        {
+            return Err(io::Error::other(
+                "No input. Press i to open a file or add an input stage.",
+            ));
+        }
+        let mut execution = Execution::default();
         // A missing file must not turn a partial stream into a cached total.
         // Check here, not on session load, so offline results remain usable.
         for path in files.iter().filter(|f| f.as_str() != "-") {
             match std::fs::metadata(path) {
+                Ok(meta) if meta.is_file() => {
+                    execution
+                        .inputs
+                        .push((path.clone(), data::stamp(Path::new(path))?));
+                }
                 Ok(meta) if !meta.is_dir() => {}
                 Ok(_) => return Err(command::invalid(format!("Cannot open {path}: directory"))),
                 Err(e) => return Err(command::invalid(format!("Cannot open {path}: {e}"))),
@@ -324,7 +346,7 @@ impl Worker {
                 && bytes.is_empty()
                 && file.as_file().metadata()?.len() == 0
             {
-                return self.check().map(|()| None);
+                return self.check().map(|()| execution);
             }
             if bytes.is_empty() {
                 file.reopen()?.take(2048).read_to_end(&mut bytes)?;
@@ -361,11 +383,12 @@ impl Worker {
                 return Err(io::Error::other(error.to_owned()));
             }
         }
-        Ok(diagnostics
+        execution.warning = diagnostics
             .trim()
             .lines()
             .next()
-            .map(|s| s.chars().take(1024).collect()))
+            .map(|s| s.chars().take(1024).collect());
+        Ok(execution)
     }
 }
 
@@ -380,6 +403,7 @@ struct Plan {
     input: V,
     input_id: String,
     stamp: V,
+    index: usize,
     step: Step,
     upstream: V,
 }
@@ -430,7 +454,7 @@ impl Plan {
             return worker.send(Event::Ready(Artifact { meta, temp: None }));
         }
         let start = Instant::now();
-        let mut warning = None;
+        let mut execution = Execution::default();
         let input_path =
             || previous.ok_or_else(|| io::Error::other("No input. Press i to open a file."));
         let (path, temp, rendered) = if legacy {
@@ -450,22 +474,13 @@ impl Plan {
             let rendered = raw_input(&path);
             (path, capture, rendered)
         } else {
-            if previous.is_none()
-                && !command::independent(cfg)
-                && !command::is_reader(cfg)
-                && cfg["external"] != true
-            {
-                return Err(io::Error::other(
-                    "No input. Press i to open a file or add an input stage.",
-                ));
-            }
             let file = new_cache(&self.dir)?;
             let mode = if previous.is_some() && source["path"].as_str().map(Path::new) == previous {
                 RunMode::File
             } else {
                 RunMode::Pipe
             };
-            warning = worker.run(cfg, previous, &file, mode)?;
+            execution = worker.run(cfg, previous, &file, mode)?;
             let rendered = if cfg["external"] == true {
                 seems_text(file.path())?
             } else {
@@ -522,10 +537,26 @@ impl Plan {
             }
         }
         let mut meta = self.tag(step, scanned, token);
+        // A pinned result may outlive unpinned steps above it. Carry their
+        // file dependencies with it, using positions shared by cloned forks.
+        let mut inputs = self.upstream["stageInputs"].clone();
+        for (file, stamp) in execution.inputs {
+            if data::stamp(Path::new(&file))? != stamp {
+                return Err(io::Error::other(
+                    "Stage input changed during execution. Press r to reload.",
+                ));
+            }
+            if inputs.get(&file).is_none() {
+                inputs[file] = json!({"index":self.index, "stamp":stamp});
+            }
+        }
+        if !inputs.is_null() {
+            meta["stageInputs"] = inputs;
+        }
         if let Some(layout) = bar {
             layout.save(&mut meta);
         }
-        if let Some(message) = warning {
+        if let Some(message) = execution.warning {
             meta["warning"] = message.into();
         }
         worker.send(Event::Ready(Artifact { meta, temp }))
@@ -587,6 +618,7 @@ pub fn pipeline(s: &V, dir: PathBuf, index: usize, source_available: bool) -> Jo
         cached: output(s, id).clone(),
     };
     let plan = Plan {
+        index,
         dir,
         input,
         input_id,
@@ -693,7 +725,7 @@ pub fn preview(
                 return Ok(());
             }
             let output = NamedTempFile::new()?;
-            view.warning = w.run(&cfg, Some(&path), &output, mode)?;
+            view.warning = w.run(&cfg, Some(&path), &output, mode)?.warning;
             view.output = sample(
                 output.path(),
                 &mut NamedTempFile::new()?,

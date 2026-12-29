@@ -216,6 +216,15 @@ impl View {
         Ok(())
     }
     pub(super) fn export_notice(&self) -> Option<&'static str> {
+        match self.stage_input_change() {
+            Some(StageInputChange::Unavailable(_)) => {
+                return Some("Stage input unavailable · restore it before running");
+            }
+            Some(StageInputChange::Changed(_)) => {
+                return Some("Stage input changed · press r to refresh results");
+            }
+            None => {}
+        }
         // Export the real source path, never a private, temporary cache.
         // Compare it at export time: it can change while a session is open.
         let input = self.input();
@@ -634,17 +643,22 @@ impl View {
     }
 
     fn rerun(&mut self) -> io::Result<()> {
-        if self.input()["source"]["path"]
-            .as_str()
-            .is_some_and(|p| data::stamp(Path::new(p)).is_err())
-            && self.saved_boundary().is_some_and(|i| {
-                self.position() <= i
-                    && !path(&self.s)[..self.position()].iter().any(|id| {
-                        let m = output(&self.s, text(id));
-                        m["paged"] == true && m["direct"] != true
-                    })
-            })
+        let usable_before_cursor = |from: usize| {
+            path(&self.s)[..self.position()]
+                .iter()
+                .skip(from)
+                .any(|id| {
+                    let m = output(&self.s, text(id));
+                    (m["paged"] == true && m["direct"] != true) || m["legacy"] == true
+                })
+        };
+        if matches!(self.stage_input_change(), Some(StageInputChange::Unavailable(i)) if !usable_before_cursor(i))
         {
+            return Err(command::invalid(
+                "Stage input unavailable · keeping saved output",
+            ));
+        }
+        if self.source_missing() && self.saved_boundary().is_some() && !usable_before_cursor(0) {
             return Err(command::invalid(
                 "Source unavailable · keeping saved output",
             ));
@@ -788,6 +802,7 @@ impl View {
             return self.key(code.into(), screen);
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        self.input_notice = None;
         self.message.clear();
         if ctrl && code == K::Char('c') {
             if matches!(self.modal, Welcome | Main) {

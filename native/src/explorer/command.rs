@@ -295,6 +295,19 @@ pub fn file_operands(cfg: &V) -> io::Result<Vec<String>> {
     if cfg["external"] == true {
         return Ok(vec![]);
     }
+    if matches!(
+        text(&cfg["operationName"]),
+        "grep" | "xform" | "eval" | "assert" | "annotate" | "generate"
+    ) {
+        // Use the parser's no-I/O path. The fast evaluator handles its
+        // language switch before parsing the regular positional operands.
+        let mut words = argv(cfg);
+        if let Some(rest) = crate::arguments::fast_options(&words[1..]) {
+            words.truncate(1);
+            words.extend(rest);
+        }
+        return Ok(crate::snippets::Runner::stage_files(&words).unwrap_or_default());
+    }
     let (op, args) = leaf_operation(cfg, |_, _| {});
     // Avoid normalizing programs here. The CLI can read a snippet file
     // while resolving -E, including when we only want an export preview.
@@ -497,8 +510,10 @@ pub fn previewable(cfg: &V) -> bool {
 /// Export a runnable command from a compact projection of the current branch.
 /// No history, UI state or cache payload is cloned.
 pub fn export(s: &V, mode: &str) -> io::Result<String> {
+    const HEADER: &str = "#!/usr/bin/env bash\n";
     let mut plan = snapshot(s);
     let mut input = s["inputs"][text(&s["activeInputId"])].clone();
+    let mut required = Vec::new();
     let mut enabled = 0;
     for id in path(s) {
         let cfg = &mut plan["stages"][text(id)]["config"];
@@ -507,6 +522,12 @@ pub fn export(s: &V, mode: &str) -> io::Result<String> {
         }
         valid(cfg)?;
         let files = file_operands(cfg)?;
+        required.extend(
+            files
+                .iter()
+                .filter(|f| f.as_str() != "-")
+                .map(|f| escape(f)),
+        );
         let files_only = !files.is_empty() && !files.iter().any(|file| file == "-");
         cfg["discardPrevious"] = json!(enabled > 0 && (independent(cfg) || files_only));
         if enabled == 0 {
@@ -562,7 +583,7 @@ pub fn export(s: &V, mode: &str) -> io::Result<String> {
             });
         }
     }
-    let pipeline = super::model::export(&plan, &input, mode);
+    let mut pipeline = super::model::export(&plan, &input, mode);
     if let Some(records) = input["source"]["records"].as_array() {
         // A v1 stdin capture has no source file after the original process
         // exits. Use a fixed printf format, with every JSON row shell-quoted.
@@ -575,7 +596,6 @@ pub fn export(s: &V, mode: &str) -> io::Result<String> {
                 .collect::<Vec<_>>();
             format!(r"printf '%s\n' {}", args.join(" "))
         };
-        const HEADER: &str = "#!/usr/bin/env bash\n";
         if enabled > 0 {
             cmd.push_str(" | ");
             cmd.push_str(
@@ -585,11 +605,27 @@ pub fn export(s: &V, mode: &str) -> io::Result<String> {
                     .trim_end(),
             );
         }
-        return Ok(if mode == "script" {
+        pipeline = if mode == "script" {
             format!("{HEADER}{cmd}\n")
         } else {
             cmd
-        });
+        };
+    }
+    if !required.is_empty() {
+        // Native readers can continue after an open failure. Check every
+        // named input before the pipeline so a later total cannot hide it.
+        // Keep exit in a subshell, even if a script is pasted at a prompt.
+        let files = required.join(" ");
+        let missing = r#"[ ! -r "$recs_input" ] || [ -d "$recs_input" ]"#;
+        let report = r#"printf 'Cannot open %s\n' "$recs_input" >&2"#;
+        if mode == "script" {
+            let cmd = pipeline.strip_prefix(HEADER).unwrap_or(&pipeline);
+            pipeline = format!(
+                "{HEADER}(\nfor recs_input in {files}; do\n  if {missing}; then\n    {report}\n    exit 1\n  fi\ndone\n{cmd})\n"
+            );
+        } else {
+            pipeline = format!("(for recs_input in {files}; do if {missing}; then {report}; exit 1; fi; done; {pipeline})");
+        }
     }
     Ok(pipeline)
 }
@@ -722,6 +758,9 @@ mod tests {
         }
         assert_eq!(files("sort -k -- -- --bad").unwrap(), ["--bad"]);
         assert_eq!(files("fromcsv --header ./--bad").unwrap(), ["./--bad"]);
+        assert_eq!(files("grep --lang fast '{{x}} > 0' a").unwrap(), ["a"]);
+        assert_eq!(files("grep -E not-opened - a").unwrap(), ["-", "a"]);
+        assert_eq!(files("xform --lang js -e 'r.set(1)' b").unwrap(), ["b"]);
         assert_eq!(
             files("sort -k name - second.jsonl").unwrap(),
             ["-", "second.jsonl"]

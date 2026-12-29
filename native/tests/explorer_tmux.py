@@ -6,6 +6,7 @@ Save every asserted frame (including failures) and a readable keystroke log.
 Run from any directory. No user's session, clipboard helper or editor is used.
 """
 import argparse
+import csv
 import json
 import os
 from pathlib import Path
@@ -508,7 +509,8 @@ class Explorer(unittest.TestCase):
         self.quit()
         (self.d / "orders.csv").write_text("name,price\nKiel,8\n")
         self.start("-s", saved["sessionId"])
-        self.see("source-changed", "3 lines", "Kiel", absent=("東京", "Paris"))
+        self.see("source-changed", "3 lines", "Kiel", "Input changed.*3L cached",
+                 absent=("東京", "Paris", "rebuilding"))
 
     def test_fork_manager_N9(self):
         self.pipeline()
@@ -2431,6 +2433,126 @@ class Explorer(unittest.TestCase):
         s = self.see("fixed", "totable.*4L cached", "Lee", "Chang", absent=("Warning", "cached !"))
         self.assertLess(s.index("Chang"), s.index("Lee"))
         self.compare_exports()
+
+    def test_changed_stage_input_on_resume(self):
+        extra = self.d / "added.jsonl"
+        extra.write_text('{"name":"Suva","price":8}\n')
+        self.start("-p", "sort -k name - added.jsonl | totable", "orders.csv")
+        self.see("both", "sort.*4 cached", "6 lines", "Suva", "Paris")
+        first, second, last = [s["id"] for s in self.active_stages()]
+        before = self.tokens()
+        self.quit()
+        extra.write_text('{"name":"Lille","price":8}\n{"name":"Seoul","price":9}\n')
+        self.start("-s", self.active()["sessionId"])
+        self.see("changed", "sort.*5 cached", "7 lines", "Seoul", "Paris",
+                 "Stage input changed.*7L cached", absent=("Suva", "rebuilding"))
+        after = self.tokens()
+        self.assertEqual(before[first], after[first])
+        for stage in (second, last):
+            self.assertNotEqual(before[stage], after[stage])
+        self.compare_exports(chain=False)
+        extra.write_text('{"name":"Fargo","price":2}\n')
+        self.keys("X")
+        self.see("warn", "Stage input changed", "press r")
+        self.keys("Escape", "r")
+        self.see("reloaded", "6 lines", "Fargo", absent=("Seoul",))
+        self.assertEqual(before[first], self.tokens()[first])
+        self.compare_exports(chain=False)
+        # A saved table can outlive its upstream cache. It must remember
+        # the other file even if the sort is no longer on disk.
+        self.quit()
+        saved = self.active()["sessionId"]
+        (self.sessions / saved / "cache" / self.tokens()[second]).unlink()
+        extra.write_text('{"name":"Portland","price":13}\n')
+        self.start("-s", saved)
+        self.see("cache-gap", "6 lines", "Portland", absent=("Fargo",))
+        self.assertEqual(before[first], self.tokens()[first])
+        self.compare_exports(chain=False)
+
+    def test_stage_input_offline(self):
+        extra = self.d / "week 2.jsonl"
+        extra.write_text('{"name":"Sofia","price":8}\n')
+        self.start("-p", "sort -k name - 'week 2.jsonl' | totable", "orders.csv")
+        self.see("both", "sort.*4 cached", "6 lines", "Sofia")
+        script = self.compare_exports(chain=False)
+        one = self.copied("inline", "c")
+        old = self.tokens()
+        self.quit()
+        extra.unlink()
+        self.start("-s", self.active()["sessionId"])
+        self.see("offline", "Stage input unavailable", "saved output", "6 lines", "Sofia")
+        self.keys("X")
+        self.see("warn", "Stage input unavailable", "restore")
+        self.keys("Escape", "k", "r")
+        self.see("protected", "unavailable.*keeping saved output", "Sofia")
+        self.assertEqual(self.tokens(), old)
+        for command in (script, one):
+            checked = subprocess.run(["bash", "-c", command + '\necho "return=$?"'], cwd=self.d,
+                                     env=self.env, text=True, capture_output=True, timeout=5)
+            self.assertEqual(checked.stdout, "return=1\n")
+            self.assertIn("week 2.jsonl", checked.stderr)
+        self.keys("e", "C-u", "-k name", "Enter", "End")
+        self.see("remove-file", "sort.*3 cached", "5 lines", "Paris", absent=("Sofia", "ERROR"))
+        self.compare_exports()
+
+    def test_stage_input_without_main_file(self):
+        self.start("-p", "sort -k city events.jsonl | tocsv -k city")
+        self.see("events", "3 cached", "4 lines", "Paris", "東京", absent=("No input",))
+        self.compare_exports(chain=False)
+        self.quit()
+        self.start("-s", self.active()["sessionId"])
+        self.see("resumed", "4 lines", "Paris", "東京")
+
+    def test_stage_input_offline_with_cache_gap(self):
+        extra = self.d / "added.jsonl"
+        extra.write_text('{"name":"Accra","price":8}\n')
+        self.start("-p", "sort -k name - added.jsonl | totable", "orders.csv")
+        self.see("all", "6 lines", "Accra", "Paris")
+        self.quit()
+        first, middle, last = [s["id"] for s in self.active_stages()]
+        old = self.tokens()
+        saved = self.active()["sessionId"]
+        (self.sessions / saved / "cache" / old[middle]).unlink()
+        extra.unlink()
+        self.start("-s", saved)
+        self.see("offline", "Stage input unavailable", "sort.*stale", "6 lines", "Accra")
+        self.keys("e", "C-u", "-k name", "Enter")
+        self.see("edit", "restore", "Edit: totable", "name")
+        self.keys("C-c")
+        self.see("unchanged", "6 lines", "Accra", absent=("ERROR",))
+        self.keys("r")
+        self.see("only-copy", "keeping saved output", "6 lines", "Accra", absent=("ERROR",))
+        self.keys("k", "r")
+        self.see("keep", "keeping saved output", "stale", absent=("ERROR",))
+        self.assertEqual(self.tokens(), {first: old[first], last: old[last]})
+        extra.write_text('{"name":"Baghdad","price":10}\n')
+        self.keys("r", "End")
+        self.see("restored", "sort.*4 cached", "6 lines", "Baghdad", absent=("Accra",))
+        self.compare_exports(chain=False)
+
+    def test_fast_filter_as_only_stage_input(self):
+        self.start("-p", "grep --lang fast '{{price}} > 5' events.jsonl | tocsv -k city,price")
+        self.see("cities", "2 cached", "3 lines", "Paris", "東京")
+        script = self.compare_exports(chain=False)
+        rows = csv.reader(self.run_export(script).decode().splitlines())
+        self.assertEqual(list(rows), [["city", "price"], ["東京", "10"], ["Paris", "7"]])
+
+    def test_snippet_stage_inputs(self):
+        self.start("-p", """grep --lang js 'r.get("price") > 5' - late.jsonl | tocsv -k city""",
+                   "events.jsonl")
+        self.see("missing", "grep.*ERROR", "blocked", "Cannot open.*late.jsonl",
+                 absent=("grep.*2 cached", "Paris"))
+        (self.d / "late.jsonl").write_text('{"city":"Seoul","price":6}\n')
+        self.keys("Home", "r", "End")
+        self.see("all", "grep.*3 cached", "4 lines", "Paris", "東京", "Seoul")
+        self.compare_exports(chain=False)
+        self.quit()
+        (self.d / "late.jsonl").write_text('{"city":"London","price":9}\n')
+        self.start("-s", self.active()["sessionId"])
+        self.see("guard", "press r", "stale", absent=("Seoul", "London"))
+        self.keys("Home", "r", "End")
+        self.see("rerun", "4 lines", "London", absent=("Seoul",))
+        self.compare_exports(chain=False)
 
     def test_missing_file_blocks_partial_totals(self):
         self.start("-p", "sort -k city - overflow.jsonl | collate -a count", "events.jsonl")

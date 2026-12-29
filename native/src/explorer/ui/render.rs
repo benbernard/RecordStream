@@ -528,7 +528,11 @@ impl View {
             format!(" Column {field} · g grep  s sort  c collate  F spotlight  Esc clear")
         } else {
             let m = self.meta();
-            let details = if self.inspecting() && !m.is_null() {
+            // Let the live status show progress and completion. A fixed
+            // notification would cover it until the next keystroke.
+            let details = if let Some(notice) = self.input_notice {
+                notice.to_owned()
+            } else if self.inspecting() && !m.is_null() {
                 let n = self.count();
                 format!(
                     "{} {}/{}   x+{}",
