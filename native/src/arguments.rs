@@ -362,9 +362,6 @@ pub fn fast_options(opts: &[String]) -> Option<Vec<String>> {
     None
 }
 
-/// Perl prints the registry entry's own usage on a bad arity. Unknown
-/// clumpers go through Getopt's callback and use the enclosing command's
-/// help. The TS aliases are validated by the TS parser instead.
 // Called only after parsing failed. Preserve the useful part of Perl's
 // diagnostic without its source filename and line number.
 pub fn usage_error(cmd: &str, flags: &[String]) -> Option<String> {
@@ -399,13 +396,16 @@ pub fn usage_error(cmd: &str, flags: &[String]) -> Option<String> {
             {
                 return Some(format!("Bad domain language aggregator option (missing '=' to separate name and code): {}",value[1]));
             }
-            "Invalid domain language aggregator"
+            "recs: invalid arguments for collate (invalid domain language aggregator)"
         }
         _ => return None,
     };
     Some(message.into())
 }
 
+/// Perl prints the registry entry's own usage on a bad arity. Unknown
+/// clumpers go through Getopt's callback and use the enclosing command's
+/// help. The TS aliases are validated by the TS parser instead.
 pub fn registry_error(cmd: &str, flags: &[String]) -> std::io::Result<Option<i32>> {
     if cmd == "multiplex" {
         if let Some(i) = flags.iter().position(|s| s.starts_with("recs-")) {
