@@ -53,9 +53,15 @@ packet cases repeated by the binary packet adapter.
   standalone fixture collectors are [collect.sh](../../native/tests/collect.sh)
   and [aggregate.sh](../../native/tests/aggregate.sh). Their inputs and
   expected outputs come from the Perl tests and reference modules.
+  Two SQLite fixtures call the Perl operation directly with the query after
+  `--dbfile`. The public Perl CLI rejects that order. The adapter first checks
+  the literal invocation for an error, then moves the query before the
+  connection options and checks the original result rows.
 * [collect_ts.py](../../native/tests/collect_ts.py) records the original
-  operation calls and assertions, with live DB discovery disabled. It
-  records a Perl reference for 47 calls where the TS expectations
+  operation calls and assertions, with live DB discovery disabled.
+  Tests of the TS `--perfect` grouping flag and late `--dbfile` queries use
+  `--ts`. Perl treats the former as a filename and rejects the latter.
+  The collector records a Perl reference for 47 calls where the TS expectations
   differ. One `parsedate` exception uses the TS CLI's error handling.
   The library CSV expectation of numeric `30` becomes the string `"30"`
   produced by both CLIs. Two test-only chain stages use equivalent public

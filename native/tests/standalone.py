@@ -30,6 +30,16 @@ def records(s):
 
 def run(case, exe, work, env):
     args = list(map(str, case['args']))
+    if args[0] == "fromdb" and args[1] == "--dbfile":
+        # OperationHelper bypasses the outer CLI's connection argument
+        # parser. Check the literal CLI error before replaying the query.
+        assert len(args) == 5 and args[3] in ("--sql", "--table")
+        rejected = subprocess.run([exe, *args], cwd=work, env=env,
+                                  input=case["input"].encode(), capture_output=True, timeout=10)
+        if (rejected.returncode != 1 or b"Recs from DB will execute" not in rejected.stdout
+                or not rejected.stderr.removeprefix(b"recs-backend=rust\n")):
+            return "fromdb accepted a query after the connection options"
+        args = [args[0], *args[3:], *args[1:3]]
     if args[0] == "multiplex" and "--" in args:
         # The Perl harness calls the operation directly, bypassing the
         # outer CLI. Check both the literal CLI rejection and the actual
