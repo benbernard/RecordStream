@@ -1,3 +1,4 @@
+import { expectedCommands } from "./commands.ts";
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { existsSync, readFileSync, rmSync, mkdtempSync } from "node:fs";
 import { join } from "node:path";
@@ -24,17 +25,6 @@ describe("man page generation", () => {
   });
 
   test("generates man page for every operation", () => {
-    const expectedCommands = [
-      "fromapache", "fromatomfeed", "fromcsv", "fromdb", "fromfixed", "fromjsonarray",
-      "fromkv", "frommongo", "frommultire", "fromps", "fromre",
-      "fromsplit", "fromtcpdump", "fromxferlog", "fromxls", "fromxml",
-      "annotate", "assert", "chain", "collate", "decollate", "delta",
-      "eval", "expandjson", "flatten", "generate", "grep", "join", "multiplex",
-      "normalizetime", "parsedate", "sort", "stream2table", "substream", "topn", "xform",
-      "tochart", "tocsv", "todb", "togdgraph", "tognuplot", "tohtml",
-      "tojsonarray", "toprettyprint", "toptable", "totable",
-    ];
-
     for (const cmd of expectedCommands) {
       const path = join(MAN_DIR, `recs-${cmd}.1`);
       expect(existsSync(path)).toBe(true);
