@@ -219,16 +219,47 @@ fn unquote(s: &str) -> &str {
     }
 }
 
-fn captured_body(s: &str) -> &str {
-    s.split_once('|')
-        .filter(|(names, _)| {
-            names.split(',').all(|n| {
-                !n.is_empty()
-                    && !n.as_bytes()[0].is_ascii_digit()
-                    && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-            })
+fn split_capture(s: &str) -> Option<(&str, &str)> {
+    s.split_once('|').filter(|(names, _)| {
+        names.split(',').all(|n| {
+            !n.is_empty()
+                && !n.as_bytes()[0].is_ascii_digit()
+                && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
         })
-        .map_or(s, |(_, body)| body)
+    })
+}
+
+fn captured_body(s: &str) -> &str {
+    split_capture(s).map_or(s, |(_, body)| body)
+}
+
+// The domain language captures all three sigils by reference. Keep these
+// aliases in the interpreter that ran setup so mutations survive callbacks.
+fn capture_setup(init: &str, names: &str, package: &str) -> String {
+    let mut setup = init.to_owned();
+    for name in names.split(',') {
+        for sigil in ['$', '@', '%'] {
+            setup.push_str(&format!(r"*{package}::{name} = \{sigil}{name};"));
+        }
+    }
+    setup
+}
+
+fn fold_phase<'a>(arg: &'a str, init: &mut String, js: bool) -> Option<std::borrow::Cow<'a, str>> {
+    let code = deferred_snippet(arg, js)?;
+    if !js && !init.is_empty() {
+        if let Some((names, _)) = split_capture(snippet_text(arg)) {
+            // Only a phase that requests a variable may see that lexical.
+            *init = capture_setup(init, names, "RecsCapture");
+            let mut scoped = String::new();
+            for name in names.split(',') {
+                scoped.push_str(&format!("local *main::{name} = *RecsCapture::{name};"));
+            }
+            scoped.push_str(&code);
+            return Some(scoped.into());
+        }
+    }
+    Some(code)
 }
 
 fn deferred_snippet(s: &str, js: bool) -> Option<std::borrow::Cow<'_, str>> {
@@ -756,6 +787,14 @@ impl Function {
                         // There is no record until the factory returns an aggregate.
                         Child::NeedsRecord
                     } else if !js
+                        && !init.is_empty()
+                        && split_capture(snippet_text(template)).is_some()
+                    {
+                        let (names, _) = split_capture(snippet_text(template))?;
+                        let factory = crate::domain::FieldFactory::new(body)?;
+                        factory.initialize(&capture_setup(init, names, "RecsPlan"))?;
+                        Child::Factory(Box::new(factory))
+                    } else if !js
                         && (body.contains("sub ")
                             || body.contains("sub{")
                             || body.starts_with("my "))
@@ -809,16 +848,17 @@ impl Function {
             if !(2..=3).contains(&args.len()) {
                 return None;
             }
+            let mut setup = init.to_owned();
             let mut f = Self::fold(
                 &name,
-                &deferred_snippet(args[0], js)?,
-                &deferred_snippet(args[1], js)?,
-                &deferred_snippet(args.get(2).copied().unwrap_or("<<$a>>"), js)?,
+                &fold_phase(args[0], &mut setup, js)?,
+                &fold_phase(args[1], &mut setup, js)?,
+                &fold_phase(args.get(2).copied().unwrap_or("<<$a>>"), &mut setup, js)?,
                 op.starts_with('i'),
                 js,
             )?;
-            if !init.is_empty() {
-                f.script.as_mut()?.get_mut().initialize(init).ok()?;
+            if !setup.is_empty() {
+                f.script.as_mut()?.get_mut().initialize(&setup).ok()?;
             }
             return Some(f);
         }
@@ -883,32 +923,16 @@ impl Function {
                 return Some(Input::Empty);
             }
             if dl && !js {
-                if let Some((capture, body)) = raw
+                if let Some((names, body)) = raw
                     .strip_prefix("<<")
                     .and_then(|s| s.strip_suffix(">>"))
-                    .and_then(|s| s.split_once('|'))
+                    .and_then(split_capture)
                 {
-                    let names: Vec<_> = capture.split(',').collect();
-                    if names.iter().all(|n| {
-                        !n.is_empty()
-                            && !n.as_bytes()[0].is_ascii_digit()
-                            && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-                    }) {
-                        let mut vm = Evaluator::aggregate("", body, "", false, "code").ok()?;
-                        if !init.is_empty() {
-                            // Lexicals declared in the initialization block
-                            // must outlive that eval. Capture references once
-                            // for the persistent snippet package.
-                            let mut setup = init.to_owned();
-                            for name in names {
-                                for sigil in ['$', '@', '%'] {
-                                    setup.push_str(&format!(r"*main::{name} = \{sigil}{name};"));
-                                }
-                            }
-                            vm.initialize(&setup).ok()?;
-                        }
-                        return Some(Input::Snippet(Box::new(RefCell::new(vm))));
+                    let mut vm = Evaluator::aggregate("", body, "", false, "code").ok()?;
+                    if !init.is_empty() {
+                        vm.initialize(&capture_setup(init, names, "main")).ok()?;
                     }
+                    return Some(Input::Snippet(Box::new(RefCell::new(vm))));
                 }
             }
             Input::parse(raw, dl, js)
@@ -1538,6 +1562,13 @@ enum Level {
 }
 impl Level {
     fn parse(s: &str, dl: bool, js: bool) -> Option<Self> {
+        let plan;
+        let s = if dl && !js {
+            plan = crate::domain::expression(s)?;
+            &plan
+        } else {
+            s
+        };
         let (op, args) = call(s, dl)?;
         // Only window is callable as a typed clumper in Perl's registry.
         // The key family works through -c (comma syntax) and -k.
@@ -1545,7 +1576,9 @@ impl Level {
             return None;
         }
         match (op, args.as_slice()) {
-            ("window", [n]) => Some(Self::Window(n.trim().parse().ok()?)),
+            ("window", [n]) => Some(Self::Window(
+                if dl && !js { unquote(n) } else { n.trim() }.parse().ok()?,
+            )),
             ("keyperfect" | "key" | "cubekeyperfect" | "cubekey", [k]) => {
                 let source = Input::parse(k, dl, js)?;
                 let Input::Key(name) = &source else {

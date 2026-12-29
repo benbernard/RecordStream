@@ -295,7 +295,7 @@ sub App::RecordStream::KeySpec::find_key {
 my %installed;
 # Match variables are dynamically scoped in Perl. Keep setup matches
 # out of the scope in which a user reads $&, $` or $' after a failed match.
-my ($external, $json_utf8);
+my ($external, $json_utf8, $round_trip);
 {
     my $program=join "\n",map {$_//''} @{$init}{qw(imports pre code post)};
     $octets=!$sdk && $program=~/(?:\b(?:Digest|MIME|Compress|Crypt|IO|IPC|File|HTTP)::|\b(?:syswrite|sysread|utf8::decode|pack|unpack|open|qx|vec|binmode|uri_escape|uri_unescape|crypt)\b|`)/;
@@ -312,6 +312,7 @@ my ($external, $json_utf8);
     # layers expect character strings on input.
     $octets=1 if !$sdk && $program=~/\bEncode(?:::|\b)/ && $program=~/\bdecode(?:_utf8)?\b/;
     $octets=0 if $program=~/:(?:utf8|encoding)\b/;
+    $round_trip=$octets && $program=~/\bencode(?:_utf8)?\b/ && $program=~/\bdecode(?:_utf8)?\b/;
     $external=!$sdk && ($octets || $json_utf8 || $program=~/(?:\b(?:glob|readdir|readlink|ENV|getcwd|ARGV|open|require|use)\b|<[^>]*\*[^>]*>)/);
 }
 # A JSON::PP snippet can decode UTF-8 input and encode another field
@@ -355,6 +356,14 @@ sub transport_text {
             }
         } elsif (utf8::is_utf8($value)) {
             return $input_octets{$value} if $octets && exists $input_octets{$value};
+            # A byte string that was split or joined between encode and
+            # decode can no longer be looked up as one original field.
+            # The Perl CLI writes the low bytes when all characters fit.
+            # Follow it only when those bytes themselves form valid UTF-8.
+            if ($round_trip && %input_octets && $value =~ /[\xc2-\xf4]/) {
+                my $bytes=$value;
+                return $bytes if utf8::downgrade($bytes,1) && utf8::decode($bytes);
+            }
         } else {
             # Matching on the original can turn an integer into a string
             # for JSON::PP. Test a separate scalar for UTF-8 lead bytes.

@@ -1067,6 +1067,30 @@ def cases(Case, tmp):
                    '{"s":"Málaga"}\n{"s":"Łódź"}\n', "review twenty one URI octets")
     yield case(["xform", r'''({{b}}//"")=~/(ok)/; {{g}}="$&|$`|$'"; {{match}}=$1'''],
                '{"b":"no"}\n{"b":"_ok_"}\n{"b":null}\n', "review twenty one match variables")
+    for i, code in enumerate([
+        'my $m=5; mr_agg(<<m|{{pts}}*$m>>, <<$a+$b>>)',
+        'my $m=5; mr_agg(<<{{pts}}>>, <<$a+$b>>, <<m|$a*$m>>)',
+        'my $m=5; mr_agg(<<m|{{pts}}*$m>>, <<$a+$b>>, <<m|$a/$m>>)',
+        'my $m=5; ii_agg(<<m|$m>>, <<m|$a+$m>>, <<m|$a.":".$m>>)',
+        'my ($k,$v)=(2,3); mr_agg(<<k,v|{{pts}}*$k+$v>>, <<$a+$b>>)',
+        'my @scale=(3,2); ii_agg(<<scale|$scale[0]>>, <<scale|$a+$scale[1]>>)',
+        'my $m=2; for_field(qr/^(pts|fee)$/, <<m|sum(val(sub { $_[0]{$f}*$m }))>>)',
+        '$m=2; for_field(qr/^p/, <<m|sum(val(sub { $_[0]{$f}*$m }))>>)',
+        'my ($m,$n)=(2,1); for_field(qr/^p/, <<m,n|my $z=$m+$n; sum(val(sub { $_[0]{$f}*$z }))>>)',
+    ]):
+        yield case(["collate", "-A", "r="+code],
+                   '{"pts":3,"fee":2}\n{"pts":8,"fee":5}\n{"pts":-1,"fee":7}\n',
+                   f"review twenty five captures {i}")
+    for i, code in enumerate(['my $w=2; window($w)', 'window(1+1)', 'window("2")']):
+        yield case(["collate", "--dlclumper", code, "-a", "sum,x"],
+                   '{"x":1}\n{"x":2}\n{"x":4}\n', f"review twenty five window {i}")
+    for i, code in enumerate([
+        '{{d}}=[map { decode("UTF-8",$_) } split / /,encode("UTF-8",{{w}})]',
+        '{{d}}=join ",",map { decode("UTF-8",$_) } split / /,encode("UTF-8",{{w}})',
+        '{{d}}=decode("UTF-8",join("",encode("UTF-8",{{w}}),"!"))',
+    ]):
+        yield case(["xform", "-MEncode", code], '{"w":"naïve café"}\n{"w":"日本語"}\n{"w":"plain"}\n',
+                   f"review twenty five processed octets {i}")
     for i, (pattern, data) in enumerate([("(a", "a\n"), ("(a", ""), ("", "x\n0\n")]):
         yield case(["fromre", pattern], data, f"review twenty one fromre {i}")
     for i, data in enumerate(['a,""', 'a, """"', 'a,"""', 'a","', 'a""', 'a",x', 'a",x\n']):
