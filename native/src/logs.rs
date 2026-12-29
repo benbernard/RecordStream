@@ -127,6 +127,12 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
         } else {
             text
         };
+        let reject = || {
+            if verbose {
+                eprintln!("unknown format: {text}");
+            }
+            Some(Flow::Next)
+        };
         let Some(caps) = re.captures(text) else {
             if ftp {
                 let mut parts = text.split_ascii_whitespace();
@@ -140,10 +146,7 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
                 }
                 return json(out, &row);
             }
-            if verbose {
-                eprintln!("unknown format: {text}");
-            }
-            return Some(Flow::Next);
+            return reject();
         };
         for k in re.capture_names().flatten() {
             if let Some(m) = caps.name(k) {
@@ -192,7 +195,7 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
                     .iter()
                     .find(|s| *s == common || (*s == combined && row.contains_key("agent")))
                 else {
-                    return Some(Flow::Next);
+                    return reject();
                 };
                 if format == common {
                     row.remove("referer");
@@ -200,7 +203,7 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
                 }
             }
             if row.contains_key("vhost") && formats.is_empty() && !strict {
-                return Some(Flow::Next);
+                return reject();
             }
             let (method, path, proto) = if strict {
                 // Apache::Log::Parser strips only a final HTTP/d.d token.
@@ -215,18 +218,18 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
                     })
                     .map_or((request.as_str(), None), |(req, proto)| (req, Some(proto)));
                 let Some((method, path)) = req.split_once(char::is_whitespace) else {
-                    return Some(Flow::Next);
+                    return reject();
                 };
                 (method, path.trim_start(), proto)
             } else {
                 let Some((method, rest)) = request.split_once(' ') else {
-                    return Some(Flow::Next);
+                    return reject();
                 };
                 let Some((path, proto)) = rest.rsplit_once(' ') else {
-                    return Some(Flow::Next);
+                    return reject();
                 };
                 if path.contains(' ') || !proto.starts_with("HTTP/") || path.is_empty() {
-                    return Some(Flow::Next);
+                    return reject();
                 }
                 (method, path, Some(proto))
             };
