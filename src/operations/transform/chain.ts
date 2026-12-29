@@ -29,6 +29,7 @@ export function createOperation(
   args: string[],
   next: RecordReceiver
 ): Operation {
+  if (name === "tojsonl") throw new Error("Use a shell pipe to feed tojsonl directly");
   const factory = operationFactories.get(name);
   if (!factory) {
     throw new Error(`Unknown recs operation: ${name}`);

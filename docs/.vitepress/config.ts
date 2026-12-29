@@ -160,6 +160,7 @@ export default defineConfig({
             { text: "tognuplot", link: "/reference/tognuplot" },
             { text: "tohtml", link: "/reference/tohtml" },
             { text: "tojsonarray", link: "/reference/tojsonarray" },
+            { text: "tojsonl", link: "/reference/tojsonl" },
             { text: "toprettyprint", link: "/reference/toprettyprint" },
             { text: "toptable", link: "/reference/toptable" },
             { text: "totable", link: "/reference/totable" },

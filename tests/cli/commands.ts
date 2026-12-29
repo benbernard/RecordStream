@@ -6,5 +6,5 @@ export const expectedCommands = [
   "eval", "expandjson", "flatten", "generate", "grep", "join", "multiplex",
   "normalizetime", "parsedate", "sort", "stream2table", "substream", "topn", "xform",
   "tochart", "tocsv", "todb", "togdgraph", "tognuplot", "tohtml",
-  "tojsonarray", "toprettyprint", "toptable", "totable",
+  "tojsonarray", "tojsonl", "toprettyprint", "toptable", "totable",
 ];

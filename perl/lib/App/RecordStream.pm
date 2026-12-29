@@ -247,6 +247,10 @@ Pretty prints a table of results.
 
 Prints out an HTML table of the record stream
 
+=item tojsonl
+
+Write rotated JSONL shards with a manifest.
+
 =item toprettyprint
 
 Prettily prints records, one key to a line, great for making sense of very large records

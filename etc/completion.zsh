@@ -45,6 +45,7 @@ _recs() {
     'tognuplot:Output records as a gnuplot chart'
     'tohtml:Output records as an HTML table'
     'tojsonarray:Output records as a JSON array'
+    'tojsonl:Write rotated JSONL shards with a manifest'
     'toprettyprint:Pretty-print records'
     'toptable:Output records as a pivot table'
     'totable:Output records as a text table'
@@ -347,6 +348,13 @@ _recs() {
         '(--rowattributes --row)'{--rowattributes,--row}'[Row attributes]:attributes' \
         '(--cellattributes --cell)'{--cellattributes,--cell}'[Cell attributes]:attributes' \
         '*:file:_files'
+      ;;
+    tojsonl)
+      _arguments \
+        '--rows[Rows per shard]:count' \
+        '--batch-id[Unique batch ID]:id' \
+        '--gzip[Compress output]' \
+        '1:directory:_directories'
       ;;
     tojsonarray)
       _arguments \

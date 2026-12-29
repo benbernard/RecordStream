@@ -56,6 +56,7 @@ import { documentation as tognuplot } from "../operations/output/tognuplot.ts";
 import { documentation as tochart } from "../operations/output/tochart.ts";
 import { documentation as tohtml } from "../operations/output/tohtml.ts";
 import { documentation as tojsonarray } from "../operations/output/tojsonarray.ts";
+import { documentation as tojsonl } from "../operations/output/tojsonl.ts";
 import { documentation as toprettyprint } from "../operations/output/toprettyprint.ts";
 import { documentation as toptable } from "../operations/output/toptable.ts";
 import { documentation as totable } from "../operations/output/totable.ts";
@@ -107,6 +108,7 @@ export const allDocs: CommandDoc[] = [
   tognuplot,
   tohtml,
   tojsonarray,
+  tojsonl,
   toprettyprint,
   toptable,
   totable,

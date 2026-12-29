@@ -228,6 +228,9 @@ def probe(command, name, flag, rows, d, ts):
             "precommand": "set grid",
         }.get(name)
         return [flag, *([val] if val else []), *args], data
+    if command == "tojsonl":
+        value = {"rows": ["1"], "batch-id": ["trial"]}.get(name, [])
+        return [flag, *value, *args], data
     if command == "topn" and name == "topn":
         return replace("-n"), data
     if command == "toptable" and name.endswith("-field"):
