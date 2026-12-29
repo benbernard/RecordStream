@@ -532,6 +532,7 @@ pub fn registry_error(cmd: &str, flags: &[String]) -> std::io::Result<Option<i32
             let name = parts.next().unwrap_or("");
             let got = parts.count();
             let valid = match (kind, name) {
+                ("deaggregator", "unpivot") => got >= 1,
                 ("deaggregator", "unhash") => (2..=3).contains(&got),
                 ("deaggregator", "unarray") | ("clumper", "keylru") => got == 2,
                 ("deaggregator", "split") => got == 3,

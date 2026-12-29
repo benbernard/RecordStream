@@ -3,16 +3,14 @@ import { Record } from "../Record.ts";
 
 const usage = `Usage: unpivot,[--skip-missing,]<field>[,<field>...]
    Emit key/value rows in field order, removing all selected columns.
-   Use literal top-level names. Missing fields omit value unless skipped.`;
+   Skip absent columns. Existing key or value fields are an error.`;
 
 export class UnpivotDeaggregator implements Deaggregator {
   readonly fields: string[];
   readonly omitFields: string[];
-  readonly skipMissing: boolean;
 
   constructor(...args: string[]) {
-    this.skipMissing = args[0] === "--skip-missing";
-    this.fields = this.skipMissing ? args.slice(1) : args;
+    this.fields = args[0] === "--skip-missing" ? args.slice(1) : args;
     if (!this.fields.length || this.fields.includes("") || new Set(this.fields).size !== this.fields.length) {
       throw new Error(usage);
     }
@@ -20,12 +18,13 @@ export class UnpivotDeaggregator implements Deaggregator {
   }
 
   deaggregate(record: Record): Record[] {
+    if (Object.hasOwn(record.dataRef(), "key") || Object.hasOwn(record.dataRef(), "value")) {
+      throw new Error("unpivot: record already contains key or value");
+    }
     const rows: Record[] = [];
     for (const key of this.fields) {
       if (Object.hasOwn(record.dataRef(), key)) {
         rows.push(new Record({ key, value: record.get(key)! }));
-      } else if (!this.skipMissing) {
-        rows.push(new Record({ key }));
       }
     }
     return rows;

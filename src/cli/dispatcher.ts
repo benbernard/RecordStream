@@ -345,12 +345,13 @@ async function feedOperation(command: string, op: Operation): Promise<void> {
       for (const file of fileArgs) {
         op.updateCurrentFilename(file);
         feedFileLines(file, (line) => {
+          let record: Record;
           try {
-            const record = Record.fromJSON(line);
-            return op.acceptRecord(record);
+            record = Record.fromJSON(line);
           } catch {
             return true;
           }
+          return op.acceptRecord(record);
         });
       }
     }
@@ -361,12 +362,13 @@ async function feedOperation(command: string, op: Operation): Promise<void> {
       await readStdinLines((line) => op.acceptLine(line));
     } else {
       await readStdinLines((line) => {
+        let record: Record;
         try {
-          const record = Record.fromJSON(line);
-          return op.acceptRecord(record);
+          record = Record.fromJSON(line);
         } catch {
           return true;
         }
+        return op.acceptRecord(record);
       });
     }
     await op.finish();

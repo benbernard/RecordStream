@@ -998,7 +998,7 @@ fn decollate(args: &[String]) -> Option<Operation> {
         Split(crate::collate::Input, regex::Regex, String),
         Array(crate::collate::Input, String),
         Hash(crate::collate::Input, String, Option<String>),
-        Unpivot(Vec<String>, bool),
+        Unpivot(Vec<String>),
     }
     let mut steps = vec![];
     let mut only = false;
@@ -1082,7 +1082,6 @@ fn decollate(args: &[String]) -> Option<Operation> {
                 }
                 steps.push(Step::Unpivot(
                     fields.iter().map(|s| s.to_string()).collect(),
-                    skip,
                 ));
                 continue;
             }
@@ -1184,7 +1183,11 @@ fn decollate(args: &[String]) -> Option<Operation> {
             }
         };
         match op {
-            Step::Unpivot(fields, skip) => {
+            Step::Unpivot(fields) => {
+                if row.contains_key("key") || row.contains_key("value") {
+                    eprintln!("unpivot: record already contains key or value");
+                    return Some(Flow::Exit(1));
+                }
                 let mut child = if only { Row::new() } else { row.clone() };
                 for field in fields.iter() {
                     child.remove(field);
@@ -1192,10 +1195,8 @@ fn decollate(args: &[String]) -> Option<Operation> {
                 for field in fields.iter() {
                     if let Some(value) = row.get(field) {
                         child.insert("value".into(), value.clone());
-                    } else if *skip {
-                        continue;
                     } else {
-                        child.remove("value");
+                        continue;
                     }
                     child.insert("key".into(), field.clone().into());
                     if let exit @ Flow::Exit(_) = apply(rest, &child, out, only)? {
