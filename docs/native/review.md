@@ -2568,6 +2568,51 @@ order. The review used small local inputs. It did not exercise remote
 databases, packet capture, process listings, Atom feeds, graphs, performance
 or other operating systems.
 
+### Fifty-first independent review
+
+A new reviewer compared
+[279c059](https://github.com/benbernard/RecordStream/tree/279c05942ed4f0380210ca3789123b146bb6239b)
+(SHA-256 `10f269d54ec67e79c676679e5641ebd8d46f94629a12cd7eb459e37870681762`,
+seed 889315018) with Perl and TypeScript. All 399 initial cases and 80
+follow-ups ran in Rust. Of these, 184 also used a Perl snippet worker.
+No test timed out. TypeScript differed from Perl in 419 cases excluding
+stderr and field order, or 426 including diagnostics. Most randomized programs required Perl. The 34 focused
+single-expression follow-ups ran in Rust. Eighteen other probes failed
+in both implementations because of a mistake in the generated program.
+The first two TypeScript smoke commands preceded an argument correction.
+
+**One medium finding and no high findings.** Fresh probes confirmed the
+round 50 fix. A second path still converted an integral floating-point
+result to integer text, including the sum of `1.5e18` and `5e17`.
+Joining that sum to a reference file returned one row where both older
+implementations returned two. A related filter for `2e+18` returned
+no rows and status 1.
+
+[15a6cac](https://github.com/benbernard/RecordStream/tree/15a6cac452950a97c7be8b91c7914bd387503622)
+keeps the exponent spelling in native Perl expressions, sums and means
+when re-reading that spelling gives the exact integer. This preserves
+the extra digit in `1e18 + 1`. All eight probes that lost rows, matches
+or groups now agree byte for byte, including joins through files and CSV.
+
+The lower-severity findings included numeric formatting, nonfinite values
+turning into empty keys, integer conversion below the signed lower bound,
+options following positional snippets and a bare substitution operator
+in a deaggregator. The chain now groups infinity, negative infinity and
+NaN separately. Grouping after an ordinary JSON pipe still sees the
+encoder's representation. The bounds check distinguishes the minimum
+signed integer from a smaller value rounded to that limit. The option
+and deaggregator examples agree on output and status.
+
+Of 179 differences, **24 matched exactly, 48 were intended and 107 remain
+open**. Of those open cases, 93 differ only in diagnostic text, 12 differ
+in whole-number or signed-zero spelling after coercion, one differs in
+the last digit of a variance with a tied mode and one sorts NaN in a
+different position. The latter preserves all values and reports a warning.
+The intended cases cover exact source digits, Unicode, hash traversal and
+process-specific references. The reviewer did not test other operating
+systems, remote servers, packet capture, process listings, Atom feeds,
+graphs or large-file performance.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -2584,9 +2629,9 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Reviews ten through fifty were replayed on `a4bb344`, `101edf1`,
+Reviews ten through fifty-one were replayed on `a4bb344`, `101edf1`,
 `72326c7`, `a592fda`, `78bd2a7`, `33aa15a`, `c30d2a6`, `a0248a8`, `14fec1b`,
-`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5`, `aedd513`, `0cfb7eb`, `34f135c`, `aa6fd4d`, `8376d97`, `732465a`, `001f91f`, `35a9749`, `f564133`, `b9e0c60`, `8c1d696`, `6e0119f`, `04cc3c6`, `3def844`, `ffc46bd`, `6e7e168`, `1f00b84` and `279c059` respectively.
+`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5`, `aedd513`, `0cfb7eb`, `34f135c`, `aa6fd4d`, `8376d97`, `732465a`, `001f91f`, `35a9749`, `f564133`, `b9e0c60`, `8c1d696`, `6e0119f`, `04cc3c6`, `3def844`, `ffc46bd`, `6e7e168`, `1f00b84`, `279c059` and `15a6cac` respectively.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -2643,6 +2688,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 48 | 31 | 31 | 85 |
 | 49 | 31 | 45 | 93 |
 | 50 | 32 | 34 | 81 |
+| 51 | 24 | 48 | 107 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes
@@ -2713,7 +2759,12 @@ The parser now separates a JSON number's spelling from its arithmetic value.
   even if their decimal digits represent an exact integer above 2⁵³.
   For example, CSV and join keys use `1.71234567811122e+18` for
   `1.712345678111221e18`. Bare integer keys retain all their digits.
-  A computed float remains a float across in-memory stages.
+  A computed float remains a float across in-memory stages. An integral
+  result of an expression, sum or mean with a wide decimal operand keeps
+  the exponent form if the 15-digit spelling preserves its exact value.
+  For example, `1e18 * 2` yields `2e+18` and `1e18 + 1` yields
+  `1000000000000000001`. Plain `eval` of a field uses Perl XS as its
+  text oracle, separately from the exact arithmetic checks.
 * For arithmetic a decimal point or an exponent alone does not force rounding.
   Recover the integer from the input digits when the mathematical value is
   whole and within −2⁶³ through 2⁶⁴−1 inclusive. This makes `1e18 + 1` exact.
