@@ -88,6 +88,8 @@ def main():
             (["xform", '{{n}}=`/usr/bin/wc -l`+0'], b'{"k":1,"n":2}\n'),
             (["xform", '{{n}}=`/usr/bin/wc -l`+0', "input"],
              b'{"k":1,"n":3}\n{"k":2,"n":0}\n{"k":3,"n":0}\n'),
+            (["chain", "recs-xform", '{{n}}=`/usr/bin/wc -l`+0', "|", "recs-sort", "-k", "k"],
+             b'{"k":1,"n":2}\n'),
             (["generate", '"/bin/cat"'],
              b'{"_chain":{"k":1},"k":2}\n{"_chain":{"k":1},"k":3}\n'),
         ]:

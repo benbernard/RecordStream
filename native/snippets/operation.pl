@@ -50,6 +50,12 @@ sub init_operations {
 
 package RecsInput;
 sub TIEHANDLE { bless {},$_[0] }
+sub OPEN {
+    shift;
+    untie *main::STDIN;
+    return @_==2 ? open(main::STDIN,$_[0],$_[1]) : open(main::STDIN,$_[0]);
+}
+sub FILENO { 0 }
 sub READLINE {
     return main::record_method('read_line',{},'') unless wantarray;
     my @lines;

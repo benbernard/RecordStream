@@ -958,3 +958,13 @@ def cases(Case, tmp):
     for i, expr in enumerate(['int({{x}})', '{{x}} % 7', '7 % {{x}}']):
         yield case(["eval",expr], '{"x":"NaN"}\n{"x":"Inf"}\n{"x":"-Inf"}\n',
                    f"review seventeen nonfinite {i}")
+    for i, code in enumerate([
+        r'$s += {{a}}; END { print "total $s\n" }',
+        r'$,=","; print 1,2; print "\n"; {{z}}=1',
+        r'$\="!"; print "hello"; {{z}}=1',
+        r'select STDERR; print "diagnostic\n"; {{z}}=1',
+        r'open(STDIN,"<","/dev/null"); {{n}}=`/usr/bin/wc -c`+0',
+    ]):
+        yield case(["xform",code], pair, f"review seventeen handle {i}")
+    yield case(["collate","-A",'v=my $mk=sub { max(shift) }; $mk->("t")'],
+               setup_data, "review seventeen anonymous constructor")

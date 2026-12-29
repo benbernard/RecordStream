@@ -391,7 +391,10 @@ impl Database {
             eprintln!("{name} error: {e}");
             // The file-backed Perl SQLite driver exits with ENOENT for an absent
             // table. In-memory queries and syntax errors instead use 255.
-            if legacy_query && e.to_string().starts_with("no such table:") {
+            if legacy_query
+                && (e.to_string().starts_with("no such table:")
+                    || e.to_string().starts_with("no such column:"))
+            {
                 return Ok(2);
             }
             return Ok(255);

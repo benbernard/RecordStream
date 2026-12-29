@@ -12,7 +12,7 @@ Object.defineProperty(Record,"sdk",{value:Object.freeze({
   Operation,CollectorReceiver,BaseRegistry,aggregatorRegistry,makeAggregators,mapInitial,mapCombine,mapSquish,
   Record,clearSortCache,Executor,transformCode,KeyGroups,KeySpec,findKey,setKey,NoSuchKeyError,clearKeySpecCaches
 })});
-import {createReadStream} from "node:fs";
+import {Socket} from "node:net";
 import {createInterface} from "node:readline";
 import {once} from "node:events";
 
@@ -55,7 +55,7 @@ async function plugin(path:string, args:string[], inspect:boolean) {
 async function main() {
   const fd=process.env.RECS_REQUEST_FD;
   delete process.env.RECS_REQUEST_FD;
-  const input=fd ? createReadStream("",{fd:Number(fd)}) : process.stdin;
+  const input=fd ? new Socket({fd:Number(fd), readable:true, writable:false}) : process.stdin;
   const lines=createInterface({input,crlfDelay:Infinity});
   const methods=new Map<string,Function>();
   let paths:(string|[number])[][]=[];

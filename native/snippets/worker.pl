@@ -52,6 +52,7 @@ sub take_output {
     return $bytes;
 }
 sub send_result {
+    local ($,, $\);
     my $json=$codec->encode($_[0]);
     # JSON::PP emits Inf for overflow. Use a valid exponent in transit.
     $json =~ s/"(?:[^"\\]|\\.)*"(*SKIP)(*F)|(?<![a-zA-Z])Inf/1e999/g if index($json,'Inf')>=0;
@@ -65,14 +66,18 @@ if (defined(my $fd=delete $ENV{RECS_REQUEST_FD})) {
     require File::Spec;
     open STDIN,'<',File::Spec->devnull or die $!;
 }
+sub read_request {
+    local $/="\n";
+    return scalar <$rpc_input>;
+}
 sub record_method {
     my ($method,$row,$spec,$other)=@_;
-    print $rpc $codec->encode({record_method=>$method,row=>$row,spec=>$spec,other=>$other}),"\n";
-    my $reply=$codec->decode(scalar <$rpc_input>);
+    send_result({record_method=>$method,row=>$row,spec=>$spec,other=>$other});
+    my $reply=$codec->decode(read_request());
     die $reply->{error} if defined $reply->{error};
     return $reply->{result};
 }
-my $init=$codec->decode(scalar <$rpc_input>);
+my $init=$codec->decode(read_request());
 # A chained Perl result may be used as another stage's operand. The
 # standard encoders stringify NVs at display precision. Preserve their
 # binary64 value without turning numeric strings or wide IVs into NVs.
@@ -106,6 +111,18 @@ if ($init->{stage} && !$init->{sdk}) {
 # record input as the outer command, including already-buffered lines.
 tie *STDIN,'RecsInput';
 my $mode=$init->{mode};
+my $owner=$$;
+my $initial_stdout=join ':',(stat $capture)[0,1];
+my $check_stdout=grep {defined($_) && /\b(?:open|STDOUT|select|eval|require)\b/} @{$init}{qw(pre code post)};
+END {
+    # User END blocks are registered later and therefore run first.
+    # A forked subprocess shares the capture file with its parent.
+    if (defined($owner) && $$==$owner) {
+        local ($!,$?);
+        my $text=take_output();
+        send_result({end_output=>$text}) if length $text;
+    }
+}
 # syswrite requires a raw handle. Ordinary Perl print should encode
 # character strings as UTF-8 even for code points below 256.
 binmode STDOUT, (grep {defined($_) && /\bsyswrite\b/} @{$init}{qw(pre code post)}) ? ':raw' : ':utf8';
@@ -302,7 +319,7 @@ sub compile_snippet {
     my $fn=eval $src;
     if ($@) {
         my $error=$@;
-        print $rpc $codec->encode({error=>"Compilation error: $error"}),"\n";
+        send_result({error=>"Compilation error: $error"});
         exit 0;
     }
     return $fn;
@@ -310,11 +327,11 @@ sub compile_snippet {
 my $suffix=$mode eq 'join'?'$d':($mode eq 'xform'||$mode eq 'annotate'||($sdk && $mode eq 'eval'))?'$r':'';
 my %fn=map {$_=>compile_snippet($init->{$_},$_ eq 'code'?$suffix:'')} qw(pre code post);
 my %scopes=(0=>\%fn);
-print $rpc "{}\n";
+send_result({});
 my @queue;
 while(1){
     unless(@queue) {
-        my $msg=<$rpc_input>;
+        my $msg=read_request();
         last unless defined $msg;
         my $input=$codec->decode($msg);
         @queue=ref($input) eq 'ARRAY' ? @$input : ($input);
@@ -337,19 +354,24 @@ while(1){
             if(!defined $result){$error=$@||($!?"Couldn't read file $q->{script}: $!\n":"")}
         }
         $printed=take_output();
-        print $rpc $codec->encode({printed=>$printed,error=>$error}),"\n";
+        send_result({printed=>$printed,error=>$error});
+        next;
+    }
+    if(exists $q->{write_records}) {
+        for my $line (@{$q->{write_records}}) {print $line}
+        send_result({printed=>take_output()});
         next;
     }
     if(exists $q->{initialize} && $mode eq 'aggregate'){
         eval $q->{initialize};
         die $@ if $@;
-        print $rpc "{}\n";
+        send_result({});
         next;
     }
     if(my $id=$q->{release}){
         delete $scopes{$id};
         delete $main::{"RecsGroup${id}::"};
-        print $rpc "{}\n";
+        send_result({});
         next;
     }
     my $scope=$q->{scope}||0;
@@ -417,6 +439,11 @@ while(1){
     $reply->{suppress}=1 if $suppress;
     $reply->{printed}=$printed if length $printed;
     $reply->{stdout_closed}=1 unless defined fileno(STDOUT);
+    if (!$sdk && !$init->{stage} && !exists($reply->{stdout_closed}) &&
+        (defined($\) || ($check_stdout && (select() ne 'main::STDOUT' ||
+          (join ':',(stat STDOUT)[0,1]) ne $initial_stdout)))) {
+        $reply->{write_records}=1;
+    }
     # Do not let an unrelated errno from a pipe operation determine the
     # status of a failed JSON encoding.
     local $! = 0;

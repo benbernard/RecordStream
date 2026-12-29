@@ -498,6 +498,21 @@ impl Drop for Evaluator {
         self.input.take();
         if self.outstanding > 0 {
             let _ = self.child.kill();
+        } else if self.language == Language::Perl {
+            // Read the optional final frame before wait: an END block can
+            // produce more output than fits in a pipe.
+            let mut bytes = Vec::new();
+            if self
+                .output
+                .read_until(b'\n', &mut bytes)
+                .is_ok_and(|n| n > 0)
+            {
+                if let Some(Value::String(text)) =
+                    crate::json::decode(&bytes, false).and_then(|mut msg| msg.remove("end_output"))
+                {
+                    let _ = crate::direct_print(&text);
+                }
+            }
         }
         let _ = self.child.wait();
     }
@@ -665,6 +680,10 @@ impl Evaluator {
                 let text =
                     String::from_utf8(std::mem::take(&mut printed)).map_err(io::Error::other)?;
                 response.insert("printed".into(), Value::String(text));
+            }
+            if let Some(Value::String(text)) = response.remove("end_output") {
+                crate::direct_print(&text)?;
+                continue;
             }
             let Some(op) = response.get("record_method").and_then(Value::as_str) else {
                 return Ok(response);
@@ -956,6 +975,13 @@ fn objects(value: Option<Value>) -> Vec<Row> {
 // buffered input. Pipes cannot seek, so their read-ahead stays private.
 pub(crate) struct SharedInput(Option<File>);
 impl SharedInput {
+    pub fn needed(code: &str) -> bool {
+        [
+            "`", "qx", "system", "open", "readpipe", "exec", "eval", "require",
+        ]
+        .iter()
+        .any(|term| code.contains(term))
+    }
     pub fn new(enabled: bool) -> Self {
         #[cfg(unix)]
         if enabled {
@@ -977,7 +1003,7 @@ impl SharedInput {
             None => Ok(Box::new(io::stdin())),
         }
     }
-    pub fn sync(&mut self, reader: &mut BufReader<Box<dyn Read>>) -> io::Result<()> {
+    pub fn sync(&mut self, reader: &mut BufReader<impl Read>) -> io::Result<()> {
         use std::io::{Seek, SeekFrom};
         if let Some(file) = &mut self.0 {
             let n = reader.buffer().len();
@@ -1215,6 +1241,14 @@ impl Runner {
             }
             return Ok(());
         }
+        // A program may select another Perl handle, reopen STDOUT,
+        // or change its output record separator. In that case Perl must
+        // print the already serialized lines on the selected handle.
+        let redirect = result.contains_key("write_records");
+        let target = out;
+        let mut records = Vec::new();
+        let mut sink: &mut dyn Write = if redirect { &mut records } else { target };
+        let out = &mut sink;
         let value = result.remove("value");
         if phase == "code" {
             match o.mode.as_str() {
@@ -1366,6 +1400,17 @@ impl Runner {
         for r in objects(result.remove("output")) {
             emit(out, &r, filename, &o.filename)?
         }
+        if redirect && !records.is_empty() {
+            let records = std::str::from_utf8(&records).map_err(io::Error::other)?;
+            let lines = records.split_inclusive('\n').map(Value::from).collect();
+            let mut reply = self
+                .vm
+                .borrow_mut()
+                .exchange(&Row::from([("write_records".into(), Value::Array(lines))]))?;
+            if let Some(Value::String(text)) = reply.remove("printed") {
+                target.write_all(text.as_bytes())?;
+            }
+        }
         for r in objects(result.remove("input")).into_iter().rev() {
             self.pending.push_front((r, filename.into()));
         }
@@ -1409,13 +1454,8 @@ impl Runner {
             self.options.files.push("-".to_owned())
         }
         let o = &self.options;
-        let child_input = o.language == Language::Perl
-            && (o.mode == "generate"
-                || [
-                    "`", "qx", "system", "open", "readpipe", "exec", "eval", "require",
-                ]
-                .iter()
-                .any(|term| o.code.contains(term)));
+        let child_input =
+            o.language == Language::Perl && (o.mode == "generate" || SharedInput::needed(&o.code));
         let batch = !child_input
             && matches!(o.mode.as_str(), "grep" | "xform" | "eval")
             && o.before == 0
@@ -1425,6 +1465,9 @@ impl Runner {
             && o.post.is_empty()
             && ![
                 "push_input",
+                "select",
+                "STDOUT",
+                "$\\",
                 "last",
                 "STDIN",
                 "readline",

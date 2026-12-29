@@ -6,7 +6,7 @@ use crate::{
     expr::lookup,
     json::decode,
     ordered::{self, Flow, Operation},
-    snippets::Runner,
+    snippets::{Runner, SharedInput},
     value::{write_row, Row, Value},
 };
 use std::{
@@ -348,6 +348,7 @@ fn pump(
     out: &mut impl Write,
     typed: bool,
     mut source: Option<(&Filename, &str)>,
+    mut shared: Option<&mut SharedInput>,
 ) -> io::Result<Flow> {
     let mut reader = BufReader::new(stream);
     let mut line = vec![];
@@ -358,6 +359,9 @@ fn pump(
         crate::stream::before_line(&reader, out)?;
         if reader.read_until(10, &mut line)? == 0 {
             break;
+        }
+        if let Some(input) = &mut shared {
+            input.sync(&mut reader)?;
         }
         if let Some((current, name)) = source.take() {
             name.clone_into(&mut current.borrow_mut());
@@ -655,7 +659,15 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
         return Ok(0);
     }
     crate::expr::in_chain(ts, || {
-        run_chain(stages, (files, source), csv_source, array_source, out, ts)
+        run_chain(
+            stages,
+            (files, source),
+            csv_source,
+            array_source,
+            out,
+            ts,
+            SharedInput::new(!ts && args.iter().any(|s| SharedInput::needed(s))),
+        )
     })
 }
 
@@ -666,6 +678,7 @@ fn run_chain(
     array_source: Option<crate::array::Import>,
     out: &mut impl Write,
     ts: bool,
+    mut shared: SharedInput,
 ) -> io::Result<i32> {
     let result = (|| {
         if !ts {
@@ -700,7 +713,14 @@ fn run_chain(
             }
         } else if files.is_empty() {
             let name = if csv_source.is_some() { "NONE" } else { "-" };
-            pump(&mut stages, io::stdin(), out, false, Some((&source, name)))?;
+            pump(
+                &mut stages,
+                shared.reader()?,
+                out,
+                false,
+                Some((&source, name)),
+                Some(&mut shared),
+            )?;
         } else {
             for (index, name) in files.into_iter().enumerate() {
                 // fromcsv opens a separate header and quote parser per file.
@@ -713,11 +733,18 @@ fn run_chain(
                     *head = Stage::parse(cmd).ok_or_else(invalid)?;
                 }
                 let flow = if name == "-" && csv_source.is_none() {
-                    pump(&mut stages, io::stdin(), out, false, Some((&source, "-")))?
+                    pump(
+                        &mut stages,
+                        shared.reader()?,
+                        out,
+                        false,
+                        Some((&source, "-")),
+                        Some(&mut shared),
+                    )?
                 } else {
                     match File::open(&name) {
                         Ok(f) if f.metadata().is_ok_and(|m| m.is_dir()) => continue,
-                        Ok(f) => pump(&mut stages, f, out, false, Some((&source, &name)))?,
+                        Ok(f) => pump(&mut stages, f, out, false, Some((&source, &name)), None)?,
                         Err(e) if ts => return Err(e),
                         Err(e) if csv_source.is_some() => {
                             eprintln!("Could not open file: {e}");
@@ -786,7 +813,7 @@ fn finish_chain(
         if stages.is_empty() {
             io::copy(&mut spool, out)?;
         } else {
-            pump(stages, spool, out, typed, None)?;
+            pump(stages, spool, out, typed, None, None)?;
         }
     }
     Ok(status)
