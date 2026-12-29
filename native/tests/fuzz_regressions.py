@@ -695,5 +695,3 @@ def cases(Case, tmp):
                    f"review twelve predicate filename {n}")
     yield case(["tognuplot", "--dump-to-screen", "-k", "a,b,s"], pair,
                "review twelve plot third column")
-    yield case(["togdgraph", "--png-file", str(tmp / "no-keys.png")], pair,
-               "review twelve no fields")

@@ -332,7 +332,9 @@ impl Graph {
                 .clamp(-8192, 8192)
         };
         let text = |v: &str| v.chars().count() as i32;
-        let title = setting("title").unwrap_or(&self.title);
+        // The Perl command retains --graph-title for its dump labels,
+        // but only a GD option actually sets the title on the image.
+        let title = setting("title").unwrap_or("");
         let xlabel = setting("x_label").or(self.x.as_deref()).unwrap_or("");
         let ylabel = setting("y_label").or(self.y.as_deref()).unwrap_or("");
         let ticks = int("y_tick_number", 5).max(1);
@@ -389,26 +391,63 @@ impl Graph {
             writeln!(out, "could not plot data")?;
             return Ok(0);
         }
+        // GD names use three brightness levels. In particular, "red"
+        // is darker than "lred", the first series' default color.
         let parse_color = |name: &str| match name {
             "black" => [0; 3],
             "white" => [255; 3],
-            "red" => [255, 0, 0],
-            "green" => [0, 255, 0],
-            "blue" => [0, 0, 255],
-            "gray" | "grey" => [127; 3],
-            "yellow" => [255, 255, 0],
-            "purple" => [127, 0, 127],
+            "lgray" => [191; 3],
+            "gray" => [127; 3],
+            "dgray" => [63; 3],
+            "pink" => [255, 183, 193],
+            "dpink" => [255, 105, 180],
+            "gold" => [255, 215, 0],
+            "orange" => [255, 127, 0],
+            "lorange" => [255, 183, 0],
+            "cyan" => [0, 255, 255],
+            "marine" => [127, 127, 255],
+            "lbrown" => [210, 180, 140],
+            "dbrown" => [165, 42, 42],
             hex if hex.starts_with('#') && hex.len() == 7 => u32::from_str_radix(&hex[1..], 16)
                 .unwrap_or(0)
                 .to_be_bytes()[1..]
                 .try_into()
                 .unwrap(),
-            _ => [0, 0, 127],
+            name => {
+                let (level, hue) = if let Some(s) = name.strip_prefix('l') {
+                    (255, s)
+                } else if let Some(s) = name.strip_prefix('d') {
+                    (127, s)
+                } else {
+                    (191, name)
+                };
+                match hue {
+                    "red" => [level, 0, 0],
+                    "green" => [0, level, 0],
+                    "blue" => [0, 0, level],
+                    "yellow" => [level, level, 0],
+                    "purple" => [level, 0, level],
+                    _ => {
+                        eprintln!("Colour {name} is not defined, reverting to black");
+                        [0; 3]
+                    }
+                }
+            }
         };
-        image.color(parse_color(setting("bgclr").unwrap_or("white")));
-        let fg = image.color(parse_color(setting("fgclr").unwrap_or("dblue")));
-        let border = image.color(parse_color(setting("borderclrs").unwrap_or("gray")));
-        let ink = image.color(parse_color(setting("textclr").unwrap_or("dblue")));
+        // Palette order affects the encoded bytes even for unused colors.
+        let mut allocate =
+            |key: &str, default: &str| image.color(parse_color(setting(key).unwrap_or(default)));
+        allocate("bgclr", "white");
+        let fg = allocate("fgclr", "dblue");
+        let ink = allocate("textclr", "dblue");
+        let label_ink = allocate("labelclr", "dblue");
+        let axis_ink = allocate("axislabelclr", "dblue");
+        let border = allocate("accentclr", "gray");
+        allocate("valuesclr", "dblue");
+        allocate("legendclr", "dblue");
+        let fill = setting("boxclr")
+            .filter(|s| !matches!(*s, "" | "0"))
+            .map(|s| image.color(parse_color(s)));
         let xpos =
             |s: &str, w: i32, p: f64| left + (f64::from(right - left - w * text(s)) * p) as i32;
         image.text(LARGE, xpos(title, 8, 0.5), top - 20, title, ink, false);
@@ -417,7 +456,7 @@ impl Graph {
             xpos(xlabel, 6, 0.75),
             bottom + 17,
             xlabel,
-            ink,
+            label_ink,
             false,
         );
         image.text(
@@ -425,26 +464,29 @@ impl Graph {
             left - yl * 5 - 21,
             (top + bottom + text(ylabel) * 6) / 2,
             ylabel,
-            ink,
+            label_ink,
             true,
         );
         if flag("box_axis", true) {
+            if let Some(color) = fill {
+                image.rect(left + 1, top + 1, right - 1, bottom - 1, color, true);
+            }
             image.rect(left, top, right, bottom, fg, false)
         } else {
             image.line(left, top, left, bottom, fg);
             image.line(left, bottom, right, bottom, fg)
         }
         let step = f64::from(right - left) / (n + 1) as f64;
-        let coord = |i: usize| left + ((i + 1) as f64 * step).round() as i32;
+        let coord = |i: usize| (f64::from(left) + (i + 1) as f64 * step).round_ties_even() as i32;
         let y = |v: f64| {
             (f64::from(bottom) - (v - low) * (f64::from(bottom - top) / (high - low)))
-                .round()
+                .round_ties_even()
                 .clamp(-16384., f64::from(self.height) + 16384.) as i32
         };
         let tick = int("tick_length", 4);
         for (i, s) in labels.iter().enumerate() {
             let yi = (f64::from(bottom) - i as f64 * f64::from(bottom - top) / f64::from(ticks))
-                .round() as i32;
+                .round_ties_even() as i32;
             image.line(
                 left,
                 yi,
@@ -457,7 +499,7 @@ impl Graph {
                 fg,
             );
             if flag("y_plot_values", true) {
-                image.text(TINY, left - 4 - 5 * text(s), yi - 4, s, ink, false)
+                image.text(TINY, left - 4 - 5 * text(s), yi - 4, s, axis_ink, false)
             }
         }
         for (i, s) in series[0].iter().enumerate() {
@@ -482,7 +524,7 @@ impl Graph {
                     xi - (5 * text(&label) + 1) / 2,
                     bottom + 4,
                     &label,
-                    ink,
+                    axis_ink,
                     false,
                 );
             }
@@ -492,9 +534,9 @@ impl Graph {
             [0, 255, 0],
             [0, 0, 255],
             [255, 255, 0],
-            [127, 0, 0],
-            [0, 127, 0],
-            [0, 0, 127],
+            [255, 0, 255],
+            [0, 255, 255],
+            [255, 183, 0],
         ];
         let zero = y(0.).clamp(top, bottom);
         for (j, vs) in series[1..].iter().enumerate() {

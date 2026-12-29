@@ -326,6 +326,18 @@ def driver_cases(tmp):
     # Local files, a loopback test fixture and synthetic text only.
     yield Case("Linux stable process fields", ["fromps","-k","pid,ppid,fname,state"])
     yield Case("offline packet payload", ["fromtcpdump","--data","perl/tests/files/test-capture1.pcap"])
+    yield Case("GD no fields", ["togdgraph","--png-file",str(tmp / "none.png")], b'{"a":1}\n')
+    for i, options in enumerate([
+        ["--option","boxclr=pink"],
+        ["--option","boxclr=yellow","--type","line"],
+        ["--option","labelclr=red","--label-x","X","--label-y","Y"],
+        ["--option","bgclr=lblue","--option","transparent=0"],
+        ["--graph-title","T","--height","150"],
+        ["-o","axislabelclr=green","-o","fgclr=dpurple","-o","accentclr=orange"],
+    ]):
+        graph = tmp / f"colors-{i}.png"
+        yield Case(f"GD palette {i}", ["togdgraph","-k","u,ct","--png-file",str(graph),*options],
+                   b'{"u":"a","ct":3}\n{"u":"b","ct":9}\n{"u":"c","ct":4}\n', artifact=graph)
     graph = tmp / "decimal.png"
     yield Case("GD decimal graph", ["togdgraph","-k","x,y","--png-file",str(graph)],
                b'{"x":1.5,"y":2}\n{"x":2.5,"y":3}\n', artifact=graph)
