@@ -189,7 +189,14 @@ impl Import {
             match a.as_str() {
                 "-k" | "--key" => fields.extend(it.next()?.split(',').map(str::to_owned)),
                 "--filename-key" | "--fk" => filename = Some(it.next()?.clone()),
-                path if !path.starts_with('-') => files.push(a.clone()),
+                path if !path.starts_with('-') => {
+                    files.push(a.clone());
+                    // Perl stops parsing switches at the first filename.
+                    if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+                        files.extend(it.cloned());
+                        break;
+                    }
+                }
                 _ => return None,
             }
         }

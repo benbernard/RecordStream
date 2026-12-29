@@ -8,6 +8,30 @@ no warnings;
 # Compile domain callbacks outside the lexical scope of the protocol and
 # compiler variables. The user's captures can have any of those names.
 sub compile_domain_source { eval $_[0] }
+
+# Executor evaluates a deferred snippet in a new namespace. Compile each
+# body once in its own package and localize its package variables on each
+# call. Only explicit captures and arguments carry state between calls.
+my %domain_callbacks;
+sub domain_callback {
+    my ($source, $registry) = @_;
+    return $domain_callbacks{$source} if exists $domain_callbacks{$source};
+    my $pkg = 'RecsDeferred' . scalar(keys %domain_callbacks);
+    for my $name (split / /, $registry) {
+        *{"${pkg}::$name"} = \&{"RecsPlan::$name"};
+    }
+    my $fn = compile_domain_source("package $pkg; $source");
+    die $@ if $@;
+    my @vars = grep { /\A[A-Za-z_]\w*\z/ && $_ ne '_' && !defined &{"${pkg}::$_"} }
+                    keys %{"${pkg}::"};
+    if (@vars) {
+        my $locals = join ',', map { ('$'.$_, '@'.$_, '%'.$_) } @vars;
+        my $guard = compile_domain_source("package $pkg; sub { local ($locals); my \$run=shift; \$run->(\@_) }");
+        die $@ if $@;
+        return $domain_callbacks{$source} = sub { $guard->($fn, @_) };
+    }
+    return $domain_callbacks{$source} = $fn;
+}
 binmode STDIN, ':raw';
 binmode STDOUT, ':raw';
 $|=1;
@@ -457,6 +481,9 @@ sub compile_snippet {
     my $fn=$mode eq 'aggregate' ? compile_domain_source($src) : eval $src;
     if ($@) {
         my $error=$@;
+        # A fold phase or a filtered valuation is not necessarily called.
+        # In the Perl domain language a syntax error surfaces at first use.
+        return sub { die $error } if $mode eq 'aggregate';
         send_result({error=>"Compilation error: $error"});
         exit 0;
     }

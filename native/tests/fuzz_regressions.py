@@ -1281,6 +1281,25 @@ def cases(Case, tmp):
         for mode in ([], ["--strict"]):
             yield case(["fromcsv", *mode], data,
                        f"review twenty eight CSV at EOF {i} {bool(mode)}")
+    for i, code in enumerate([
+        'sum("a"); # end', 'sum("a"); #', 'my $v=1; sum("a"); # end',
+        'my $v=2; sum(<<v|$v*{{a}}>>); # end', 'sum("a") # end',
+        'sub dbl { $_[0]*2 } sum(<<dbl({{a}})>>)',
+        '$v=100; sum(<<$v + {{a}}>>)', 'sum(<<++$v>>)',
+        'my $v=100; sum(<<++$v>>)', 'my $v=2; sum(<<v|++$v>>)',
+        'my $s=2; sum(<<s|$s++>>)', 'my $a=1; sum(<<a|$a++>>)',
+        'sum(<<$x + >>)', 'subset_agg(<<0>>, sum(<<$x + >>))',
+        'my $v=3; subset_agg(<<0>>,sum(<<v|$v + >>))',
+        'subset_agg(<<0>>,ii_agg(<<{}>>,<<$a->{{{z}}}++; $a>>,<<scalar keys %$a>>))',
+        'my %code=(foo=>1); sum(<<code|$code{{{s}}}>>)',
+        'my $t={foo=>5}; sum(<<t|$t->{{{s}}}>>)',
+    ]):
+        yield case(["collate", "-A", "r="+code], pair, f"review twenty nine callback scope {i}")
+    for i, vals in enumerate([[0.5], [0.5, 2.5], [1.5, 1.5], [2, 4], [2.0], [0.5, -0.5]]):
+        yield case(["collate", "-a", "var,x", "-A", "r=var(<<{{x}}>>)"],
+                   "".join(json.dumps({"x": v})+"\n" for v in vals), f"review twenty nine fractional variance {i}")
+    yield case(["fromjsonarray", str(array_file), str(array_file), "--fk", "src"], "",
+               "review twenty nine post-file switch")
     for i, (pattern, data) in enumerate([("(a", "a\n"), ("(a", ""), ("", "x\n0\n")]):
         yield case(["fromre", pattern], data, f"review twenty one fromre {i}")
     for i, data in enumerate(['a,""', 'a, """"', 'a,"""', 'a","', 'a""', 'a",x', 'a",x\n']):

@@ -212,7 +212,6 @@ pub fn expression(body: &str) -> Option<Cow<'_, str>> {
         || (syntax.contains("q(") && syntax.starts_with("xform(") && !syntax.contains("snip("))
         || literal(&syntax, 0)
         || syntax.starts_with("type_")
-        || (syntax.contains(" #") && !syntax.contains('\n'))
         || syntax.starts_with("split(")
         || syntax.starts_with("last(")
         || snippets.iter().any(|range| {
@@ -303,7 +302,11 @@ pub(crate) fn deferred_plan(body: &str) -> Option<String> {
         || outside.contains("sub{")
         || outside.contains("q(")
         || outside.contains("q{")
-        || outside.contains(" #");
+        || outside.contains(" #")
+        || (!outside.contains(';')
+            && body.contains('$')
+            && !body.contains("for_field")
+            && crate::collate::call(&outside, true).is_some_and(|(_, args)| args == ["0"]));
     if !computed && (!outside.contains(';') || result.starts_with("for_field")) {
         return None;
     }
@@ -335,15 +338,18 @@ pub(crate) fn deferred_plan(body: &str) -> Option<String> {
         format!(
             r"val(do {{
             my $refs = [{refs}];
-            my $invoke = main::compile_domain_source('package RecsPlan; sub {{
+            my $invoke;
+            sub {{
+                my $row = shift;
+                $invoke ||= main::domain_callback('sub {{
                 my $r = shift; {bindings}
                 local $a = $_[0] if @_ == 1 || @_ == 2;
                 local $b = $_[1] if @_ == 2;
                 local ($f, $f1, $f2) = @_[0,0,1] if @_ > 2;
                 @_ = (); {code}
-            }}');
-            die $@ if $@;
-            sub {{ my $row = shift; $invoke->($row, @$refs, @_) }}
+                }}', '{CALLS} type_scalar');
+                $invoke->($row, @$refs, @_)
+            }}
         }})"
         )
     });

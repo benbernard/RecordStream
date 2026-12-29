@@ -1770,6 +1770,9 @@ impl Cell {
                 let sy = yy * n - y * y;
                 let sxy = xy * n - x * y;
                 match f.op {
+                    // Fractional means of squares retain the floating
+                    // slot even if subtracting the squared mean gives 0.
+                    Variance if (xx / n).fract() != 0.0 => var.into(),
                     Variance => exact(var),
                     Stddev => var.sqrt().into(),
                     Covariance => {

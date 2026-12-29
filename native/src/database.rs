@@ -183,12 +183,16 @@ impl Database {
                 }
                 // DBHandle consumes connection options and leaves positional
                 // arguments in ARGV. The Perl fromdb reader needs no input.
-                arg if !ts && !d.easy && !arg.starts_with('-') => {
-                    if insert && d.driver == "sqlite" {
-                        d.inputs.push(arg.into());
-                        d.inputs.extend(it.map(str::to_owned));
-                        break;
+                // Both Perl parsers use pass_through. Even an
+                // unrecognized switch can be an SQLite input filename.
+                _ if insert && !ts && !d.easy && d.driver == "sqlite" => {
+                    if a != "--" {
+                        d.inputs.push(a.into());
                     }
+                    d.inputs.extend(it.map(str::to_owned));
+                    break;
+                }
+                arg if !ts && !d.easy && !arg.starts_with('-') => {
                     if insert {
                         return None;
                     }
@@ -592,6 +596,15 @@ impl Database {
         drop(stmt);
         tx.commit().map_err(io::Error::other)
     }
+}
+
+#[test]
+fn sqlite_input_switches() {
+    let args = ["todb", "--bogus", "--drop"].map(str::to_owned);
+    let db = Database::parse(&args, false).unwrap();
+    assert_eq!(db.inputs, ["--bogus", "--drop"]);
+    assert!(!db.drop_table);
+    assert!(Database::parse(&args, true).is_none());
 }
 
 // Exercise constructor and SQL builder assertions without opening a socket.
