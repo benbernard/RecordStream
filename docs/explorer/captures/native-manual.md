@@ -598,3 +598,136 @@ Dublin	ruler	70	12	12.10
  tochart -k available --label-key store --title 'A…  5L cached 26s ago · 18 ms
  a add  A before  e edit  d del  Tab inspect  u undo  X export  ? help  q quit
 ```
+
+## A gigabyte of HTTP requests
+
+I started with `recs explorer 'December edge requests.jsonl'` at 80×24. The file contains 1,409,024 generated requests, including 14,792 server errors. Each request has a timestamp, several service hops and a customer with a name and language. The generator in `test_requests_dashboard` records an independent tally as it writes the file.
+
+I selected the last record while indexing. Then I returned to the pipeline and entered these four stages, one at a time.
+
+```text
+grep --lang fast '{{status}} >= 500'
+collate -k service -a count
+sort -k count=-n,service
+tochart -k count --label-key service --width 43
+```
+
+The chart matched all seven counts. I saved the exported pipeline and ran it with the same native executable on `PATH`. Its output matched all 671 bytes of the cached color chart. The terminal view below strips color codes.
+
+**Server errors by service**
+
+```text
+ recs explorer  /  December edge requests.jsonl                 undo 4  redo 0
+ ▸ Pipeline             4/4 │ Inspector · tochart · 7 lines · text
+────────────────────────────┼───────────────────────────────────────────────────
+  1 grep       14792 cached │    payments  █████████████████████████ 3096
+    --lang fast '{{status}}…│    tracking  █████████████████████████ 3096
+  2 collate        7 cached │      search  ████████████████▋ 2064
+    -k service -a count     │     baskets  █████████████▉ 1720
+  3 sort           7 cached │     catalog  █████████████▉ 1720
+    -k 'count=-n,service'   │     indexer  █████████████▉ 1720
+ ›4 tochart       7L cached │ fulfillment  ███████████▏ 1376
+    -k count --label-key se…│
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+ tochart -k count --label-key service --width 43    7L cached just now · 13 ms
+ a add  A before  e edit  d del  Tab inspect  u undo  X export  ? help  q quit
+```
+
+I named the session `Gateway failures` and resumed it. Later I returned to the first stage with `Home`, forked with `f` and used `Tab h F End Enter` to filter on the last user-agent value. I entered the keys before the frequencies had finished loading.
+
+**Spotlight scanning the filtered requests**
+
+```text
+ recs explorer  /  December edge requests.jsonl  ·  Gateway f…  undo 7  redo 0
+ Field Spotlight · user_agent
+ Computing frequencies… 1791 records scanned
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ Waiting for frequencies · Esc cancels navigation
+ j/k value   Enter filter   s sort   c collate   Esc back
+```
+
+**Filter draft for the last value**
+
+```text
+ recs explorer  /  December edge requests.jsonl  ·  Gateway f…  undo 7  redo 0
+ Edit: grep · stage 2    Ctrl+O change operation
+────────────────────────────────────────────────────────────────────────────────
+ Args [insert] --lang fast '{{user_agent}} eq "Desktop (서울)/4.9"'▏
+  recs grep [options] <expression> [files...]
+  Filter records where an expression evaluates to true. The expression is
+  evaluated on each record with r set to the current Record object. Records
+  for which the expression is truthy are passed through.
+  --lang fast for native expressions, js (default) or python for snippets
+  $ recs grep --lang js 'r.get("name") === "John"'
+  $ recs grep --lang fast '{{price}} >= 10'
+  --invert-match, -v Anti-match: records NOT matching the expression will be
+  returned.
+────────────────────────────────────────────────────── docs 1–9 / 17  PgUp/PgDn
+   Input · 32 rows                      │   Output preview · 1 row
+   at=2026-12-26T00:00:00  customer={"a…│   at=2026-12-26T00:01:09  customer={"…
+   at=2026-12-26T00:00:03  customer={"a…│
+   at=2026-12-26T00:00:06  customer={"a…│
+   at=2026-12-26T00:00:09  customer={"a…│
+   at=2026-12-26T00:00:12  customer={"a…│
+   at=2026-12-26T00:00:15  customer={"a…│
+   at=2026-12-26T00:00:18  customer={"a…│
+
+ Enter apply   | next stage   Tab preview   Esc normal   Esc twice cancel
+```
+
+**Last matching request after Enter, Tab, End, Enter, End**
+
+```text
+ recs explorer  /  December edge requests.jsonl  ·  Gateway f…  undo 8  redo 0
+ Record #344 of 344     ←/→ previous/next    Space fold   y copy
+────────────────────────────────────────────────────────────────────────────────
+         service  "indexer"
+         span  "req-002231-hop-05"
+     ▾ [6]  (3)
+         duration  451
+         service  "search"
+         span  "req-002231-hop-06"
+     method  "PUT"
+     millis  3727
+     referrer  "https://example.org/baskets/shipment/2231"
+     region  "서울"
+     request  1407159
+     service  "baskets"
+     status  500
+   ▾ tags  (3)
+       [0]  "staging"
+       [1]  "op-47"
+       [2]  "baskets"
+     url  "/v2/baskets/receipt/2231/detail?currency=EUR"
+ ›   user_agent  "Desktop (서울)/4.9"
+
+ j/k field   h/l record   [ ] pan   Space fold   y copy   q/Esc back
+```

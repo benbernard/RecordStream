@@ -488,7 +488,15 @@ pub fn pipeline(s: &V, dir: PathBuf, index: usize, source_available: bool) -> Jo
 
 pub fn spotlight(path: PathBuf, field: String) -> Job {
     Job::start(move |w| {
-        let event = match data::frequencies(&path, &field, || w.check()) {
+        let mut last_report = Instant::now();
+        let event = match data::frequencies(&path, &field, |scanned| {
+            w.check()?;
+            if last_report.elapsed() >= Duration::from_millis(250) {
+                w.send(Event::Spotlight(json!({"scanned":scanned})))?;
+                last_report = Instant::now();
+            }
+            Ok(())
+        }) {
             Ok(v) => Event::Spotlight(v),
             Err(e) => Event::Error(String::new(), e.to_string()),
         };

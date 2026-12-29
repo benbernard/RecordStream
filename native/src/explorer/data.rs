@@ -312,7 +312,7 @@ impl Page {
 pub fn frequencies(
     path: &Path,
     field: &str,
-    mut check: impl FnMut() -> io::Result<()>,
+    mut check: impl FnMut(usize) -> io::Result<()>,
 ) -> io::Result<V> {
     let mut reader = BufReader::new(File::open(path)?);
     let mut bytes = Vec::new();
@@ -323,7 +323,7 @@ pub fn frequencies(
     while read_line(&mut reader, &mut bytes)? > 0 {
         i += 1;
         if i % 256 == 0 {
-            check()?;
+            check(total)?;
         }
         if let Some(mut row) = decode(&bytes, i)? {
             let value = row[field].take();

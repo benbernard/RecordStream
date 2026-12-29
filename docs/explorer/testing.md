@@ -11,7 +11,9 @@ python3 native/tests/exports.py
 python3 native/tests/explorer_tmux.py --large --captures .cache/explorer-frames
 ```
 
-Without `--large` the driver skips the two disk-intensive cases. The largest writes 262,144 JSON objects of 4 KiB each, exactly 1 GiB. It measures the first records, opens Help during indexing, resizes the window, checks the final count, seeks to the last row and resumes there. On Linux it checks the Explorer process’s peak memory against 256 MiB. This measures interactive inspection, not the memory of an arbitrary user operation.
+Without `--large` the driver skips three disk-intensive cases. The first responsiveness test writes 262,144 JSON objects of 4 KiB each, exactly 1 GiB. It measures the first records, opens Help during indexing, resizes the window, checks the final count, seeks to the last row and resumes there. On Linux it checks the Explorer process’s peak memory against 256 MiB. The memory measurement covers the Explorer process during inspection. Individual operations have their own memory requirements.
+
+`requests_dashboard` writes a second file just over 1 GiB. It generates nested HTTP requests and independently counts failures by service. The test filters the requests, groups and sorts them, verifies an exported chart byte for byte, resumes and filters a fork through Spotlight. Only one large test file is needed at a time.
 
 To run a subset or point the driver at another binary, use the following pattern.
 
@@ -28,7 +30,7 @@ The existing compatibility checks also run with Bun as a test harness. `native/t
 
 ## Free-form sessions
 
-The [native session captures](captures/native-manual.md) include example inputs and keystrokes from two manual sessions during development. One parses a log, uses a Vim edit to change the status threshold from 400 to 500, compares the charts and forks a pretty-printed report. The other aggregates inventory from a TSV file, computes available units, inserts a threshold before the sort, forks to CSV and resumes the chart. The chart and table let you check the counts and totals by hand.
+The [native session captures](captures/native-manual.md) include example inputs and keystrokes from three manual sessions during development. One parses a log, uses a Vim edit to change the status threshold from 400 to 500, compares the charts and forks a pretty-printed report. The second aggregates inventory from a TSV file, computes available units, inserts a threshold before the sort, forks to CSV and resumes the chart. The third follows the HTTP log exercise through a chart and a fork. The chart and table let you check the counts and totals by hand.
 
 ## From baseline to regression tests
 
@@ -93,6 +95,13 @@ Further manual checks and review passes added the following cases.
 - `third_grep_example` and `picker_snippet_examples` run the commands read back from the operation help against actual records.
 - `failed_after_file_change` and `failed_after_history` count external invocations after changing files, editing, undoing, redoing and explicitly retrying. `notice_wrap_words` checks the 80-column redirection warning.
 - `progress_large_reader` checks the estimate against fixed-width records. `progress_consuming_input` stops a reader at 50%, opens Help, queues navigation and verifies that the progress indicator disappears on completion.
+
+The fifth review and a manual pass over 1,409,024 generated HTTP requests uncovered additional timing and display cases.
+
+- `retry_history_below_failure`, `retry_history_during_command` and `retry_edit_above_running` distinguish a change that interrupts a program from one that leaves it running. The tests check the actual number of invocations.
+- `progress_narrow_path` checks that a long executable path leaves space for progress at 40 columns and a record count at 80 columns.
+- `spotlight_early_keys`, `preview_early_keys` and `preview_early_input_wait` send gestures before records arrive. `preview_waiting_then_paused` checks how to recover if the next command needs an explicit start.
+- `long_branch_tab` and `compact_session_heading` resize the window with long, multilingual names. The active fork keeps both brackets and a long filename leaves room for the session name.
 
 ## Compatibility choices
 

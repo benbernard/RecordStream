@@ -1090,9 +1090,9 @@ class Explorer(unittest.TestCase):
             time.sleep(.03)
         self.fail("Missing clipboard request\n" + self.capture("clipboard-failed", self.pane()))
 
-    def run_export(self, cmd):
+    def run_export(self, cmd, timeout=30):
         result = subprocess.run(["bash", "-o", "pipefail", "-c", cmd], cwd=self.d, env=self.env,
-                                stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+                                stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout)
         self.assertEqual(result.returncode, 0, (cmd, result.stderr[:500]))
         return result.stdout
 
@@ -2489,6 +2489,232 @@ class Explorer(unittest.TestCase):
         self.paste("recs sort -k name <orders.csv")
         self.keys("Enter")
         self.see("words", "Input redirection", "supply FILE", "^ +separately\\.$", "Stage 2")
+
+
+    def test_spotlight_early_keys(self):
+        self.csv()
+        self.keys("Tab", "l", "F", "End", "Enter")
+        self.see("last", "Edit: grep", "Args .*東京", "Output preview · 1 row")
+        self.keys("C-c", "F", "Down", "Up", "Enter")
+        self.see("first", "Edit: grep", "Args .*Paris", "Output preview · 2 rows")
+        self.keys("C-c", "F", "c")
+        self.see("group", "Edit: collate", "-k name")
+        self.keys("C-c", "F", "s")
+        self.see("sort", "Edit: sort", "-k name")
+        self.keys("C-c", "F", "End", "Escape")
+        self.see("cancel", "Column name", "3 records", absent=("Field Spotlight", "Waiting", "Edit:"))
+
+    def test_preview_early_keys(self):
+        self.csv()
+        self.keys("e", "Tab", "Tab", "End", "Enter")
+        self.see("final", "Record #3 of 3", "Paris", "price.*7", absent=("No sample", "Waiting for"))
+        self.keys("C-c", "a", "Tab", "j", "Enter")
+        self.see("middle", "Record #2 of 3", "Paris", "price.*3")
+        self.keys("C-c", "e", "Tab", "End", "Tab", "Enter")
+        self.see("changed-tab", "Record #1 of 3", "東京", absent=("No sample",))
+        self.keys("C-c", "a", "Tab", "End", "Enter", "Escape")
+        self.see("cancel", "Search", "Input sample · 3 rows", absent=("Record #", "Waiting", "No sample"))
+
+    def test_preview_early_input_wait(self):
+        self.make_counter(wait=True)
+        self.start("-p", "!observe", "orders.csv")
+        self.see("running", "observe.*running")
+        self.keys("a", "topn -n 2", "Tab", "Tab", "End", "Enter")
+        self.see("waiting", "Waiting for stage 2", absent=("No sample records",))
+        (self.d / "ready").touch()
+        self.see("arrived", "Record #2 of 2", "price.*3", absent=("Waiting", "No sample"))
+        self.assertEqual((self.d / "calls").read_text(), "started\n")
+
+
+    def test_retry_history_below_failure(self):
+        self.failed_delivery()
+        self.keys("a", "topn -n 1", "Enter")
+        self.see("below", "delivery.*ERROR", "topn.*blocked")
+        self.keys("u")
+        self.see("removed", "ERROR at stage 3", "not delivered", absent=("topn",))
+        self.keys("k", "e", "C-u", "-k price", "Enter")
+        self.see("new-order", "-k price", "delivery.*ERROR", absent=("press r",))
+        self.assertEqual((self.d / "calls").read_text(), "attempt\n" * 2)
+
+    def test_retry_history_during_command(self):
+        self.make_counter(wait=True)
+        self.start("-p", "sort -k name | !observe", "orders.csv")
+        self.see("first", "observe.*running")
+        self.wait_file("calls")
+        self.keys("Escape", "k", "e", "C-u", "-k price", "Enter")
+        self.see("edited", "-k price", "observe.*stale", "press r")
+        self.keys("j", "r")
+        self.wait_file("calls", "started\n" * 2)
+        self.see("second", "observe.*running")
+        self.keys("u")
+        self.see("undo", "-k name", "sort.*3 cached", "observe.*stale", "press r", absent=("running",))
+        self.keys("C-r")
+        self.see("redo", "-k price", "sort.*3 cached", "press r", absent=("running",))
+        self.assertEqual((self.d / "calls").read_text(), "started\n" * 2)
+        (self.d / "ready").touch()
+        self.keys("End", "r")
+        self.see("finish", "3 records", "observe.*3 cached")
+        self.assertEqual((self.d / "calls").read_text(), "started\n" * 3)
+
+    def test_retry_edit_above_running(self):
+        self.make_counter(wait=True)
+        self.start("-p", "!observe", "orders.csv")
+        self.see("first", "observe.*running")
+        self.wait_file("calls")
+        self.keys("A", "topn -n 2", "Enter")
+        self.see("interrupted", "topn.*2 cached", "observe.*stale", "press r")
+        self.assertEqual((self.d / "calls").read_text(), "started\n")
+        self.keys("j", "e", "C-o", "!cat", "Enter", "Enter")
+        self.see("replacement", "!cat.*2 cached", "2 records", absent=("observe", "press r"))
+
+    def test_progress_narrow_path(self):
+        self.make_large(self.d / "two.ndjson", 2)
+        reader = self.d / "pause-halfway-through-the-file"
+        reader.write_text("#!/bin/sh\nset -eu\ndd bs=4096 count=256 of=/dev/null 2>/dev/null\n"
+                          "while ! test -f resume; do sleep .02; done\ncat\n")
+        reader.chmod(0o700)
+        self.start("-p", "!" + str(reader), "two.ndjson", size=(40, 15))
+        self.see("half", "read 50%")
+        self.resize(142, 40)
+        self.see("wide", "pause-halfway-through-the-file.*read 50%")
+        self.resize(80, 24)
+        self.see("standard", "read 50%")
+        (self.d / "resume").touch()
+        self.see("done", "256 records", absent=("read 50%", "running"))
+
+
+    def test_preview_waiting_then_paused(self):
+        self.make_counter(wait=True)
+        self.start("-p", "!cat | sort -k name", "orders.csv")
+        self.see("done", "!cat.*3 cached", "sort.*3 cached")
+        self.quit()
+        self.start("-s", self.active()["sessionId"])
+        self.see("resumed", "!cat.*3 cached", "sort.*3 cached")
+        self.keys("k", "A", "!observe", "Enter", "Enter")
+        self.see("inserted", "!observe.*running", "!cat.*stale")
+        self.keys("End", "a", "topn -n 2", "Tab", "Tab", "End", "Enter")
+        self.see("pending", "Waiting for stage 4", "Waiting for sample")
+        (self.d / "ready").touch()
+        self.see("stopped", "Upstream paused", "press r", absent=("Waiting for", "No sample records"))
+        self.keys("C-c")
+        self.see("back", "!observe.*3 cached", "!cat.*stale", "press r")
+        self.keys("r")
+        self.see("done-again", "!cat.*3 cached", "sort.*3 cached", absent=("Waiting for", "paused"))
+        self.assertEqual((self.d / "calls").read_text(), "started\n")
+
+
+    @staticmethod
+    def make_requests(path):
+        # Recreate the manual log exercise. Rotate through distinct records
+        # with nested spans, multilingual names and a known error distribution.
+        from collections import Counter
+        from datetime import datetime, timedelta
+
+        services = ["catalog", "baskets", "fulfillment", "indexer", "search", "payments", "tracking"]
+        regions = ["Montréal", "Seattle", "東京", "Paris", "São Paulo", "서울"]
+        templates = []
+        for k in range(4096):
+            status = 404 if k % 23 == 0 else 304 if k % 7 == 2 else 200
+            if k % 97 == 0:
+                status = (502, 503, 500)[k % 3]
+            service = services[(k * 11 + k // 9) % len(services)]
+            region = regions[(k // 3) % len(regions)]
+            row = dict(
+                service=service, status=status, region=region, at="TIMESTAMP", request=1234567890,
+                millis=(k * 31) % 590 + 2 if status < 500 else (k * 17) % 4350 + 600,
+                method=["GET", "GET", "POST", "GET", "GET", "PUT"][k % 6],
+                referrer=f"https://example.org/{service}/shipment/{k}",
+                url=f"/v2/{service}/receipt/{k}/detail?currency=EUR", user_agent=f"Desktop ({region})/4.{k % 11}",
+                customer={"name": ["Kim", "池田", "Ri\u0301os", "Martin"][k % 4], "language": region, "account": k % 931},
+                hops=[{"service": services[(k + n) % 7], "duration": ((k + n) * 23) % 500,
+                       "span": f"req-{k:06d}-hop-{n:02d}"} for n in range(4 + k % 4)],
+                tags=["staging", f"op-{k % 91}", service],
+                detail="Retry later, gateway timed out" if status >= 500 else "response sent",
+            )
+            templates.append((service, status, jsonlines([row]).encode()))
+        first = datetime(2026, 12, 26)
+        count = 0
+        failures = Counter()
+        with path.open("xb") as out:
+            while out.tell() < 1024**3:
+                for service, status, row in templates:
+                    if count % 32 == 0:
+                        stamp = (first + timedelta(seconds=count // 32)).isoformat().encode()
+                    if status >= 500:
+                        failures[service] += 1
+                    out.write(row.replace(b"TIMESTAMP", stamp).replace(b"1234567890", str(count).encode()))
+                    count += 1
+        return count, failures
+
+    @unittest.skipUnless(ARGS.large, "use --large for the HTTP log exercise")
+    def test_requests_dashboard(self):
+        log = self.d / "December edge requests.jsonl"
+        count, failures = self.make_requests(log)
+        self.log(log.stat().st_size, "bytes", count, "requests", dict(failures))
+        self.assertGreaterEqual(log.stat().st_size, 1024**3)
+        self.start(log.name)
+        self.see("warning", "Large file warning", "About .* rows")
+        start = time.monotonic()
+        self.keys("Enter", "Tab", "End", "Enter")
+        self.see("last", f"Record #{count} of {count}", rf"request\s+{count - 1}", "user_agent",
+                 "customer", "hops", timeout=420)
+        self.log("seconds to last nested record", round(time.monotonic() - start, 3))
+        self.keys("End")
+        self.see("last-hop", "req-004095-hop-06", "tags", "›.*detail.*response sent")
+        self.keys("Escape", "Tab", "a", "grep --lang fast '{{status}} >= 500'", "Enter")
+        self.see("filtered", rf"grep.*{sum(failures.values())} cached", "records", timeout=420)
+        self.keys("a", "collate -k service -a count", "Enter", "a", "sort -k count=-n,service", "Enter")
+        self.see("ordered", "sort.*7 cached", "7 records", "payments", "fulfillment", timeout=60)
+        self.keys("a", "tochart -k count --label-key service --width 43", "Enter")
+        self.see("chart", "tochart.*7L cached", *(f"{key} .*{n}" for key, n in failures.items()))
+        stages = self.active_stages()
+        tokens = self.tokens()
+        cache = self.sessions / self.active()["sessionId"] / "cache"
+        rows = (cache / tokens[stages[2]["id"]]).read_text().splitlines()
+        expected = sorted(failures.items(), key=lambda x: (-x[1], x[0]))
+        self.assertEqual([(r["service"], r["count"]) for r in map(json.loads, rows)], expected)
+        chart = (cache / tokens[stages[3]["id"]]).read_bytes()
+        self.assertEqual(self.run_export(self.copied("script", "x"), timeout=420), chart)
+        self.keys("S", "Gateway failures", "Enter")
+        self.see("named", "Saved session Gateway failures")
+        self.quit()
+        self.start("-s", "Gateway failures")
+        self.see("resumed", "4/4", "7 lines", "payments.*3096", "fulfillment.*1376")
+        self.assertEqual(tokens, self.tokens())
+        self.keys("Home", "f", "Tab", "h", "F", "End", "Enter")
+        self.see("agent", "Edit: grep", r"Args .*Desktop \(서울\)/4.9")
+        self.keys("Enter")
+        self.see("subset", "2 grep.*344 cached", "344 records")
+        self.keys("b", "Up", "Enter")
+        self.see("original", r"\[main\]", "1/4", "14792 records")
+        self.keys("End")
+        self.see("back", "4/4", "7 lines", "payments.*3096")
+        self.assertEqual(tokens[stages[-1]["id"]], self.tokens()[stages[-1]["id"]])
+
+
+    def test_compact_session_heading(self):
+        title = "December edge requests.jsonl"
+        (self.d / title).write_text(jsonlines(EVENTS))
+        self.start(title)
+        self.see("source", "3 records", "東京")
+        self.keys("S", "Gateway failures", "Enter")
+        self.see("title", "^.*December edge requests.jsonl.*Gateway failures.*undo 0")
+        self.resize(44, 15)
+        self.see("compact", "^.*Dec.*Gate.*undo 0", "東京")
+        self.resize(132, 41)
+        self.see("expanded", "^.*December edge requests.jsonl.*Gateway failures.*undo 0")
+
+    def test_long_branch_tab(self):
+        branch = "Server errors per region " + "東京" * 23 + " last week"
+        self.csv()
+        self.keys("b", "n", branch, "Enter")
+        self.see("active", r"\[Server errors per region.*…\]", "3 records")
+        self.resize(42, 15)
+        self.see("small", r"\[Server errors.*…\]", "1/1")
+        self.resize(150, 40)
+        self.see("wide", re.escape("[" + branch + "]"), "3 records")
+        self.keys("b", "Home", "Enter")
+        self.see("main", r"\[main\]", "Server errors", "3 records")
 
 
 if __name__ == "__main__":

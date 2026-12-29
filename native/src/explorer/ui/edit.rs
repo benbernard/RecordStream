@@ -57,6 +57,9 @@ impl View {
     pub(super) fn start_preview(&mut self) {
         self.form.due = None;
         self.form.waiting_for = None;
+        // A previous "Waiting for stage" notice has no inspectable rows.
+        // Keep queued sample navigation pending until the real result arrives.
+        self.form.sample = None;
         let i = self.stage_number().saturating_sub(1);
         let (source, text) = if i > 0 {
             let id = &path(&self.s)[i - 1];
@@ -69,6 +72,8 @@ impl View {
                 self.form.sample = Some(Preview {
                     message: if waiting {
                         format!("Waiting for stage {i}…")
+                    } else if self.deferred {
+                        "Upstream paused · Ctrl+C to return, then press r in the pipeline".into()
                     } else {
                         "Upstream output unavailable".into()
                     },

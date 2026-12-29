@@ -444,13 +444,17 @@ impl View {
                 self.inherit_pauses();
             }
             if history {
-                self.consent.retain(|_, approval| !approval.retry_only);
+                // A history step below a failure preserves that failure.
+                // Only revoke retries for the prefix that actually changed.
+                self.consent.retain(|key, approval| {
+                    !approval.retry_only || self.s["failures"].get(key.as_str()).is_some()
+                });
             }
             if committed {
                 let last = self.position();
                 for id in &path(&self.s)[last.saturating_sub(following)..=last] {
                     let id = text(id);
-                    if self.gated(id) {
+                    if self.gated(id) || self.running_stage() == Some(id) {
                         self.consent.insert(
                             self.approval_key(id),
                             Approval::confirmed(&self.s["stages"][id]["config"]),
@@ -468,7 +472,25 @@ impl View {
     fn stop(&mut self) {
         self.worker = None;
         self.partial = V::Null;
-        self.running = None;
+        // A replaced worker may already have changed external data. This
+        // covers changes to its input, including undo and redo, as well as
+        // switching files or branches. Keep an explicitly edited replacement.
+        if let Some(job) = self.running.take() {
+            if job.legacy.is_null()
+                && job.config["enabled"] == true
+                && !command::previewable(&job.config)
+            {
+                let key = format!("{}:{}", job.input, job.stage);
+                self.paused.insert(job.stage);
+                if self
+                    .consent
+                    .get(&key)
+                    .is_some_and(|a| a.config == job.config)
+                {
+                    self.consent.remove(&key);
+                }
+            }
+        }
         self.progress.clear();
     }
 
@@ -507,18 +529,6 @@ impl View {
     fn refresh(&mut self, resume: bool) -> io::Result<()> {
         self.source_available = true;
         self.guard_saved |= resume;
-        // Leaving a running program will cancel its worker. It may already
-        // have performed work, so do not repeat it on the next input/fork
-        // or when the user returns to this one.
-        if let Some(job) = &self.running {
-            if (self.s["activeInputId"] != job.input || self.s["activeForkId"] != job.fork)
-                && job.config["enabled"] == true
-                && !command::previewable(&job.config)
-            {
-                self.paused.insert(job.stage.clone());
-                self.consent.remove(&format!("{}:{}", job.input, job.stage));
-            }
-        }
         self.deferred = false;
         self.page = Page::default();
         self.page_error.clear();
@@ -610,17 +620,7 @@ impl View {
         let id = ids.get(index).map(text).unwrap_or_default().to_owned();
         let cfg = &self.s["stages"][&id]["config"];
         let meta = output(&self.s, &id);
-        if self.gated(&id)
-            && cfg["enabled"] == true
-            && meta["legacy"] != true
-            && !command::previewable(cfg)
-            && self.consent.get(&self.approval_key(&id)).map(|a| &a.config) != Some(cfg)
-        {
-            self.stop();
-            self.deferred = true;
-            self.message = "Command paused · press r to run on this input".into();
-            return;
-        }
+        let legacy = meta["legacy"] == true;
         let previous = index.checked_sub(1).map(|i| text(&ids[i]));
         let token = previous.map(|id| &output(&self.s, id)["token"]);
         let job = Running {
@@ -638,6 +638,26 @@ impl View {
             return;
         }
         self.stop();
+        if self.gated(&job.stage)
+            && job.config["enabled"] == true
+            && !legacy
+            && !command::previewable(&job.config)
+            && self
+                .consent
+                .get(&self.approval_key(&job.stage))
+                .map(|a| &a.config)
+                != Some(&job.config)
+        {
+            self.deferred = true;
+            if self.form.waiting_for.is_some() {
+                // The awaited stage may be further down the pipeline.
+                // Re-evaluate its availability even though it did not run.
+                self.form.due = Some(Instant::now());
+            } else if self.modal == Main {
+                self.message = "Command paused · press r to run on this input".into();
+            }
+            return;
+        }
         self.running = Some(job);
         self.worker = Some(jobs::pipeline(
             &self.s,

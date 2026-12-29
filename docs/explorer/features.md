@@ -43,7 +43,7 @@ User code, external programs, network sources and writers can have side effects.
 A stopped command may already have changed external data. For commands that require explicit execution, these rules apply.
 
 - If a command fails, a direct edit at or above it can retry it on the same input. Switching inputs or forks, changing a later stage, undoing or redoing an edit, and returning to a modified file leave the failed command stopped.
-- If you cancel with `Esc` or switch away while the command runs, Explorer stops it. An earlier edit leaves it paused.
+- If you cancel with `Esc`, switch inputs or branches, or change the input to a running command by editing, undoing or redoing an earlier stage, Explorer stops the command. It stays paused until you explicitly run or edit it. Editing a later stage lets the running command finish.
 - Press `r` on the affected stage or a blocked stage to retry. Confirming a change to the command itself runs the new version.
 
 For expressions use `--lang fast` when possible. For example, `grep --lang fast '{{amount}} >= 40'` uses native evaluation. Unqualified snippets use the Explorer’s JavaScript convention and may need Node. The pipeline export includes the language choice.
@@ -54,7 +54,7 @@ Select a stage on the left. The heading on the right gives a count in records or
 
 A `!` after the stage status means the command finished successfully but wrote a diagnostic to standard error. Select that stage to read the first warning. The preview also shows it. For example, an unquoted field name in `sort -k last name` can make `sort` try to open a file named `name`. Use `sort -k 'last name'` to sort on that field.
 
-You can move into the inspector as soon as you apply a stage. If the first rows are still loading, Explorer waits to apply your navigation. `End` waits until the last row is known. Press `Esc` to cancel pending navigation.
+You can move into the inspector as soon as you apply a stage. If the first rows are still loading, Explorer waits to apply your navigation. `End` waits until the last row is known. Press `Esc` to cancel pending navigation. You can also move to a sample row or a Spotlight value and press `Enter` while it loads. Switching tabs or leaving the dialog drops pending gestures.
 
 `Tab` focuses the inspector. Use `t` to cycle through the following views.
 
@@ -75,7 +75,7 @@ In a table, use `l` to highlight the first column or `h` for the last. `g` prepa
 
 Quick filters run natively. Simple string and boolean filters use `grep --lang fast`. Numbers, objects, arrays, mixed types and literal keys that the expression parser cannot represent use `explorer --match-json KEY JSON`. This is a streaming filter, so exporting a filter such as `recs explorer --match-json 'a/b' '[1,2]'` does not start another terminal UI. It looks for a field named `a/b` containing the array `[1,2]`. Quick sorts and groups escape slashes. Rename fields containing reserved key syntax such as commas before sorting or grouping.
 
-`F` opens Field Spotlight. It counts values across the whole stage, including rows outside the viewport. It reports frequencies, percentages and, for numeric values, minimum, mean and maximum. Select a value to filter, or sort or group by the field.
+`F` opens Field Spotlight. It counts values across the whole stage, including rows outside the viewport. On large inputs you can see the number of records scanned as it works. It reports frequencies, percentages and, for numeric values, minimum, mean and maximum. Select a value to filter, or sort or group by the field.
 
 <!-- screen:orders-spotlight -->
 

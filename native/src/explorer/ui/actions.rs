@@ -451,11 +451,16 @@ impl View {
                 }
             }
             Inputs => self.navigate(code, self.s["inputs"].as_object().unwrap().len()),
-            Spotlight if matches!(code, K::Enter | K::Char('s' | 'c')) => {
+            Spotlight if matches!(code, K::Char('s' | 'c')) => {
+                // Sorting and grouping only need the field name.
+                self.quick(if code == K::Char('s') { 's' } else { 'c' }, V::Null)?;
+            }
+            Spotlight if code == K::Enter => {
                 let value = &self.spotlight["items"][self.selected];
                 if value.is_array() {
-                    let key = if let K::Char(c) = code { c } else { 'g' };
-                    self.quick(key, value[0].clone())?;
+                    self.quick('g', value[0].clone())?;
+                } else {
+                    self.message = "No values to filter".into();
                 }
             }
             Spotlight if code == K::Char('q') => self.open(Main),
@@ -588,7 +593,12 @@ impl View {
                 "Source unavailable · keeping saved output",
             ));
         }
-        if self.running_stage() == Some(self.current()) {
+        if self.running_stage().is_some_and(|running| {
+            running == self.current()
+                || path(&self.s)[self.position()..]
+                    .iter()
+                    .any(|id| id == running)
+        }) {
             self.stop();
         }
         let error = &self.s["lastError"]["stageId"];
@@ -619,37 +629,53 @@ impl View {
     }
     // A fast Tab, h, c after submitting a stage should group by the last
     // column. Before the first frame there is no column to select, and c
-    // on its own means copy. Defer only inspector gestures. Never deliver
-    // delayed keys to another panel or an editor opened by a quick action.
+    // on its own means copy. Defer only navigation and quick actions.
     fn awaiting_output(&self, end: bool) -> bool {
         self.worker.is_some()
             && self.s["lastError"].is_null()
             && (self.meta()["paged"] != true || end && self.partial["stageId"] == self.current())
     }
 
-    fn defer_navigation(&mut self, code: K) -> bool {
-        let motion = matches!(
-            code,
-            K::Char('h' | 'j' | 'k' | 'l' | 't' | '[' | ']')
-                | K::Left
-                | K::Right
-                | K::Up
-                | K::Down
-                | K::Home
-                | K::End
-                | K::PageDown
-                | K::PageUp
-                | K::Enter
-        );
-        let action = !self.navigation.is_empty() && matches!(code, K::Char('c' | 's' | 'g' | 'F'));
-        if !(motion || action)
-            || (self.navigation.is_empty() && !self.awaiting_output(code == K::End))
-        {
-            return false;
+    fn awaiting_list(&self) -> bool {
+        match self.modal {
+            Spotlight => !self.spotlight["items"].is_array(),
+            Add | Edit if self.form.tab > 0 && self.form.zoom.is_none() => {
+                self.form.due.is_some()
+                    || self.form.waiting_for.is_some()
+                    || (self.form.sample.is_none() && self.auxiliary.is_some())
+            }
+            _ => false,
         }
+    }
+
+    fn defer_navigation(&mut self, code: K) -> bool {
+        let row = matches!(
+            code,
+            K::Char('j' | 'k') | K::Down | K::Up | K::Home | K::End | K::Enter
+        );
+        let page = matches!(code, K::Char('[' | ']') | K::PageDown | K::PageUp);
+        let target = if self.modal == Main && self.inspecting() {
+            let motion = matches!(code, K::Char('h' | 'l' | 't') | K::Left | K::Right);
+            let action =
+                !self.navigation.is_empty() && matches!(code, K::Char('c' | 's' | 'g' | 'F'));
+            if !(row || page || motion || action)
+                || (self.navigation.is_empty() && !self.awaiting_output(code == K::End))
+            {
+                return false;
+            }
+            "output"
+        } else if self.awaiting_list() && (row || page && self.modal == Spotlight) {
+            if self.modal == Spotlight {
+                "frequencies"
+            } else {
+                "sample"
+            }
+        } else {
+            return false;
+        };
         if self.navigation.len() < 256 {
             self.navigation.push(code);
-            self.message = "Waiting for output · Esc cancels navigation".into();
+            self.message = format!("Waiting for {target} · Esc cancels navigation");
         } else {
             self.message = "Navigation buffer full · Esc cancels navigation".into();
         }
@@ -657,21 +683,32 @@ impl View {
     }
 
     pub(super) fn apply_navigation(&mut self, screen: &mut screen::Screen) -> io::Result<()> {
-        if self.navigation.is_empty() || self.awaiting_output(self.navigation.contains(&K::End)) {
+        if self.navigation.is_empty()
+            || self.awaiting_list()
+            || (self.modal == Main && self.awaiting_output(self.navigation.contains(&K::End)))
+        {
             return Ok(());
         }
         let keys = std::mem::take(&mut self.navigation);
         self.message.clear();
-        if self.meta()["paged"] != true {
-            return Ok(());
-        }
+        let target = self.modal;
         for code in keys {
-            if self.modal != Main || !self.inspecting() {
-                break;
-            }
-            if code == K::Char('c') && self.field().is_none() {
-                self.message = "Highlight a table column with h or l first".into();
-                break;
+            // A quick action may open a draft. Never type into it or submit
+            // it with a key intended for a list that just finished loading.
+            match self.modal {
+                Main if self.inspecting() && self.meta()["paged"] == true => {
+                    if code == K::Char('c') && self.field().is_none() {
+                        self.message = "Highlight a table column with h or l first".into();
+                        break;
+                    }
+                }
+                Spotlight => {}
+                Add | Edit
+                    if target == self.modal
+                        && self.form.tab > 0
+                        && self.form.zoom.is_none()
+                        && !self.form_rows().is_empty() => {}
+                _ => break,
             }
             self.key(code.into(), screen)?;
         }
@@ -702,15 +739,15 @@ impl View {
             self.redraw = true;
             return Ok(true);
         }
+        if !ctrl && self.defer_navigation(code) {
+            return Ok(true);
+        }
+        self.navigation.clear();
         if self.modal != Main {
             return self.modal_key(key);
         }
         let cursor = self.s["cursorStageId"].clone();
         let inspecting = self.inspecting();
-        if inspecting && !ctrl && self.defer_navigation(code) {
-            return Ok(true);
-        }
-        self.navigation.clear();
         match code {
             K::Char('q') => return Ok(false),
             K::Char('?') => self.open(Help),

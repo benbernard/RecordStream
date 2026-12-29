@@ -23,6 +23,16 @@ fn command_text(value: &str) -> String {
             .replace('\n', "↵"),
     )
 }
+
+// Leave room for counts and state in the side-by-side panels. Keep the
+// original external path in the selected command and exported argv.
+fn stage_label(cfg: &V) -> String {
+    if cfg["external"] == true {
+        let name = text(&cfg["operationName"]);
+        return format!("!{}", name.rsplit(['/', '\\']).next().unwrap_or(name));
+    }
+    command::name(cfg)
+}
 fn join(row: &V) -> String {
     if let Some(obj) = row.as_object() {
         obj.iter()
@@ -91,7 +101,25 @@ impl View {
             list(&self.s["undoStack"]).len(),
             list(&self.s["redoStack"]).len()
         );
-        bar(&title, &suffix, w)
+        if width(&title) + width(&suffix) <= w {
+            return bar(&title, &suffix, w);
+        }
+        // Preserve both identifiers. A long filename must not hide which
+        // saved session an edit is going to change.
+        let prefix = if w >= 78 {
+            " recs explorer "
+        } else if w >= 56 {
+            " recs "
+        } else {
+            " "
+        };
+        if name.is_empty() {
+            return bar(&format!("{prefix}{input}"), &suffix, w);
+        }
+        let room = w.saturating_sub(width(&suffix) + width(prefix) + 3);
+        let input_room = (room / 2).max(room.saturating_sub(width(name)));
+        let filename = pad(input, input_room.min(width(input)));
+        bar(&format!("{prefix}{filename} · {name}"), &suffix, w)
     }
     fn branches(&self, w: usize) -> String {
         let mut names = String::new();
@@ -99,13 +127,15 @@ impl View {
         for (id, fork) in self.s["forks"].as_object().unwrap() {
             let name = text(&fork["name"]);
             if self.s["activeForkId"] == *id {
-                names += &format!(" [{name}] ");
+                let name = pad(name, width(name).min(w.saturating_sub(5)));
+                names += &format!(" [{}] ", name.trim_end());
                 end = width(&names);
             } else {
                 names += &format!("  {name}  ");
             }
         }
-        let view = slice(&names, end.saturating_sub(w), w);
+        let room = w.saturating_sub(1);
+        let view = slice(&names, end.saturating_sub(room), room);
         format!(" {view}")
     }
     fn status(&self, id: &str) -> String {
@@ -186,7 +216,7 @@ impl View {
                 " {}{} {}{pin}",
                 pointer(pos == i),
                 pos + 1,
-                command::name(config)
+                stage_label(config)
             );
             lines.push(bar(&label, &format!(" {} ", self.status(id)), w));
             let args = command_text(&command::arguments(config));
@@ -205,15 +235,16 @@ impl View {
         let op = if id.is_empty() {
             "input".into()
         } else {
-            command::name(&self.s["stages"][id]["config"])
+            stage_label(&self.s["stages"][id]["config"])
         };
         let status = self.status(id);
         let badge = if self.inspecting() { "▸ " } else { "" };
-        let title = if meta.is_null() || meta["legacy"] == true {
-            format!(" {badge}Inspector · {op} · {status}")
+        let heading = format!(" {badge}Inspector · ");
+        let description = if meta.is_null() || meta["legacy"] == true {
+            status.clone()
         } else {
             format!(
-                " {badge}Inspector · {op} · {} · {}",
+                "{} · {}",
                 if self.partial["stageId"] == id {
                     format!("first {}", count(meta))
                 } else {
@@ -221,6 +252,15 @@ impl View {
                 },
                 self.mode()
             )
+        };
+        let available = w.saturating_sub(width(&heading) + width(&description) + 3);
+        let title = if available >= 3 {
+            format!(
+                "{heading}{} · {description}",
+                pad(&op, available.min(width(&op)))
+            )
+        } else {
+            format!("{heading}{description}")
         };
         let mut lines = vec![title, "─".repeat(w)];
         lines.extend(self.warning_lines());
@@ -496,10 +536,18 @@ impl View {
                 } else {
                     format!(" · {}", self.progress)
                 };
-                format!(
-                    "  running {}{progress}  ",
-                    if name.is_empty() { "input" } else { name }
-                )
+                let name = if name.is_empty() { "input" } else { name };
+                let full = format!("  running {name}{progress}  ");
+                if width(&full) <= w {
+                    full
+                } else if !progress.is_empty() {
+                    format!("  running{progress}")
+                } else {
+                    format!(
+                        "  running {}  ",
+                        name.rsplit(['/', '\\']).next().unwrap_or(name)
+                    )
+                }
             } else if self.deferred {
                 "  Command paused · press r to run  ".into()
             } else if !m.is_null() {
@@ -524,10 +572,13 @@ impl View {
                 } else {
                     String::new()
                 };
-                format!(
-                    "  {ratio}{status}{age} · {:.0} ms  ",
-                    m["computeTimeMs"].as_f64().unwrap_or_default()
-                )
+                let ms = m["computeTimeMs"].as_f64().unwrap_or_default();
+                let duration = if ms >= 1000. {
+                    format!("{:.1} s", ms / 1000.)
+                } else {
+                    format!("{ms:.0} ms")
+                };
+                format!("  {ratio}{status}{age} · {duration}  ")
             } else {
                 String::new()
             };
@@ -630,7 +681,11 @@ impl View {
             result
         };
         if self.modal == Add {
-            return rows(&sample.input, "Input sample", 1, w);
+            let mut input = rows(&sample.input, "Input sample", 1, w);
+            if !sample.message.is_empty() {
+                input.extend(wrap(&sample.message, w.saturating_sub(1)));
+            }
+            return input;
         }
         let left = w / 2;
         let input = rows(&sample.input, "Input", 1, left);
@@ -935,6 +990,18 @@ impl View {
                 }
                 Spotlight => {
                     let stats = &self.spotlight;
+                    if !stats["items"].is_array() {
+                        lines.push(format!(
+                            " Field Spotlight · {}",
+                            self.field().unwrap_or_default()
+                        ));
+                        let progress = stats["scanned"]
+                            .as_u64()
+                            .map(|n| format!(" {n} records scanned"))
+                            .unwrap_or_default();
+                        lines.push(format!(" Computing frequencies…{progress}"));
+                        return lines;
+                    }
                     let items = list(&stats["items"]);
                     let total = num(&stats["total"]);
                     lines.push(format!(
@@ -950,9 +1017,6 @@ impl View {
                             stats["mean"].as_f64().unwrap_or_default(),
                             stats["max"]
                         ));
-                    }
-                    if stats.is_null() {
-                        lines.push(" Computing frequencies…".into());
                     }
                     let available = h.saturating_sub(lines.len() + 3);
                     let start = window(selected, items.len(), available);
@@ -1050,7 +1114,7 @@ impl View {
             self.modal_lines(w, h)
         };
         lines.resize(h - 1, String::new());
-        if !self.navigation.is_empty() && !self.progress.is_empty() {
+        if self.modal == Main && !self.navigation.is_empty() && !self.progress.is_empty() {
             lines[h - 2] = format!(
                 " Waiting for output · {} · Esc cancels navigation",
                 self.progress
