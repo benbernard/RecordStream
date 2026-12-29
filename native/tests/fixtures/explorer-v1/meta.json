@@ -1,0 +1,12 @@
+{
+  "sessionId": "nqSAmR1khk29YJvZrA5pU",
+  "name": "tokyo",
+  "createdAt": 1798502325385,
+  "lastAccessedAt": 1798502325385,
+  "inputPaths": [
+    "orders.csv"
+  ],
+  "stageCount": 1,
+  "cacheSizeBytes": 108,
+  "pipelineSummary": "fromcsv"
+}
