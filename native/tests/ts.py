@@ -79,9 +79,10 @@ def adapt(c):
             args.insert(0, "--ts")
     if k in ("todb","fromdb") and "--dbfile" in args:
         args.insert(0,"--ts")
+    # --perfect is a TS flag and a filename under the Perl dialect.
     # Second-moment accumulators are public registry aliases in TS
     # only. Perl's registry rejects the same command line with exit 255.
-    if k=="collate" and "ord2" in " ".join(args):
+    if k=="collate" and ("--perfect" in args or "ord2" in " ".join(args)):
         args.insert(0,"--ts")
     # TS skips scalar inputs to unarray. Perl rejects them.
     if k in ("grep","xform","assert","eval","annotate","generate","join","substream","decollate") and "--shell" not in args:
