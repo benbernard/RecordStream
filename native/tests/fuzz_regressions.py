@@ -216,3 +216,15 @@ def cases(Case, tmp):
             '{"v":128.0}\n{"v":"5"}\n{"v":3}\n',
             "float operand " + expression,
         )
+
+    for description, args in [
+        ("numeric separators", ["topn", "-n", "1_0"]),
+        ("file after topn", ["topn", "-n", "invalid"]),
+        ("perfect operand", ["collate", "-k", "s", "--perfect", "-a", "ct"]),
+        ("unknown csv header", ["tocsv", "--no-header", "-k", "s"]),
+        ("unknown child header", ["multiplex", "-k", "s", "recs-tocsv", "--header"]),
+        ("reduce without record", ["collate", "--mr-agg", "t", "0", "$a+{{a}}", "$a*2"]),
+        ("combine with record", ["collate", "--ii-agg", "t", "0", "$a+{{a}}", "$a*2"]),
+        ("squish without record", ["collate", "--mr-agg", "t", "{{a}}", "$a+$b", "{{b}}"]),
+    ]:
+        yield case(args, pair, "argument binding " + description)

@@ -116,6 +116,7 @@ struct Options {
     post: String,
     imports: String,
     join_keys: Vec<Value>,
+    record_phase: Option<&'static str>,
     files: Vec<String>,
     filename: Option<String>,
     group: Vec<String>,
@@ -525,6 +526,9 @@ impl Evaluator {
             ("imports".into(), o.imports.clone().into()),
             ("sdk".into(), (o.language != Language::Perl).into()),
         ]);
+        if let Some(phase) = o.record_phase {
+            setup.insert("record_phase".into(), phase.into());
+        }
         if o.mode == "join" {
             setup.insert("join_keys".into(), Value::Array(o.join_keys.clone()));
         }
@@ -722,9 +726,16 @@ impl Evaluator {
             ..Default::default()
         })
     }
-    pub fn aggregate(map: &str, combine: &str, end: &str, js: bool) -> io::Result<Self> {
+    pub fn aggregate(
+        map: &str,
+        combine: &str,
+        end: &str,
+        js: bool,
+        record_phase: &'static str,
+    ) -> io::Result<Self> {
         Self::new(&Options {
             mode: "aggregate".into(),
+            record_phase: Some(record_phase),
             language: if js {
                 Language::Javascript
             } else {

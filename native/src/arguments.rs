@@ -62,7 +62,13 @@ pub fn normalize(args: &mut Vec<String>) {
             break;
         }
         let perl = !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default();
-        if perl && cmd == "decollate" && matches!(word.as_str(), "-D" | "-o" | "--only") {
+        if perl
+            && ((cmd == "decollate" && matches!(word.as_str(), "-D" | "-o" | "--only"))
+                || (cmd == "collate" && word == "--perfect")
+                || (cmd == "tocsv" && matches!(word.as_str(), "--header" | "--no-header"))
+                || (cmd == "flatten" && word == "--all")
+                || (cmd == "delta" && word == "--no-verbose"))
+        {
             // These are TS options. Getopt::Long pass_through leaves
             // unknown operands in Perl's input file list.
             out.push("--".into());
@@ -138,6 +144,25 @@ pub fn normalize(args: &mut Vec<String>) {
         if value.is_some() && n == 0 {
             out.push(word.clone());
             continue;
+        }
+        if perl && spec.ends_with("=i") {
+            // Getopt::Long permits underscores between decimal digits.
+            // An invalid operand leaves the option in the file list.
+            if let Some(raw) = value.or_else(|| it.as_slice().first().map(String::as_str)) {
+                let cleaned = raw.replace('_', "");
+                if cleaned.parse::<i64>().is_ok() {
+                    if value.is_none() {
+                        it.next();
+                    }
+                    out.extend([flag, cleaned]);
+                    continue;
+                }
+                if cmd == "topn" {
+                    out.extend(["--".into(), word.clone()]);
+                    out.extend(it.cloned());
+                    break;
+                }
+            }
         }
         // Read a snippet file once. The same parser can now select a native
         // expression or compile the whole source in a persistent interpreter.

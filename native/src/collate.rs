@@ -25,7 +25,7 @@ impl Input {
             return Some(Self::Expression(Box::new(expr)));
         }
         Some(Self::Snippet(Box::new(RefCell::new(
-            Evaluator::aggregate("", s, "", js).ok()?,
+            Evaluator::aggregate("", s, "", js, "code").ok()?,
         ))))
     }
     pub(crate) fn parse(s: &str, dl: bool, js: bool) -> Option<Self> {
@@ -309,8 +309,13 @@ impl Function {
         js: bool,
     ) -> Option<Self> {
         let op = if inject { Op::Inject } else { Op::Reduce };
+        // Perl only supplies $r to the map phase of a map/reduce fold
+        // or the combine phase of inject. A reference in another phase
+        // can fail, including on the second record rather than at startup.
+        let unbound = |src: &str| src.contains("{{") || src.contains("$r");
+        let recordless_read = unbound(end) || unbound(if inject { map } else { combine });
         if let (Some(map), Some(combine), Some(end)) = (
-            (!js).then(|| fold_expr(map)).flatten(),
+            (!js && !recordless_read).then(|| fold_expr(map)).flatten(),
             fold_expr(combine),
             fold_expr(end),
         ) {
@@ -325,7 +330,8 @@ impl Function {
                 inner: None,
             });
         }
-        let vm = Evaluator::aggregate(map, combine, end, js).ok()?;
+        let vm = Evaluator::aggregate(map, combine, end, js, if inject { "code" } else { "pre" })
+            .ok()?;
         Some(Self {
             name: name.into(),
             op,

@@ -304,6 +304,7 @@ while(1){
     my $r=$sdk ? RecsSDK->new($q->{r}) : App::RecordStream::Record->new($q->{r});
     # Pre/post hooks have no current input record in the original CLI.
     $r=undef if !$sdk && $mode eq 'xform' && $q->{phase} ne 'code';
+    $r=undef if !$sdk && $mode eq 'aggregate' && $q->{phase} ne $init->{record_phase};
     @inputs=();@outputs=();$suppress=0;
     my ($result,$printed,$failure)= (undef,'',undef);
     # Perl snippets can transfer control to the surrounding input loop.

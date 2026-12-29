@@ -172,13 +172,17 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
             let nested = &flags[i..];
             // A multiplex child has no input files of its own. Leftover
             // arguments are an error before the first group is opened.
-            if nested[0] == "recs-topn"
+            if (nested[0] == "recs-topn"
                 && nested[1..].chunks(2).any(|pair| {
                     !matches!(
                         pair[0].as_str(),
                         "--key" | "-k" | "--topn" | "-n" | "--delimiter"
                     )
-                })
+                }))
+                || (nested[0] == "recs-tocsv"
+                    && nested[1..]
+                        .iter()
+                        .any(|a| matches!(a.as_str(), "--header" | "--no-header")))
             {
                 eprintln!("Extra options to multiplex operation.");
                 return Ok(255);
