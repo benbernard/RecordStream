@@ -382,8 +382,17 @@ fn normalize(args: &[String]) -> Option<Operation> {
         return None;
     }
     let mut prior = None;
+    let mut bound = None;
     Some(records(move |mut row, out| {
-        let name = k.strip_prefix('@').map(|key| crate::expr::fuzzy(&row, key));
+        let name = k.strip_prefix('@').map(|key| {
+            if crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+                crate::expr::fuzzy(&row, key)
+            } else {
+                bound
+                    .get_or_insert_with(|| crate::expr::fuzzy(&row, key))
+                    .clone()
+            }
+        });
         let v = crate::expr::path_mut(&mut row, name.as_deref().unwrap_or(&k))?;
         let time = if epoch {
             v.num().float() as i64

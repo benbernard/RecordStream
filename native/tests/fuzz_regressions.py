@@ -256,3 +256,8 @@ def cases(Case, tmp):
                "first fuzzy join key")
     yield case(["frommultire", "--re", "x=x=(.*)", "--post-re", "end"],
                'x=a\nend\n', "first unknown multire operand")
+
+    yield case(["normalizetime", "-k", "@ui", "-n", "2", "-e"],
+               '{"uid":1}\n{"build":2}\n{"v":3}\n', "first fuzzy time key")
+    yield case(["fromcsv", "--header", "--noheader"], 'a,b\n1,2\n',
+               "first unknown csv operand")

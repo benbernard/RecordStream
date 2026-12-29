@@ -166,6 +166,17 @@ def main():
                 [-signal.SIGPIPE],
                 [-signal.SIGPIPE, 0, -signal.SIGPIPE],
             ), (args, statuses)
+        # Only complete arrays can be committed. An invalid record in
+        # the next array must fail without losing the earlier array.
+        for suffix in [b'{"a":"\xff"}]', b'{"a":"\xf0\x9f']:
+            r = sp.run(
+                [binary, "fromjsonarray"],
+                input=b'[{"a":1}][{"a":2},' + suffix,
+                cwd=d, env=env, capture_output=True, timeout=15,
+            )
+            assert (r.returncode, r.stdout, r.stderr) == (
+                2, b'{"a":1}\n', TRACE + b"recs: input is not valid UTF-8\n"
+            ), r
         # Place invalid UTF-8 late in a full, multiworker block. The exact
         # prefix is independent of how the OS splits reads and file cuts.
         valid = b'{"v":1.5}\n' * 600_000
@@ -188,7 +199,7 @@ def main():
                 and r.stderr == TRACE + b"recs: input is not valid UTF-8\n"
             ), (method, r.returncode, len(r.stdout), r.stderr[:100])
     print(
-        "9 open writers, 9 FIFO comparisons, 10 closed pipes and 3 late UTF-8 checks passed"
+        "9 open writers, 9 FIFO comparisons, 10 closed pipes and 5 late UTF-8 checks passed"
     )
 
 

@@ -35,7 +35,9 @@ fn arrays(
         let buf = input.fill_buf()?;
         if buf.is_empty() {
             // Perl's incremental parser silently discards an unfinished last
-            // array. Never publish its staged prefix.
+            // array. Never publish its staged prefix. A truncated UTF-8
+            // character is still an encoding error.
+            check_encoding(&raw)?;
             return Ok(true);
         }
         let mut pos = 0;
@@ -119,6 +121,7 @@ fn arrays(
             if let Some(flat) = fields.is_empty().then(|| Flat::parse(&raw)).flatten() {
                 flat.write(&mut encoded, None);
             } else {
+                check_encoding(&raw)?;
                 let Some(mut row) = crate::json::array_item(&raw) else {
                     return Ok(false);
                 };
@@ -142,6 +145,12 @@ fn arrays(
         }
         input.consume(pos);
     }
+}
+
+fn check_encoding(raw: &[u8]) -> io::Result<()> {
+    simdutf8::basic::from_utf8(raw)
+        .map(|_| ())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "input is not valid UTF-8"))
 }
 
 pub struct Import {
@@ -200,10 +209,18 @@ impl Import {
         let mut data = spooled_tempfile(8 * 1024 * 1024);
         let mut sink = BufWriter::with_capacity(128 * 1024, &mut data);
         let mut complete = 0;
-        if !arrays(input, &self.fields, &mut sink, &mut complete)? {
-            eprintln!("malformed JSON array input");
-            return Ok(255);
-        }
+        let code = match arrays(input, &self.fields, &mut sink, &mut complete) {
+            Ok(true) => 0,
+            Ok(false) => {
+                eprintln!("malformed JSON array input");
+                return Ok(255);
+            }
+            Err(e) if e.kind() == io::ErrorKind::InvalidData => {
+                eprintln!("recs: {e}");
+                2
+            }
+            Err(e) => return Err(e),
+        };
         sink.flush()?;
         drop(sink);
         data.rewind()?;
@@ -211,7 +228,7 @@ impl Import {
             &mut data.take(complete),
             &mut crate::files::Output::new(out, self.filename.clone(), name),
         )?;
-        Ok(0)
+        Ok(code)
     }
 }
 

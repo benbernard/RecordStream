@@ -66,7 +66,7 @@ def main():
         assert call('fromdb','required.db')==[] # rollback the first insert too
         call('todb','sample.sqlite','--drop',rows=[{'n':1.25}])
         assert call('fromdb','sample.sqlite','--sql','select n * 2 as val from recs')==[{'val':2.5}]
-    print('12 SQLite creation, round-trip and error checks passed')
+    print('SQLite creation, round-trip, operand ordering and error checks passed')
 
 
 if __name__=='__main__':
