@@ -17,6 +17,23 @@ def read_cases():
             yield json.loads(line)
 
 
+def check_typescript():
+    """Check the reference-only index separately from native replay status."""
+    ids = set()
+    with gzip.open(RESULTS / "exploratory-ts.csv.gz", "rt", encoding="ascii") as data:
+        for row in csv.DictReader(data):
+            key = row["id"]
+            argv = json.loads(row["argv"])
+            if not key or key in ids:
+                raise ValueError(f"invalid TypeScript comparison identifier {key}")
+            if (argv or ["(no command)"])[0] != row["command"]:
+                raise ValueError(f"command mismatch for {key}")
+            if not row["ts_vs_perl"] or not row["native_vs_perl_at_review"]:
+                raise ValueError(f"missing comparison for {key}")
+            ids.add(key)
+    print(f"TypeScript versus Perl differences {len(ids)}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("id", nargs="?", help="case identifier from exploratory.csv")
@@ -105,6 +122,7 @@ def main():
     missing = list(expected)
     if missing:
         raise ValueError(f"missing input for {missing[0]}")
+    check_typescript()
     for (review, status), n in sorted(counts.items()):
         print(f"Review {review} {status:9} {n:5}")
 

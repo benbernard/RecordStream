@@ -364,6 +364,17 @@ omitted by looser comparisons during the reviews.
 | 4 | 122 | 142 | 56 |
 | 5 | 79 | 99 | 22 |
 
+The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
+lists saved differences between TypeScript and Perl, including probes
+where Rust matched Perl. It records the arguments and differing dimensions
+at review time. Perl remains the reference for the default interface.
+For example, the same snippet text can be valid Perl and invalid default
+JavaScript. These observations do not count as native failures. No
+complete per-case TypeScript capture survives from review one. Cases
+without a TypeScript comparison are omitted. Stream comparisons use saved
+digests and diagnostic presence where available, with one entry per
+original probe even when multiple transport modes were replayed.
+
 The [input archive](results/exploratory.jsonl.gz) contains synthetic
 arguments and input fixtures without local paths or captured process data.
 Large streams use the [original seeded generation order](../../native/tests/exploratory_streams.py).
