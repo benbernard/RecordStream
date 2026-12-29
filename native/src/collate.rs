@@ -60,7 +60,7 @@ impl Input {
                     && body
                         .trim()
                         .chars()
-                        .all(|c| c.is_ascii_alphanumeric() || c == '_'))
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '/')))
             {
                 return None;
             }
@@ -2629,7 +2629,11 @@ impl Aggregate {
                         crate::groups::annotation_keys(&record, &mut fields, source);
                         for name in fields.into_iter().rev() {
                             crate::expr::bind_chain_key(&name, &name);
-                            let name = crate::expr::chain_alias(&name).unwrap_or(name);
+                            let name = if self.plan.subcommand.is_some() {
+                                name
+                            } else {
+                                crate::expr::chain_alias(&name).unwrap_or(name)
+                            };
                             crate::groups::check_index(&name, row)?;
                             self.levels.push(Level::Key {
                                 source: Input::Key(name.clone()),
@@ -2645,9 +2649,15 @@ impl Aggregate {
                         capacity,
                         cube,
                     } => {
-                        // Explicit clumpers read and write through the
-                        // accessor already bound by earlier chain stages.
-                        let name = crate::expr::chain_alias(&name).unwrap_or(name);
+                        // Both callbacks use the bound accessor to read.
+                        // Multiplex adds a literal label to each child
+                        // record. Collate writes through the accessor.
+                        crate::expr::bind_chain_key(&key, &key);
+                        let name = if self.plan.subcommand.is_some() {
+                            name
+                        } else {
+                            crate::expr::chain_alias(&name).unwrap_or(name)
+                        };
                         self.levels.push(Level::Key {
                             name,
                             source: Input::Key(key),

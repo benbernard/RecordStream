@@ -367,7 +367,17 @@ impl Sort {
             crate::value::write_tagged(out, &single, id)?;
             return writeln!(out);
         }
-        if self.lazy_columns {
+        // Evaluating a secondary comparator also binds its key for
+        // subsequent chain stages, but only when a tie exists. Detect
+        // ties across run boundaries before forwarding the first row.
+        if self.lazy_columns
+            || (crate::value::is_intermediate()
+                && self
+                    .fields
+                    .iter()
+                    .skip(1)
+                    .any(|field| field.name.contains('/')))
+        {
             // No run needs to fit in memory. Each row in a tie group
             // has an equal neighbour in the final merge order, even
             // if that neighbour was spilled to another temporary file.
@@ -404,6 +414,12 @@ impl Sort {
                                     .map(|s| crate::expr::fuzzy(row, s))
                                     .or_else(|| crate::expr::chain_alias(&field.name));
                                 let name = key.as_deref().unwrap_or(&field.name);
+                                if i > 0 && field.name.contains('/') {
+                                    crate::expr::bind_chain_key(
+                                        field.name.trim_start_matches('@'),
+                                        name,
+                                    );
+                                }
                                 crate::groups::container_exists(row, name)?;
                                 let v = if crate::groups::missing_tied(row, name, id) {
                                     crate::value::Value::Null

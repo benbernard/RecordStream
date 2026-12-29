@@ -221,7 +221,8 @@ fn transform(args: &[String]) -> Option<Operation> {
         // Each option owns a key group. Bind it to the first record as
         // modified by the options before it, then reuse that binding.
         for (spec, d, bound) in &mut fields {
-            if bound.is_none() {
+            let binding = bound.is_none();
+            if binding {
                 *bound = Some(if spec.contains(['/', '@']) {
                     crate::groups::select(spec, &mut row).ok()?
                 } else {
@@ -251,6 +252,15 @@ fn transform(args: &[String]) -> Option<Operation> {
                         continue;
                     };
                     obj.remove(leaf)
+                } else if !binding
+                    && !row.contains_key(k)
+                    && row.contains_key("")
+                    && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default()
+                {
+                    // Once the group has bound, a missing path yields an
+                    // empty component list. Perl pops undef and deletes
+                    // the empty-string key, if present.
+                    row.remove("")
                 } else {
                     row.remove(k)
                 };
@@ -334,7 +344,7 @@ fn top(args: &[String]) -> Option<Operation> {
                     Ok(keys) => keys,
                     Err(e) => {
                         eprintln!("{e}");
-                        return Some(Flow::Exit(255));
+                        return Some(Flow::Exit(crate::json::record_error()));
                     }
                 };
                 selected
@@ -403,19 +413,23 @@ fn delta(args: &[String]) -> Option<Operation> {
         return None;
     }
     let mut previous: Option<(Row, Option<u64>, bool)> = None;
+    let mut bound = false;
     Some(Box::new(move |line, out| {
         let Some(data) = line else {
             return Some(Flow::Next);
         };
         let mut row = decode(data, false)?;
-        if previous.is_none() {
-            fields = crate::groups::select(&fields.join(","), &mut row).ok()?;
-            crate::groups::annotation_keys(&row, &mut fields, crate::json::row_id(data));
-            bind_group_names(&mut fields, &mut row)?;
-        }
         let current = crate::json::row_id(data);
         let mut repeated = false;
         if let Some((mut last, id, duplicate)) = previous.take() {
+            // Delta selects fields on the first complete pair. A lone
+            // row never invokes KeySpec, even for an invalid path.
+            if !bound {
+                fields = crate::groups::select(&fields.join(","), &mut last).ok()?;
+                crate::groups::annotation_keys(&last, &mut fields, id);
+                bind_group_names(&mut fields, &mut last)?;
+                bound = true;
+            }
             repeated = id.is_some() && id == current;
             if id.is_some() {
                 crate::snippets::consume_revision(&mut last, id);

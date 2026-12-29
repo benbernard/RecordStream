@@ -78,6 +78,7 @@ impl Stage {
                 return Ok(Some(Self::Sink(op, spooled_tempfile(SPOOL))));
             }
         }
+        crate::arguments::register_group_paths(args);
         if let Some(mut op) = ordered::stage(args) {
             // A Perl xform can replace its record with a bare hash.
             // KeySpec methods require a blessed record, even if all the
@@ -1211,7 +1212,10 @@ fn run_chain(
                 } else {
                     match File::open(&name) {
                         Ok(f) if f.metadata().is_ok_and(|m| m.is_dir()) => continue,
-                        Ok(f) => pump(&mut stages, f, out, false, Some((&source, &name)), None)?,
+                        Ok(f) => {
+                            let _file = crate::json::named_input(true);
+                            pump(&mut stages, f, out, false, Some((&source, &name)), None)?
+                        }
                         Err(e) if ts => return Err(e),
                         Err(e) if csv_source.is_some() => {
                             eprintln!("Could not open file: {e}");

@@ -291,6 +291,7 @@ pub fn operations(args: &[String], out: &mut impl Write) -> io::Result<Option<i3
     if sink.key.is_none() && paths.len() == 1 && paths[0] != "-" && is_input(&paths[0]) {
         if let Some(plan) = crate::bulk::Bulk::parse(&opts) {
             sink.name = paths[0].clone();
+            let _source = crate::json::named_input(true);
             return plan.read(File::open(&paths[0])?, &mut sink).map(Some);
         }
     }
@@ -316,6 +317,7 @@ pub fn operations(args: &[String], out: &mut impl Write) -> io::Result<Option<i3
     let mut bytes = Vec::new();
     let mut line = Vec::new();
     for path in paths {
+        let _source = crate::json::named_input(path != "-");
         let stream: Box<dyn io::Read> = if path == "-" {
             Box::new(io::stdin())
         } else {

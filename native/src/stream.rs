@@ -545,6 +545,7 @@ impl Plan {
     }
 
     pub fn run(&self, args: &[String], out: &mut impl Write) -> io::Result<i32> {
+        let _source = crate::json::named_input(self.file.is_some());
         let mut emitted = false;
         // A chain returns its final operation's status. An earlier grep
         // that drops every row leaves a final xform successful.

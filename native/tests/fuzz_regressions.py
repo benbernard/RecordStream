@@ -3,6 +3,7 @@
 import json
 import shutil
 import subprocess
+import sys
 
 
 def cases(Case, tmp):
@@ -1755,6 +1756,45 @@ def cases(Case, tmp):
     for i, offsets in enumerate([[1, 2, 4], [8, 272], [154, 300, 338, 119, 198, 284, 351]]):
         dates = "".join(json.dumps({"t": 1700000000 + offset}) + "\n" for offset in offsets)
         yield case(["collate", "-a", "var,t", "-a", "stddev,t"], dates, f"review forty seven timestamp moments {i}")
+    # A compiled lookup for h/v affects where flatten writes h-v.
+    # A different path h/u can still refer to the flat h-u column.
+    sibling = ('{"id":"x","h":{"v":"r","u":100}}\n{"id":"x","h":{"v":"w","u":130}}\n'
+               '{"id":"y","h":{"v":"r","u":180}}\n{"id":"y","h":{"v":"w","u":175}}\n')
+    early = ["recs-multiplex", "-k", "h/v", "recs-xform", "{{i}}=$line"]
+    first = ["recs-sort", "-k", "h/v"]
+    for i, (before, after) in enumerate([
+        (early, ["recs-tocsv", "-k", "id,h/v,h/u"]),
+        (early, ["recs-toptable", "--x", "h/v", "--y", "id", "--v", "h/u"]),
+        (early, ["recs-tocsv", "-k", "id,h-u,h-v"]),
+        (early, ["recs-collate", "-k", "h-v", "-a", "sum,h-u"]),
+        (first, ["recs-tohtml", "--keys", "id,h/u"]),
+        (first, ["recs-toprettyprint", "--keys", "id,h/u"]),
+        (first, ["recs-topn", "-n", "1", "-k", "h/u"]),
+        (first, ["recs-multiplex", "-k", "h/u", "recs-collate", "-a", "ct"]),
+        (["recs-grep", '{{h/v}} ne "skip"'], ["recs-delta", "-k", "h/u"]),
+        (["recs-sort", "-k", "h/v,h/u=-n"], ["recs-totable", "-k", "h/v,h/u"]),
+        (["recs-sort", "-k", "id,h/v,h/u=-n"], ["recs-xform", "{{new}}=1"]),
+        (["recs-topn", "-n", "1", "-k", "h/v"], ["recs-xform", "{{h/new}}=1"]),
+        (["recs-annotate", "-k", "h/v", "{{tag}}=1"], ["recs-tocsv", "-k", "h/v,h/u"]),
+        (["recs-delta", "-k", "h/u"], ["recs-tocsv", "-k", "h/u"]),
+    ]):
+        yield case(["chain", *before, "|", "recs-flatten", "-k", "h", "|", *after], sibling,
+                   f"review forty eight sibling {i}")
+    yield case(["chain", *flattened, "recs-multiplex", "--clumper", "keyperfect,h/x", "recs-collate", "-a", "ct"],
+               lookup_rows, "review forty eight explicit multiplex label")
+    yield case(["chain", "recs-normalizetime", "-k", "@clock/sta", "-e", "-n", "60", "-s", "|", "recs-tocsv", "-k", "clock/start,n_clock/start"],
+               '{"clock":{"start":1700000005}}\n{"clock":{"start":1700000070}}\n', "review forty eight fuzzy time prefix")
+    yield case(["collate", "-K", "g=h/u", "-a", "ct"], sibling, "review forty eight unquoted valuation")
+    yield case(["flatten", "-k", "m"], '{"":{"x":1}}\n{"":{"x":2}}\n', "review forty eight empty name")
+    yield case(["delta", "-k", "m/key"], '{"m":5}\n', "review forty eight no complete pair")
+    if sys.platform.startswith("linux"):
+        broken = tmp / "bad source.json"
+        broken.write_text('{"m":39,"host":"one"}\n')
+        for i, args in enumerate([
+            ["chain", "recs-annotate", "-k", "host", "{{m/a}}=1", str(broken), "|", "recs-stream2table", "-f", "host"],
+            ["grep", "{{m/a}}", str(broken)], ["topn", "-n", "2", "-k", "m/a", str(broken)],
+        ]):
+            yield case(args, "", f"review forty eight named input status {i}")
     yield case(["tocsv", "--nope"], pair, "review forty two csv unknown operand")
     yield case(["chain", "recs-stream2table", "--field", "kind", "|", "recs-xform", "{{x}}=$r->{a}; {{y}}={{kind}}"],
                '{"kind":"a","q":1}\n{"kind":"kinder","q":2}\n', "review forty two pivot key")

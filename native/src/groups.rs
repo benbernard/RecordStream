@@ -304,6 +304,20 @@ fn available_unbound(spec: &str, row: &Row) -> io::Result<Vec<String>> {
             found |= crate::expr::selection_cached(&field, found);
         }
         if found {
+            // A cached probe for a/b may also satisfy has_key_spec("a-b").
+            // The second, literal walk cannot find a-b and returns an
+            // empty path, which KeyGroups joins into the empty string.
+            if field.contains('-')
+                && !row.contains_key(&field)
+                && !spec.contains('!')
+                && crate::expr::chain_alias(&field).is_some_and(|key| {
+                    key.contains('/') && crate::expr::selection_cached(&key, false)
+                })
+            {
+                eprintln!("Use of uninitialized value $key in hash element");
+                kept.push(String::new());
+                continue;
+            }
             // KeyGroups joins the resolved components with '/'. It
             // does not re-escape slashes in literal names. Direct
             // aggregate operands bypass KeyGroups and keep the escape.

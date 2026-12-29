@@ -543,6 +543,29 @@ pub(crate) fn multiplex_error(flags: &[String]) -> Option<i32> {
         // arguments are an error before the first group is opened.
         let name = nested[0].trim_start_matches("recs-");
         let has_files = match name {
+            "fromkv" => {
+                let mut options = nested[1..].iter();
+                let mut extra = false;
+                while let Some(flag) = options.next() {
+                    if !matches!(
+                        flag.as_str(),
+                        "-e" | "--entry-delim"
+                            | "-r"
+                            | "--record-delim"
+                            | "-f"
+                            | "--kv-delim"
+                            | "--filename-key"
+                            | "--fk"
+                    ) {
+                        break;
+                    }
+                    if options.next().is_none() {
+                        extra = true;
+                        break;
+                    }
+                }
+                extra
+            }
             "sort" | "delta" | "xform" | "grep" | "assert" | "eval" | "annotate" => {
                 let mut args = nested.to_vec();
                 args[0] = name.into();
@@ -611,6 +634,52 @@ pub(crate) fn multiplex_error(flags: &[String]) -> Option<i32> {
     eprintln!("Use of uninitialized value $script in substitution (s///)");
     eprintln!("Script not named recs-*: ");
     Some(255)
+}
+
+/// Index explicit key-group paths while parsing the whole pipeline.
+/// The first accessor compiled at execution time wins, even if the
+/// reader that uses the slash spelling is several stages downstream.
+/// Regex groups can discover arbitrarily many names and are excluded.
+pub(crate) fn register_group_paths(cmd: &[String]) {
+    let pivot = cmd[0] == "toptable";
+    if !matches!(
+        cmd[0].as_str(),
+        "annotate"
+            | "delta"
+            | "flatten"
+            | "topn"
+            | "tocsv"
+            | "tohtml"
+            | "toprettyprint"
+            | "totable"
+            | "toptable"
+    ) {
+        return;
+    }
+    let mut it = cmd[1..].iter();
+    while let Some(arg) = it.next() {
+        let Some(flag) = arg.strip_prefix('-') else {
+            break;
+        };
+        let Some((_, spec)) = resolve(&cmd[0], flag.trim_start_matches('-')) else {
+            break;
+        };
+        if count(spec) == 0 {
+            continue;
+        }
+        let Some(value) = it.next() else { break };
+        if names(spec).any(|name| {
+            if pivot {
+                matches!(name, "x" | "y" | "v")
+            } else {
+                matches!(name, "key" | "keys" | "field" | "fields" | "deep" | "k")
+            }
+        }) {
+            for path in value.split(',').filter(|k| !k.starts_with('!')) {
+                crate::expr::register_nested_key(crate::groups::canonical_key(path));
+            }
+        }
+    }
 }
 
 /// An operation downstream in a Perl chain reads the upstream records,

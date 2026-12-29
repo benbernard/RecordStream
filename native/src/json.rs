@@ -340,10 +340,33 @@ pub fn operand_error(message: &'static str) {
 pub fn take_operand_error() -> Option<&'static str> {
     OPERAND_ERROR.take()
 }
+thread_local! {
+    static NAMED_INPUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Perl opens named inputs through a handle whose terminal check leaves
+/// ENOTTY in $!. Fatal record errors use that status for a file argument
+/// even when redirecting the same file on stdin would give 255.
+pub(crate) struct InputScope(bool);
+impl Drop for InputScope {
+    fn drop(&mut self) {
+        NAMED_INPUT.set(self.0);
+    }
+}
+pub(crate) fn named_input(named: bool) -> InputScope {
+    InputScope(NAMED_INPUT.replace(named))
+}
+pub(crate) fn record_error() -> i32 {
+    if NAMED_INPUT.get() && !crate::value::TYPESCRIPT.get().copied().unwrap_or_default() {
+        25
+    } else {
+        255
+    }
+}
 pub fn invalid(line: &[u8], fast: bool) -> i32 {
     if let Some(message) = OPERAND_ERROR.take() {
         eprintln!("{message}");
-        return if fast { 2 } else { 255 };
+        return if fast { 2 } else { record_error() };
     }
     if simdutf8::basic::from_utf8(line).is_err() {
         eprintln!("recs: input is not valid UTF-8");
@@ -390,7 +413,7 @@ pub fn invalid(line: &[u8], fast: bool) -> i32 {
             }
         }
     }
-    255
+    record_error()
 }
 #[test]
 fn check_json() {

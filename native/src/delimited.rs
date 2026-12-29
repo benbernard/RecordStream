@@ -360,7 +360,7 @@ fn output(args: &[String]) -> Option<Operation> {
         let Some(line) = data else {
             return Some(Flow::Next);
         };
-        let row = decode(line, false)?;
+        let mut row = decode(line, false)?;
         let unblessed = crate::json::unblessed(line);
         if first && unblessed && !fields.is_empty() {
             eprintln!("Can't call method on unblessed reference");
@@ -378,7 +378,29 @@ fn output(args: &[String]) -> Option<Operation> {
                     }
                 };
             }
-            crate::groups::annotation_keys(&row, &mut fields, crate::json::row_id(line));
+            let id = crate::json::row_id(line);
+            crate::groups::annotation_keys(&row, &mut fields, id);
+            if let Some(tag) = id.filter(|id| Value::is_annotation(*id)) {
+                // The first CSV header probe touches the literal path
+                // even if the data cell uses a cached flat alias. If
+                // flatten just rebuilt the parent in a tied record,
+                // later members of this group share that new hash.
+                for field in &fields {
+                    if let Some((parent, _)) = field.split_once('/') {
+                        if crate::expr::chain_alias(field).is_some_and(|k| k != *field)
+                            && !crate::groups::missing_tied(&row, field, id)
+                            && crate::expr::path_mut(&mut row, field).is_some()
+                        {
+                            crate::snippets::ChainPerl::patch(
+                                tag,
+                                &row,
+                                std::iter::once(&parent.to_owned()),
+                            )
+                            .ok()?;
+                        }
+                    }
+                }
+            }
             // CSV reads the selected columns while the first record is
             // still passing through the chain, even if a cell is undef.
             for name in &fields {
