@@ -486,7 +486,10 @@ fn flag(v: bool) -> Value {
 }
 pub fn numeric(v: &Value) -> Number {
     let n = v.num();
-    if matches!(v, Value::Number(_) | Value::Compared(_) | Value::Literal(_)) {
+    if matches!(
+        v,
+        Value::Number(_) | Value::Compared(_) | Value::ExactKey(_) | Value::Literal(_)
+    ) {
         if let Some(i) = n.integral() {
             return Number::Int(i);
         }
@@ -1098,7 +1101,7 @@ pub fn truth(v: &Value) -> bool {
         Value::PerlRef(_) => v.reference_truth(),
         Value::Bool(b) | Value::Comparison(b) => *b,
         Value::Number(n) => n.float() != 0.,
-        Value::Compared(i) => *i != 0,
+        Value::Compared(i) | Value::ExactKey(i) => *i != 0,
         Value::Literal(pair) => pair.0.float() != 0.,
         Value::String(s) => !s.is_empty() && s != "0",
         _ => true,

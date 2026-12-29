@@ -377,7 +377,7 @@ fn top(args: &[String]) -> Option<Operation> {
             reference |= value.is_fresh_container();
             let str_value = value.text();
             group.push_str(&str_value);
-            if matches!(value, Value::Compared(_))
+            if matches!(value, Value::Compared(_) | Value::ExactKey(_))
                 || matches!(value, Value::Number(Number::Float(n)) if !n.is_finite())
                 || *crate::value::PURE
                     && matches!(value, Value::Number(crate::value::Number::Int(_)))

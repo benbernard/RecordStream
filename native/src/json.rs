@@ -78,6 +78,8 @@ impl<'a> Parser<'a> {
         if INTERNAL_INPUT.get() && self.take("\t") {
             return Some(if float {
                 Value::Number(Number::Float(raw.parse().ok()?))
+            } else if self.take("\t") {
+                Value::ExactKey(raw.parse().ok()?)
             } else {
                 Value::Compared(raw.parse().ok()?)
             });

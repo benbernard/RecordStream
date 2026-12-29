@@ -2387,7 +2387,7 @@ impl Bucket {
                             *slot = if value.is_null() {
                                 "".into()
                             } else if capacity.is_none()
-                                && (matches!(value, Value::Compared(_))
+                                && (matches!(value, Value::Compared(_) | Value::ExactKey(_))
                                     || matches!(value, Value::Number(Number::Float(x)) if !x.is_finite())
                                     || *PURE && matches!(value, Value::Number(Number::Int(_))))
                             {

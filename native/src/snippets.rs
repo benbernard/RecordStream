@@ -505,7 +505,9 @@ fn write_message(buf: &mut Vec<u8>, msg: &Row) -> io::Result<()> {
             }
             match v.inner() {
                 Value::PerlRef(_) => refs.push(Value::Array(path.clone())),
-                Value::Comparison(_) | Value::Compared(_) => paths.push(Value::Array(path.clone())),
+                Value::Comparison(_) | Value::Compared(_) | Value::ExactKey(_) => {
+                    paths.push(Value::Array(path.clone()))
+                }
                 Value::Number(Number::Float(x)) if x.is_nan() => {
                     paths.push(Value::Array(path.clone()))
                 }

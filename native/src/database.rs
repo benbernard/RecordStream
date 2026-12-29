@@ -616,7 +616,7 @@ impl Database {
                     Value::Number(Number::Int(i)) => i64::try_from(*i)
                         .map(SqlValue::Integer)
                         .unwrap_or_else(|_| SqlValue::Text(i.to_string())),
-                    Value::Compared(i) => i64::try_from(*i)
+                    Value::Compared(i) | Value::ExactKey(i) => i64::try_from(*i)
                         .map(SqlValue::Integer)
                         .unwrap_or_else(|_| SqlValue::Text(i.to_string())),
                     Value::Number(n) => SqlValue::Real(n.float()),

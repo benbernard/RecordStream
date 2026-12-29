@@ -51,6 +51,10 @@ pub enum Value {
     // XS keeps the floating JSON representation after an integer
     // comparison, but the scalar now has exact integer text for keys.
     Compared(i128),
+    // An IV with an NV cache that cannot round-trip through %.15g.
+    // Its grouping behavior is the same as Compared, but JSON must
+    // preserve the original digits.
+    ExactKey(i128),
     // Only validated number tokens enter here. Their JSON spelling and their
     // arithmetic value live independently so even a nested copy round-trips.
     Literal(Box<(Number, String)>),
@@ -118,10 +122,14 @@ impl Value {
     /// the NV for public JSON when its 15 digits recover the same integer.
     pub fn cache_float(&mut self) {
         if let Self::Number(Number::Int(i)) = *self {
-            if i.unsigned_abs() >= 1_000_000_000_000_000
-                && Number::decimal(&decimal(i as f64, true)).and_then(Number::integral) == Some(i)
-            {
-                *self = Self::Compared(i);
+            if i.unsigned_abs() >= 1_000_000_000_000_000 {
+                *self = if Number::decimal(&decimal(i as f64, true)).and_then(Number::integral)
+                    == Some(i)
+                {
+                    Self::Compared(i)
+                } else {
+                    Self::ExactKey(i)
+                };
             }
         }
     }
@@ -282,7 +290,7 @@ impl Value {
     pub fn num(&self) -> Number {
         match self {
             Self::Number(n) => *n,
-            Self::Compared(i) => Number::Int(*i),
+            Self::Compared(i) | Self::ExactKey(i) => Number::Int(*i),
             Self::Literal(pair) => pair.0,
             Self::Bool(b) | Self::Comparison(b) => Number::Int(i128::from(*b)),
             Self::Null => Number::Float(0.),
@@ -332,7 +340,7 @@ impl Value {
             Self::Bool(b) => u8::from(*b).to_string(),
             Self::Comparison(b) => if *b { "1" } else { "" }.into(),
             Self::Number(n) => n.to_string(),
-            Self::Compared(i) => i.to_string(),
+            Self::Compared(i) | Self::ExactKey(i) => i.to_string(),
             // XS decodes decimal and exponent tokens as NVs. Preserve their
             // exact digits for arithmetic and JSON, but stringify them like
             // Perl so a key also matches its computed floating counterpart.
@@ -401,6 +409,8 @@ impl Value {
                 }
                 Ok(())
             }
+            Self::ExactKey(i) if WIRE => write!(out, "{i}\t\t"),
+            Self::ExactKey(i) => Number::Int(*i).write(out),
             Self::Compared(i) if WIRE => write!(out, "{i}\t"),
             Self::Compared(i) if *PURE && !*JSON_XS => Number::Int(*i).write(out),
             Self::Compared(i) => Number::Float(*i as f64).write(out),
