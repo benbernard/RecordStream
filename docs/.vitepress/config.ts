@@ -1,3 +1,5 @@
+import { statSync } from "node:fs";
+import { dirname, posix, resolve } from "node:path";
 import { defineConfig } from "vitepress";
 
 export default defineConfig({
@@ -10,6 +12,26 @@ export default defineConfig({
   ],
   markdown: {
     config: (md) => {
+      // Repository links work in Markdown, but Pages only serves built docs.
+      // Check source and data links on disk and point to the deployed commit.
+      md.core.ruler.after("inline", "native-repository-links", (state) => {
+        const page = state.env.relativePath;
+        if (!page?.startsWith("native/")) return;
+        for (const block of state.tokens) {
+          for (const link of block.children ?? []) {
+            if (link.type !== "link_open") continue;
+            const href = link.attrGet("href");
+            if (!href || /^(?:[a-z]+:|\/|#)/i.test(href)) continue;
+            const path = posix.join("docs", posix.dirname(page), href);
+            if (path.startsWith("docs/") && !/\.(csv|gz|json|txt)$/.test(path)) continue;
+            const file = resolve(dirname(state.env.path), href);
+            const kind = statSync(file).isDirectory() ? "tree" : "blob";
+            const ref = process.env["GITHUB_SHA"] || "master";
+            link.attrSet("href", `https://github.com/benbernard/RecordStream/${kind}/${ref}/${path}`);
+          }
+        }
+      });
+
       // RecordStream uses {{ }} extensively as its keyspec syntax in docs.
       // Vue tries to evaluate {{ }} as template interpolation, which breaks
       // rendering. We escape {{ and }} to HTML entities in inline content

@@ -2,6 +2,16 @@
 
 ## Independent review
 
+The [latest review](#fifty-seventh-independent-review) found **no high
+or medium issue in 475 probes**. Five low-severity issues remain.
+The [historical ledger](#reading-the-exploratory-ledger) classifies
+18,539 comparisons across 57 reviews. Of these, 8,036 matched on replay,
+4,188 differed intentionally and 6,315 were open at their recorded replay
+revision. These are observations across builds, with many examples per
+issue. They do not measure the current bug count.
+
+### First review
+
 The first independent, read-only review covered
 [`ea9caa98ab5f63596b7adaf2f5af340c84c7b115`](https://github.com/benbernard/RecordStream/tree/ea9caa98ab5f63596b7adaf2f5af340c84c7b115).
 The reviewer rejected a general Perl compatibility claim. The review found
@@ -2815,6 +2825,52 @@ a small producer can finish before the reader closes its pipe. The
 debug replay returned 141 like Perl. The release replay returned 0.
 Both emitted the same three lines.
 
+### Fifty-seventh independent review
+
+A fresh, read-only Claude session found **no high or medium issue** in
+475 black-box comparisons of [1bdac93](https://github.com/benbernard/RecordStream/tree/1bdac93c610c9951a6e253b93571094cd4186c13)
+against Perl and TypeScript. The executable's SHA-256 was
+`95d3ad4d05814cffbe38f65c403a741fd2f14c11c09c57db39db067bc7bd4747`
+before and after testing. Seed 66923915 produced 395 initial cases and
+80 follow-ups. Every native trace identified Rust. Of those, 127 also
+used a Perl snippet worker. The 183 single-command native snippet probes
+covered 178 distinct argument lists and included 21 error exits.
+
+The earlier record overwrite did not recur in 50 fresh chains containing
+`annotate` and `substream`. Forty-seven matched Perl exactly. Three
+differed in quoting or number spelling. Of 13 large-number grouping
+checks, ten matched, two kept exact digits lost by Perl and one differed
+in spelling. The reviewer found five low-severity issues.
+
+| Area | Observed difference |
+|---|---|
+| Number spelling | Seven probes printed an integral value differently, such as `58` versus `58.0` for `collate -a max,b`. |
+| JSON type | Three numeric reads changed whether a value was quoted, including `"50"` in a multiplexed substream. |
+| Table layout | In three cases, `toptable` after `annotate --keys g` omitted Perl's empty leading column when every row lacked `g`. |
+| Domain expressions | Native accepted a single-quoted string in `<<{{g}} . 'k'>>` where Perl exited 1. |
+| Diagnostics | The reviewer counted 45 diagnostic-only differences. Division and modulus errors can omit the input line number. |
+
+Fourteen malformed UTF-8 probes confirmed the deliberate stop on invalid
+bytes. Earlier records may already be visible. In `57/kb/21`, a downstream
+`collate -a sum,a` printed 5 instead of 14 after the producer failed.
+Use `set -o pipefail` in Bash and discard output on failure. A shell
+checking only the last stage can report success for a partial total.
+
+The reviewer saved 107 differences. The ledger adds three stderr line
+number differences omitted during comparison. **45 are intended and 65
+remain open**. The open rows cover 14 spelling, type, layout or quoting
+cases, 47 diagnostic text differences, two invalid command lines and two
+modulus errors returning 255 where Perl returned 34. One of the reviewer's
+45 diagnostic differences was an intentional Unicode warning difference.
+
+TypeScript differed from Perl in 343 probes even when ignoring stderr
+and field order. The wrapper removed command prefixes in TS chains and
+selected Perl snippets where supported. Some TS stages still interpreted
+code as JavaScript. Several invalid invocations tested error behavior
+only. This round included a SQLite round trip. It did not exercise remote
+databases, packet capture, process listings, feeds, images, large files,
+performance or other operating systems.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -2831,9 +2887,10 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Reviews ten through fifty-six were replayed on `a4bb344`, `101edf1`,
+Reviews ten through fifty-five were replayed on `a4bb344`, `101edf1`,
 `72326c7`, `a592fda`, `78bd2a7`, `33aa15a`, `c30d2a6`, `a0248a8`, `14fec1b`,
-`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5`, `aedd513`, `0cfb7eb`, `34f135c`, `aa6fd4d`, `8376d97`, `732465a`, `001f91f`, `35a9749`, `f564133`, `b9e0c60`, `8c1d696`, `6e0119f`, `04cc3c6`, `3def844`, `ffc46bd`, `6e7e168`, `1f00b84`, `279c059`, `15a6cac`, `969c4e6`, `6d66218`, `d3dd7cb`, `4270632` and `1bdac93` respectively.
+`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5`, `aedd513`, `0cfb7eb`, `34f135c`, `aa6fd4d`, `8376d97`, `732465a`, `001f91f`, `35a9749`, `f564133`, `b9e0c60`, `8c1d696`, `6e0119f`, `04cc3c6`, `3def844`, `ffc46bd`, `6e7e168`, `1f00b84`, `279c059`, `15a6cac`, `969c4e6`, `6d66218`, `d3dd7cb` and `4270632` respectively.
+Reviews 56 and 57 both used `1bdac93` for replay.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -2896,6 +2953,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 54 | 24 | 30 | 71 |
 | 55 | 28 | 36 | 87 |
 | 56 | 23 | 31 | 96 |
+| 57 | 0 | 45 | 65 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes

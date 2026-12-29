@@ -347,7 +347,10 @@ oriented Perl installation can miss those matches.
 
 The main JSONL, delimited and array readers accept a leading UTF-8 BOM.
 The normal native JSONL and CSV paths tested here reject invalid UTF-8 with
-a diagnostic and status 2. Some drivers, legacy Perl modules and SDKs have
+a diagnostic and status 2. Earlier output may already have reached the next
+stage. In Bash, use `set -o pipefail` and discard results if the pipeline
+fails. A downstream sum can otherwise look complete even after a producer
+has rejected a record. Some drivers, legacy Perl modules and SDKs have
 their own decoding and error rules. Rendering a glyph
 still depends on the font or terminal. The [Unicode table](coverage.md#unicode-observations)
 shows actual output, diagnostic class and exit code for each implementation
@@ -428,10 +431,15 @@ JSON encoders locally. Each variant passed all 734 data cases.
 ## Remaining work
 
 [Proposed commands](suggestions.md) cover five sinks with synchronization
-examples, five sources and five transforms. These are design ideas only.
+examples, five sources and five transformation ideas, including extensions
+to existing commands. These are proposals only.
 
 The [independent reviews](review.md#independent-review) found cases
-of silent data loss in earlier builds. The [exploratory ledger](results/exploratory.csv)
+of silent data loss in earlier builds. In the [latest review](review.md#fifty-seventh-independent-review),
+50 fresh `annotate` and `substream` chains showed no recurrence of the
+record overwrite. Of 475 probes, none exposed a high or medium issue.
+Five low-severity findings remain, including changes in JSON quoting after
+numeric reads. The [exploratory ledger](results/exploratory.csv)
 distinguishes fixed cases, intended differences and open bugs. The passing
 regression suites cover selected examples. They do not establish compatibility
 on every input. Open discrepancies include coercion and undefined-value
