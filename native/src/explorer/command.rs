@@ -114,28 +114,68 @@ pub fn is_reader(cfg: &V) -> bool {
     cfg["external"] != true && text(&cfg["operationName"]).starts_with("from")
 }
 
+fn group_args(args: &[V]) -> Option<(Vec<String>, &[V])> {
+    // Normalize the grouping options only. Just as in the standalone
+    // CLI, --key=value and abbreviated flags consume their operands.
+    let mut normalized = vec!["multiplex".to_owned()];
+    normalized.extend(args.iter().map(|v| text(v).to_owned()));
+    crate::arguments::normalize(&mut normalized);
+    let mut prefix = Vec::new();
+    let mut language = None;
+    let mut domain_key = false;
+    let mut rest = &normalized[1..];
+    while let Some((arg, tail)) = rest.split_first() {
+        match arg.as_str() {
+            "--" => break,
+            "-1" | "--adjacent" | "--cube" => {
+                prefix.push(arg.clone());
+                rest = tail;
+            }
+            "-k" | "--key" | "-K" | "--dlkey" | "-L" | "--line-key" | "--size" | "--sz" | "-n"
+            | "--clumper" | "-c" | "--dlclumper" | "-C" | "--filename-key" | "--fk" => {
+                let (operand, after) = tail.split_first()?;
+                domain_key |= matches!(arg.as_str(), "-K" | "--dlkey" | "-C" | "--dlclumper");
+                prefix.extend([arg.clone(), operand.clone()]);
+                rest = after;
+            }
+            flag if !flag.starts_with('-') => break,
+            flag => {
+                // Leave duplicate or unknown options for the CLI to diagnose.
+                let (name, inline) = flag
+                    .split_once('=')
+                    .map_or((flag, None), |(k, v)| (k, Some(v)));
+                if !matches!(name, "--lang" | "-l") || language.is_some() {
+                    return None;
+                }
+                rest = tail;
+                language = Some(if let Some(value) = inline {
+                    value
+                } else {
+                    let (value, after) = rest.split_first()?;
+                    rest = after;
+                    value.as_str()
+                });
+            }
+        }
+    }
+    // Aggregate::parse expects its own language first, independent of
+    // the child snippet. Only the prefix was normalized. The child
+    // operands are still a verbatim suffix of the editable argument list.
+    if let Some(lang) = language.or(domain_key.then_some("js")) {
+        prefix.splice(0..0, ["--lang".into(), lang.into()]);
+    }
+    Some((prefix, &args[args.len().checked_sub(rest.len())?..]))
+}
+
 // Keep the original spelling editable. At execution and export time, turn
 // "multiplex ... -- recs topn" (old help) and "... topn" (old sessions)
 // into the native "... recs-topn". Never search inside option values or
 // the child command's own operands for the stage boundary.
-fn leaf_operation(cfg: &V, mut group: impl FnMut(&[V], &str)) -> (&str, &[V]) {
+fn leaf_operation(cfg: &V, mut group: impl FnMut(Vec<String>, &str)) -> (&str, &[V]) {
     let mut name = text(&cfg["operationName"]);
     let mut args = list(&cfg["args"]);
     while name == "multiplex" && cfg["external"] != true {
-        let mut i = 0;
-        while let Some(arg) = args.get(i) {
-            let raw = text(arg);
-            let (flag, inline) = raw.split_once('=').map_or((raw, false), |(k, _)| (k, true));
-            match flag {
-                "-1" | "--adjacent" | "--cube" if !inline => i += 1,
-                "-k" | "--key" | "-K" | "--dlkey" | "-L" | "--line-key" | "--size" | "--sz"
-                | "-n" | "--clumper" | "-c" | "--dlclumper" | "-C" | "--filename-key" | "--fk" => {
-                    i += if inline { 1 } else { 2 };
-                }
-                _ => break,
-            }
-        }
-        let Some(mut child) = args.get(i..) else {
+        let Some((prefix, mut child)) = group_args(args) else {
             break;
         };
         for marker in ["--", "recs"] {
@@ -151,7 +191,7 @@ fn leaf_operation(cfg: &V, mut group: impl FnMut(&[V], &str)) -> (&str, &[V]) {
         if !known(op) {
             break;
         }
-        group(&args[..i], op);
+        group(prefix, op);
         name = op;
         args = rest;
     }
@@ -191,7 +231,7 @@ pub fn bar_chart(cfg: &V) -> bool {
 pub fn argv(cfg: &V) -> Vec<String> {
     let mut command = vec![text(&cfg["operationName"]).to_owned()];
     let (name, args) = leaf_operation(cfg, |prefix, child| {
-        command.extend(prefix.iter().map(|v| text(v).to_owned()));
+        command.extend(prefix);
         command.push(format!("recs-{child}"));
     });
     if cfg["external"] != true {
@@ -219,11 +259,6 @@ pub fn argv(cfg: &V) -> Vec<String> {
         }
     }
     command.extend(args.iter().map(|v| text(v).to_string()));
-    // The chain parser checks multiplex child arguments before expanding
-    // --key=value. Give both entry points the standalone CLI's spelling.
-    if cfg["external"] != true && cfg["operationName"] == "multiplex" {
-        crate::arguments::normalize(&mut command);
-    }
     command
 }
 
@@ -540,6 +575,50 @@ mod tests {
             ["multiplex", "-k", "x", "--", "recs", "tocsv"]
         );
         assert!(!text_output(&program[0]));
+    }
+
+    #[test]
+    fn group_languages_belong_to_their_own_operation() {
+        for group in [
+            "--lang js -K 'x={{n}}%2'",
+            "-K='x={{n}}%2' -l js",
+            "-K 'x={{n}}%2' --lang=js",
+            "-K 'x={{n}}%2'",
+        ] {
+            let cmd = format!("multiplex {group} -- recs grep --lang fast 'n > 0'");
+            let cfg = parse_stage(&cmd).unwrap();
+            assert_eq!(
+                argv(&cfg),
+                [
+                    "multiplex",
+                    "--lang",
+                    "js",
+                    "-K",
+                    "x={{n}}%2",
+                    "recs-grep",
+                    "--lang",
+                    "fast",
+                    "n > 0"
+                ]
+            );
+            assert!(!text_output(&cfg));
+        }
+        let cmd = parse_stage("multiplex -k --lang recs-tocsv -k --lang").unwrap();
+        assert_eq!(
+            argv(&cmd),
+            ["multiplex", "-k", "--lang", "recs-tocsv", "-k", "--lang"]
+        );
+        assert!(text_output(&cmd));
+        for bad in [
+            "--lang",
+            "--lang js -k",
+            "-K",
+            "--lang js --lang js",
+            "--unknown",
+        ] {
+            let cfg = parse_stage(&format!("multiplex {bad}")).unwrap();
+            assert!(group_args(list(&cfg["args"])).is_none());
+        }
     }
 
     #[test]

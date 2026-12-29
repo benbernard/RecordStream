@@ -130,6 +130,8 @@ The twelfth review found that the old `multiplex` example used a separator that 
 
 `multiplex_inline_flag` checks the `--key=thread` spelling with a CSV child operation. `multiplex_filename` checks that `--filename-key` does not send the input path to the child as an extra argument. `group_example_options` splits a delimited field and expands an array using the displayed `decollate` examples. It checks the resulting field values in the cache.
 
+The thirteenth review found that adding `--lang js` before a grouping expression made the inspector parse a CSV child’s output as JSON. The four `multiplex_key_language` cases check CSV and record views, explicit and default languages on both sides of the child operation, argument editing, resume and byte-for-byte exports.
+
 ## Compatibility choices
 
 - **Saving** uses atomic snapshots before an acknowledged change reaches the screen. An additional idle 30-second rewrite would not capture any newer pipeline state. In-progress form text stays private to the dialog.

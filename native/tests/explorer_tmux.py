@@ -340,7 +340,6 @@ class Explorer(unittest.TestCase):
         self.see("returned", "editor", "Paris", "fromcsv")
         self.quit()
 
-
     def active(self):
         saved = self.stored()
         self.assertTrue(saved, "no recovery point written")
@@ -541,7 +540,6 @@ class Explorer(unittest.TestCase):
         self.see("again", "original", "renamed", "fresh")
         self.keys("Down", "Enter")
         self.see("newer", "renamed", "totable", "5 lines")
-
 
     def test_inputs_N4_N5(self):
         (self.d / "other.csv").write_text("name,price\nLondon,4\nOslo,6\n")
@@ -770,7 +768,6 @@ class Explorer(unittest.TestCase):
         s = self.see("ordered", "sort.*3 cached", "東京", "Paris")
         self.assertLess(s.index("Paris"), s.index("東京"))
 
-
     def test_v1_session_import_T2_T11(self):
         # Actual TS session from the interactive audit. The empty TS fork
         # is rooted at fromcsv, whose JSONL cache has no native page index.
@@ -881,7 +878,6 @@ class Explorer(unittest.TestCase):
         self.quit()
         saved = self.active()
         self.assertEqual(list((self.sessions / saved["sessionId"] / "cache").glob("data-*")), [])
-
 
     def test_vim_insert_controls(self):
         self.csv()
@@ -1074,7 +1070,6 @@ class Explorer(unittest.TestCase):
         self.keys("u")
         self.see("undo-delete", "fromcsv", "3 records")
 
-
     def copied(self, label, *keys):
         # This tmux server has only detached sessions and no system clipboard.
         # Capture the actual OSC 52 payload, including characters outside the pane.
@@ -1166,7 +1161,6 @@ class Explorer(unittest.TestCase):
         self.assertEqual(self.copied("city", "y"), "東京")
         self.assertEqual(self.copied("price", "j", "y"), "10")
         self.assertEqual(json.loads(self.copied("nested", "j", "y")), EVENTS[0]["who"])
-
 
     def test_xml_reader(self):
         (self.d / "cities.xml").write_text(
@@ -1262,7 +1256,6 @@ class Explorer(unittest.TestCase):
         self.keys("Escape", "End")
         self.see("finish", "23/23", "4 lines", "Paris")
 
-
     def test_walkthrough(self):
         shutil.copy(ROOT / "docs/explorer/orders.csv", self.d / "orders.csv")
         self.start("orders.csv")
@@ -1299,7 +1292,6 @@ class Explorer(unittest.TestCase):
         self.see("orders-grouped", "4 records", "count", "Paris")
         self.keys("b", "Up", "Enter", "End")
         self.see("orders-main", "7 lines", "4/4", "82")
-
 
     def wait_file(self, name, expected=None):
         path = self.d / name
@@ -1440,7 +1432,6 @@ class Explorer(unittest.TestCase):
         self.assertFalse(path.exists())
         self.assertEqual(len(self.stored()), 1)
         self.assertEqual((self.d / "orders.csv").read_text(), ORDERS)
-
 
     def test_quick_nested_without_runtime(self):
         rows = [{"payload": {"name": "東京"}, "a/b": "x"},
@@ -1945,7 +1936,6 @@ class Explorer(unittest.TestCase):
         self.keys("Space", "totable", "Enter")
         self.see("appended", "sort.*3 cached", "totable.*5L cached", "Paris")
 
-
     def test_follow_error_belongs_to_input(self):
         (self.d / "bad.jsonl").write_text('{"state":bad}\n')
         self.start("bad.jsonl")
@@ -2054,7 +2044,6 @@ class Explorer(unittest.TestCase):
                 self.keys("C-c")
                 self.see(name + "-abort", "1/1", "3 records", "undo 0", "東京")
         self.assertEqual(len(self.active_stages()), 1)
-
 
     def test_repeat_failed_program(self):
         program = self.d / "fail-once"
@@ -2203,7 +2192,6 @@ class Explorer(unittest.TestCase):
         self.keys("Tab", "Tab", "Enter", "End")
         self.see("filename", "Record #1", "src", "orders.csv", absent=("data-worker",))
 
-
     def test_switch_while_program_runs(self):
         self.make_counter(wait=True)
         (self.d / "stores.csv").write_text("name,price\nLisbon,9\n")
@@ -2236,7 +2224,6 @@ class Explorer(unittest.TestCase):
         self.see("sample", "Input · 32 rows", "Sample uses -", "Output preview · 31 rows")
         self.keys("C-c")
         self.quit()
-
 
     def test_inspect_while_waiting(self):
         self.make_counter(wait=True)
@@ -2279,7 +2266,6 @@ class Explorer(unittest.TestCase):
         self.keys("e", "C-o", "topn", "Enter", "-n 2", "Enter")
         self.see("fixed", "topn.*2 cached", "2 records", absent=("Record #", "Waiting for output"))
 
-
     def test_save_under_long_tmpdir(self):
         target = self.d / ("reports  and receipts—" * 5)
         target.mkdir()
@@ -2294,7 +2280,6 @@ class Explorer(unittest.TestCase):
         self.see("whole-path", re.escape("Saved to " + str(file)))
         self.keys("Tab")
         self.see("back", "row 1/3", absent=("Saved to",))
-
 
     def test_third_warning(self):
         (self.d / "people.jsonl").write_text(jsonlines([{"last name": "Lee"}, {"last name": "Chang"}]))
@@ -2384,7 +2369,6 @@ class Explorer(unittest.TestCase):
         self.keys("Tab", "Tab", "End", "Enter")
         self.see("zoom", "Line #5 of 5", "Paris.*7", absent=(r"\\u001b", "Record #"))
 
-
     def test_picker_snippet_examples(self):
         rows = [{"name": "John", "price": 10, "id": 1, "old": "East"},
                 {"name": "Lee", "price": 5, "id": 2, "old": "West"}]
@@ -2422,7 +2406,6 @@ class Explorer(unittest.TestCase):
                 self.keys("C-c")
                 self.see(stage + "-close", "2 records", "empty pipeline")
 
-
     def test_progress_large_reader(self):
         # The prompt only reads a prefix. The separate GiB test scans every byte.
         path = self.d / "big.ndjson"
@@ -2447,7 +2430,6 @@ class Explorer(unittest.TestCase):
         self.see("pending", "Waiting for output", "read 50%")
         (self.d / "resume").touch()
         self.see("complete", "totable.*cached", "done", absent=("read 50%", "running", "Waiting for output"))
-
 
     def failed_delivery(self):
         program = self.d / "delivery"
@@ -2492,7 +2474,6 @@ class Explorer(unittest.TestCase):
         self.keys("Enter")
         self.see("words", "Input redirection", "supply FILE", "^ +separately\\.$", "Stage 2")
 
-
     def test_spotlight_early_keys(self):
         self.csv()
         self.keys("Tab", "l", "F", "End", "Enter")
@@ -2526,7 +2507,6 @@ class Explorer(unittest.TestCase):
         (self.d / "ready").touch()
         self.see("arrived", "Record #2 of 2", "price.*3", absent=("Waiting", "No sample"))
         self.assertEqual((self.d / "calls").read_text(), "started\n")
-
 
     def test_retry_history_below_failure(self):
         self.failed_delivery()
@@ -2583,7 +2563,6 @@ class Explorer(unittest.TestCase):
         self.see("standard", "read 50%")
         (self.d / "resume").touch()
         self.see("done", "256 records", absent=("read 50%", "running"))
-
 
     def test_preview_waiting_then_paused(self):
         self.make_counter(wait=True)
@@ -2693,7 +2672,6 @@ class Explorer(unittest.TestCase):
         self.see("back", "4/4", "7 lines", "payments.*3096")
         self.assertEqual(tokens[stages[-1]["id"]], self.tokens()[stages[-1]["id"]])
 
-
     def test_compact_session_heading(self):
         title = "December edge requests.jsonl"
         (self.d / title).write_text(jsonlines(EVENTS))
@@ -2717,7 +2695,6 @@ class Explorer(unittest.TestCase):
         self.see("wide", re.escape("[" + branch + "]"), "3 records")
         self.keys("b", "Home", "Enter")
         self.see("main", r"\[main\]", "Server errors", "3 records")
-
 
     def test_export_offline_source(self):
         self.csv()
@@ -2744,7 +2721,6 @@ class Explorer(unittest.TestCase):
         self.see("refresh", "4 cached", "Bergen")
         self.keys("X")
         self.see("new", "Export pipeline", "orders.csv", absent=("Input changed", "Input unavailable"))
-
 
     def external_path(self):
         folder = self.d / "bin 東京"
@@ -2795,7 +2771,6 @@ class Explorer(unittest.TestCase):
         self.assertEqual((self.d / "calls").read_text(), "--verbose a b\n")
         self.assertEqual(self.active_stages()[-1]["config"]["args"], ["--verbose", "a b"])
 
-
     def test_real_10k_js_group(self):
         path = self.d / "ten-thousand.jsonl"
         path.write_text(jsonlines([dict(group="g" + str(i % 5), value=i) for i in range(10000)]))
@@ -2807,8 +2782,6 @@ class Explorer(unittest.TestCase):
         self.see("transformed", "Record #10000 of 10000", "value.*9999", "doubled.*19998")
         self.keys("Escape", "Tab", "j")
         self.see("totals", *(rf"2000\s+g{i}\b" for i in range(5)))
-
-
 
     def test_growing_input_cancel(self):
         # The file was small when we opened it. Another writer appended to
@@ -2874,7 +2847,6 @@ class Explorer(unittest.TestCase):
         self.keys("Escape")
         self.see("retained", "orders.csv", "totable.*5L cached", "Paris")
         self.assertEqual(self.active()["pipeline"], before["pipeline"])
-
 
     def test_growing_input_accept(self):
         self.start("-p", "!head -n 2 | totable", "events.jsonl")
@@ -2955,7 +2927,6 @@ class Explorer(unittest.TestCase):
         self.keys("k")
         self.see("safe", "sort.*cached", "2/3", "Paris")
 
-
     def test_large_prompt_long_path(self):
         folder = self.d / ("東京 archive " * 8 + "west")
         folder.mkdir()
@@ -2990,7 +2961,6 @@ class Explorer(unittest.TestCase):
         self.see("guard", "head.*stale", "press r")
         self.keys("r")
         self.see("ran", "events.jsonl", "totable.*4L cached", "Paris")
-
 
     def test_schema_alignment_and_spotlight(self):
         # Three different percentage widths, a wide field name and a key
@@ -3031,7 +3001,6 @@ class Explorer(unittest.TestCase):
         self.keys("Enter", "c", "Enter")
         self.see("groups", "collate.*4 cached", "4 records")
 
-
     def test_real_50k_js_filter(self):
         data = self.d / "readings.jsonl"
         data.write_text(jsonlines([{"x": i} for i in range(50000)]))
@@ -3045,7 +3014,6 @@ class Explorer(unittest.TestCase):
         self.log("seconds including help and autosave", round(time.monotonic() - start, 3))
         self.keys("Tab", "End", "Enter")
         self.see("last-value", "Record #25000 of 25000", "49999")
-
 
     def test_chart_label_cells(self):
         labels = ["中央駅", "Malmo", "서울역", "e\u0301te\u0301", "Montréal"]
@@ -3087,7 +3055,6 @@ class Explorer(unittest.TestCase):
         self.assertEqual(raw, (self.sessions / saved["sessionId"] / "cache" /
                                self.tokens()[self.active()["pipeline"]["cursorStageId"]]).read_bytes())
 
-
     def test_remember_draft_at_size_prompt(self):
         self.start("-p", "!head -n 2 | sort -k city", "events.jsonl")
         self.see("original", "sort.*2 cached", "Paris", "東京")
@@ -3114,7 +3081,6 @@ class Explorer(unittest.TestCase):
         self.keys("totable", "Enter", "Enter")
         self.see("done", "4/4", "totable.*4L cached", "undo 3", "Paris")
 
-
     def test_draft_size_prompt_resets_preview_permission(self):
         program = self.d / "once"
         program.write_text('#!/bin/sh\necho "$1" >> started\nhead -n 2\n')
@@ -3135,7 +3101,6 @@ class Explorer(unittest.TestCase):
         self.see("result", "once.*2 cached", "Paris", "東京")
         self.assertEqual((self.d / "started").read_text(), "typed once\n" * 2)
 
-
     def test_chart_label_outside_page(self):
         rows = [dict(station="大阪駅構内", changes=5)]
         rows.extend(dict(station=f"S{i:03}", changes=i % 8 + 1) for i in range(1, 410))
@@ -3147,7 +3112,6 @@ class Explorer(unittest.TestCase):
         self.keys("Tab", "End")
         last = self.see("bottom", "S409  █", "410/410", absent=("大阪駅構内",))
         self.assertEqual(bar, next(line.index("█") for line in last.splitlines() if "S409" in line))
-
 
     @unittest.skipUnless(os.name == "posix", "Unix process groups")
     def test_cancel_stage_process_group(self):
@@ -3184,7 +3148,6 @@ class Explorer(unittest.TestCase):
                 except BlockingIOError:
                     self.assertLess(time.monotonic(), until, "child retained its open files")
                     time.sleep(.035)
-
 
     def test_chart_multi_series_padding(self):
         rows = [
@@ -3223,7 +3186,6 @@ class Explorer(unittest.TestCase):
         self.quit()
         self.start("-s", self.active()["sessionId"])
         verify("again", "tochart.*12L cached", 1)
-
 
     def test_quick_count_column(self):
         (self.d / "counts.jsonl").write_text(jsonlines([{"count": v} for v in (7, 7, 9)]))
@@ -3409,6 +3371,48 @@ class Explorer(unittest.TestCase):
             token = self.tokens()[self.active_stages()[0]["id"]]
             result = (self.sessions / saved["sessionId"] / "cache" / token).read_text()
             self.assertEqual([r[field] for r in map(json.loads, result.splitlines())], list(values))
+
+    def test_multiplex_key_language_text(self):
+        prefix = "multiplex --lang js --dlkey 'odd={{count}}%2' "
+        self.start("-p", prefix + "recs-tocsv -k count", self.group_input())
+        self.see("csv", "multiplex.*6L cached", "6 lines · text", "count", absent=("Invalid JSON",))
+        self.assertIn("recs-tocsv -k count", self.compare_exports())
+        self.keys("e", "C-u", "--lang js -K 'odd={{count}}%2' -- recs collate -a count", "C-e")
+        self.see("draft", "Output preview · 2 rows", "count", "odd")
+        self.keys("Enter")
+        self.see("legacy", "2 records · table", "odd")
+        self.assertIn("recs-collate --lang js -a count", self.compare_exports())
+
+    def test_multiplex_key_language_export(self):
+        program = "multiplex --lang js --dlkey 'odd={{count}}%2' recs-collate -a count"
+        self.start("-p", program, self.group_input())
+        self.see("original", "multiplex.*2 cached", "odd")
+        self.assertIn("recs-collate --lang js -a count", self.compare_exports())
+
+    def test_multiplex_key_language_independent(self):
+        program = "multiplex --lang=js -K 'odd={{count}}%2' -- recs grep --lang fast '{{count}} > 3'"
+        self.start("-p", program, self.group_input(), size=(150, 35))
+        self.see("filter", "multiplex.*2 cached", "odd", "Rome", "Perth", absent=("Tokyo",))
+        export = self.compare_exports()
+        self.assertIn("recs multiplex --lang js -K", export)
+        self.assertIn("recs-grep --lang fast", export)
+        self.keys("e", "C-u", "-k thread -l js recs-tocsv -k count", "Enter")
+        self.see("alias", "multiplex.*6L cached", "6 lines · text")
+        self.assertIn("multiplex --lang js -k thread recs-tocsv", self.compare_exports())
+
+    def test_multiplex_key_language_defaults(self):
+        program = "multiplex --dlkey='odd={{count}}%2' -- recs xform 'r.set(\"out\",r.get(\"count\")+1)'"
+        self.start("-p", program, self.group_input(), size=(146, 40))
+        self.see("both", "multiplex.*4 cached", "odd", "out", "Rome", absent=("ERROR",))
+        export = self.compare_exports()
+        self.assertIn("multiplex --lang js --dlkey ", export)
+        self.assertIn("recs-xform --lang js", export)
+        self.quit()
+        self.start("-s", self.active()["sessionId"])
+        self.see("reopened", "4 records · table", "odd", "out")
+        self.keys("e", "C-u", "--ke=thread -- recs tocsv -k host", "Enter")
+        self.see("alias", "6 lines · text", "host")
+        self.assertIn("multiplex --key thread recs-tocsv -k host", self.compare_exports())
 
 
 if __name__ == "__main__":

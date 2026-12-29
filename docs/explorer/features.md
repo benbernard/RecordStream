@@ -71,6 +71,8 @@ For a pivot table, `toptable -x state -y priority -v count` renders text. Add `-
 
 To run the same operation separately for each group, use `multiplex -k thread recs-topn -n 1`. This returns the first record of each thread. A formatter such as `multiplex -k thread recs-tocsv -k host,count` displays the CSV lines for each group. Older Explorer stages using `-- recs topn` or just `topn` remain editable. Explorer uses `recs-topn` in both execution and the exported script.
 
+A grouping expression and its child operation have independent language settings. For example, `multiplex --lang js --dlkey 'odd={{count}}%2' recs-grep --lang fast '{{count}} > 3'` groups by parity in JavaScript, then filters each group using the native expression evaluator. Explorer supplies `--lang js` for an unqualified grouping expression or snippet.
+
 Press `Enter` on a row to explore the full record. Fold nested arrays or objects with `Space`, compare neighboring records with `h` / `l`, or copy one value with `y`. `v` opens a temporary copy of the entire selected stage in `$EDITOR`, defaulting to `vim`. Closing the editor brings you back to Explorer and discards the copy.
 
 ### Work from a field
