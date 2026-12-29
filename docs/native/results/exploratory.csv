@@ -13829,3 +13829,207 @@ id,command,at_review,replay,classification,reason
 28/fg/11,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
 28/fg/13,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
 28/fg/18,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/a/3,collate,out+rc+err,match,fixed,matches on replay
+29/a/4,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/a/5,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/a/28,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/a/33,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/a/36,collate,out+rc,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/a/38,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/a/39,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/a/58,collate,out+rc+err,match,fixed,matches on replay
+29/a/72,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/a/75,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/a/76,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/a/77,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/a/80,toptable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/b/1,collate,out+rc+err,match,fixed,matches on replay
+29/b/5,collate,out+rc+err,match,fixed,matches on replay
+29/b/16,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/b/21,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/b/22,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/b/30,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/b/32,collate,out+rc+err,out+rc+err,open bug,"reference timed out on nested snippet delimiters, native exited with status 1"
+29/b/40,collate,out,out,intended,mode tie
+29/b/45,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/b/47,collate,out,match,fixed,matches on replay
+29/b/61,collate,out+rc+err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/b/62,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/b/65,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/b/66,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/b/67,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/b/69,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/b/70,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/b/71,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/b/73,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/b/74,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/b/75,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/b/76,SH,out,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/b/77,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/c/6,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/c/10,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/c/11,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/c/15,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/c/16,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/c/21,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/c/22,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/c/23,fromcsv,out+err,out+err,intended,Unicode CSV data and BOM handling
+29/c/24,fromcsv,err,err,intended,valid UTF-8 output without a Perl wide character warning
+29/c/35,fromsplit,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/c/42,fromre,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/c/43,fromre,out,out,intended,match capital letters by Unicode category
+29/c/61,fromjsonarray,out+rc+err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/c/64,fromxml,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/c/65,fromxml,out,match,fixed,matches on replay
+29/c/66,fromxml,out,out,intended,emit Unicode text as UTF-8
+29/c/71,SH,out,out,intended,emit Unicode text as UTF-8
+29/c/72,SH,out,out,intended,emit Unicode text as UTF-8
+29/c/73,SH,out,out,open bug,"CSV error status 25 in Perl, 255 in native; also Unicode text"
+29/c/74,SH,out,out,open bug,"CSV error status 25 in Perl, 255 in native; also Unicode text"
+29/c/75,SH,out,out,intended,emit Unicode text as UTF-8
+29/c/76,SH,out,out,intended,emit Unicode text as UTF-8
+29/c/77,SH,out,out,intended,emit Unicode text as UTF-8
+29/c/78,SH,out,out,intended,emit Unicode text as UTF-8
+29/c/79,SH,out,out,intended,emit Unicode text as UTF-8
+29/d/1,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/2,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/4,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/5,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/8,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/9,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/10,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/11,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/12,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/13,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/15,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/18,totable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/26,totable,out+err,out+err,intended,display width for combining and wide characters
+29/d/27,tocsv,out,out,intended,same output except process addresses in reference labels
+29/d/28,tocsv,out,out,intended,same output except process addresses in reference labels
+29/d/29,tocsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/30,tocsv,out,out,intended,same output except process addresses in reference labels
+29/d/32,tocsv,out,out,intended,same output except process addresses in reference labels
+29/d/33,tocsv,out,out,intended,same output except process addresses in reference labels
+29/d/40,toprettyprint,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/41,toprettyprint,out,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/42,tohtml,out,out,intended,same output except process addresses in reference labels
+29/d/44,tohtml,out,out,intended,same output except process addresses in reference labels
+29/d/45,toptable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/46,toptable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/47,toptable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/48,toptable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/49,toptable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/50,toptable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/51,toptable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/52,toptable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/54,toptable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/56,toptable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/62,join,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/65,join,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/67,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/68,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/69,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/70,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/71,collate,out,out,intended,mode tie
+29/d/73,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/80,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/82,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/84,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/85,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/86,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/87,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/90,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/92,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/93,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/103,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/105,collate,out,out,intended,order of key group fields follows Perl hash order
+29/d/106,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/108,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/109,SH,out,out,intended,same output except process addresses in reference labels
+29/d/110,SH,out,out,intended,"late sort error now has no output, other commands in this probe use reference addresses as keys or numbers"
+29/d/111,SH,out,out,intended,"memory addresses in arithmetic, order or column width"
+29/d/112,SH,out,out,intended,same output except process addresses in reference labels
+29/d/113,SH,out,out,intended,"memory addresses in arithmetic, order or column width"
+29/d/114,SH,out,out,intended,same output except process addresses in reference labels
+29/d/115,SH,out,out,intended,same output except process addresses in reference labels
+29/d/116,SH,out,out,intended,"memory addresses in arithmetic, order or column width"
+29/d/117,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/d/118,SH,out,out,intended,"late sort error now has no output, other commands in this probe use reference addresses as keys or numbers"
+29/d/119,SH,out,out,intended,same output except process addresses in reference labels
+29/d/120,SH,out,out,intended,same output except process addresses in reference labels
+29/e/1,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/e/3,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/e/4,SH,out,out,intended,emit Unicode text as UTF-8
+29/e/5,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/e/6,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/e/8,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/e/17,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/e/21,SH,out,out,intended,"forked Perl stages repeat the chain description, native describes the chain once"
+29/e/22,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/e/23,SH,files,match,fixed,matches on replay
+29/e/24,SH,out,out,intended,"reject malformed UTF-8 with status 2, streamed output may include earlier valid rows"
+29/e/25,SH,out,out,intended,"reject invalid UTF-8 in data and snippet files, XML bare URI fails to open for both"
+29/e/26,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/e/28,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/e/29,xform,out,out,intended,same output except process addresses in reference labels
+29/e/30,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/e/31,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/e/32,xform,err,err,intended,valid UTF-8 output without a Perl wide character warning
+29/e/33,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/e/34,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/e/37,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/e/39,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/fa/1,SH,out+err,match,fixed,matches on replay
+29/fa/2,SH,out+err,match,fixed,matches on replay
+29/fa/3,SH,out+err,match,fixed,matches on replay
+29/fa/4,SH,out+err,match,fixed,matches on replay
+29/fa/5,SH,out,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/fa/6,SH,out,match,fixed,matches on replay
+29/fa/7,SH,out+err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/fa/8,SH,out,out,intended,order of key group fields follows Perl hash order
+29/fa/9,SH,out+files,out,intended,"reject a non-UTF-8 snippet file with status 2, failed query file and invalid chain now match"
+29/fb/1,SH,out+err,out,intended,"all aliases evaluated, only the winner of a five-way mode tie differs"
+29/fb/2,SH,out+err,out,intended,"all aliases evaluated, only the winner of a five-way mode tie differs"
+29/fb/3,SH,out+err,out,intended,"all aliases evaluated, only the winner of a five-way mode tie differs"
+29/fb/4,SH,out+err,match,fixed,matches on replay
+29/fb/5,SH,out+err,match,fixed,matches on replay
+29/fb/6,SH,out,out,intended,order of key group fields follows Perl hash order
+29/fb/7,SH,out,out,intended,order of key group fields follows Perl hash order
+29/fb/8,collate,out+rc+err,out+rc+err,open bug,"reference timed out on nested snippet delimiters, native exited with status 1"
+29/fb/9,SH,out,out,intended,emit Unicode text as UTF-8
+29/fb/10,SH,out,out,intended,emit Unicode text as UTF-8
+29/fb/11,SH,out,out,intended,emit Unicode text as UTF-8
+29/fb/12,SH,out,out,intended,emit Unicode text as UTF-8
+29/fb/13,SH,out,out,intended,emit Unicode text as UTF-8
+29/fb/14,SH,out,out,intended,emit Unicode text as UTF-8
+29/fb/15,SH,out,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/fb/16,SH,out,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/fb/17,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/fb/18,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/fb/21,SH,out,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/fb/22,SH,out,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/fb/23,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/fb/24,SH,out+err,match,fixed,matches on replay
+29/fb/25,SH,out,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/fb/26,SH,out+err,match,fixed,matches on replay
+29/fb/27,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/fb/28,SH,out,match,fixed,matches on replay
+29/fc/1,SH,out+err,match,fixed,matches on replay
+29/fc/2,SH,out+err,match,fixed,matches on replay
+29/fc/3,SH,out+err,match,fixed,matches on replay
+29/fc/4,SH,out+err,match,fixed,matches on replay
+29/fc/5,SH,out,out,intended,emit Unicode text as UTF-8
+29/fc/6,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/fd/1,SH,out+err,match,fixed,matches on replay
+29/fd/2,SH,out+err,match,fixed,matches on replay
+29/fd/3,SH,out,out,intended,same output except process addresses in reference labels
+29/fd/4,SH,out+files+err,out+files+err,intended,"decode a split character, reject invalid bytes, roll back SQLite, pipeline counts only the valid prefix"
+29/fd/5,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/fd/6,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/fd/7,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/fd/8,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/fd/9,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/fd/10,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/fd/11,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/fd/12,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+29/fd/13,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"

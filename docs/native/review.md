@@ -1408,6 +1408,70 @@ Corrected probes covered the valid invocation. SQLite and a three-record
 multiplex pipeline were exercised. The review excluded database servers,
 feeds, packet capture, process listing, rendered graphs and other platforms.
 
+### Twenty-ninth independent review
+
+A new black-box review tested
+[0c4b62c](https://github.com/benbernard/RecordStream/tree/0c4b62cb58305f7bf49baac9e4d2b3675f14a74e)
+(SHA-256 `d239fa0026f0b7bb86bd5eadc59422c97cbe3625fefca6e6da488211e1428ad7`)
+against Perl and TypeScript. The reviewer saw the subjects of five
+commits but read no implementation or patches. Seed 529556176 produced
+395 initial comparisons and 61 follow-ups. Of 456 comparisons, 92 differed
+from Perl in output, status or generated files and 112 only in diagnostics.
+TypeScript differed from Perl in 401. Some comparisons ran up to 38 commands.
+
+The reviewer found **no high and four medium issues**. The two high
+fixes from review 28 held up on fresh inputs. Two of the four medium
+findings extended defects from that review.
+
+| Cases | Finding | Change |
+|---:|---|---|
+| 15 | Aliases such as `_sum` failed after a statement or inside a callback. | Install the same aliases when Perl evaluates the surrounding program and when it invokes a captured callback. |
+| 7 | A final comment, a quote inside a comment or an end marker could invalidate a program. | Ignore keys inside comments and terminate setup at a Perl end marker. |
+| 3 | Selecting an inject or map-reduce fold with a list, conditional block, `//` or `\|\|` could fail. | Evaluate control flow with Perl and bind the callbacks from the resulting plan. |
+| 1 | A script hit both the comment and fold bugs. | Check both expressions in the same replay. |
+| 8 | XML mixed with CDATA could appear under `value` in place of `content`. Entity references could lose surrounding spaces and newlines. | Keep plain text and adjacent references together and distinguish them from separate CDATA nodes. |
+
+On [bfaf314](https://github.com/benbernard/RecordStream/tree/bfaf3142467a8d694b3712206b9c6da3d2301e31),
+all four medium issues were corrected in the 34 affected comparisons.
+Nineteen matched exactly, six differed only in diagnostic text and nine
+still showed the expected differences. Three selected a different winner
+of a five-way mode tie. Five emitted UTF-8 and one printed different
+reference addresses. The replay wrapper uses a separate directory per
+build and checks its executable path. An intermediate replay that had
+reused an old wrapper was discarded. Across four Perl configurations,
+all 1,774 targeted comparisons passed.
+
+Other changes cover a late invalid sort key, a pretty-printer error
+after a partial row, option ordering in `fromjsonarray`, fractional
+variance and callbacks that never run. A sort with a potentially invalid
+nested tie-breaker stages its output, spilling beyond 1 MiB. A failed
+legacy `fromdb` with a late table option again leaves the empty SQLite
+file. The file shorthand still opens read-only. The `todb --bogus`
+probe from review 28 now matches apart from diagnostic text. The CSV
+suite now uses
+the selected Perl backend for loose multiline input, including the two
+rows returned by Text::CSV_PP.
+
+The ledger classifies 23 of the 204 differences as fixed, 55 as
+intended and 126 as open. Of those open cases, 122 differ only in
+diagnostic text. Two scripts include an invalid CSV file where Perl
+exited with 25 and native with 255. Two nested snippet probes timed out
+in Perl but terminated in native. The reference provided no answer for
+those probes. Both timeouts count as open.
+
+Malformed UTF-8 stops processing with status 2, including in a snippet
+file. Previously emitted rows can survive and a JSON array can remain
+unclosed. SQLite rolled back, while a downstream pipeline stage counted
+only the valid prefix. In a separate probe the shell fork duplicated
+Perl's chain description. Native prints it once.
+
+The reviewer exercised 11 valid multiplex forms, a SQLite write and
+read, file and pipe input, a 3 MB field and a 1,500-record pipeline.
+Two invalid snippets and two commands with incorrect arguments covered
+only error handling. Perl's in-process chain can recurse when a record
+is passed directly to `fromcsv`. Native reports an error on this input.
+Use `fromcsv` at the start of a pipeline or after a shell pipe.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -1424,9 +1488,9 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Reviews ten through twenty-eight were replayed on `a4bb344`, `101edf1`,
+Reviews ten through twenty-nine were replayed on `a4bb344`, `101edf1`,
 `72326c7`, `a592fda`, `78bd2a7`, `33aa15a`, `c30d2a6`, `a0248a8`, `14fec1b`,
-`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c` and `0c4b62c` respectively.
+`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c` and `bfaf314` respectively.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -1461,6 +1525,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 26 | 36 | 29 | 89 |
 | 27 | 42 | 42 | 81 |
 | 28 | 39 | 40 | 122 |
+| 29 | 23 | 55 | 126 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes
