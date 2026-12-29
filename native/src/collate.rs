@@ -1440,6 +1440,10 @@ impl Cell {
             Sum if !x.is_null() => {
                 self.value = if self.value.is_null() {
                     x.into_owned()
+                } else if matches!(self.value, Value::PerlRef(_))
+                    || matches!(x.as_ref(), Value::PerlRef(_))
+                {
+                    crate::snippets::ChainPerl::operand("add", &self.value, &x)?
                 } else {
                     let bad =
                         self.value.warn_numeric("addition (+)") | x.warn_numeric("addition (+)");

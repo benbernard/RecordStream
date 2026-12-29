@@ -1353,6 +1353,25 @@ def cases(Case, tmp):
     ]):
         yield case(["chain", *steps], '{"s":"aa","n":8,"g":"x"}\n{"s":"bb","n":2,"g":"y"}\n{"s":"cc","n":6,"g":"x"}\n',
                    f"review thirty three live references {i}")
+    for i, steps in enumerate([
+        ["recs-xform", "{{p}}=qr/a,b/", "|", "recs-tocsv"],
+        ["recs-xform", "{{p}}=qr/z/", "|", "recs-totable"],
+        ["recs-xform", "{{p}}=qr/i/", "|", "recs-tojsonarray"],
+        ["recs-xform", "{{p}}=qr/i/", "|", "recs-collate", "-k", "p", "-a", "ct", "|", "recs-eval", "ref($r->{p})"],
+        ["recs-xform", 'use Math::BigInt; {{b}}=Math::BigInt->new(10)**20+{{n}}', "|", "recs-xform", '{{b}}="".($r->{b}*2)'],
+        ["recs-xform", 'use Math::BigInt; {{b}}=Math::BigInt->new("9007199254740993")', "|", "recs-collate", "-a", "t=sum,b",
+         "|", "recs-eval", '"".$r->{t}'],
+        ["recs-xform", 'use Math::BigInt; {{b}}=Math::BigInt->new(100)-int({{n}})', "|", "recs-sort", "--key", "b=n",
+         "|", "recs-eval", '$r->{s}." ".$r->{b}'],
+        ["recs-xform", 'use Scalar::Util qw(dualvar); {{d}}=dualvar(5,"five")', "|", "recs-xform",
+         '{{e}}=$r->{d}+1; {{f}}="$r->{d}"; delete $r->{d}'],
+        ["recs-xform", 'our $keep||={c=>0}; $keep->{c}++; {{k}}=$keep', "|", "recs-sort", "--key", "s", "|",
+         "recs-xform", '$r->{k}{c}+=10; {{v}}=$r->{k}{c}; delete $r->{k}'],
+        ["recs-xform", 'my $h={}; $h->{me}=$h; {{h}}=$h', "|", "recs-xform",
+         '{{ok}}=($r->{h}{me}{me}{me}==$r->{h})?1:0; delete $r->{h}'],
+    ]):
+        yield case(["chain", *steps], '{"s":"aa","n":8}\n{"s":"bb","n":2}\n{"s":"cc","n":6}\n',
+                   f"review thirty four Perl operands {i}")
     for key in ("u/n=-n", "u/n=n,u/a"):
         yield case(["chain", "recs-stream2table", "--field", "g", "|", "recs-sort", "-k", key,
                     "|", "recs-eval", 'ref({{u}})." ".{{u}}->get("n")'],
@@ -1525,6 +1544,9 @@ def cases(Case, tmp):
     if perl and subprocess.run(
         [perl, "-MApache::Log::Parser", "-e", "1"], capture_output=True
     ).returncode == 0:
+        yield case(["fromapache", "--strict", '[["|",[qw(rhost logname user datetime request status bytes vhost)],sub{1}]]'],
+                   'a|-|amy|[11/Mar/2026:08:15:02 +0000]|"GET /x HTTP/1.1"|200|5|web\n',
+                   "review thirty four empty regex separator match")
         for i, check in enumerate(["", ",sub{my $x=shift; defined($x->{vhost})}",
                                    ',sub{$_[0]{vhost} eq "web"}']):
             layout = r'[["\t",[qw(rhost logname user datetime request status bytes vhost)]'+check+'],"common"]'

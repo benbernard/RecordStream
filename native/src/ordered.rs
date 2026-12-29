@@ -1042,6 +1042,11 @@ fn ordered_snippet(cmd: &str, opts: &[String]) -> Option<Operation> {
     use std::collections::VecDeque;
     let fast_opts = crate::arguments::fast_options(opts);
     let fast = fast_opts.is_some();
+    // Later Perl expressions can consume overloaded objects or dualvars.
+    // Plan them in the existing interpreter before reading the stream.
+    if !fast && crate::snippets::ChainPerl::has_interpreter() {
+        return None;
+    }
     let opts = fast_opts.as_deref().unwrap_or(opts);
     let (mut after, mut before, mut context) = (0usize, 0usize, 0usize);
     let mut invert = false;
@@ -1173,7 +1178,11 @@ pub fn parse(args: &[String]) -> Option<Operation> {
                 if let Some(data) = line {
                     out.push(if first { b'[' } else { b',' });
                     first = false;
-                    out.extend_from_slice(data);
+                    if crate::json::is_internal() && data.contains(&b'\t') {
+                        crate::value::write_row(out, &decode(data, false)?).ok()?;
+                    } else {
+                        out.extend_from_slice(data);
+                    }
                     out.push(10);
                 } else {
                     if first {

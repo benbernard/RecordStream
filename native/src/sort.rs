@@ -63,6 +63,9 @@ pub struct Sort {
 }
 
 impl Sort {
+    pub fn flat_keys(&self) -> bool {
+        !self.fields.is_empty() && self.fields.iter().all(|f| !f.all && !f.name.contains('/'))
+    }
     pub fn parse(args: &[String]) -> Option<Self> {
         let mut it = args.iter();
         let mut reverse = false;

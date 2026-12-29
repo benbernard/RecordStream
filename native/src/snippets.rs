@@ -1253,9 +1253,42 @@ type Interpreter = std::rc::Rc<std::cell::RefCell<Worker>>;
 pub(crate) struct ChainPerl(std::rc::Rc<std::cell::RefCell<Option<Interpreter>>>);
 thread_local! {
     static EPOCH:std::cell::Cell<u64>=const {std::cell::Cell::new(0)};
+    static RUNNING: std::cell::RefCell<VecDeque<ChainPerl>>=const {std::cell::RefCell::new(VecDeque::new())};
     static SEGMENT: std::cell::RefCell<Option<ChainPerl>>=const { std::cell::RefCell::new(None) };
 }
 impl ChainPerl {
+    pub(crate) fn running<T>(segments: VecDeque<Self>, run: impl FnOnce() -> T) -> T {
+        crate::value::RESOLVE.get_or_init(|| Self::operand);
+        let prior = RUNNING.replace(segments);
+        let result = run();
+        drop(RUNNING.replace(prior));
+        result
+    }
+    pub(crate) fn next_segment() {
+        drop(RUNNING.with_borrow_mut(VecDeque::pop_front));
+    }
+    pub(crate) fn has_interpreter() -> bool {
+        Self::current().is_some_and(|s| s.0.borrow().is_some())
+    }
+    // Only the interpreter holding a reference can apply Perl overloads.
+    // A shell pipe ends its lifetime, just as it ends the key bindings.
+    pub(crate) fn operand(op: &str, a: &Value, b: &Value) -> io::Result<Value> {
+        let vm = RUNNING
+            .with_borrow(|stages| stages.front()?.0.borrow().clone())
+            .ok_or_else(|| io::Error::other("Perl operand outside its chain"))?;
+        let mut worker = vm
+            .try_borrow_mut()
+            .map_err(|_| io::Error::other("recursive Perl operand"))?;
+        let mut result = worker.exchange(&Row::from([
+            ("operand".into(), op.into()),
+            ("a".into(), a.clone()),
+            ("b".into(), b.clone()),
+        ]))?;
+        if let Some(error) = result.get("error") {
+            return Err(io::Error::other(error.text()));
+        }
+        Ok(result.remove("value").unwrap_or_default())
+    }
     pub(crate) fn next_record() {
         EPOCH.set(EPOCH.get().wrapping_add(1));
     }
@@ -1301,6 +1334,7 @@ pub struct Runner {
     options: Options,
     vm: Interpreter,
     scope: u64,
+    linked: bool,
     before: VecDeque<Row>,
     pending: VecDeque<(Row, String)>,
     line: u64,
@@ -1340,6 +1374,7 @@ impl Runner {
             options,
             vm,
             scope,
+            linked: false,
             source: None,
             before: VecDeque::new(),
             pending: VecDeque::new(),
@@ -1362,6 +1397,18 @@ impl Runner {
             self.vm.clone(),
             id,
         ))
+    }
+    pub fn link(&mut self, next: bool) -> bool {
+        let perl = self.options.language == Language::Perl
+            && !self.options.typescript
+            && self.options.filename.is_none()
+            && !self.has_window()
+            && matches!(
+                self.options.mode.as_str(),
+                "xform" | "grep" | "eval" | "assert"
+            );
+        self.linked = perl && next;
+        perl
     }
     pub fn has_window(&self) -> bool {
         self.options.before != 0 || self.options.after != 0
@@ -1468,6 +1515,9 @@ impl Runner {
             ("filename".into(), filename.into()),
             ("line".into(), self.line.into()),
         ]);
+        if self.linked {
+            context.insert("linked".into(), true.into());
+        }
         // Perl omits both window arguments when no window was requested.
         if o.mode == "xform" && (o.language != Language::Perl || o.before > 0 || o.after > 0) {
             context.insert(

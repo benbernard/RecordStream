@@ -6,6 +6,10 @@ thread_local! {
     static INTERNAL_INPUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+pub(crate) fn is_internal() -> bool {
+    INTERNAL_INPUT.get()
+}
+
 // Only consume type tags in frames emitted by our own record encoders.
 pub(crate) fn internal_input<T>(enabled: bool, run: impl FnOnce() -> T) -> T {
     let outer = INTERNAL_INPUT.replace(enabled);

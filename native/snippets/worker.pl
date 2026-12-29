@@ -161,7 +161,14 @@ my $init=$codec->decode(read_request());
     # User objects, compiled regexes and code references cannot be
     # round-tripped through JSON. A private handle keeps the original
     # live in this interpreter, even across a native sort or aggregate.
-    our $carry;
+    our ($carry,$linked,%nested);
+    sub keep_nested {
+        my ($row)=@_;
+        return unless ref($row) eq 'HASH' || ref($row) eq 'App::RecordStream::Record';
+        for my $field (values %$row) {
+            $nested{Scalar::Util::refaddr($field)}=1 if ref($field) eq 'ARRAY' || ref($field) eq 'HASH';
+        }
+    }
     my ($serial,$epoch,%held,%ids);
     sub new_epoch {
         return if defined($epoch) && $epoch == $_[0];
@@ -174,7 +181,8 @@ my $init=$codec->decode(read_request());
     }
     sub object_to_json {
         my ($self,$v)=@_;
-        if ($carry && ref($v) && ref($v) !~ /^(?:HASH|ARRAY|App::RecordStream::Record|JSON::PP::Boolean)$/) {
+        if ($carry && ref($v) && ($nested{Scalar::Util::refaddr($v)} ||
+             ref($v) !~ /^(?:HASH|ARRAY|App::RecordStream::Record|JSON::PP::Boolean)$/)) {
             my $addr=Scalar::Util::refaddr($v);
             my $id=$ids{$addr} //= ++$serial;
             $held{$id}=$v;
@@ -189,6 +197,11 @@ my $init=$codec->decode(read_request());
             return $v ? "true\t" : "false\t";
         }
         if (defined($v) && !ref($v)) {
+            if ($linked && Scalar::Util::isdual($v)) {
+                my $id=++$serial;
+                $held{$id}=$v;
+                return qq{"$id"\t};
+            }
             my $flags=B::svref_2object(\$v)->FLAGS;
             if (($flags & B::SVf_NOK()) && !($flags & (B::SVf_POK() | B::SVf_IOK()))) {
                 my $token=sprintf('%.17g',$v);
@@ -661,6 +674,19 @@ while(1){
         }
         $$slot=RecsStageJSON::restore($$slot);
     }
+    if (my $op=$q->{operand}) {
+        my ($a,$b)=@{$q}{qw(a b)};
+        my $value=eval {
+            if ($op eq 'add') { $a+$b }
+            elsif ($op eq 'text') { "$a" }
+            elsif ($op eq 'number') { my $n=0+$a; "$n" }
+            else { $a }
+        };
+        my $error=$@;
+        local $RecsStageJSON::carry=$op eq 'add';
+        send_result($error ? {error=>$error} : {value=>$value});
+        next;
+    }
     for my $path (@{delete($q->{record_paths}) || []}) {
         my $slot=$q;
         for my $k (@$path) {
@@ -778,5 +804,13 @@ while(1){
         $reply->{value_octets}=1;
     }
     local $RecsStageJSON::carry=$q->{preserve_refs};
+    local $RecsStageJSON::linked=$q->{linked};
+    local %RecsStageJSON::nested;
+    if ($q->{linked}) {
+        for my $field (qw(r value output input)) {
+            my $v=$reply->{$field};
+            RecsStageJSON::keep_nested($_) for ref($v) eq 'ARRAY' ? @$v : ($v);
+        }
+    }
     send_result($reply);
 }

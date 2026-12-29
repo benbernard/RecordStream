@@ -9,6 +9,16 @@ use std::{
 };
 pub type Row = BTreeMap<String, Value>;
 
+// The standalone parser benchmark has no interpreter. Only a running
+// chain can supply a resolver for its private references.
+type Resolver = fn(&str, &Value, &Value) -> io::Result<Value>;
+pub(crate) static RESOLVE: OnceLock<Resolver> = OnceLock::new();
+fn operand(op: &str, a: &Value, b: &Value) -> io::Result<Value> {
+    RESOLVE
+        .get()
+        .ok_or_else(|| io::Error::other("missing Perl evaluator"))?(op, a, b)
+}
+
 // Set once at dispatch, before any workers bind a pattern to the first row.
 pub static TYPESCRIPT: OnceLock<bool> = OnceLock::new();
 
@@ -153,7 +163,10 @@ impl Value {
             Self::Bool(b) | Self::Comparison(b) => Number::Int(i128::from(*b)),
             Self::Null => Number::Float(0.),
             Self::String(s) => Number::coerce(s),
-            Self::PerlRef(_) | Self::Array(_) | Self::Object(_) | Self::Record(_) => {
+            Self::PerlRef(_) => operand("number", self, &Self::Null)
+                .map(|n| n.num())
+                .unwrap_or(Number::Float(0.)),
+            Self::Array(_) | Self::Object(_) | Self::Record(_) => {
                 Number::Int(self.identity() as i128)
             }
         }
@@ -192,7 +205,9 @@ impl Value {
             Self::Number(n) => n.to_string(),
             Self::Literal(pair) => pair.0.to_string(),
             Self::String(s) => s.clone(),
-            Self::PerlRef(id) => format!("REF({id})"),
+            Self::PerlRef(_) => operand("text", self, &Self::Null)
+                .map(|s| s.text())
+                .unwrap_or_default(),
             Self::Array(_) => format!("ARRAY(0x{:x})", self.identity()),
             Self::Record(_) => format!("App::RecordStream::Record=HASH(0x{:x})", self.identity()),
             Self::Object(_) => format!("HASH(0x{:x})", self.identity()),
@@ -204,7 +219,8 @@ impl Value {
     fn encode<const WIRE: bool>(&self, out: &mut impl Write) -> io::Result<()> {
         match self {
             Self::PerlRef(id) if WIRE => write!(out, "\"{id}\"\t"),
-            Self::Null | Self::PerlRef(_) => out.write_all(b"null"),
+            Self::PerlRef(_) => operand("json", self, &Self::Null)?.write(out),
+            Self::Null => out.write_all(b"null"),
             // An unescaped tab is whitespace in JSON. Private encoders
             // never emit it elsewhere. Input files never opt into tags.
             Self::Comparison(b) if WIRE => out.write_all(if *b { b"true\t" } else { b"false\t" }),

@@ -144,9 +144,9 @@ fn strict_tokens<'a>(mut words: impl Iterator<Item = &'a str>) -> Vec<String> {
     let mut tokens = Vec::with_capacity(10);
     while let Some(word) = words.next() {
         let mut item = word.to_owned();
-        if let Some(close) = match word.as_bytes()[0] {
-            b'"' => Some('"'),
-            b'[' => Some(']'),
+        if let Some(close) = match word.as_bytes().first().copied() {
+            Some(b'"') => Some('"'),
+            Some(b'[') => Some(']'),
             _ => None,
         } {
             let complete = |s: &str| {

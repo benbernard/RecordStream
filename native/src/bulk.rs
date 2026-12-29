@@ -29,7 +29,7 @@ struct Table {
 fn table_text(row: &Row, key: &str) -> String {
     let v = crate::expr::lookup(row, key).unwrap_or(&Value::Null);
     match v {
-        Value::Bool(_) | Value::Object(_) | Value::Array(_) => v.to_string(),
+        Value::Bool(_) | Value::Object(_) | Value::Array(_) | Value::PerlRef(_) => v.to_string(),
         _ => scalar(v).unwrap(),
     }
 }
@@ -204,6 +204,9 @@ pub struct Bulk {
     file: Option<String>,
 }
 impl Bulk {
+    pub fn flat_sort(&self) -> bool {
+        matches!(&self.kind,Kind::Sort(s) if s.flat_keys())
+    }
     pub fn parse(args: &[String]) -> Option<Self> {
         let cmd = args[0].as_str();
         if !matches!(cmd, "sort" | "collate" | "multiplex" | "totable") {

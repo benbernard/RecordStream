@@ -457,6 +457,7 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
         writeln!(out, "Chain Starts with:")?
     }
     let mut perl = ChainPerl::default();
+    let mut segments = std::collections::VecDeque::new();
     for (i, stage) in args.split(|s| s == "|").enumerate() {
         let Some(name) = stage.first() else {
             if !ts && i > 0 {
@@ -530,7 +531,7 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
             } else {
                 stage.to_vec()
             };
-            perl = ChainPerl::default();
+            segments.push_back(std::mem::take(&mut perl));
             stages.push(Stage::Program(command, tempfile::tempfile()?, None));
             current = Rc::new(RefCell::new("-".to_owned()));
             continue;
@@ -692,6 +693,16 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
             None => stage,
         });
     }
+    // An adjacent Perl stage can use the original nested references.
+    // A flat sort can rearrange these records without opening a container.
+    let mut linked = false;
+    for stage in stages.iter_mut().rev() {
+        linked = match stage {
+            Stage::Script(r) => r.link(linked),
+            Stage::Deferred(b, _) if b.flat_sort() => linked,
+            _ => false,
+        };
+    }
     // In a row-at-a-time chain the last consumer has returned before
     // the next input row. Other operators can retain handles past EOF
     // (for instance in a sort run or a look-ahead window).
@@ -715,20 +726,22 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
     }) {
         perl.streaming();
     }
-    drop(perl);
+    segments.push_back(perl);
     if dry {
         return Ok(0);
     }
-    crate::expr::in_chain(ts, || {
-        run_chain(
-            stages,
-            (files, source),
-            csv_source,
-            array_source,
-            out,
-            ts,
-            SharedInput::new(!ts && args.iter().any(|s| SharedInput::needed(s))),
-        )
+    ChainPerl::running(segments, || {
+        crate::expr::in_chain(ts, || {
+            run_chain(
+                stages,
+                (files, source),
+                csv_source,
+                array_source,
+                out,
+                ts,
+                SharedInput::new(!ts && args.iter().any(|s| SharedInput::needed(s))),
+            )
+        })
     })
 }
 
@@ -893,6 +906,7 @@ fn finish_chain(
         let typed = !matches!(stage, Stage::Program(..));
         if !typed {
             SHELL_OUTPUT.set(destination(stages)?);
+            ChainPerl::next_segment();
             crate::expr::reset_chain_keys();
         }
         parent &= typed;
