@@ -167,8 +167,10 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
             return Ok(1);
         }
     }
-    if !ts && command == "multiplex" && arguments::invalid_multiplex_child(flags) {
-        return Ok(255);
+    if !ts && command == "multiplex" {
+        if let Some(code) = arguments::multiplex_error(flags) {
+            return Ok(code);
+        }
     }
     if !ts
         && command == "multiplex"

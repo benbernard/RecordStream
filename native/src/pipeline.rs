@@ -490,8 +490,10 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
                 continue;
             }
         }
-        if !ts && cmd[0] == "multiplex" && crate::arguments::invalid_multiplex_child(&cmd[1..]) {
-            return Ok(255);
+        if !ts && cmd[0] == "multiplex" {
+            if let Some(code) = crate::arguments::multiplex_error(&cmd[1..]) {
+                return Ok(code);
+            }
         }
         if ts
             && !name.starts_with("recs-")
@@ -536,7 +538,7 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
         // Only the head reads files. Later operations may have unused
         // positional filenames left after option parsing. Never open them.
         if i > 0 && !ts {
-            crate::arguments::discard_table_files(&mut cmd);
+            crate::arguments::discard_stage_files(&mut cmd);
         }
         let mut parsed = Stage::parse(&cmd);
         if i > 0 && !ts && cmd[0] != "join" {

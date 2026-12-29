@@ -387,6 +387,14 @@ def cases(Case, tmp):
         for child in (["recs-sort", "-k", "net=n"], ["recs-collate", "-a", "sum,net"]):
             yield case(["chain", "recs-xform", code, "|", *child], aliases,
                        f"review ten chain binding {n} {child[0]}")
+    yield case(["chain", "recs-grep", "{{net}}||1", "|", "recs-flatten", "net"],
+               aliases, "review ten flatten ignores downstream file")
+    for n, child in enumerate([["grep", "a"], ["wc", "-l"], [], ["recs-nosuch"]]):
+        yield case(["multiplex", "-k", "s", *child], pair, f"review ten invalid child {n}")
+    for args in [["tohtml", "--keys", "a", "--pretty", "--rowattributes", "class=x"],
+                 ["toprettyprint", "--1", "--nested", "-k", "a"],
+                 ["frommultire", "--start", "m=(.*)", "--re", "s=(.*)"]]:
+        yield case(args, pair, "review ten positional operand " + args[0])
     skipped = ('{"id":1,"error_count":7}\n{"id":2,"error_count":0,"error":9}\n'
                '{"id":3,"error_count":0}\n{"id":4,"error_count":1,"error":8}\n')
     for n, args in enumerate([

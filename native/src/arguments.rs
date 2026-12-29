@@ -65,9 +65,12 @@ pub fn normalize(args: &mut Vec<String>) {
         if perl
             && ((cmd == "decollate" && matches!(word.as_str(), "-A" | "-D" | "-o" | "--only"))
                 || (cmd == "collate" && matches!(word.as_str(), "--perfect" | "--cube-default"))
-                || (cmd == "frommultire" && matches!(word.as_str(), "--post-re" | "--pre-re"))
+                || (cmd == "frommultire"
+                    && matches!(word.as_str(), "--post-re" | "--pre-re" | "--start"))
                 || (cmd == "tocsv" && matches!(word.as_str(), "--header" | "--no-header"))
                 || (cmd == "flatten" && matches!(word.as_str(), "--all" | "-0"))
+                || (cmd == "tohtml" && word == "--pretty")
+                || (cmd == "toprettyprint" && word == "--nested")
                 || (cmd == "delta" && word == "--no-verbose"))
         {
             // These options have no Perl entry. Getopt::Long pass_through leaves
@@ -426,7 +429,7 @@ pub fn registry_error(cmd: &str, flags: &[String]) -> std::io::Result<Option<i32
     Ok(None)
 }
 
-pub(crate) fn invalid_multiplex_child(flags: &[String]) -> bool {
+pub(crate) fn multiplex_error(flags: &[String]) -> Option<i32> {
     if let Some(i) = flags.iter().position(|s| s.starts_with("recs-")) {
         let nested = &flags[i..];
         // A multiplex child has no input files of its own. Leftover
@@ -461,7 +464,7 @@ pub(crate) fn invalid_multiplex_child(flags: &[String]) -> bool {
                     .any(|a| matches!(a.as_str(), "--header" | "--no-header")))
         {
             eprintln!("Extra options to multiplex operation.");
-            return true;
+            return Some(255);
         }
     }
     // Unknown options become the child script name under Perl's
@@ -472,21 +475,37 @@ pub(crate) fn invalid_multiplex_child(flags: &[String]) -> bool {
             "-1" | "--adjacent" | "--cube" => continue,
             "--" | "-o" | "-O" | "--output-file-key" | "--output-file-eval" | "--lru" => {
                 eprintln!("Script not named recs-*: {flag}");
-                return true;
+                return Some(255);
             }
-            arg if !arg.starts_with('-') => break,
+            arg if !arg.starts_with('-') => {
+                // In the Perl CLI a child is a script name, never an
+                // unprefixed operation or an arbitrary shell program.
+                let Some(name) = arg.strip_prefix("recs-") else {
+                    eprintln!("Script not named recs-*: {arg}");
+                    return Some(255);
+                };
+                if entries(name).next().is_none() && crate::snippets::plugin_path(name).is_none() {
+                    eprintln!("Could not find operation {name}");
+                    return Some(2);
+                }
+                return None;
+            }
             _ => {
                 it.next();
             }
         }
     }
-    false
+    eprintln!("Script not named recs-*: ");
+    Some(255)
 }
 
 /// An operation downstream in a Perl chain reads the upstream records,
 /// ignoring any remaining arguments in its own input file list.
-pub(crate) fn discard_table_files(cmd: &mut Vec<String>) {
-    if !matches!(cmd[0].as_str(), "tocsv" | "toptable" | "tohtml" | "totable") {
+pub(crate) fn discard_stage_files(cmd: &mut Vec<String>) {
+    if !matches!(
+        cmd[0].as_str(),
+        "tocsv" | "toptable" | "tohtml" | "totable" | "flatten"
+    ) {
         return;
     }
     normalize(cmd);
