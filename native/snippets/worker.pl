@@ -33,6 +33,35 @@ sub domain_callback {
     }
     return $domain_callbacks{$source} = $fn;
 }
+# Keep the inserted expression on one line. An inline snippet inside
+# a setup comment must stay inside that comment. Compile on first use.
+sub domain_valuation {
+    my ($refs, $bindings, $body, $registry) = @_;
+    my $invoke;
+    return sub {
+        my $row = shift;
+        $invoke ||= domain_callback('sub { my $r = shift; ' . $bindings . '
+            local $a = $_[0] if @_ == 1 || @_ == 2;
+            local $b = $_[1] if @_ == 2;
+            local ($f, $f1, $f2) = @_[0,0,1] if @_ > 2;
+            @_ = (); ' . $body . "\n}", $registry);
+        $invoke->($row, @$refs, @_)
+    };
+}
+
+# JSON cannot distinguish a Record from an ordinary hash field.
+# Only restore the class where the child aggregator returns records.
+sub domain_result {
+    my ($value, $kind) = @_;
+    if ($kind eq 'record' && ref($value) eq 'HASH') {
+        bless $value, 'App::RecordStream::Record';
+    } elsif ($kind eq 'rows' && ref($value) eq 'ARRAY') {
+        for (@$value) { bless $_, 'App::RecordStream::Record' if ref eq 'HASH' }
+    } elsif ($kind eq 'map' && ref($value) eq 'HASH') {
+        for (values %$value) { bless $_, 'App::RecordStream::Record' if ref eq 'HASH' }
+    }
+    return $value;
+}
 binmode STDIN, ':raw';
 binmode STDOUT, ':raw';
 $|=1;

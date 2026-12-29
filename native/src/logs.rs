@@ -48,6 +48,7 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
     let mut woothee = false;
     let ftp = cmd == "fromxferlog";
     let mut formats = Vec::new();
+    let apache;
     let re = match cmd {
         "fromapache" => {
             let mut fast = false;
@@ -95,7 +96,20 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
                     Some(Flow::Exit(1))
                 }));
             }
-            r#"^(?:(?<vhost>\S+) )?(?<rhost>\S+) (?<logname>\S+) (?<user>\S+) \[(?<datetime>(?<date>[^:]+):(?<time>\S+) (?<timezone>[^\]]+))\] "(?<request>(?:\\.|[^"\\])*)" (?<status>\d+) (?<bytes>\d+|-)(?: "(?<referer>(?:\\.|[^"\\])*)" "(?<agent>(?:\\.|[^"\\])*)"(?:\s+.*)?)?\s*$"#
+            // Fast mode stops at the next quote even if the user
+            // agent contains an unescaped quote followed by more text.
+            let agent = if strict {
+                r#"(?<agent>(?:\\.|[^"\\])*)"(?:\s+.*)?"#
+            } else {
+                r#"(?<agent>[^"]*)".*"#
+            };
+            // A combined log can append timing or proxy fields. The
+            // default fast parser also accepts a common-log prefix.
+            let extra = if strict { "" } else { r"|\s+.*" };
+            apache = format!(
+                r#"^(?:(?<vhost>\S+) )?(?<rhost>\S+) (?<logname>\S+) (?<user>\S+) \[(?<datetime>(?<date>[^:]+):(?<time>\S+) (?<timezone>[^\]]+))\] "(?<request>(?:\\.|[^"\\])*)" (?<status>\d+) (?<bytes>\d+|-)(?: "(?<referer>(?:\\.|[^"\\])*)" "{agent}{extra})?\s*$"#
+            );
+            apache.as_str()
         }
         "fromxferlog" if args.is_empty() => {
             r"^(?<day_name>\w+)\s+(?<month>\w+)\s+(?<day>\d+)\s+(?<current_time>[\d:]+)\s+(?<year>\d+)\s+(?<transfer_time>\d+)\s+(?<remote_host>\S+)\s+(?<file_size>\d+)\s+(?<filename>.+?)\s+(?<transfer_type>\S+)\s+(?<special_action_flag>\S+)\s+(?<direction>\S+)\s+(?<access_mode>\S+)\s+(?<username>\S+)\s+(?<service_name>\S+)\s+(?<authentication_method>\S+)\s+(?<authenticated_user_id>\S+)\s+(?<completion_status>\S+)\s*$"
@@ -170,12 +184,6 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
                 let (referer, agent) = (left.to_string(), format!("{right}\""));
                 row.insert("referer".into(), referer.into());
                 row.insert("agent".into(), agent.into());
-            } else if let Some((head, _)) = row
-                .get("agent")
-                .and_then(|v| v.as_str())
-                .and_then(|s| s.split_once('"'))
-            {
-                row.insert("agent".into(), head.to_owned().into());
             }
         }
         if let Some(request) = row

@@ -1307,6 +1307,19 @@ def cases(Case, tmp):
         'my $k=7; for_field(qr/^a/,<<k|_sum($f)>>)',
     ]):
         yield case(["collate", "-A", "r="+code], pair, f"review twenty nine registry alias {i}")
+    for i, code in enumerate([
+        'array("s"); # <<x>>',
+        '1 && ii_agg(<<[]>>,<<[@$a,{{s}}]>>,<<join "+",@$a>>)',
+        '0 or mr_agg(<<{{a}}>>,<<$a+$b>>)',
+        'xform(recformax("a"),<<ref $r>>)',
+        'sub {return subset_agg(<<{{a}}>0>>,xform(recformax("b"),<<ref $r>>))}->()',
+        'xform(firstrec(),<<$r->get("s")>>)', 'xform(lastrec(),<<ref $r>>)',
+        'xform(records(),<<ref $r->[0]>>)', 'xform(array(rec()),<<$r->[1]->get("a")>>)',
+        'xform(vk("s",rec()),<<ref $r->{foo}>>)',
+        'xform(first("k"),<<ref $r>>)', 'my $g=firstrec(); xform($g,<<ref $r>>)',
+    ]):
+        yield case(["collate", "-A", "r="+code], pair.replace('{"a":', '{"k":{},"a":'),
+                   f"review thirty computed and record values {i}")
     yield case(["chain", "recs-tocsv", "|", "recs-fromcsv", "--header"], pair,
                "review twenty nine CSV header between connected stages")
     yield case(["sort", "-k", "a,b/#0"], '{"a":1}\n{"a":2}\n{"a":3,"b":true}\n{"a":3,"b":[2]}\n',
@@ -1439,6 +1452,10 @@ def cases(Case, tmp):
     if perl and subprocess.run(
         [perl, "-MApache::Log::Parser", "-e", "1"], capture_output=True
     ).returncode == 0:
+        yield case(["fromapache"],
+                   '10.0.0.2 - bob [12/Mar/2024:10:02:01 +0000] "POST /x HTTP/1.0" 404 - "-" "Mo "z""\n'
+                   '10.0.0.3 - bob [12/Mar/2024:10:02:01 +0000] "POST /x HTTP/1.0" 404 - 77\n',
+                   "review thirty Apache unescaped quote")
         yield case(["fromapache", "--verbose"],
                    '1.2.3.4 - - [02/Feb/2021:10:00:00 +0530] "-" 408 -\n'
                    '1.2.3.4 - - [02/Feb/2021:10:00:00 +0530] "GET /  HTTP/1.1" 304 -\n',

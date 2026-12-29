@@ -10,6 +10,9 @@ use std::{borrow::Cow, cell::RefCell, io, rc::Rc, sync::LazyLock};
 
 const CALLS: &str = "count ct sum ord2uni ord2univariate ord2biv ord2bivariate avg average var variance stddev correlation corr correl covariance cov covar linearregression linreg max maximum min minimum first firstrec firstrecord _last lastrec lastrecord recformax recordformax recformaximum recordformaximum recformin recordformin recforminimum recordforminimum array records recs uarray concat concatenate uconcat uconcatenate mode countby cb dcount dct distinctcount distinctct valuestokeys vk percentile perc percentilemap percmap xform subset_agg subset_aggregator val valuation snip key field rec record unarray unhash _split window for_field mr_agg mr_aggregator map_reduce_agg map_reduce_aggregator ii_agg ii_aggregator inject_into_agg inject_into_aggregator";
 
+static STRING_LITERAL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?s)'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*""#).unwrap());
+
 fn render(value: &Value, snippets: &[&str]) -> Option<String> {
     match value {
         Value::Array(call) => {
@@ -193,9 +196,7 @@ pub fn expression(body: &str) -> Option<Cow<'_, str>> {
     // A single-quoted for_field or fold template may itself contain
     // "$a + $b" or "sum($f)". Those variables are bound later, when the
     // aggregate runs. Only inspect operators outside literal strings.
-    static QUOTED: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"(?s)'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*""#).unwrap());
-    let syntax = QUOTED.replace_all(&program, |m: &regex::Captures| {
+    let syntax = STRING_LITERAL.replace_all(&program, |m: &regex::Captures| {
         let text = &m[0];
         if text.starts_with('"') && text.contains("{{") {
             // Perl interpolates key specs in double quotes during setup,
@@ -281,6 +282,16 @@ pub(crate) fn window(body: &str) -> Option<usize> {
             return Some(n);
         }
     }
+    // The key family is only registered for comma-style clumpers.
+    // Reject literal calls without starting a setup interpreter.
+    if let Some(("key" | "keylru" | "keyperfect", args)) = crate::collate::call(body, true) {
+        if args
+            .iter()
+            .all(|arg| literal(&STRING_LITERAL.replace_all(arg, "''"), 0))
+        {
+            return None;
+        }
+    }
     let mut vm = plan_worker(body)?;
     let value = vm
         .apply("code", &Row::new(), &Value::Null, &Value::Null)
@@ -310,25 +321,21 @@ pub(crate) fn deferred_plan(body: &str) -> Option<String> {
     // other hand, must be evaluated by Perl as a single setup program.
     let outside = CODE.replace_all(body, "0");
     let result = crate::collate::split_terms(&outside, ';').pop()?.trim();
-    let computed = body.starts_with("BEGIN")
-        || body.starts_with('#')
-        || body.starts_with("no ")
-        || outside.starts_with(['(', '['])
-        || outside.starts_with("return ")
-        || outside.starts_with("do ")
-        || outside.starts_with("if ")
-        || outside.starts_with("if(")
-        || outside.starts_with("unless ")
-        || outside.starts_with("unless(")
-        || outside.contains("//")
-        || outside.contains("||")
+    // A plain registry call can be planned directly. Perl must select
+    // the actual aggregate for every other expression, regardless of
+    // which operator, block or combination of expressions it uses.
+    let shape = STRING_LITERAL.replace_all(&outside, "''");
+    let computed = (!outside.contains(';') && !literal(&shape, 0))
+        || outside.contains(" #")
         || outside.contains('?')
         || outside.contains("->(")
         || outside.contains("sub ")
         || outside.contains("sub{")
         || outside.contains("q(")
         || outside.contains("q{")
-        || outside.contains(" #")
+        || body.starts_with("BEGIN")
+        || body.starts_with('#')
+        || body.starts_with("no ")
         || (!outside.contains(';')
             && body.contains('$')
             && !body.contains("for_field")
@@ -362,21 +369,7 @@ pub(crate) fn deferred_plan(body: &str) -> Option<String> {
         }
         let code = code.replace('\\', r"\\");
         format!(
-            r"val(do {{
-            my $refs = [{refs}];
-            my $invoke;
-            sub {{
-                my $row = shift;
-                $invoke ||= main::domain_callback('sub {{
-                my $r = shift; {bindings}
-                local $a = $_[0] if @_ == 1 || @_ == 2;
-                local $b = $_[1] if @_ == 2;
-                local ($f, $f1, $f2) = @_[0,0,1] if @_ > 2;
-                @_ = (); {code}
-                }}', '{CALLS} type_scalar');
-                $invoke->($row, @$refs, @_)
-            }}
-        }})"
+            "val(main::domain_valuation([{refs}], '{bindings}', '{code}', '{CALLS} type_scalar'))"
         )
     });
     (!invalid).then(|| plan.into_owned())
@@ -413,7 +406,8 @@ $plan"#
         let vm = Evaluator::aggregate(
             &plan_source(&program),
             r"my $call=$RecsPlan::closures{$_[6]}; local ($a,$b);
-              ref($_[7]) eq 'HASH' ? $call->($_[7]->{value}) : $call->($r, @{$_[7] // []})",
+              ref($_[7]) eq 'HASH' ? $call->(main::domain_result($_[7]->{value}, $_[7]->{kind}))
+                                    : $call->($r, @{$_[7] // []})",
             "delete $RecsPlan::closures{$_[6]}; 1",
             false,
             "code",
@@ -481,8 +475,8 @@ pub(crate) struct FieldClosure(Rc<RefCell<Evaluator>>, Value);
 impl FieldClosure {
     // A transform receives the child aggregate as $r. Keep a null,
     // scalar or array distinct from an input record and fold operands.
-    pub(crate) fn transform(&self, value: Value) -> io::Result<Value> {
-        let argument = Row::from([("value".into(), value)]).into();
+    pub(crate) fn transform(&self, value: Value, kind: &str) -> io::Result<Value> {
+        let argument = Row::from([("value".into(), value), ("kind".into(), kind.into())]).into();
         self.0
             .borrow_mut()
             .apply("code", &Row::new(), &self.1, &argument)
