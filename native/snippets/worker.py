@@ -10,7 +10,10 @@ def send(frame, *, flush):
     print("\x1eRECS\t" + frame, flush=flush)
 
 
-init = json.loads(sys.stdin.readline())
+import os
+request_fd = os.environ.pop("RECS_REQUEST_FD", None)
+requests = os.fdopen(int(request_fd), encoding="utf-8") if request_fd else sys.stdin
+init = json.loads(requests.readline())
 mode = init['mode']
 code = init['code']
 expression = mode in ('grep', 'eval', 'assert')
@@ -53,7 +56,7 @@ class BoundFields:
 
 
 send('{}', flush=True)
-for line in sys.stdin:
+for line in requests:
     q = json.loads(line)
     if 'paths' in q:
         paths = q['paths']

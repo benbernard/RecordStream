@@ -419,10 +419,16 @@ pub(crate) fn substream(
         Script(Box<crate::snippets::Evaluator>),
     }
     impl Predicate {
-        fn test(&mut self, row: &mut Row, line: u64, filename: &str) -> Option<bool> {
+        fn test(
+            &mut self,
+            row: &mut Row,
+            line: u64,
+            filename: &str,
+            out: &mut Vec<u8>,
+        ) -> Option<bool> {
             match self {
                 Self::Native(e) => Some(truth(&e.run_at(row, line)?)),
-                Self::Script(vm) => vm.matches(row, line, filename),
+                Self::Script(vm) => vm.matches(row, line, filename, out),
             }
         }
     }
@@ -463,7 +469,7 @@ pub(crate) fn substream(
         if !active {
             active = match &mut begin {
                 None => true,
-                Some(expr) => expr.test(&mut row, line_no, &filename.borrow())?,
+                Some(expr) => expr.test(&mut row, line_no, &filename.borrow(), out)?,
             };
         }
         if active {
@@ -473,7 +479,7 @@ pub(crate) fn substream(
                 end_line += 1;
                 // Perl pushes the record before testing the end predicate.
                 // Keep that output even if the predicate then dies.
-                match expr.test(&mut row, end_line, &filename.borrow()) {
+                match expr.test(&mut row, end_line, &filename.borrow(), out) {
                     Some(true) => {
                         // A downstream stage may receive more records even
                         // after requesting its caller stop reading input.

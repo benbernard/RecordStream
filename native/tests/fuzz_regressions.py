@@ -937,16 +937,16 @@ def cases(Case, tmp):
     for i, expr in enumerate([
         'percmap(["10"," 40","1e1",-25],"t")',
         'sub { sum($_[0]) }->("t")',
-        'mr_agg(<<system("echo mapped"); {{t}}>>,<<$a+$b>>)',
+        'mr_agg(<<system("/bin/echo mapped"); {{t}}>>,<<$a+$b>>)',
     ]):
         yield case(["collate", "-k", "g", "-A", "v=" + expr], setup_data,
                    f"review seventeen aggregate {i}")
     for i, code in enumerate([
-        '{{h}}=`head -c 5` if $line==1',
-        'system("cat >/dev/null"); {{k}}=1',
+        '{{h}}=`/usr/bin/head -c 5` if $line==1',
+        'system("/bin/cat >/dev/null"); {{k}}=1',
         'close STDOUT; {{a}}=1',
     ]):
         yield case(["xform", code], pair, f"review seventeen descriptors {i}")
-    yield case(["chain", "recs-xform", 'system("echo stage"); {{q}}=1', "|",
+    yield case(["chain", "recs-xform", 'system("/bin/echo stage"); {{q}}=1', "|",
                 "recs-grep", 'system(q(echo "{}")); {{a}}>1'], pair,
                "review seventeen chain side effects")

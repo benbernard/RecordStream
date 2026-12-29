@@ -57,7 +57,14 @@ sub send_result {
     $json =~ s/"(?:[^"\\]|\\.)*"(*SKIP)(*F)|(?<![a-zA-Z])Inf/1e999/g if index($json,'Inf')>=0;
     print $rpc $json,"\n";
 }
-open my $rpc_input,'<&',\*STDIN or die $!;
+my $rpc_input;
+if (defined(my $fd=delete $ENV{RECS_REQUEST_FD})) {
+    open $rpc_input,'<&=',$fd or die $!;
+} else {
+    open $rpc_input,'<&',\*STDIN or die $!;
+    require File::Spec;
+    open STDIN,'<',File::Spec->devnull or die $!;
+}
 sub record_method {
     my ($method,$row,$spec,$other)=@_;
     print $rpc $codec->encode({record_method=>$method,row=>$row,spec=>$spec,other=>$other}),"\n";
@@ -97,10 +104,6 @@ if ($init->{stage} && !$init->{sdk}) {
 }
 # Only the worker may consume the wire protocol. User code sees the same
 # record input as the outer command, including already-buffered lines.
-# The tie only covers Perl reads. Processes created by backticks, system
-# or open inherit fd 0 and must never consume or block on an RPC request.
-require File::Spec;
-open STDIN,'<',File::Spec->devnull or die $!;
 tie *STDIN,'RecsInput';
 my $mode=$init->{mode};
 # syswrite requires a raw handle. Ordinary Perl print should encode

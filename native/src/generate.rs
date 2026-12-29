@@ -62,7 +62,9 @@ impl Generator {
     }
     pub fn run(self, _args: &[String], out: &mut impl Write) -> io::Result<i32> {
         let out = &mut crate::files::Output::new(out, self.filename, "-");
-        let mut input = io::stdin().lock();
+        let mut shared =
+            crate::snippets::SharedInput::new(matches!(self.expr, Program::Expression(_)));
+        let mut input = BufReader::new(shared.reader()?);
         let mut line = Vec::new();
         let mut first = true;
         loop {
@@ -100,6 +102,7 @@ impl Generator {
                     true,
                 ),
             };
+            shared.sync(&mut input)?;
             let code = run_shell(&cmd, &self.key, &row, out, shell)?;
             if code != 0 {
                 return Ok(code);
@@ -175,7 +178,7 @@ fn run_shell(
     }
     let mut child = shell
         .arg(cmd)
-        .stdin(Stdio::null())
+        .stdin(Stdio::inherit())
         .stdout(Stdio::piped())
         .spawn()?;
     let result = (|| -> io::Result<i32> {

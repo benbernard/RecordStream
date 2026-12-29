@@ -1314,6 +1314,7 @@ function mapSquish(aggrs, cookies) {
 
 // native/snippets/worker.ts
 import { pathToFileURL } from "node:url";
+import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
 import { once } from "node:events";
 Object.defineProperty(Record, "sdk", { value: Object.freeze({
@@ -1371,7 +1372,9 @@ async function plugin(path, args, inspect) {
   };
 }
 async function main() {
-  let lines = createInterface({ input: process.stdin, crlfDelay: 1 / 0 }), methods = /* @__PURE__ */ new Map, paths = [], states = /* @__PURE__ */ new Map, operation;
+  let fd = process.env.RECS_REQUEST_FD;
+  delete process.env.RECS_REQUEST_FD;
+  let input = fd ? createReadStream("", { fd: Number(fd) }) : process.stdin, lines = createInterface({ input, crlfDelay: 1 / 0 }), methods = /* @__PURE__ */ new Map, paths = [], states = /* @__PURE__ */ new Map, operation;
   for await (let text of lines) {
     let q = JSON.parse(text);
     if (operation) {

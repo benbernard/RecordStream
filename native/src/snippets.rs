@@ -1,5 +1,5 @@
 //! Start a single evaluator for a user program at plan creation. The child
-//! never receives filenames to open, command options to parse, or stdin.
+//! receives records on a private pipe, separate from user program stdin.
 //! Rust owns the record stream, ordering, grouping and output serialization.
 use crate::expr::{fuzzy, truth};
 use crate::value::{write_row, Number, Row, Value};
@@ -9,7 +9,7 @@ use std::{
     env,
     fs::File,
     io::{self, BufRead, BufReader, Read, Write},
-    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    process::{Child, ChildStdout, Command, Stdio},
 };
 
 #[derive(Default, PartialEq, Clone, Copy)]
@@ -76,7 +76,7 @@ impl Language {
                 r#"import fs from 'node:fs';
                 const b=Buffer.alloc(Number(process.argv[1]));
                 for(let i=0;i<b.length;){
-                    const n=fs.readSync(0,b,i,b.length-i,null);
+                    const n=fs.readSync(Number(process.env.RECS_REQUEST_FD||0),b,i,b.length-i,null);
                     if(!n)process.exit(1);
                     i+=n;
                 }
@@ -484,7 +484,7 @@ fn write_message(buf: &mut Vec<u8>, msg: &Row) -> io::Result<()> {
 pub struct Evaluator {
     child: Child,
     outstanding: usize,
-    input: Option<ChildStdin>,
+    input: Option<Box<dyn Write>>,
     output: BufReader<ChildStdout>,
     active_stdin: Option<BufReader<Box<dyn Read>>>,
     stages: Vec<Option<crate::pipeline::Stage>>,
@@ -507,14 +507,37 @@ impl Evaluator {
         Self::start_worker(o).map(|(vm, _)| vm)
     }
     fn start_worker(o: &Options) -> io::Result<(Self, Row)> {
-        let mut child = o
-            .language
-            .interpreter()
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()?;
+        let mut command = o.language.interpreter();
+        command.stdout(Stdio::piped()).env_remove("RECS_REQUEST_FD");
+        // Keep fd 0 available to programs run by a snippet. A child
+        // inheriting the request pipe could consume the next record or
+        // wait forever while the parent waits for the current reply.
+        #[cfg(unix)]
+        let (mut child, requests) = {
+            use std::os::{fd::AsRawFd, unix::process::CommandExt};
+            let (reader, writer) = io::pipe()?;
+            let fd = reader.as_raw_fd();
+            command.env("RECS_REQUEST_FD", fd.to_string());
+            // SAFETY: the descriptor stays open through spawn. Only the
+            // child changes its flag, using async-signal-safe fcntl.
+            unsafe {
+                command.pre_exec(move || {
+                    if libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+            (command.spawn()?, writer)
+        };
+        #[cfg(not(unix))]
+        let (mut child, requests) = {
+            let mut child = command.stdin(Stdio::piped()).spawn()?;
+            let writer = child.stdin.take().unwrap();
+            (child, writer)
+        };
         let mut vm = Self {
-            input: child.stdin.take(),
+            input: Some(Box::new(requests)),
             active_stdin: None,
             output: BufReader::new(child.stdout.take().unwrap()),
             child,
@@ -843,7 +866,13 @@ impl Evaluator {
             ..Default::default()
         })
     }
-    pub fn matches(&mut self, row: &mut Row, line: u64, filename: &str) -> Option<bool> {
+    pub fn matches(
+        &mut self,
+        row: &mut Row,
+        line: u64,
+        filename: &str,
+        out: &mut Vec<u8>,
+    ) -> Option<bool> {
         let mut msg = self
             .eval(
                 "code",
@@ -855,7 +884,7 @@ impl Evaluator {
             )
             .ok()?;
         if let Some(Value::String(text)) = msg.remove("printed") {
-            crate::direct_print(&text).ok()?;
+            out.extend_from_slice(text.as_bytes());
         }
         // A substream begin predicate can mutate the row, including by
         // taking a reference to a missing field. End runs after output.
@@ -921,6 +950,43 @@ fn objects(value: Option<Value>) -> Vec<Row> {
             })
             .collect(),
         _ => vec![],
+    }
+}
+// Before forking, Perl seeks a redirected file back over any unread
+// buffered input. Pipes cannot seek, so their read-ahead stays private.
+pub(crate) struct SharedInput(Option<File>);
+impl SharedInput {
+    pub fn new(enabled: bool) -> Self {
+        #[cfg(unix)]
+        if enabled {
+            use std::{io::Seek, os::fd::AsFd};
+            if let Ok(fd) = io::stdin().as_fd().try_clone_to_owned() {
+                let mut file = File::from(fd);
+                if file.stream_position().is_ok() {
+                    return Self(Some(file));
+                }
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = enabled;
+        Self(None)
+    }
+    pub fn reader(&self) -> io::Result<Box<dyn Read>> {
+        match &self.0 {
+            Some(file) => Ok(Box::new(file.try_clone()?)),
+            None => Ok(Box::new(io::stdin())),
+        }
+    }
+    pub fn sync(&mut self, reader: &mut BufReader<Box<dyn Read>>) -> io::Result<()> {
+        use std::io::{Seek, SeekFrom};
+        if let Some(file) = &mut self.0 {
+            let n = reader.buffer().len();
+            if n > 0 {
+                file.seek(SeekFrom::Current(-(n as i64)))?;
+                reader.consume(n);
+            }
+        }
+        Ok(())
     }
 }
 pub struct Runner {
@@ -1343,7 +1409,14 @@ impl Runner {
             self.options.files.push("-".to_owned())
         }
         let o = &self.options;
-        let batch = matches!(o.mode.as_str(), "grep" | "xform" | "eval")
+        let child_input = o.language == Language::Perl
+            && [
+                "`", "qx", "system", "open", "readpipe", "exec", "eval", "require",
+            ]
+            .iter()
+            .any(|term| o.code.contains(term));
+        let batch = !child_input
+            && matches!(o.mode.as_str(), "grep" | "xform" | "eval")
             && o.before == 0
             && o.after == 0
             && o.imports.is_empty()
@@ -1365,8 +1438,9 @@ impl Runner {
             .iter()
             .any(|s| o.code.contains(s));
         'files: for name in std::mem::take(&mut self.options.files) {
+            let mut shared = SharedInput::new(name == "-" && child_input);
             let source: Box<dyn Read> = if name == "-" {
-                Box::new(io::stdin())
+                shared.reader()?
             } else {
                 match File::open(&name) {
                     Ok(f) if f.metadata().is_ok_and(|m| m.is_dir()) => continue,
@@ -1388,6 +1462,7 @@ impl Runner {
                 if input.read_until(10, &mut line)? == 0 {
                     break;
                 }
+                shared.sync(&mut input)?;
                 if self.options.typescript && line.iter().all(u8::is_ascii_whitespace) {
                     continue;
                 }
