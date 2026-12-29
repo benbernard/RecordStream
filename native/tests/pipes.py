@@ -224,8 +224,35 @@ def main():
                 and r.stdout == valid
                 and r.stderr == TRACE + b"recs: input is not valid UTF-8\n"
             ), (method, r.returncode, len(r.stdout), r.stderr[:100])
+        # The short key is not read until after the first parallel block.
+        # Eager binding on row one would silently substitute error_count.
+        padding = b'{"error_count":7,"note":"' + b'x' * 4096 + b'"}\n'
+        target = b'{"id":2,"error_count":0,"error":9}\n{"id":4,"error_count":1,"error":8}\n'
+        data = padding * 1089 + target + padding * 1024 + target
+        source.write_bytes(data)
+        for args in (
+            ["grep", "{{error_count}}>5 || {{error}}>5"],
+            ["grep", "-v", "{{error_count}}>5 || {{error}}>5"],
+            ["grep", "{{error_count}}<5 && {{error}}>5"],
+        ):
+            reference = sp.run([*perl, *args], input=data, capture_output=True, env=old, timeout=60)
+            assert not reference.stderr and reference.returncode in (0, 1)
+            for method in ["file", "redirect", "pipe"]:
+                with source.open("rb") as f:
+                    result = sp.run(
+                        [binary, *args, *([source] if method == "file" else [])],
+                        input=data if method == "pipe" else None,
+                        stdin=f if method == "redirect" else None,
+                        cwd=d, env=dict(env, RAYON_NUM_THREADS="4"),
+                        capture_output=True, timeout=30,
+                    )
+                assert (
+                    result.returncode == reference.returncode
+                    and result.stdout == reference.stdout
+                    and result.stderr == TRACE
+                ), (args, method, result.returncode, len(result.stdout), result.stderr[:100])
     print(
-        "9 open writers, 9 FIFO comparisons, 10 closed pipes and 9 late UTF-8 checks passed"
+        "9 open writers, 9 FIFO comparisons, 10 closed pipes, 9 late UTF-8 and 9 late key checks passed"
     )
 
 

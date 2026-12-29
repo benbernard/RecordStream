@@ -378,6 +378,19 @@ def cases(Case, tmp):
     ]):
         yield case(args, '{"x":"p","y":2,"m":{"#1":"oops"}}\n',
                    f"review eight array index on object {n}")
+    skipped = ('{"id":1,"error_count":7}\n{"id":2,"error_count":0,"error":9}\n'
+               '{"id":3,"error_count":0}\n{"id":4,"error_count":1,"error":8}\n')
+    for n, args in enumerate([
+        ["grep", "{{error_count}}>5 || {{error}}>5"],
+        ["grep", "-v", "{{error_count}}>5 || {{error}}>5"],
+        ["grep", "{{error_count}}<5 && {{error}}>5"],
+        ["grep", "{{error_count}}>5 or {{error}}>5"],
+        ["grep", "$line>1 && {{error}}>5"],
+        ["chain", "recs-grep", "{{error_count}}>5 || {{error}}>5", "|", "recs-collate", "-a", "ct"],
+    ]):
+        yield case(args, skipped, f"review nine skipped read {n}")
+    yield case(["grep", "{{n/err_ct}}>5 || {{n/err}}>5"],
+               '{"n":{"err_ct":7}}\n{"n":{"err_ct":0,"err":10}}\n', "review nine skipped nested read")
     aliases = '{"cpu_total":5,"id":1}\n{"cpu":1,"cpu_total":6,"id":2}\n{"cpu":4,"cpu_total":7,"id":3}\n'
     for head in (["recs-sort", "-k", "cpu=n"], ["recs-delta", "-k", "cpu"]):
         for tail in (["recs-xform", "{{note}}={{cpu}}"], ["recs-annotate", "-k", "id", "{{q}}={{cpu}}"],
