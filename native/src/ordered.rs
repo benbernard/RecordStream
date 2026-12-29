@@ -423,10 +423,13 @@ fn normalize(args: &[String]) -> Option<Operation> {
             return Some(Flow::Exit(255));
         };
         let current = time / t * t;
-        if strict || prior.is_none() || prior != current.checked_sub(t) {
+        let reuse = !strict && prior.is_some() && prior == current.checked_sub(t);
+        if !reuse {
             prior = Some(current);
         }
-        let value = if fractional {
+        // Date::Manip yields a floating threshold. Comparing the previous
+        // period as an integer changes the scalar reused for this row.
+        let value = if fractional && !reuse {
             Value::from(prior? as f64)
         } else {
             prior?.into()

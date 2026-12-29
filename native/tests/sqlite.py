@@ -48,12 +48,18 @@ def main():
         assert not (work/'missing.db').exists()
         call('todb','empty.db',rows=[{}],error=True)
         call('todb','--dbfile','legacy.sqlite',rows=[{'s':text},{'s':None,'t':1}])
-        assert call('fromdb','--dbfile','legacy.sqlite','--table','recs')==[{'id':1,'s':text[:255]},{'id':2,'s':''}]
+        assert call('fromdb','--table','recs','--dbfile','legacy.sqlite')==[{'id':1,'s':text[:255]},{'id':2,'s':''}]
         with sqlite3.connect(work/'required.db') as db:
             db.execute('CREATE TABLE recs (id INTEGER PRIMARY KEY, field TEXT NOT NULL)')
         # In the Perl CLI a late --drop is an input filename. Even a
         # populated database must remain untouched in that case.
         call('todb','--table','sample','--dbfile','guard.db',rows=[{'s':'keep'}])
+        # A late query is not an operation option in the Perl CLI.
+        for opts in ([], ['--type','sqlite']):
+            bad = subprocess.run([exe,'fromdb',*opts,'--dbfile','guard.db','--sql','DROP TABLE sample'],
+                                 cwd=work,env={'PATH':tmp,'HOME':tmp},capture_output=True,timeout=10)
+            assert bad.returncode == 1 and bad.stderr, bad
+        assert call('--ts','fromdb','--dbfile','guard.db','--sql','SELECT s FROM sample')==[{'s':'keep'}]
         call('todb','--dbfile','guard.db','--table','sample','--drop',rows=[{'s':'replace'}],warn=True)
         with sqlite3.connect(work/'guard.db') as conn:
             assert conn.execute('select s from sample').fetchall()==[('keep',)]

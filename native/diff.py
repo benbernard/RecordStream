@@ -338,6 +338,10 @@ def driver_cases(tmp):
         path = tmp / ("late-" + label + ".sqlite")
         yield Case("SQLite late " + label, ["todb", "--type", "sqlite", "--dbfile", str(path),
                    "--table", "sample", *flags], b'{"a":1,"g":"x"}\n', artifact=path)
+    for opt in ("--sql", "--table"):
+        yield Case("SQLite late " + opt,
+                   ["fromdb", "--type", "sqlite", "--dbfile", ":memory:", opt,
+                    "select 1" if opt == "--sql" else "absent"])
     yield Case("SQLite real", ["fromdb","--sql","select 0.1+0.2 as val, 1e-7 as tiny, cast(3 as real) as three",
                                 "--dbfile",":memory:"])
     yield Case("SQLite binary", ["fromdb","--sql","select x'FF01' as data","--dbfile",":memory:"],

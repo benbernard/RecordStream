@@ -41,7 +41,10 @@ recs fromdb --sql 'SELECT * FROM orders' --type mysql --user analyst --dbname wa
 ```
 
 Place operation options before the connection options. Perl treats arguments
-following `todb --dbfile FILE` as input filenames. A late `--table` or
+following `todb --dbfile FILE` as input filenames. Put `fromdb --sql` or
+`--table` before `--type` and `--dbfile` too. The default CLI rejects a
+query supplied only after those connection options, before opening a
+database. A late `--table` or
 `--drop` therefore produces a file warning and leaves the table alone when
 there are no readable input files. The `--ts` dialect and the SQLite
 shorthand accept the table option after the database path.

@@ -285,3 +285,7 @@ def cases(Case, tmp):
         yield case(cmd, refs, "record references " + cmd[0] + " " + cmd[-1])
     yield case(["substream", "-b", "my $x = {{m/q}}; {{z}}=2; 1", "-e", "0"],
                pair, "substream predicate changes")
+
+    for opts in ([], ["--strict"]):
+        yield case(["normalizetime", "-k", "t", "--epoch", "-n", "1 hour", *opts],
+                   '{"t":3600}\n{"t":7200}\n{"t":10800}\n', "reuse time bin " + str(len(opts)))

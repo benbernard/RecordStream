@@ -106,12 +106,22 @@ impl Database {
                     // Perl parses the operation before DBHandle. Once
                     // --dbfile consumes its value, trailing arguments belong
                     // to ARGV, even if they look like --drop or --table.
-                    if insert && !ts && k == "--dbfile" && d.driver == "sqlite" {
-                        d.inputs.extend(it.map(str::to_owned));
+                    if !ts && k == "--dbfile" && d.driver == "sqlite" {
+                        if insert {
+                            d.inputs.extend(it.map(str::to_owned));
+                        }
                         break;
                     }
                 }
-                "--type" => d.driver = next()?.into(),
+                "--type" => {
+                    d.driver = next()?.into();
+                    if !ts && !insert && !has_table && d.sql.is_none() && !d.easy {
+                        // Perl parses query options before it delegates the
+                        // connection flags to DBHandle. A later --sql must
+                        // never be interpreted as a query to execute.
+                        return None;
+                    }
+                }
                 "--sql" if !insert => d.sql = Some(next()?.into()),
                 "--table" => {
                     d.table = next()?.into();

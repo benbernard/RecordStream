@@ -77,7 +77,7 @@ def adapt(c):
         # TS supports writing groups to separate files. Perl rejects these switches.
         if "--output-file-key" in args or "--output-file-eval" in args:
             args.insert(0, "--ts")
-    if k=="todb" and "--dbfile" in args:
+    if k in ("todb","fromdb") and "--dbfile" in args:
         args.insert(0,"--ts")
     # Second-moment accumulators are public registry aliases in TS
     # only. Perl's registry rejects the same command line with exit 255.
