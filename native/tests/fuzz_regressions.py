@@ -1353,6 +1353,8 @@ def cases(Case, tmp):
     ]):
         yield case(["chain", *steps], '{"s":"aa","n":8,"g":"x"}\n{"s":"bb","n":2,"g":"y"}\n{"s":"cc","n":6,"g":"x"}\n',
                    f"review thirty three live references {i}")
+    yield case(["chain", "recs-xform", "delete {{b}}"], pair, "review thirty seven invalid chain snippet")
+    yield case(["xform", "--bogus", "1"], pair, "review thirty seven unknown switch as expression")
     history = '{"n":1}\n{"n":2}\n{"n":3}\n{"n":4}\n'
     for i, args in enumerate([
         ["-B", "1", "{{before_val}}=$B->[0]"],

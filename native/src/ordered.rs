@@ -25,10 +25,20 @@ pub fn run(op: Operation, args: &[String], out: &mut impl Write) -> io::Result<i
 }
 
 pub fn resume(
+    op: impl FnMut(Option<&[u8]>, &mut Vec<u8>) -> Option<Flow>,
+    args: &[String],
+    out: &mut impl Write,
+    source: impl Read + Send + 'static,
+) -> io::Result<i32> {
+    resume_named(op, args, out, source, "NONE")
+}
+
+pub(crate) fn resume_named(
     mut op: impl FnMut(Option<&[u8]>, &mut Vec<u8>) -> Option<Flow>,
     args: &[String],
     out: &mut impl Write,
     source: impl Read + Send + 'static,
+    filename: &str,
 ) -> io::Result<i32> {
     let mut input = BufReader::with_capacity(128 * 1024, source);
     if input.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
@@ -37,11 +47,15 @@ pub fn resume(
     let mut line = Vec::new();
     let mut bytes = Vec::new();
     let mut line_no = 0;
+    let mut last_width = 0;
     loop {
-        line_no += 1;
         line.clear();
         crate::stream::before_line(&input, out)?;
         let eof = input.read_until(10, &mut line)? == 0;
+        if !eof {
+            line_no += 1;
+            last_width = line.len();
+        }
         if simdutf8::basic::from_utf8(&line).is_err() {
             eprintln!("recs: input is not valid UTF-8");
             return Ok(2);
@@ -62,8 +76,21 @@ pub fn resume(
                 "fromcsv" | "fromsplit" | "fromre" | "frommultire" | "fromkv"
             ) {
                 if args[0] == "fromcsv" {
-                    let pos = line.iter().position(|c| *c == b'"').unwrap_or(0) + 1;
-                    eprintln!("fromcsv: parse error: invalid quote, roughly at position {pos}, line {line_no}, file NONE");
+                    // The extra read that detects EOF is not a physical
+                    // line. CSV_XS reports the end of an unfinished field.
+                    let unfinished = eof
+                        || (!line.ends_with(b"\n")
+                            && line.ends_with(b"\"")
+                            && !args.iter().any(|s| s == "--strict"));
+                    let (message, pos) = if unfinished {
+                        ("EIQ - Quoted field not terminated (2027)", last_width)
+                    } else {
+                        (
+                            "invalid quote",
+                            line.iter().position(|c| *c == b'"').unwrap_or(0) + 1,
+                        )
+                    };
+                    eprintln!("fromcsv: parse error: {message}, roughly at position {pos}, line {line_no}, file {filename}");
                 } else {
                     eprintln!("invalid input for {}", args[0]);
                 }

@@ -65,6 +65,11 @@ def main():
             PERL_HASH_SEED="0",
             PERL_PERTURB_KEYS="0",
         )
+        (d / "good.csv").write_bytes(b"1,2\n")
+        (d / "broken.csv").write_bytes(b'3,4\n"x"y,5\n')
+        bad_csv = sp.run([binary, "fromcsv", "good.csv", "broken.csv"], cwd=d, env=env,
+                         capture_output=True, timeout=5)
+        assert bad_csv.returncode == 255 and b"line 2, file broken.csv" in bad_csv.stderr, bad_csv
         bad_script = d / "invalid.pl"
         bad_script.write_bytes(b'{{x}}="\xe9"')
         for opt in (["-E", str(bad_script)], ["--snippet-file=" + str(bad_script)]):

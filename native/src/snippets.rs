@@ -223,6 +223,9 @@ impl Options {
                     || s == "-"
                     || (o.language == Language::Perl
                         && (!s.starts_with("--")
+                            // Perl xform uses pass_through. An unrecognized
+                            // switch can be the start of a Perl expression.
+                            || (o.mode=="xform" && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default())
                             || s.starts_with("--{{")
                             || s.starts_with("--$"))
                         && matches!(o.mode.as_str(), "eval" | "grep" | "xform" | "assert")
@@ -1383,11 +1386,13 @@ impl Runner {
     pub fn stage_files(args: &[String]) -> Option<Vec<String>> {
         Some(Options::parse_args(args, |_| Some(String::new()))?.files)
     }
-    pub(crate) fn for_stage(args: &[String]) -> Option<Self> {
-        let mut options = Options::parse(args).ok()??;
+    pub(crate) fn for_stage(args: &[String]) -> io::Result<Option<Self>> {
+        let Some(mut options) = Options::parse(args)? else {
+            return Ok(None);
+        };
         options.stage = true;
-        let (vm, scope) = ChainPerl::compile(&options).ok()?;
-        Some(Self::with_interpreter(options, vm, scope))
+        let (vm, scope) = ChainPerl::compile(&options)?;
+        Ok(Some(Self::with_interpreter(options, vm, scope)))
     }
     pub fn plugin(path: String, args: &[String]) -> io::Result<Self> {
         Self::create(Options {

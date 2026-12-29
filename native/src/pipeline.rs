@@ -43,19 +43,22 @@ pub enum Stage {
 }
 impl Stage {
     pub(crate) fn parse(args: &[String]) -> Option<Self> {
+        Self::try_parse(args).ok().flatten()
+    }
+    fn try_parse(args: &[String]) -> io::Result<Option<Self>> {
         if let Some(op) = ordered::stage(args) {
-            return Some(Self::Ordered(op));
+            return Ok(Some(Self::Ordered(op)));
         }
         if let Some(b) = Bulk::parse(args) {
-            return Some(Self::Bulk(Box::new(b)));
+            return Ok(Some(Self::Bulk(Box::new(b))));
         }
         if matches!(
             args[0].as_str(),
             "xform" | "grep" | "eval" | "annotate" | "assert" | "generate"
         ) {
-            return Runner::for_stage(args).map(Box::new).map(Self::Script);
+            return Ok(Runner::for_stage(args)?.map(Box::new).map(Self::Script));
         }
-        None
+        Ok(None)
     }
     pub(crate) fn feed(&mut self, line: &[u8], out: &mut Vec<u8>) -> io::Result<Flow> {
         match self {
@@ -674,13 +677,23 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
         let parse = |cmd: &[String]| {
             ChainPerl::within((!ts).then(|| perl.clone()), || {
                 if !ts && cmd[0] == "substream" {
-                    ordered::substream(&cmd[1..], current.clone()).map(Stage::Ordered)
+                    Ok(ordered::substream(&cmd[1..], current.clone()).map(Stage::Ordered))
                 } else {
-                    Stage::parse(cmd)
+                    match Stage::try_parse(cmd) {
+                        Err(error)
+                            if !ts
+                                && cmd[0] == "xform"
+                                && error.to_string().starts_with("Compilation error:") =>
+                        {
+                            eprintln!("FATAL: Problem compiling a snippet: {error}");
+                            Err(crate::status_error(1))
+                        }
+                        result => Ok(result.ok().flatten()),
+                    }
                 }
             })
         };
-        let mut parsed = parse(&cmd);
+        let mut parsed = parse(&cmd)?;
         if i > 0 && !ts && cmd[0] != "join" {
             while cmd.len() > 1
                 && cmd.last().is_some_and(|s| crate::files::is_input(s))
@@ -688,7 +701,7 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
                 && parsed.is_none()
             {
                 cmd.pop();
-                parsed = parse(&cmd);
+                parsed = parse(&cmd)?;
             }
         }
         if parsed.is_none() && !ts {

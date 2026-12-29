@@ -204,7 +204,7 @@ pub fn delimited(args: &[String], out: &mut impl Write) -> io::Result<Option<i32
         } else {
             match File::open(&path) {
                 Ok(f) if f.metadata().is_ok_and(|m| m.is_dir()) => continue,
-                Ok(f) => resume(op, args, out, f)?,
+                Ok(f) => crate::ordered::resume_named(op, args, out, f, &filename)?,
                 Err(e) => {
                     if args[0] == "fromcsv" {
                         eprintln!("Could not open file: {e}");
