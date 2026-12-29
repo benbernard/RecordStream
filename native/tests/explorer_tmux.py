@@ -1280,12 +1280,14 @@ class Explorer(unittest.TestCase):
         self.see("orders-main", "7 lines", "4/4", "82")
 
 
-    def wait_file(self, name):
+    def wait_file(self, name, expected=None):
         path = self.d / name
         end = time.monotonic() + ARGS.timeout
         while time.monotonic() < end:
             if path.exists() and path.stat().st_size:
-                return path.read_text()
+                data = path.read_text()
+                if expected is None or data == expected:
+                    return data
             time.sleep(.04)
         self.fail(f"{name} not written\n{self.capture('missing-file', self.pane())}")
 
@@ -1993,6 +1995,206 @@ class Explorer(unittest.TestCase):
         self.type("recs grep --lang fast '.n > 900'")
         self.keys("Enter")
         self.see("zero", "0/675 \\(0%\\)", "grep.*0 cached", "No records")
+
+    def test_catalog_search_and_edit(self):
+        # Open each supported stage exactly as a user would. Don't execute
+        # stages with side effects. A native chain is a whole pipeline.
+        import zlib
+        docs = json.loads(zlib.decompress((ROOT / "native/ts-docs.json.z").read_bytes()))
+        self.csv()
+        for doc in docs:
+            name = doc["name"]
+            if name == "chain":
+                continue
+            with self.subTest(name=name):
+                self.keys("a")
+                self.type(name)
+                self.see(name + "-picker", rf"›\s+(?:in|op|out)\s+{name}\s+│ recs {name}\b")
+                self.keys("Enter")
+                self.see(name + "-args", rf"Edit: {name} · stage 2", rf"recs {name}\b")
+                self.keys("C-c")
+                self.see(name + "-abort", "1/1", "3 records", "undo 0", "東京")
+        self.assertEqual(len(self.active_stages()), 1)
+
+
+    def test_repeat_failed_program(self):
+        program = self.d / "fail-once"
+        program.write_text('#!/bin/sh\necho attempt >> calls\necho "bad delivery" >&2\nexit 3\n')
+        program.chmod(0o700)
+        (self.d / "other.csv").write_text("name,price\nLisbon,9\n")
+        self.start("-p", "!fail-once | totable", "orders.csv")
+        self.see("initial", "ERROR at stage 2", "bad delivery", "blocked")
+        self.keys("b", "n", "second", "Enter")
+        self.see("fork", "second", "ERROR at stage 2", "bad delivery", "blocked")
+        self.assertEqual((self.d / "calls").read_text(), "attempt\n")
+        for index in range(2):
+            self.keys("b", "Up", "Enter")
+            self.see(f"main-{index}", r"\[main\]", "bad delivery", "blocked")
+            self.keys("b", "Down", "Enter")
+            self.see(f"branch-{index}", r"\[second\]", "bad delivery", "blocked")
+        self.assertEqual((self.d / "calls").read_text(), "attempt\n")
+        self.keys("i", "a", "other.csv", "Enter")
+        self.see("new-file", "other.csv", "fromcsv.*1 cached", "press r", "fail-once.*stale")
+        self.keys("k", "r")
+        self.see("other-fails", "other.csv", "bad delivery", "blocked")
+        self.assertEqual((self.d / "calls").read_text(), "attempt\n" * 2)
+        self.keys("i", "Up", "Enter")
+        self.see("back", "orders.csv", "bad delivery", "blocked")
+        self.keys("i", "Down", "Enter")
+        self.see("again", "other.csv", "bad delivery", "blocked")
+        self.quit()
+        self.start("-s", self.active()["sessionId"])
+        self.see("resumed", "other.csv", "bad delivery", "blocked")
+        self.keys("b", "Up", "Enter", "i", "Up", "Enter")
+        self.see("original", "orders.csv", r"\[main\]", "bad delivery", "blocked")
+        self.assertEqual((self.d / "calls").read_text(), "attempt\n" * 2)
+        self.keys("Home", "j", "r")
+        self.see("intentional", "2/3", "bad delivery", "blocked")
+        self.assertEqual((self.d / "calls").read_text(), "attempt\n" * 3)
+
+    def test_repeat_cancelled_program(self):
+        self.make_counter(wait=True)
+        self.start("-p", "!observe", "orders.csv")
+        self.see("running", "observe.*running")
+        self.wait_file("calls")
+        self.keys("Escape")
+        self.see("cancelled", "Cancelled", "press r")
+        self.keys("a", "topn", "Enter", "-n 1", "Enter")
+        self.see("after-insert", "observe.*stale", "Cancelled", "topn.*blocked", absent=("running",))
+        self.keys("f")
+        self.see("after-fork", "fork-1", "Cancelled", "topn.*blocked")
+        self.keys("b", "Up", "Enter")
+        self.see("after-return", r"\[main\]", "Cancelled", "topn.*blocked")
+        self.assertEqual((self.d / "calls").read_text(), "started\n")
+        self.quit()
+        self.start("-s", self.active()["sessionId"])
+        self.see("resumed", "Cancelled", "topn.*blocked", absent=("running",))
+        (self.d / "ready").touch()
+        self.keys("r")
+        self.see("restart", "observe.*3 cached", "topn.*1 cached", absent=("Cancelled", "blocked"))
+        self.assertEqual((self.d / "calls").read_text(), "started\n" * 2)
+
+    def test_repeat_offline_edits(self):
+        self.start("-p", "sort -k name", "orders.csv")
+        self.see("online", "2/2", "Paris", "東京")
+        self.quit()
+        original = self.tokens()
+        key = self.active()["sessionId"]
+        (self.d / "orders.csv").rename(self.d / "away.csv")
+        self.start("-s", key)
+        self.see("offline", "Source unavailable", "3 records", "Paris")
+        self.keys("K")
+        self.see("blocked-move", "Source unavailable", "1 fromcsv.*3 cached", "2 sort.*3 cached", "Paris")
+        self.keys("u")
+        self.see("undo", "Nothing to undo", "Paris", "東京")
+        self.keys("Home", "e", "C-u", "--header -d '|'", "Enter")
+        self.see("blocked-edit", "Source unavailable", "Edit: fromcsv", "--header")
+        self.keys("C-c", "Space")
+        self.see("blocked-toggle", "Source unavailable", "1 fromcsv.*3 cached", "東京")
+        self.keys("d", "y")
+        self.see("blocked-delete", "Source unavailable", "1 fromcsv.*3 cached", "2 sort.*3 cached")
+        self.assertEqual(self.tokens(), original)
+        self.quit()
+        self.start("-s", key)
+        self.see("kept", "fromcsv.*3 cached", "sort.*3 cached", "Paris", "東京")
+        self.keys("End", "e", "C-u", "-k price=n", "Enter")
+        self.see("safe-edit", "sort.*3 cached", "price=n", "Paris", absent=("ERROR",))
+        self.assertEqual(self.tokens()[self.active_stages()[0]["id"]], original[self.active_stages()[0]["id"]])
+        (self.d / "away.csv").rename(self.d / "orders.csv")
+        self.keys("K")
+        self.see("restored", "1 sort", "2 fromcsv")
+
+    def test_repeat_multiline_paste(self):
+        for i, newline in enumerate(("\n", "\r", "\r\n")):
+            with self.subTest(newline=newline):
+                self.start("-p", "fromcsv --header", "orders.csv")
+                self.see(f"reader-{i}", "1/1", "東京", "Paris")
+                self.keys("a")
+                self.see(f"picker-{i}", "Search")
+                self.paste("recs sort -k name \\" + newline + "  | recs topn -n 2")
+                self.see(f"draft-{i}", "Edit: sort", "Enter applies 2 stages", "Input · 3 rows")
+                self.keys("Enter")
+                self.see(f"done-{i}", "sort.*3 cached", "topn.*2 cached", "Paris", absent=("東京",))
+                self.keys("u")
+                self.see(f"undo-{i}", "1/1", "東京", "fromcsv", absent=("topn",))
+                self.quit()
+
+    def test_repeat_adjacent_paste(self):
+        self.csv()
+        self.keys("a")
+        self.see("picker", "Search")
+        self.paste("sort|totable")
+        self.see("draft", "Edit: sort", "Enter applies 2 stages")
+        self.keys("Enter")
+        self.see("committed", "sort.*3 cached", "totable.*5L cached", "undo 1")
+
+    def test_repeat_redirect(self):
+        pipeline = "recs fromcsv --header < orders.csv | recs sort -k name"
+        self.csv()
+        self.keys("a")
+        self.see("picker", "Search")
+        self.paste(pipeline)
+        self.keys("Enter")
+        self.see("explain", "redirection", "Edit: fromcsv", "Stage 2")
+        self.assertEqual(len(self.active_stages()), 1)
+        result = subprocess.run(["./recs", "explorer", "-p", pipeline], cwd=self.d, env=self.env,
+                                text=True, capture_output=True, timeout=5)
+        self.capture("cli", result.stderr)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("redirection", result.stderr)
+
+    def test_repeat_binary_preview(self):
+        shutil.copyfile(ROOT / "tests/fixtures/test-capture1.pcap", self.d / "capture.pcap")
+        self.start("-p", "fromtcpdump", "capture.pcap")
+        self.see("read", "fromtcpdump.*2 cached", "2 records")
+        self.keys("e")
+        self.see("info", "Binary input", r"Ctrl\+E to run", absent=("valid UTF-8",))
+        self.keys("C-e")
+        self.see("preview", "Output preview · 2 rows", absent=("valid UTF-8",))
+        self.keys("Enter")
+        self.see("same", "2 records", "fromtcpdump.*2 cached")
+        self.compare_exports(chain=False)
+
+    def test_repeat_filename_preview(self):
+        self.csv()
+        self.keys("e", "Space", "--filename-key src")
+        self.see("preview", "Output preview · 3 rows", absent=("src=-",))
+        self.keys("Tab", "Tab", "Enter", "End")
+        self.see("filename", "Record #1", "src", "orders.csv", absent=("data-worker",))
+
+
+    def test_switch_while_program_runs(self):
+        self.make_counter(wait=True)
+        (self.d / "stores.csv").write_text("name,price\nLisbon,9\n")
+        self.start("-p", "!observe", "orders.csv")
+        self.see("starting", "observe.*running")
+        self.wait_file("calls")
+        self.keys("f")
+        self.see("branch", "fork-1", "observe.*stale", "press r", absent=("running",))
+        self.keys("b", "Up", "Enter")
+        self.see("parent", r"\[main\]", "observe.*stale", "press r")
+        self.assertEqual((self.d / "calls").read_text(), "started\n")
+        self.keys("r")
+        self.see("resumed", "observe.*running")
+        self.wait_file("calls", "started\n" * 2)
+        self.keys("i", "a", "stores.csv", "Enter")
+        self.see("switched", "stores.csv", "fromcsv.*1 cached", "observe.*stale", "press r")
+        self.keys("i", "Up", "Enter")
+        self.see("previous", "orders.csv", "observe.*stale", "press r")
+        self.assertEqual((self.d / "calls").read_text(), "started\n" * 2)
+        (self.d / "ready").touch()
+        self.keys("r")
+        self.see("end", "3 records", "observe.*3 cached")
+        self.assertEqual((self.d / "calls").read_text(), "started\n" * 3)
+
+    def test_preview_budget_and_filename(self):
+        (self.d / "big.csv").write_text(ORDERS * 50)
+        self.start("-p", "fromcsv --header --filename-key src", "big.csv")
+        self.see("reader", "199 records", "big.csv")
+        self.keys("e")
+        self.see("sample", "Input · 32 rows", "Sample uses -", "Output preview · 31 rows")
+        self.keys("C-c")
+        self.quit()
 
 
 if __name__ == "__main__":

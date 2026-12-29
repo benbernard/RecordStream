@@ -73,6 +73,18 @@ The first independent pass used a separate home and tmux server. The following c
 
 Additional free-form sessions led to `follow_preview_status` and `follow_resize_last_page`. These check the input sample while a draft is incomplete and the newly visible rows after enlarging a window. `follow_error_belongs_to` checks that a new file clears an obsolete diagnostic and editing below a failed command does not repeat it. `filename_key_in_middle` verifies that a downstream stage sees standard input instead of a temporary filename. `saved_missing_enabled` checks the saved-command prompt for a session with an incomplete stage configuration.
 
+The recheck found more cases where an external program could run twice. Run `--filter 'repeat_|switch_while|preview_budget|catalog_search'` to exercise these and the other follow-up fixes.
+
+| Gesture | Check |
+|---|---|
+| Let a program fail, switch files and forks, then quit and reopen | `repeat_failed_program` counts side effects and retries only after an explicit request |
+| Cancel a slow command, insert below it, fork and resume | `repeat_cancelled_program` checks the saved cancellation and the blocked suffix |
+| Switch away while an external program is running | `switch_while_program_runs` checks the invocation count before and after an explicit retry |
+| Move the source offline, reorder the reader and try to undo, edit, disable and delete | `repeat_offline_edits` checks the saved file identities and verifies downstream edits still work |
+| Paste a shell continuation or two operations without spaces | `repeat_multiline_paste` and `repeat_adjacent_paste` check the draft, output and undo. `repeat_redirect` checks the diagnostic for a shell redirect |
+| Edit a packet reader or a CSV reader with filename metadata | `repeat_binary_preview`, `repeat_filename_preview` and `preview_budget` compare samples with the applied result |
+| Search by each operation's exact name, open the form, cancel | `catalog_search_and_edit` checks the picker against the embedded operation list |
+
 ## Compatibility choices
 
 - **Saving** uses atomic snapshots before an acknowledged change reaches the screen. An additional idle 30-second rewrite would not capture any newer pipeline state. In-progress form text stays private to the dialog.

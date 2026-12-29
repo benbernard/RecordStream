@@ -113,6 +113,21 @@ struct Form {
     waiting_for: Option<String>,
 }
 
+// Identity of the computation in progress. A change below this stage
+// leaves the identity unchanged, even when its cursor or focus moves.
+#[derive(PartialEq)]
+struct Running {
+    input: String,
+    fork: String,
+    stamp: V,
+    source_available: bool,
+    stage: String,
+    config: V,
+    previous: Option<String>,
+    token: Option<V>,
+    legacy: V,
+}
+
 struct View {
     base: PathBuf,
     dir: PathBuf,
@@ -127,7 +142,6 @@ struct View {
     // different command restored by undo inherits consent.
     consent: HashMap<String, V>,
     source_available: bool,
-    worker_key: V,
     deferred: bool,
     sessions: Vec<V>,
     from_welcome: bool,
@@ -137,7 +151,7 @@ struct View {
     owned: HashSet<String>,
     worker: Option<Job>,
     auxiliary: Option<Job>,
-    running: Option<String>,
+    running: Option<Running>,
     partial: V,
     page: Page,
     page_error: String,
@@ -166,7 +180,6 @@ impl View {
             guard_saved: false,
             consent: HashMap::new(),
             source_available: true,
-            worker_key: V::Null,
             deferred: false,
             sessions: vec![],
             from_welcome: false,
@@ -344,19 +357,44 @@ impl View {
         true
     }
 
+    fn approval_key(&self, id: &str) -> String {
+        format!("{}:{id}", text(&self.s["activeInputId"]))
+    }
+
     fn edit(&mut self, action: V) -> io::Result<()> {
         let committed = matches!(
             text(&action["type"]),
             "ADD_STAGE" | "INSERT_STAGE_BEFORE" | "UPDATE_STAGE_ARGS"
         );
         let following = list(&action["following"]).len();
+        // A missing source changes the cost of an edit: losing the last
+        // usable prefix would discard data that undo cannot recompute.
+        // Try the reduction transactionally only in this exceptional case.
+        let offline = (self.input()["source"]["path"]
+            .as_str()
+            .is_some_and(|p| data::stamp(Path::new(p)).is_err())
+            && self.saved_boundary().is_some())
+        .then(|| self.s.clone());
         if self.action(action) {
+            if let Some(previous) = offline {
+                if previous["activeInputId"] == self.s["activeInputId"]
+                    && previous["activeForkId"] == self.s["activeForkId"]
+                    && self.saved_boundary().is_none()
+                {
+                    self.s = previous;
+                    return Err(command::invalid(
+                        "Source unavailable · restore the file before changing the saved input",
+                    ));
+                }
+            }
             if committed && self.guard_saved {
                 let last = self.position();
                 for id in &path(&self.s)[last.saturating_sub(following)..=last] {
                     let id = text(id);
-                    self.consent
-                        .insert(id.to_owned(), self.s["stages"][id]["config"].clone());
+                    self.consent.insert(
+                        self.approval_key(id),
+                        self.s["stages"][id]["config"].clone(),
+                    );
                 }
             }
             self.s["focusedPanel"] = "pipeline".into();
@@ -368,13 +406,22 @@ impl View {
 
     fn stop(&mut self) {
         self.worker = None;
-        self.worker_key = V::Null;
         self.partial = V::Null;
         self.running = None;
     }
 
-    fn fail(&mut self, stage: String, message: String) {
-        self.s["lastError"] = json!({"stageId":stage,"message":message});
+    fn running_stage(&self) -> Option<&str> {
+        self.running.as_ref().map(|job| job.stage.as_str())
+    }
+
+    fn stopped(&mut self, stage: &str, message: &str, cancelled: bool) {
+        if !stage.is_empty() && !command::previewable(&self.s["stages"][stage]["config"]) {
+            // A previously failing program should require r for an unseen
+            // input too, even in a session created by this process.
+            self.guard_saved = true;
+            self.consent.remove(&self.approval_key(stage));
+        }
+        remember_failure(&mut self.s, stage, message, cancelled);
         self.running = None;
         self.partial = V::Null;
         self.page = Page::default();
@@ -384,17 +431,23 @@ impl View {
     fn refresh(&mut self, resume: bool) -> io::Result<()> {
         self.source_available = true;
         self.guard_saved |= resume;
+        // Leaving a running program will cancel its worker. It may already
+        // have performed work, so do not repeat it on the next input/fork
+        // or when the user returns to this one.
+        if let Some(job) = &self.running {
+            if (self.s["activeInputId"] != job.input || self.s["activeForkId"] != job.fork)
+                && job.config["enabled"] == true
+                && !command::previewable(&job.config)
+            {
+                self.guard_saved = true;
+                self.consent.remove(&format!("{}:{}", job.input, job.stage));
+            }
+        }
         self.deferred = false;
         self.page = Page::default();
         self.page_error.clear();
         self.dirty = true;
-        let failed = &self.s["lastError"]["stageId"];
-        if (failed == "" && !path(&self.s).is_empty())
-            || (failed != "" && !path(&self.s).contains(failed))
-            || self.s["lastError"]["sourceUnavailable"] == true
-        {
-            self.s["lastError"] = V::Null;
-        }
+        recall_failure(&mut self.s);
         if let Some(source) = self.input()["source"]["path"].as_str().map(PathBuf::from) {
             let input = text(&self.s["activeInputId"]).to_owned();
             let stamp = data::stamp(&source);
@@ -411,10 +464,7 @@ impl View {
                 Ok(stamp) => {
                     if !self.input()["stamp"].is_null() && self.input()["stamp"] != stamp {
                         self.stop();
-                        self.s["cache"]
-                            .as_object_mut()
-                            .unwrap()
-                            .retain(|_, m| m["inputId"] != input);
+                        clear_input_results(&mut self.s, &input);
                         self.s["lastError"] = V::Null;
                         self.message = "Input changed · rebuilding results".into();
                     }
@@ -427,8 +477,8 @@ impl View {
                     } else {
                         self.stop();
                         let stage = path_first(&self.s);
-                        self.fail(stage, format!("Cannot read {}: {e}", source.display()));
-                        self.s["lastError"]["sourceUnavailable"] = true.into();
+                        self.s["lastError"] = json!({"stageId":stage,"sourceUnavailable":true,
+                            "message":format!("Cannot read {}: {e}", source.display())});
                         return Ok(());
                     }
                 }
@@ -484,7 +534,7 @@ impl View {
             && cfg["enabled"] == true
             && meta["legacy"] != true
             && !command::previewable(cfg)
-            && self.consent.get(&id) != Some(cfg)
+            && self.consent.get(&self.approval_key(&id)) != Some(cfg)
         {
             self.stop();
             self.deferred = true;
@@ -493,22 +543,22 @@ impl View {
         }
         let previous = index.checked_sub(1).map(|i| text(&ids[i]));
         let token = previous.map(|id| &output(&self.s, id)["token"]);
-        let key = json!([
-            self.s["activeInputId"],
-            self.input()["stamp"],
-            self.source_available,
-            id,
-            cfg,
-            previous,
-            token,
-            meta["legacyStage"]
-        ]);
-        if self.worker.is_some() && self.worker_key == key {
+        let job = Running {
+            input: text(&self.s["activeInputId"]).into(),
+            fork: text(&self.s["activeForkId"]).into(),
+            stamp: self.input()["stamp"].clone(),
+            source_available: self.source_available,
+            stage: id,
+            config: cfg.clone(),
+            previous: previous.map(String::from),
+            token: token.cloned(),
+            legacy: meta["legacyStage"].clone(),
+        };
+        if self.worker.is_some() && self.running.as_ref() == Some(&job) {
             return;
         }
         self.stop();
-        self.running = Some(id);
-        self.worker_key = key;
+        self.running = Some(job);
         self.worker = Some(jobs::pipeline(
             &self.s,
             self.dir.clone(),
@@ -571,7 +621,7 @@ impl View {
                             sample.message = format!("Upstream error: {message}");
                         }
                     }
-                    self.fail(stage, message)
+                    self.stopped(&stage, &message, false)
                 }
                 ResultEvent::Preview(view) => self.form.sample = Some(view),
                 ResultEvent::Spotlight(v) => self.spotlight = v,

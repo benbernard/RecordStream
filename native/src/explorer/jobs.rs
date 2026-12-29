@@ -30,8 +30,10 @@ impl Artifact {
     }
 }
 
+#[derive(Default)]
 pub struct Preview {
     pub input: Vec<V>,
+    pub input_note: String,
     pub output: Vec<V>,
     pub message: String,
 }
@@ -59,6 +61,7 @@ enum RunMode {
     File,
     Pipe,
     Preview,
+    PreviewFile,
 }
 
 impl Job {
@@ -137,7 +140,7 @@ impl Worker {
         if let Some(path) = source.filter(|_| !command::independent(cfg)) {
             // A cached stage represents a pipe. Exposing its temporary
             // path to --filename-key would change the records on export.
-            if mode == RunMode::File && command::file_argument(cfg) {
+            if matches!(mode, RunMode::File | RunMode::PreviewFile) && command::file_argument(cfg) {
                 cmd.arg(path).stdin(Stdio::null());
             } else {
                 cmd.stdin(File::open(path)?);
@@ -176,7 +179,8 @@ impl Worker {
             if let Some(status) = child.try_wait()? {
                 break status;
             }
-            let timed_out = mode == RunMode::Preview && started.elapsed() > Duration::from_secs(3);
+            let timed_out = matches!(mode, RunMode::Preview | RunMode::PreviewFile)
+                && started.elapsed() > Duration::from_secs(3);
             if timed_out || self.check().is_err() {
                 #[cfg(target_os = "linux")]
                 // SAFETY: this unreaped child was put in its own process group
@@ -450,15 +454,18 @@ pub fn spotlight(path: PathBuf, field: String) -> Job {
     })
 }
 
+const PREVIEW_BYTES: u64 = 512 * 1024;
+
 fn sample(file: &Path, out: &mut NamedTempFile, text: bool) -> io::Result<Vec<V>> {
-    let mut reader = BufReader::new(File::open(file)?.take(512 * 1024));
+    let mut reader = BufReader::new(File::open(file)?.take(PREVIEW_BYTES));
     let mut rows = Vec::new();
     for _ in 0..32 {
-        let mut line = String::new();
-        if reader.read_line(&mut line)? == 0 {
+        let mut bytes = Vec::new();
+        if reader.read_until(b'\n', &mut bytes)? == 0 {
             break;
         }
-        out.write_all(line.as_bytes())?;
+        out.write_all(&bytes)?;
+        let line = String::from_utf8_lossy(&bytes);
         let row = if text {
             None
         } else {
@@ -471,20 +478,48 @@ fn sample(file: &Path, out: &mut NamedTempFile, text: bool) -> io::Result<Vec<V>
 
 pub fn preview(
     source: Option<PathBuf>,
+    original: bool,
     text: bool,
     cfg: io::Result<Option<V>>,
     opt_in: bool,
 ) -> Job {
     Job::start(move |w| {
-        let mut view = Preview {
-            input: vec![],
-            output: vec![],
-            message: String::new(),
-        };
+        let mut view = Preview::default();
         let result = (|| -> io::Result<()> {
             let mut input = NamedTempFile::new()?;
+            let mut path = input.path().to_owned();
+            let mut mode = RunMode::Preview;
             if let Some(source) = source {
-                view.input = sample(&source, &mut input, text)?;
+                let command = cfg.as_ref().ok().and_then(Option::as_ref);
+                let binary = command.is_some_and(command::binary_reader)
+                    || (command.is_none()
+                        && matches!(
+                            source.extension().and_then(|s| s.to_str()),
+                            Some("pcap" | "xls" | "xlsx")
+                        ));
+                let size = source.metadata()?.len();
+                if binary {
+                    view.input_note = format!("Binary input · {size} bytes");
+                    if size > PREVIEW_BYTES {
+                        view.message =
+                            "Binary file exceeds the 512 KiB preview limit. Enter to run.".into();
+                        return Ok(());
+                    }
+                } else {
+                    view.input = sample(&source, &mut input, text)?;
+                }
+                // Pass the same filename as a full run when it fits the
+                // preview budget. Never identify a private sample as input.
+                if binary || (original && command.is_some_and(command::file_argument)) {
+                    if binary || input.as_file().metadata()?.len() == size {
+                        path = source;
+                        if original {
+                            mode = RunMode::PreviewFile;
+                        }
+                    } else {
+                        view.input_note = "Sample uses - instead of filename".into();
+                    }
+                }
             }
             let Some(cfg) = cfg? else { return Ok(()) };
             command::valid(&cfg)?;
@@ -493,7 +528,7 @@ pub fn preview(
                 return Ok(());
             }
             let output = NamedTempFile::new()?;
-            w.run(&cfg, Some(input.path()), &output, RunMode::Preview)?;
+            w.run(&cfg, Some(&path), &output, mode)?;
             view.output = sample(
                 output.path(),
                 &mut NamedTempFile::new()?,

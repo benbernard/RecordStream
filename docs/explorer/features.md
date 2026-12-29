@@ -14,7 +14,9 @@ Run `recs explorer` to pick earlier work, open a file with `o` or start empty wi
 
 For a JSON array, specify `-p 'fromjsonarray'`. Use a regular file for the data. The terminal supplies keyboard input. File arguments with spaces need quoting in the shell. Type the path itself in the file dialog.
 
-`i` opens the input list. Each input has its own cached results for the pipeline. A switch keeps the stage definitions, so use inputs with compatible formats or edit the reader. Removing an input leaves the original file intact. A file change detected on resume or rerun invalidates its old results. Press `r` on the first stage to reload a changed source. If a source goes offline, you can still inspect, fork and extend saved stage output. Restore the source before rerunning the reader.
+`i` opens the input list. Each input has its own cached results for the pipeline. A switch keeps the stage definitions, so use inputs with compatible formats or edit the reader. Removing an input leaves the original file intact. A file change detected on resume or rerun invalidates its old results. Press `r` on the first stage to reload a changed source.
+
+If a source goes offline, you can still inspect, fork and extend saved stage output. Explorer refuses edits that would discard the last usable result for that input on the current fork. Restore the file before moving, editing or rerunning the reader.
 
 ## Build and edit
 
@@ -23,7 +25,8 @@ For a JSON array, specify `-p 'fromjsonarray'`. Use a regular file for the data.
 - Type a name and `Enter`, then arguments and `Enter`. You can also type the name, a space and its arguments without stopping.
 - `e` opens the selected arguments. `Ctrl+O` lets you change the operation. Review any retained arguments. A complete `recs OPERATION ...` in the argument field also replaces the operation.
 - An unquoted pipe at the end of the argument field applies the draft and opens the next picker. Quote or escape a literal pipe, including one inside a regular expression.
-- You can paste `recs sort -k city | recs totable` into the picker, or `-k city | totable` into the sort argument field. In a terminal with bracketed paste, Explorer waits for `Enter`. It checks the operation names and quoting together. Press `u` to undo the whole paste.
+- You can paste `recs sort -k city | recs totable` into the picker, or `-k city | totable` into the sort argument field. Backslash line continuations and adjacent pipes such as `sort|totable` work. In a terminal with bracketed paste, Explorer waits for `Enter`. It checks the operation names and quoting together. Press `u` to undo the whole paste.
+- When pasting from an exported shell command or using `-p`, omit the shell's `< FILE` redirection and open the file separately with `i` or a positional file argument.
 - A quoting error leaves your draft open. A failing operation remains editable and blocks its descendants. Select the failed stage, fix it with `e` and confirm, or use `u`. Earlier results remain available.
 - Move stages with `J` and `K`. Disable a stage with `Space` to pass its input through. Press `d` to request deletion and `y` to confirm. Each change recomputes the affected suffix. A running stage above the change continues.
 
@@ -31,9 +34,13 @@ For a JSON array, specify `-p 'fromjsonarray'`. Use a regular file for the data.
 
 The form samples up to 32 input rows within 512 KiB. A short pause after typing starts a preview for local, read-only operations. Press `Tab` to select the sample and `Enter` to inspect a record. A sample can miss rare values, and a global sort or aggregate can give a different result on the full input.
 
+For `--filename-key`, the preview uses the real name when the entire source fits. A larger sample uses standard input, displayed as `-`. Binary readers such as `fromtcpdump` show the file size. Use `Ctrl+E` to preview a binary input up to 512 KiB, or `Enter` to apply the reader to the full file.
+
 Use `!program` for an external command, for example `!head -n 10`. You can also remove the `recs ` prefix in the picker. Arguments are passed directly to the executable. To use shell features, run a shell explicitly and quote its script as one argument.
 
 User code, external programs, network sources and writers can have side effects. Where automatic preview is off, `Ctrl+E` requests a real sample run. This can change files or contact services. A preview has a three-second execution limit. Confirming runs the actual stage again. On resume, an uncached saved command that needs explicit execution stays stale. Review the active branch, then use `r` to run it. Confirming an edited command permits that command alone. Neither gesture grants permission on a different branch.
+
+If a command fails or you cancel it with `Esc`, switching forks or inputs and editing later stages leave it stopped. Press `r` on the affected stage or a blocked stage to retry from the failure. If you switch away from a running external command, Explorer stops it and asks for `r` before starting it again. A stopped command may already have changed external data.
 
 For expressions use `--lang fast` when possible. For example, `grep --lang fast '{{amount}} >= 40'` uses native evaluation. Unqualified snippets use the Explorer’s JavaScript convention and may need Node. The pipeline export includes the language choice.
 

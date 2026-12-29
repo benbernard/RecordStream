@@ -345,7 +345,7 @@ pub fn save(base: &Path, s: &V) -> io::Result<()> {
     }
     session["version"] = 1.into();
     session["pipeline"] = pipeline;
-    for k in ["focusedPanel", "inspector", "lastError"] {
+    for k in ["focusedPanel", "inspector", "lastError", "failures"] {
         session[k] = s[k].clone();
     }
     session["cacheConfig"] = s["cacheConfig"].clone();
@@ -406,6 +406,17 @@ pub fn hydrate(base: &Path, data: &V) -> io::Result<V> {
     }
     if data["lastError"].is_object() {
         s["lastError"] = data["lastError"].clone();
+    }
+    if data["failures"].is_object() {
+        s["failures"] = data["failures"].clone();
+    } else if data["lastError"].is_object() && data["lastError"]["sourceUnavailable"] != true {
+        let error = &data["lastError"];
+        remember_failure(
+            &mut s,
+            text(&error["stageId"]),
+            text(&error["message"]),
+            error["cancelled"] == true,
+        );
     }
     if data["name"].is_string() {
         s["sessionName"] = data["name"].clone();

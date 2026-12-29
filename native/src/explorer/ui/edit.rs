@@ -29,7 +29,13 @@ impl View {
     }
     pub(super) fn choices(&self) -> Vec<&'static search::Operation> {
         match self.form.query.strip_prefix("recs ") {
-            Some(query) => search::matches(query.split_whitespace().next().unwrap_or_default()),
+            Some(query) => search::matches(
+                query
+                    .trim_start()
+                    .split([' ', '\t', '|'])
+                    .next()
+                    .unwrap_or_default(),
+            ),
             None => vec![],
         }
     }
@@ -61,13 +67,12 @@ impl View {
                     self.form.waiting_for = Some(super::text(id).to_owned());
                 }
                 self.form.sample = Some(Preview {
-                    input: vec![],
-                    output: vec![],
                     message: if waiting {
                         format!("Waiting for stage {i}…")
                     } else {
                         "Upstream output unavailable".into()
                     },
+                    ..Preview::default()
                 });
                 return;
             }
@@ -87,7 +92,9 @@ impl View {
         let cfg = (self.modal == Edit)
             .then(|| self.draft_config())
             .transpose();
-        self.auxiliary = Some(jobs::preview(source, text, cfg, self.form.opt_in));
+        let original = source.is_some()
+            && source.as_deref() == self.input()["source"]["path"].as_str().map(Path::new);
+        self.auxiliary = Some(jobs::preview(source, original, text, cfg, self.form.opt_in));
     }
     fn draft_config(&self) -> io::Result<V> {
         let mut cfgs = self.draft_configs()?;
@@ -131,8 +138,10 @@ impl View {
             _ => json!({"type":"ADD_STAGE","config":cfg,"afterStageId":cursor}),
         };
         action["following"] = V::Array(cfgs);
-        self.open(Main);
         self.edit(action)?;
+        if self.modal == Edit {
+            self.open(Main);
+        }
         if pipe && self.modal == Main {
             self.add(Place::After);
         }
@@ -141,7 +150,7 @@ impl View {
     fn choose_operation(&mut self) -> io::Result<()> {
         let (name, args) = if let Some(query) = self.form.query.strip_prefix("recs ") {
             let query = query.trim_start();
-            let first = query.split_whitespace().next().unwrap_or_default();
+            let first = query.split([' ', '\t', '|']).next().unwrap_or_default();
             let name = if first.starts_with('!') {
                 first.to_owned()
             } else {
@@ -210,6 +219,7 @@ impl View {
         let new = value
             .replace("\\\r\n", " ")
             .replace("\\\n", " ")
+            .replace("\\\r", " ")
             .replace(['\r', '\n'], " ");
         let value = if self.modal == Add && self.form.query == "recs " {
             let s = new.trim_start();
@@ -248,7 +258,7 @@ impl View {
                 .query
                 .strip_prefix("recs ")
                 .unwrap_or(&self.form.query);
-            if let Some((first, _)) = query.split_once(' ') {
+            if let Some((first, _)) = query.split_once([' ', '\t', '|']) {
                 if !first.is_empty()
                     && (known(first)
                         || first.starts_with('!')

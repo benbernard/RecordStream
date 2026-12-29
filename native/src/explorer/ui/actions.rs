@@ -576,22 +576,30 @@ impl View {
                 "Source unavailable · keeping saved output",
             ));
         }
-        if self.running.as_deref() == Some(self.current()) {
+        if self.running_stage() == Some(self.current()) {
             self.stop();
         }
-        self.s["lastError"] = V::Null;
-        let cursor = self.s["cursorStageId"].clone();
+        let error = &self.s["lastError"]["stageId"];
+        let cursor = if path(&self.s)[..self.position()].contains(error) {
+            error.clone()
+        } else {
+            self.s["cursorStageId"].clone()
+        };
         if cursor.is_null() {
             let key = format!("{}:", text(&self.s["activeInputId"]));
-            self.s["cache"].as_object_mut().unwrap().shift_remove(&key);
+            for section in ["cache", "failures"] {
+                if let Some(results) = self.s[section].as_object_mut() {
+                    results.shift_remove(&key);
+                }
+            }
         } else {
-            self.action(json!({"type":"INVALIDATE_STAGE","stageId":cursor}));
+            self.action(json!({"type":"INVALIDATE_STAGE","stageId":cursor,"inputId":self.s["activeInputId"]}));
         }
         if self.guard_saved {
             for id in path(&self.s).iter().map(text) {
                 let cfg = &self.s["stages"][id]["config"];
                 if cfg["enabled"] == true && output(&self.s, id)["paged"] != true {
-                    self.consent.insert(id.to_owned(), cfg.clone());
+                    self.consent.insert(self.approval_key(id), cfg.clone());
                 }
             }
         }
@@ -679,8 +687,12 @@ impl View {
                 self.action(json!({"type":"TOGGLE_FOCUS"}));
             }
             K::Esc if self.worker.is_some() => {
+                let stage = self.running.take().map(|job| job.stage);
                 self.stop();
-                self.message = "Cancelled · r runs the pipeline again".into();
+                self.message = "Cancelled · press r to run again".into();
+                if let Some(stage) = stage {
+                    self.stopped(&stage, "Cancelled · press r to run again", true);
+                }
             }
             K::Enter if inspecting => {
                 self.sync_page();

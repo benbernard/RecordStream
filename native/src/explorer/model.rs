@@ -45,7 +45,7 @@ pub fn list(v: &V) -> &[V] {
 pub fn initial() -> V {
     let main = id();
     json!({"stages":{},"forks":{(main.clone()):{"id":main,"name":"main","forkPointStageId":null,"parentForkId":null,"stageIds":[],"createdAt":now()}},
-        "inputs":{},"activeInputId":id(),"activeForkId":main,"cursorStageId":null,"focusedPanel":"pipeline","cache":{},
+        "inputs":{},"activeInputId":id(),"activeForkId":main,"cursorStageId":null,"focusedPanel":"pipeline","cache":{},"failures":{},
         "cacheConfig":{"maxMemoryBytes":536870912,"cachePolicy":"all","pinnedStageIds":[]},
         "inspector":{"viewMode":"table","scrollOffset":0,"searchQuery":null,"highlightedColumn":null},
         "executing":false,"lastError":null,"undoStack":[],"redoStack":[],"sessionId":id(),"sessionDir":"","createdAt":now()})
@@ -88,9 +88,50 @@ fn rebuild(s: &mut V, fork: &str, ids: Vec<V>) {
     }
     s["forks"][fork]["stageIds"] = ids.into();
 }
-fn invalidate(s: &mut V, ids: &[V]) {
-    if let Some(map) = s["cache"].as_object_mut() {
-        map.retain(|k, _| !ids.iter().any(|id| k.ends_with(&format!(":{}", text(id)))));
+// Execution outcomes belong to a particular input and stage. Keep stopped
+// stages separate from reusable data so neither cache policy nor switching
+// inputs can cause a failed or cancelled command to be started a second time.
+pub fn remember_failure(s: &mut V, stage: &str, message: &str, cancelled: bool) {
+    let input = text(&s["activeInputId"]);
+    let key = format!("{input}:{stage}");
+    let error = json!({"inputId":input,"stageId":stage,"message":message,"cancelled":cancelled});
+    s["failures"][key] = error.clone();
+    s["lastError"] = error;
+}
+
+pub fn recall_failure(s: &mut V) {
+    let input = text(&s["activeInputId"]);
+    let lookup = |id: &str| {
+        s["failures"]
+            .get(format!("{input}:{id}"))
+            .filter(|v| v.is_object())
+    };
+    let error = if path(s).is_empty() {
+        lookup("")
+    } else {
+        path(s).iter().find_map(|id| lookup(text(id)))
+    };
+    s["lastError"] = error.cloned().unwrap_or_default();
+}
+
+pub fn clear_input_results(s: &mut V, input: &str) {
+    for section in ["cache", "failures"] {
+        if let Some(results) = s[section].as_object_mut() {
+            results.retain(|_, item| item["inputId"] != input);
+        }
+    }
+}
+
+fn invalidate(s: &mut V, ids: &[V], input: Option<&str>) {
+    for section in ["cache", "failures"] {
+        if let Some(map) = s[section].as_object_mut() {
+            map.retain(|k, _| {
+                let Some((source, stage)) = k.split_once(':') else {
+                    return true;
+                };
+                input.is_some_and(|id| id != source) || !ids.iter().any(|id| id == stage)
+            });
+        }
     }
     if ids.contains(&s["lastError"]["stageId"]) {
         s["lastError"] = V::Null;
@@ -122,7 +163,10 @@ pub fn inherit_prefix(s: &mut V, fork: &str) {
         stage["id"] = json!(next);
         stage["forkId"] = json!(fork);
         s["stages"][&next] = stage;
-        if let Some(cache) = s["cache"].as_object_mut() {
+        for section in ["cache", "failures"] {
+            let Some(cache) = s[section].as_object_mut() else {
+                continue;
+            };
             let shared: Vec<_> = cache
                 .values()
                 .filter(|v| v["stageId"] == old)
@@ -168,7 +212,10 @@ fn restore(s: &mut V, snapshot: &V) {
             }
         }
     }
-    if let Some(cache) = s["cache"].as_object_mut() {
+    for section in ["cache", "failures"] {
+        let Some(cache) = s[section].as_object_mut() else {
+            continue;
+        };
         cache.retain(|_, v| {
             let input = text(&v["inputId"]);
             let stage = text(&v["stageId"]);
@@ -268,7 +315,7 @@ fn change(s: &mut V, a: &V) -> Option<()> {
             let key = id();
             ids.insert(i, json!(key));
             s["stages"][&key] = json!({"id":key,"config":a["config"],"forkId":fork});
-            invalidate(s, &ids[i..]);
+            invalidate(s, &ids[i..], None);
             rebuild(s, &fork, ids);
             s["cursorStageId"] = key.into();
         }
@@ -307,7 +354,7 @@ fn change(s: &mut V, a: &V) -> Option<()> {
                     if s["lastError"]["stageId"] == sid {
                         s["lastError"] = V::Null;
                     }
-                    invalidate(s, &[a["stageId"].clone()]);
+                    invalidate(s, &[a["stageId"].clone()], None);
                 }
                 _ => {
                     let other = move_pos(Some(i), a["direction"] == "up", ids.len())?;
@@ -318,7 +365,7 @@ fn change(s: &mut V, a: &V) -> Option<()> {
                     ids.swap(i, other)
                 }
             }
-            invalidate(s, &ids[start..]);
+            invalidate(s, &ids[start..], None);
             rebuild(s, &f, ids);
         }
         "CREATE_FORK" => {
@@ -338,7 +385,7 @@ fn change(s: &mut V, a: &V) -> Option<()> {
             for stage in list(&f["stageIds"]) {
                 s["stages"].as_object_mut()?.shift_remove(text(stage));
             }
-            invalidate(s, list(&f["stageIds"]));
+            invalidate(s, list(&f["stageIds"]), None);
             for child in s["forks"].as_object_mut()?.values_mut() {
                 if child["parentForkId"] == key {
                     child["parentForkId"] = json!(parent);
@@ -380,9 +427,7 @@ fn change(s: &mut V, a: &V) -> Option<()> {
                 s["lastError"] = V::Null;
                 s["activeInputId"] = next.into()
             }
-            s["cache"]
-                .as_object_mut()?
-                .retain(|_, item| item["inputId"] != key);
+            clear_input_results(s, key);
         }
         "SWITCH_INPUT" => {
             if s["activeInputId"] != a["inputId"] {
@@ -407,7 +452,7 @@ fn change(s: &mut V, a: &V) -> Option<()> {
             let ids = path(s);
             let start = index(ids, &a["stageId"])?;
             let suffix = ids[start..].to_vec();
-            invalidate(s, &suffix);
+            invalidate(s, &suffix, a["inputId"].as_str());
         }
         "PIN_STAGE" => {
             let ids = s["cacheConfig"]["pinnedStageIds"].as_array_mut()?;
@@ -643,6 +688,57 @@ mod tests {
         reduce(&mut s, &json!({"type":"INVALIDATE_STAGE","stageId":ids[1]}));
         assert_eq!(s["cache"].as_object().unwrap().len(), 1);
         assert!(output(&s, text(&ids[2])).is_null());
+    }
+
+    #[test]
+    fn stopped_stages_follow_their_input_and_unchanged_branch_prefix() {
+        let mut s = build();
+        let main = s["activeForkId"].clone();
+        let ids = path(&s).to_vec();
+        let input = s["activeInputId"].clone();
+        reduce(&mut s, &json!({"type":"INVALIDATE_STAGE","stageId":ids[1]}));
+        remember_failure(&mut s, text(&ids[1]), "bad flag", false);
+        reduce(&mut s, &json!({"type":"TOGGLE_STAGE","stageId":ids[2]}));
+        for op in ["UNDO", "REDO"] {
+            assert!(reduce(&mut s, &json!({"type":op})));
+            recall_failure(&mut s);
+            assert_eq!(s["lastError"]["message"], "bad flag");
+        }
+        reduce(
+            &mut s,
+            &json!({"type":"ADD_INPUT","label":"stores","source":{"kind":"file","path":"stores.csv"}}),
+        );
+        let second = s["activeInputId"].clone();
+        recall_failure(&mut s);
+        assert!(s["lastError"].is_null());
+        remember_failure(&mut s, text(&ids[1]), "cancelled", true);
+        reduce(
+            &mut s,
+            &json!({"type":"CREATE_FORK","atStageId":ids[2],"name":"copy","inherit":true}),
+        );
+        recall_failure(&mut s);
+        assert_eq!(s["lastError"]["cancelled"], true);
+        assert_eq!(s["lastError"]["stageId"], path(&s)[1]);
+        let stage = path(&s)[1].clone();
+        reduce(
+            &mut s,
+            &json!({"type":"INVALIDATE_STAGE","stageId":stage,"inputId":second}),
+        );
+        recall_failure(&mut s);
+        assert!(s["lastError"].is_null());
+        reduce(&mut s, &json!({"type":"SWITCH_INPUT","inputId":input}));
+        recall_failure(&mut s);
+        assert_eq!(s["lastError"]["message"], "bad flag");
+        reduce(&mut s, &json!({"type":"TOGGLE_STAGE","stageId":stage}));
+        recall_failure(&mut s);
+        assert!(s["lastError"].is_null());
+        reduce(&mut s, &json!({"type":"SWITCH_FORK","forkId":main}));
+        recall_failure(&mut s);
+        assert_eq!(s["lastError"]["message"], "bad flag");
+        assert_eq!(s["lastError"]["stageId"], ids[1]);
+        clear_input_results(&mut s, text(&input));
+        recall_failure(&mut s);
+        assert!(s["lastError"].is_null());
     }
 
     #[test]

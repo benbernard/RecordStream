@@ -10,10 +10,9 @@ pub fn invalid(s: impl Into<String>) -> io::Error {
 
 // Split while quotes are still present. Splitting the result of shlex::split
 // would confuse grep 'a|b', a literal "|" argument, and adjacent commands.
-pub fn segments(line: &str) -> Vec<&str> {
-    let mut parts = Vec::new();
-    let (mut start, mut quote, mut escaped) = (0, None, false);
-    for (i, c) in line.char_indices() {
+fn unquoted(line: &str, separator: char) -> impl Iterator<Item = usize> + '_ {
+    let (mut quote, mut escaped) = (None, false);
+    line.char_indices().filter_map(move |(i, c)| {
         if escaped {
             escaped = false;
         } else if c == '\\' && quote != Some('\'') {
@@ -23,11 +22,20 @@ pub fn segments(line: &str) -> Vec<&str> {
         } else if quote.is_none() {
             if matches!(c, '\'' | '"') {
                 quote = Some(c);
-            } else if c == '|' {
-                parts.push(line[start..i].trim());
-                start = i + 1;
+            } else if c == separator {
+                return Some(i);
             }
         }
+        None
+    })
+}
+
+pub fn segments(line: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    for i in unquoted(line, '|') {
+        parts.push(line[start..i].trim());
+        start = i + 1;
     }
     parts.push(line[start..].trim());
     parts
@@ -40,6 +48,14 @@ pub fn ends_pipe(line: &str) -> bool {
 pub fn words(line: &str) -> io::Result<Vec<String>> {
     if line.contains('\0') {
         return Err(invalid("NUL in command"));
+    }
+    if unquoted(line, '<').any(|i| {
+        (i == 0 || line[..i].ends_with(char::is_whitespace))
+            && (i + 1 == line.len() || line[i + 1..].starts_with(char::is_whitespace))
+    }) {
+        return Err(invalid(
+            "Input redirection is shell syntax. Omit < FILE and supply FILE separately.",
+        ));
     }
     shlex::split(line).ok_or_else(|| invalid("Unclosed quote or trailing backslash"))
 }
@@ -162,9 +178,13 @@ pub fn valid(cfg: &V) -> io::Result<()> {
     Ok(())
 }
 
+pub fn binary_reader(cfg: &V) -> bool {
+    cfg["external"] != true && matches!(text(&cfg["operationName"]), "fromxls" | "fromtcpdump")
+}
+
 pub fn file_argument(cfg: &V) -> bool {
     cfg["external"] != true
-        && (matches!(text(&cfg["operationName"]), "fromxls" | "fromtcpdump")
+        && (binary_reader(cfg)
             || list(&cfg["args"])
                 .iter()
                 .any(|a| matches!(text(a).split('=').next(), Some("--filename-key" | "--fk"))))
@@ -350,6 +370,8 @@ mod tests {
         assert!(ends_pipe("x |"));
         assert!(!ends_pipe("x 'a|"));
         assert!(!ends_pipe(r"x \|"));
+        assert!(parse("fromcsv --header < input.csv").is_err());
+        assert!(parse(r"grep --lang fast '.x < 10' | sort -k \<").is_ok());
         for invalid in ["x |", "sort -k 'a", "recs", "a||b"] {
             assert!(parse(invalid).is_err(), "{invalid}");
         }

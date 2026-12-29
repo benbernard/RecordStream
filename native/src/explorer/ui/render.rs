@@ -98,9 +98,14 @@ impl View {
         let error = &self.s["lastError"];
         let meta = output(&self.s, id);
         if error["stageId"] == id {
-            return "ERROR".into();
+            return if error["cancelled"] == true {
+                "stale"
+            } else {
+                "ERROR"
+            }
+            .into();
         }
-        if self.running.as_deref() == Some(id) {
+        if self.running_stage() == Some(id) {
             return "running".into();
         }
         if meta["legacy"] == true {
@@ -210,7 +215,12 @@ impl View {
                 .map(|n| n + 1);
             let stage =
                 number.map_or_else(|| "input".to_owned(), |n| format!("stage {n} · {name}"));
-            lines.push(format!(" ERROR at {stage}"));
+            let heading = if error["cancelled"] == true {
+                "Cancelled"
+            } else {
+                "ERROR"
+            };
+            lines.push(format!(" {heading} at {stage}"));
             let last = diagnostic.len().saturating_sub(available);
             let start = self.line().min(last);
             lines.extend(
@@ -221,6 +231,7 @@ impl View {
                     .map(|s| format!(" {s}")),
             );
             let help = match number {
+                _ if error["cancelled"] == true => "r  Retry   u  Undo".into(),
                 None => "i  Choose input   r  Retry".into(),
                 Some(n) if status == "blocked" => format!("Select stage {n} to edit the error"),
                 _ => "e  Edit stage   r  Retry   u  Undo".into(),
@@ -457,7 +468,7 @@ impl View {
                     command_text(&command::arguments(cfg))
                 )
             };
-            let suffix = if let Some(id) = &self.running {
+            let suffix = if let Some(id) = self.running_stage() {
                 let name = text(&self.s["stages"][id]["config"]["operationName"]);
                 format!(
                     "  running {}  ",
@@ -556,8 +567,9 @@ impl View {
         };
         let rows = |rows: &[V], label: &str, tab: usize, w: usize| {
             let mut heading = format!(" {} {label}", pointer(current.tab == tab));
+            let note = tab == 1 && !sample.input_note.is_empty();
             // Only a sample which actually ran can produce zero results.
-            if !rows.is_empty() || sample.message.is_empty() {
+            if !rows.is_empty() || (!note && sample.message.is_empty()) {
                 heading.push_str(&format!(
                     " · {} row{}",
                     rows.len(),
@@ -565,17 +577,16 @@ impl View {
                 ));
             }
             let mut result = vec![heading];
+            if note {
+                result.push(format!("   {}", sample.input_note));
+            }
+            let visible = h.saturating_sub(result.len());
             let start = if current.tab == tab {
-                window(current.row, rows.len(), h.saturating_sub(1))
+                window(current.row, rows.len(), visible)
             } else {
                 0
             };
-            for (i, v) in rows
-                .iter()
-                .enumerate()
-                .skip(start)
-                .take(h.saturating_sub(1))
-            {
+            for (i, v) in rows.iter().enumerate().skip(start).take(visible) {
                 result.push(pad(
                     &format!(
                         " {} {}",
