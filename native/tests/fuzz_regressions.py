@@ -1108,3 +1108,13 @@ def cases(Case, tmp):
     ]):
         yield case(args, '{"s":"José","n":1}\n{"s":"Łódź","n":2}\n',
                    f"review twenty two byte helpers {i}")
+    if cat:
+        after_pipe = tmp / "field-after-pipe.json"
+        after_pipe.write_text('{"s":"from file"}\n')
+        for i, tail in enumerate([
+            ["recs-xform", "{{y}}=2", str(after_pipe)],
+            ["recs-tocsv", "-k", "s", str(after_pipe)],
+            ["recs-xform", "{{y}}=2", "-", str(after_pipe)],
+        ]):
+            yield case(["chain", "recs-xform", "{{x}}=1", "|", cat, "|", *tail],
+                       '{"s":"from pipe"}\n', f"review twenty two file after shell {i}")

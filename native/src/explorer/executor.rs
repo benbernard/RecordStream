@@ -143,7 +143,7 @@ fn run(config: &V, input: &V, rows: &[V]) -> io::Result<(Vec<V>, Vec<String>)> {
             } else if let Some(path) = crate::snippets::plugin_path(name) {
                 Stage::Script(Box::new(crate::snippets::Runner::plugin(path, &args[1..])?))
             } else if !known(name) && !name.is_empty() {
-                Stage::Program(args, tempfile::tempfile()?)
+                Stage::Program(args, tempfile::tempfile()?, None)
             } else {
                 return Err(invalid());
             };

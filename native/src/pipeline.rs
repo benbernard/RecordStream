@@ -39,7 +39,7 @@ pub enum Stage {
     Bulk(Box<Bulk>),
     Deferred(Box<Bulk>, SpooledTempFile),
     Script(Box<Runner>),
-    Program(Vec<String>, File),
+    Program(Vec<String>, File, Option<(Filename, Vec<String>)>),
 }
 impl Stage {
     pub(crate) fn parse(args: &[String]) -> Option<Self> {
@@ -85,7 +85,7 @@ impl Stage {
                     .ok_or_else(|| crate::status_error(crate::json::invalid(line, false)))?,
                 out,
             ),
-            Self::Program(_, f) => {
+            Self::Program(_, f, _) => {
                 f.write_all(line)?;
                 writeln!(f)
             }
@@ -127,7 +127,7 @@ impl Stage {
                 r.finish(&mut buf)?;
                 status = r.exit_code();
             }
-            Self::Program(cmd, mut f) => {
+            Self::Program(cmd, mut f, _) => {
                 f.rewind()?;
                 let result = Command::new(&cmd[0])
                     .args(&cmd[1..])
@@ -526,7 +526,7 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
             } else {
                 stage.to_vec()
             };
-            stages.push(Stage::Program(command, tempfile::tempfile()?));
+            stages.push(Stage::Program(command, tempfile::tempfile()?, None));
             current = Rc::new(RefCell::new("-".to_owned()));
             continue;
         }
@@ -563,7 +563,12 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
         {
             cmd.splice(1..1, ["--lang".to_string(), "js".to_string()]);
         }
-        if i == 0 {
+        // Each shell command ends a connected segment. The first recs
+        // command after it can have its own ARGV, replacing the pipe
+        // input unless "-" is among those operands.
+        let segment_start = i == 0 || (!ts && matches!(stages.last(), Some(Stage::Program(..))));
+        if segment_start {
+            let mut paths_for_stage = vec![];
             // File operands are determined by option arity, even if every
             // file is missing. Falling back to stdin here can transform the
             // wrong data or hang a command that never requested stdin.
@@ -579,20 +584,26 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
             };
             if let Some(paths) = paths {
                 cmd.truncate(cmd.len() - paths.len());
-                files = paths;
+                paths_for_stage = paths;
             } else {
                 while cmd.len() > 1
                     && cmd.last().is_some_and(|s| crate::files::is_input(s))
                     && !matches!(cmd[cmd.len() - 2].as_str(), "-E" | "--snippet-file")
                     && cmd[0] != "join"
                 {
-                    files.insert(0, cmd.pop().unwrap());
+                    paths_for_stage.insert(0, cmd.pop().unwrap());
+                }
+            }
+            if i == 0 {
+                files = paths_for_stage;
+            } else if !paths_for_stage.is_empty() {
+                if let Some(Stage::Program(_, _, operands)) = stages.last_mut() {
+                    *operands = Some((current.clone(), paths_for_stage));
                 }
             }
         }
-        // Only the head reads files. Later operations may have unused
-        // positional filenames left after option parsing. Never open them.
-        if i > 0 && !ts {
+        // Directly connected operations share their segment's reader.
+        if !segment_start && !ts {
             crate::arguments::discard_stage_files(&mut cmd);
         }
         let mut key = None;
@@ -681,7 +692,7 @@ fn destination(stages: &[Stage]) -> io::Result<Option<File>> {
     stages
         .iter()
         .find_map(|stage| match stage {
-            Stage::Program(_, file) => Some(file.try_clone()),
+            Stage::Program(_, file, _) => Some(file.try_clone()),
             _ => None,
         })
         .transpose()
@@ -824,7 +835,11 @@ fn finish_chain(
     let mut status = 0;
     while !stages.is_empty() {
         let mut spool = spooled_tempfile(SPOOL);
-        let stage = stages.remove(0);
+        let mut stage = stages.remove(0);
+        let operands = match &mut stage {
+            Stage::Program(_, _, files) => files.take(),
+            _ => None,
+        };
         let typed = !matches!(stage, Stage::Program(..));
         if !typed {
             SHELL_OUTPUT.set(destination(stages)?);
@@ -839,6 +854,25 @@ fn finish_chain(
         spool.rewind()?;
         if stages.is_empty() {
             io::copy(&mut spool, out)?;
+        } else if let Some((source, paths)) = operands {
+            for name in paths {
+                let source = Some((&source, name.as_str()));
+                let flow = if name == "-" {
+                    pump(stages, &mut spool, out, false, source, None)?
+                } else {
+                    match File::open(&name) {
+                        Ok(file) if file.metadata().is_ok_and(|m| m.is_dir()) => continue,
+                        Ok(file) => pump(stages, file, out, false, source, None)?,
+                        Err(e) => {
+                            eprintln!("Can't open {name}: {e}");
+                            continue;
+                        }
+                    }
+                };
+                if let Flow::Exit(0) = flow {
+                    break;
+                }
+            }
         } else {
             pump(stages, spool, out, typed, None, None)?;
         }
