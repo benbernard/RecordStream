@@ -226,7 +226,17 @@ segment ends, even if sort spills its own data to disk.
 
 Stage boundaries can still copy shared references. For example, if
 `firstrec` and `lastrec` refer to the same input, mutating one need
-not change the other.
+not change the other. Grouping by a whole nested record uses reference
+identity. Group by a field such as `lastrec/id` to combine records with
+the same ID. In a table, a nested record displays as JSON.
+
+With `generate --passthrough`, the original goes downstream before the
+command expression runs. The generated records include the edited source
+under `_chain` or the requested `--keychain`. In a Perl chain, a following
+one-to-one transform can therefore edit the source seen by the generator.
+The native implementation tracks that edit through unwindowed script
+stages emitting one row. It cannot generally reconstruct shared references
+across a stage that replaces, buffers or fans out the input.
 
 For custom Apache logs, `fromapache --fast` takes an ordered list of
 additional fields following the common prefix. For example,
