@@ -482,6 +482,15 @@ fn write_message(buf: &mut Vec<u8>, msg: &Row) -> io::Result<()> {
     }
     Ok(())
 }
+// Some evaluators belong to pipeline stages or aggregates and are
+// destroyed only after their last row has been delivered. Preserve the
+// exit code set by a user END block until the outer command returns.
+thread_local! {
+    static END_STATUS: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
+}
+pub fn end_status() -> Option<i32> {
+    END_STATUS.take()
+}
 pub struct Evaluator {
     child: Child,
     outstanding: usize,
@@ -489,6 +498,7 @@ pub struct Evaluator {
     output: BufReader<ChildStdout>,
     active_stdin: Option<BufReader<Box<dyn Read>>>,
     reopened_stdin: bool,
+    closed_argv: bool,
     input_is_stdin: bool,
     cwd: Option<std::path::PathBuf>,
     slurp: bool,
@@ -526,7 +536,12 @@ impl Evaluator {
 }
 impl Drop for Evaluator {
     fn drop(&mut self) {
-        let _ = self.shutdown();
+        let graceful = self.outstanding == 0 && self.language == Language::Perl;
+        if let Ok(code) = self.shutdown() {
+            if graceful && code != 0 {
+                END_STATUS.set(Some(code));
+            }
+        }
     }
 }
 impl Evaluator {
@@ -567,6 +582,7 @@ impl Evaluator {
             input: Some(Box::new(requests)),
             active_stdin: None,
             reopened_stdin: false,
+            closed_argv: false,
             input_is_stdin: false,
             cwd: None,
             slurp: false,
@@ -592,6 +608,12 @@ impl Evaluator {
             ("imports".into(), o.imports.clone().into()),
             ("sdk".into(), (o.language != Language::Perl).into()),
         ]);
+        if o.language == Language::Perl && !o.files.is_empty() {
+            setup.insert(
+                "files".into(),
+                Value::Array(o.files.iter().cloned().map(Value::String).collect()),
+            );
+        }
         if let Some(phase) = o.record_phase {
             setup.insert("record_phase".into(), phase.into());
         }
@@ -701,6 +723,9 @@ impl Evaluator {
                 crate::direct_print(&text)?;
                 continue;
             }
+            if response.contains_key("closed_argv") {
+                self.closed_argv = true;
+            }
             if response.contains_key("reopened_stdin") {
                 self.reopened_stdin = true;
             }
@@ -713,6 +738,21 @@ impl Evaluator {
                 .as_mut()
                 .filter(|_| records || self.input_is_stdin);
             let result = match (op, source) {
+                ("read_bytes", reader) => {
+                    let size = response
+                        .get("other")
+                        .and_then(|v| v.text().parse::<u64>().ok())
+                        .ok_or_else(|| io::Error::other("invalid read length"))?;
+                    let mut bytes = Vec::new();
+                    if let Some(reader) = reader {
+                        reader.take(size).read_to_end(&mut bytes)?;
+                    } else {
+                        io::stdin().lock().take(size).read_to_end(&mut bytes)?;
+                    }
+                    // Transport octets as code points, including partial UTF-8
+                    // sequences. The Perl handle downgrades this back to bytes.
+                    Ok(Value::String(bytes.into_iter().map(char::from).collect()))
+                }
                 ("at_eof", Some(reader)) => reader.fill_buf().map(|bytes| bytes.is_empty().into()),
                 ("read_line", Some(reader)) => {
                     let mut line = String::new();
@@ -1514,7 +1554,13 @@ impl Runner {
             ]
             .iter()
             .any(|s| o.code.contains(s));
+        let track_argv = o.language == Language::Perl
+            && [&o.pre, &o.code, &o.post]
+                .iter()
+                .any(|s| s.contains("ARGV"));
+        let mut skipped = 0_u64;
         'files: for name in std::mem::take(&mut self.options.files) {
+            skipped += 1;
             let mut shared = SharedInput::new(name == "-" && child_input);
             let source: Box<dyn Read> = if name == "-" {
                 shared.reader()?
@@ -1535,6 +1581,12 @@ impl Runner {
                     }
                 }
             };
+            if track_argv {
+                self.vm
+                    .borrow_mut()
+                    .exchange(&Row::from([("begin_file".into(), skipped.into())]))?;
+                skipped = 0;
+            }
             let mut input = BufReader::new(source);
             let mut line = Vec::new();
             if !(name == "-" && self.vm.borrow().reopened_stdin)
@@ -1601,7 +1653,10 @@ impl Runner {
                     self.vm.borrow_mut().active_stdin = Some(input);
                     let status = self.drain(false, out);
                     input = self.vm.borrow_mut().active_stdin.take().unwrap();
-                    status?
+                    status?;
+                    if std::mem::take(&mut self.vm.borrow_mut().closed_argv) {
+                        break;
+                    }
                 } else {
                     self.drain(false, out)?
                 }

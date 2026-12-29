@@ -399,12 +399,12 @@ impl Number {
         }
         let bytes = s.as_bytes();
         let mut pos = usize::from(s.starts_with(['-', '+']));
-        for word in ["infinity", "inf", "nan"] {
+        for word in ["infinity", "inf", "nan", "qnan", "snan"] {
             if s[pos..]
                 .get(..word.len())
                 .is_some_and(|v| v.eq_ignore_ascii_case(word))
             {
-                return Self::Float(if word == "nan" {
+                return Self::Float(if word.ends_with("nan") {
                     f64::NAN
                 } else if s.starts_with('-') {
                     f64::NEG_INFINITY

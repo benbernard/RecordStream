@@ -79,6 +79,7 @@ sub record_method {
     return $reply->{result};
 }
 my $init=$codec->decode(read_request());
+@ARGV=@{$init->{files}||[]};
 # A chained Perl result may be used as another stage's operand. The
 # standard encoders stringify NVs at display precision. Preserve their
 # binary64 value without turning numeric strings or wide IVs into NVs.
@@ -284,13 +285,17 @@ sub App::RecordStream::KeySpec::find_key {
 # Perl file and command I/O is byte-oriented unless a layer is chosen.
 # Use text I/O by default. Explicit decoders and :raw handles still receive
 # bytes. Imported byte functions consume UTF-8 without changing the record.
-my %wrapped;
+my (%wrapped,%installed);
 sub octet_functions {
     my $pkg=shift;
-    for my $name (qw(md5 md5_hex md5_base64 encode_base64 encode_base64url)) {
+    return unless $init->{imports}=~/\b(?:Digest::(?:MD5|SHA1?)|MIME::Base64)\b/;
+    my @names=qw(md5 md5_hex md5_base64 encode_base64 encode_base64url);
+    for my $size (qw(1 224 256 384 512 512224 512256)) {
+        push @names,map {("sha$size$_","hmac_sha$size$_")} ('','_hex','_base64');
+    }
+    for my $name (@names) {
         my $fq="${pkg}::$name";
         my $fn=*{$fq}{CODE} or next;
-        next unless $init->{imports}=~/\b(?:Digest::MD5|MIME::Base64)\b/;
         next if $wrapped{$fq} && $wrapped{$fq}==$fn;
         my $wrap=sub {
             my @args=@_;
@@ -318,7 +323,7 @@ sub external_text {
     if ($kind eq 'HASH') { external_text($seen,$_) for values %{$_[1]} }
     if ($kind eq 'ARRAY') { external_text($seen,$_) for @{$_[1]} }
 }
-my $external=grep {defined && /(?:\bglob\b|\bENV\b|<[^>]*\*[^>]*>)/} @{$init}{qw(pre code post)};
+my $external=grep {defined && /(?:\b(?:glob|readdir|readlink|ENV)\b|\bopen\b[^;]*\\\$|<[^>]*\*[^>]*>)/} @{$init}{qw(pre code post)};
 my $check_directory=grep {defined && /\bchdir\b/} @{$init}{qw(pre code post)};
 require Cwd if $check_directory;
 my $method_number;
@@ -357,8 +362,10 @@ sub compile_snippet {
     }
     if($scope || (!$sdk && $mode =~ /^(?:grep|eval|assert|annotate|generate|xform)$/)){
         my $pkg="__MY__SafeCompartment_".($scope||0);
-        for my $method (qw(push_input push_output push_record)){
-            *{"${pkg}::$method"}=\&{"main::$method"};
+        unless ($installed{$pkg}++) {
+            for my $method (qw(push_input push_output push_record)){
+                *{"${pkg}::$method"}=\&{"main::$method"};
+            }
         }
         $src="package $pkg; $src";
         $src=~s/\Q$init->{imports}\E/$init->{imports} BEGIN { main::octet_functions(__PACKAGE__) }/ if $init->{imports};
@@ -375,6 +382,7 @@ my $suffix=$mode eq 'join'?'$d':($mode eq 'xform'||$mode eq 'annotate'||($sdk &&
 my %fn=map {$_=>compile_snippet($init->{$_},$_ eq 'code'?$suffix:'')} qw(pre code post);
 my %scopes=(0=>\%fn);
 send_result({});
+my $line_base=0;
 my @queue;
 while(1){
     unless(@queue) {
@@ -384,6 +392,11 @@ while(1){
         @queue=ref($input) eq 'ARRAY' ? @$input : ($input);
     }
     my $q=shift @queue;
+    if (exists $q->{begin_file}) {
+        splice @ARGV,0,$q->{begin_file};
+        send_result({});
+        next;
+    }
     # A JSON boolean is a reference. Restore only scalar comparisons
     # identified by the host, including values nested in arrays.
     for my $path (@{delete($q->{comparison_paths}) || []}) {
@@ -450,7 +463,7 @@ while(1){
         # The protocol's setup message and batches have their own physical
         # line numbers. Scalar range operators use the input record number.
         tell(ARGV) if defined $q->{line};
-        local $. = $q->{line} if defined $q->{line};
+        local $. = $q->{line}-$line_base if defined $q->{line};
         local $ARGV = $q->{filename};
         # Internal protocol I/O is not an error from the user's snippet.
         local $! = 0;
@@ -497,6 +510,11 @@ while(1){
     $reply->{suppress}=1 if $suppress;
     $reply->{printed}=$printed if length $printed;
     $reply->{stdout_closed}=1 unless defined fileno(STDOUT);
+    if ($main::closed_argv) {
+        $line_base=$q->{line}||0;
+        $reply->{closed_argv}=1;
+        $main::closed_argv=0;
+    }
     $reply->{reopened_stdin}=1 unless tied(*STDIN);
     $reply->{cwd}=Cwd::getcwd() if $check_directory;
     $reply->{slurp}=1 unless defined $/;

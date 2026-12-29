@@ -51,7 +51,26 @@ sub init_operations {
 package RecsInput;
 sub TIEHANDLE { bless {source=>$_[1]||'stdin'},$_[0] }
 sub TELL { 0 }
-sub CLOSE { untie *main::STDIN; return close main::STDIN }
+sub CLOSE {
+    if ($_[0]{source} eq 'argv') { $main::closed_argv=1; return 1 }
+    untie *main::STDIN;
+    return close main::STDIN;
+}
+sub READ {
+    my ($self,undef,$size,$offset)=@_;
+    die "Negative length" if $size<0;
+    my $bytes=main::record_method('read_bytes',{},$self->{source},$size);
+    utf8::downgrade($bytes);
+    $offset//=0;
+    $_[1]//='';
+    $_[1].="\0" x ($offset-length($_[1])) if $offset>length($_[1]);
+    substr($_[1],$offset)=$bytes;
+    return length($bytes);
+}
+sub GETC {
+    my $byte;
+    return $_[0]->READ($byte,1) ? $byte : undef;
+}
 sub BINMODE { 1 }
 sub EOF { main::record_method('at_eof',{},$_[0]{source}) }
 sub OPEN {

@@ -432,7 +432,7 @@ fn main() {
             1
         }
     };
-    std::process::exit(status);
+    std::process::exit(snippets::end_status().unwrap_or(status));
 }
 
 #[test]

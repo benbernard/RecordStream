@@ -987,3 +987,17 @@ def cases(Case, tmp):
         yield case(["xform",code], pair, f"review eighteen input or namespace {i}")
     yield case(["chain","recs-grep",'print qq({"a":50}\n); {{a}}>0',"|","/bin/cat","|",
                 "recs-collate","-a","sum,a"], pair, "review eighteen direct shell output")
+    for i, code in enumerate([
+        'sub push_record { "custom" } {{z}}=push_record()',
+        '{{chars}}=read(STDIN,my $b,4); {{prefix}}=$b', '{{char}}=getc STDIN',
+    ]):
+        yield case(["xform", code], pair, f"review nineteen handles and helpers {i}")
+    yield case(["chain","recs-xform","END { $?=5 }","|","recs-sort","-k","a"],
+               pair, "review nineteen END in chain")
+    for code in ['{{left}}=scalar(@ARGV)', '{{idx}}=$.; close ARGV if eof']:
+        yield case(["xform",code,str(join_db),str(join_db)],"",
+                   "review nineteen ARGV " + code)
+    yield case(["xform","-MDigest::SHA=sha1_hex","{{hash}}=sha1_hex({{s}})"],
+               '{"s":"café"}\n{"s":"日本"}\n', "review nineteen imported byte function")
+    yield case(["xform",'{{x}}=("q{{n}}" / 2); {{y}}=("s{{n}}" / 2)'],
+               '{"n":"nan"}\n{"n":"NAN"}\n', "review nineteen nonfinite coercion")
