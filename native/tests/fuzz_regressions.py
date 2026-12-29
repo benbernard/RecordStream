@@ -1186,6 +1186,39 @@ def cases(Case, tmp):
                    f"review twenty seven setup scope {i}")
     yield case(["decollate", "-D", 'my ($a,$b)=("-",1); _split(<<a,b|{{k}}.$a.$b>>,$a,"v")'],
                '{"k":"p-q"}\n', "review twenty seven captured delimiter")
+    for i, code in enumerate([
+        'sum(snip(q({{ta}}*2)))',
+        'sum(snip(q(2)))',
+        'sum(snip(q{2}))',
+        'sum(snip("2"))',
+        'for_field(qr/^t/,<<sum(snip(q(2)))>>)',
+        'for_field(qr/^t/,<<sum(snip(q({{ta}}*2)))>>)',
+        "for_field(qr/^t/,'sum(snip(q({{ta}}*2)))')",
+        "for_field(qr/^t/,'concat(q(/),snip(q({{u}})))')",
+        "for_field(qr/^t/,'xform(sum($f),q{$r*2})')",
+        'for_field(qr/^t/,q(xform(sum($f),q($r*2))))',
+        'for_field(qr/^t/,q(sum($f)))',
+        'for_field(qr/^t/,q{sum($f)})',
+        'my $x=2; for_field(qr/^t/,"xform(sum(\\$f),q(\\$r*$x))")',
+        'my $x=2; for_field(qr/^t/,<<x|xform(sum($f),snip(q($r*2)))>>)',
+        'my $code=2; sum(<<code|{{ta}}*$code>>)',
+        'my $code=2; my $g=4; mr_agg(<<code|{{ta}}*$code>>,<<g|$a+$b+$g>>)',
+        'my $s; for my $i (1,2) {$s=mr_agg(<<i|{{ta}}*$i>>,<<$a+$b>>)} $s',
+        'my $s; for my $a (1,2) {$s=mr_agg(<<a|{{ta}}*$a>>,<<$a+$b>>)} $s',
+        'my $x=3; xform(sum("ta"),<<x|$r*$x>>)',
+        'my $code=4; xform(sum("ta"),<<code|$r*$code>>)',
+        'sum(snip(q/3/))',
+        'my $rate=5; sum(snip("{{ta}}*$rate"))',
+        'my $rate=5; sum(snip(q({{ta}}*$rate)))',
+        'my $code=5; sum(snip(q({{ta}}+$code)))',
+        'my $factor=3; xform(sum("ta"),snip("\\$r*$factor"))',
+        'my $rate=2; for_field(qr/^t/,<<rate|xform(sum($f),snip("\\$r*$rate"))>>)',
+        'my $x=2; sum(<<{{ta}}+$x>>)',
+        'my $x=2; concat(",",<<{{ta}}+$x>>)',
+    ]):
+        yield case(["collate", "-A", "r="+code],
+                   '{"ta":3,"tb":1,"u":"OK"}\n{"ta":2,"tb":4,"u":"no"}\n',
+                   f"review twenty seven computed bindings {i}")
     for i, (pattern, data) in enumerate([("(a", "a\n"), ("(a", ""), ("", "x\n0\n")]):
         yield case(["fromre", pattern], data, f"review twenty one fromre {i}")
     for i, data in enumerate(['a,""', 'a, """"', 'a,"""', 'a","', 'a""', 'a",x', 'a",x\n']):

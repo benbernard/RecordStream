@@ -134,7 +134,7 @@ impl Input {
             let arg = arg.strip_suffix(')')?.trim();
             match wrapper.trim() {
                 "type_valuation" if !scalar => {}
-                "snip" if !scalar => return Self::snippet(snippet_text(arg), js),
+                "snip" if !scalar => return Self::snippet(&deferred_snippet(s, js)?, js),
                 "val" | "valuation" if !scalar => scalar = true,
                 "type_scalar" | "scalar" | "key" | "field" => scalar = true,
                 _ => return None,
@@ -219,7 +219,7 @@ fn unquote(s: &str) -> &str {
     }
 }
 
-fn split_capture(s: &str) -> Option<(&str, &str)> {
+pub(crate) fn split_capture(s: &str) -> Option<(&str, &str)> {
     s.split_once('|').filter(|(names, _)| {
         names.split(',').all(|n| {
             !n.is_empty()
@@ -316,7 +316,7 @@ fn snippet_text(s: &str) -> &str {
 fn unquoted_key(text: &str) -> bool {
     setup_key(text, false)
 }
-fn setup_key(text: &str, factory: bool) -> bool {
+pub(crate) fn setup_key(text: &str, factory: bool) -> bool {
     if !text.contains("{{") || text.contains("<<") {
         return false;
     }
@@ -1118,6 +1118,8 @@ impl Function {
                     } else {
                         return None;
                     }
+                } else if !js && arg.starts_with('q') && quoted_code(arg) {
+                    crate::domain::interpolate(arg)?
                 } else if kind == Percentiles && arg.starts_with('[') {
                     // An ARRAY preserves each key verbatim. Only scalar
                     // percentile lists use Perl's split(' ', ...) rules.
@@ -1342,19 +1344,19 @@ impl Cell {
             return Ok(());
         }
         if let Some(callbacks) = &f.callbacks {
-            let map = |row| callbacks[0].fold(row, &Value::Null, &Value::Null);
+            let map = |row| callbacks[0].get(row);
             if f.op == Reduce {
                 let mapped = map(row)?;
                 self.value = if n == 1 {
                     mapped
                 } else {
-                    callbacks[1].fold(&Row::new(), &self.value, &mapped)?
+                    callbacks[1].fold(&Row::new(), vec![self.value.clone(), mapped])?
                 };
             } else {
                 if n == 1 {
                     self.value = map(&Row::new())?;
                 }
-                self.value = callbacks[1].fold(row, &self.value, &Value::Null)?;
+                self.value = callbacks[1].fold(row, vec![self.value.clone()])?;
             }
             return Ok(());
         }
@@ -1570,7 +1572,7 @@ impl Cell {
         }
         if let Some(callbacks) = &f.callbacks {
             return match callbacks.get(2) {
-                Some(end) => end.fold(&Row::new(), &self.value, &Value::Null),
+                Some(end) => end.fold(&Row::new(), vec![self.value.clone()]),
                 None => Ok(self.value.clone()),
             };
         }

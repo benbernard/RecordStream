@@ -50,6 +50,11 @@ fn render(value: &Value, snippets: &[&str]) -> Option<String> {
             }
             let (op, args) = args.split_first()?;
             let op = op.as_str()?;
+            // A computed snip() has already evaluated its Perl string
+            // argument. Do not interpolate that string a second time.
+            if let ("snip", [Value::String(code)]) = (op, args) {
+                return Some(format!("<<{code}>>"));
+            }
             if !CALLS.split_whitespace().any(|name| name == op) {
                 return None;
             }
@@ -192,7 +197,7 @@ pub fn expression(body: &str) -> Option<Cow<'_, str>> {
     });
     // Outside a string or an inline snippet there is no record to
     // dereference during setup. Let the normal command parser reject it.
-    if syntax.contains("{{") {
+    if syntax.contains("{{") && crate::collate::setup_key(&program, true) {
         return None;
     }
     // Captured lexical variables are bound by the persistent valuation
@@ -204,7 +209,7 @@ pub fn expression(body: &str) -> Option<Cow<'_, str>> {
         .unwrap()
     });
     if DEFERRED.is_match(&syntax)
-        || (syntax.contains("q(") && (syntax.contains("snip(") || syntax.starts_with("xform(")))
+        || (syntax.contains("q(") && syntax.starts_with("xform(") && !syntax.contains("snip("))
         || literal(&syntax, 0)
         || syntax.starts_with("type_")
         || syntax.contains(" #")
@@ -314,14 +319,32 @@ pub(crate) fn deferred_plan(body: &str) -> Option<String> {
     }
     let mut invalid = false;
     let plan = CODE.replace_all(body, |m: &regex::Captures| {
-        let code = crate::collate::captured_body(&m[1]);
+        let snippet = &m[1];
+        let (names, code) = crate::collate::split_capture(snippet).unwrap_or(("", snippet));
         invalid |= code.contains("<<") || code.contains('\'');
-        let bindings = if body.contains("_agg(") || body.contains("_aggregator(") {
-            "my ($r,$a,$b)=splice(@_,0,3);"
-        } else {
-            "my $r=shift;"
-        };
-        format!("val(sub {{ {bindings} {code}\n }})")
+        // Compile outside the setup's lexical scope, like Executor. Save
+        // references while the block is active. An unlisted lexical must
+        // not leak into the callback merely because a plan is computed.
+        let mut refs = String::new();
+        let mut bindings = String::new();
+        for name in names.split(',').filter(|name| !name.is_empty()) {
+            refs.push_str(&format!(r"[\${name},\@{name},\%{name}],"));
+            bindings.push_str(&format!("local *{name}; *{name}=$_ for @{{shift()}};"));
+        }
+        let code = code.replace('\\', r"\\");
+        format!(
+            r"val(do {{
+            my $refs = [{refs}];
+            my $invoke = main::compile_domain_source('package RecsCallback; sub {{
+                my $r = shift; {bindings}
+                local $a = $_[0] if @_ > 0;
+                local $b = $_[1] if @_ > 1;
+                @_ = (); {code}
+            }}');
+            die $@ if $@;
+            sub {{ my $row = shift; $invoke->($row, @$refs, @_) }}
+        }})"
+        )
     });
     (!invalid).then(|| plan.into_owned())
 }
@@ -390,13 +413,10 @@ $plan"#
 
 pub(crate) struct FieldClosure(Rc<RefCell<Evaluator>>, Value);
 impl FieldClosure {
-    pub(crate) fn fold(&self, row: &Row, a: &Value, b: &Value) -> io::Result<Value> {
-        self.0.borrow_mut().apply(
-            "code",
-            row,
-            &self.1,
-            &Value::Array(vec![a.clone(), b.clone()]),
-        )
+    pub(crate) fn fold(&self, row: &Row, operands: Vec<Value>) -> io::Result<Value> {
+        self.0
+            .borrow_mut()
+            .apply("code", row, &self.1, &Value::Array(operands))
     }
     pub(crate) fn get(&self, row: &Row) -> io::Result<Value> {
         self.0
