@@ -580,6 +580,43 @@ pipes. The reviewer exceeded the suggested sample count and did not
 test inputs over about 1 MB, graph rendering, packet capture, database
 servers or other platforms.
 
+### Eleventh independent review
+
+A fresh read-only review of
+[a4bb344](https://github.com/benbernard/RecordStream/tree/a4bb344ee47b90fe51535ba0fbf5b5178d00e9f5)
+(SHA-256 `61a9c825b2e5f63b051ecdff7386c4d4315431c938f219e6db8fa89fcbf097e6`)
+found no high issues and **four medium issues**. Of 488 comparisons,
+102 differed on output, status, files or diagnostic presence. The reviewer
+classified 50 as medium, 26 as low and 26 as intentional. Another 91
+differed only in diagnostic text. TypeScript ran in 382 and differed from
+Perl in 356.
+
+| Issue | Cases | Change in the follow-up build |
+|---|---:|---|
+| A name first used after row one could select a different field in a later stage. | 15 | Let CSV and collate bind during input. Delay chained sort and table field selection until upstream processing finishes. Internal frames spill to disk after 4 MiB. |
+| A downstream field binding could be invisible to an earlier stage on later rows. | 19 | Share lookups in the ordered pass of fused chains, refresh the persistent interpreter when new bindings appear and distinguish fuzzy guesses from literal readers. |
+| The graph commands refused file operands. | 7 | Read each input in turn, including files without a final newline, keeping the same graph state. |
+| Date parsing rejected minute precision, offsets, Apache log dates and other common forms. | 9 | Accept the tested formats and apply the reference's time-zone handling, including ignoring the Apache suffix. |
+
+Replaying all 193 discrepancies on
+[101edf1](https://github.com/benbernard/RecordStream/tree/101edf16b11283dde584ed8b88a336d170da9682)
+matched all 50 medium cases on output, files, exit status and diagnostic
+category. Four still differed in warning text. The ledger counts 96 text
+differences as open. The remaining open examples include different usage
+for invalid stages, floating-point spelling, error status, and `annotate`
+followed by `delta`. In that last case Perl can write through the tied
+record into its annotation cache, affecting later deltas. Three examples
+remain open. The Unicode exception covers suppression of a wide-character
+warning in `tocsv`.
+
+The 488 cases exceeded the suggested sample size and include 56 pipe
+partners. The count excludes 30 repeats using two additional hash seeds.
+Scripts used wrappers on PATH for pipeline tests. The reviewer tested
+2,500-row streams, redirected and paced input, GD output bytes and
+gnuplot script text. They did not test rendered gnuplot images, database
+servers, packet capture, process snapshots, feeds, multi-gigabyte files
+or other platforms.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -596,7 +633,7 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Review ten was replayed on `a4bb344`.
+Review ten was replayed on `a4bb344` and review eleven on `101edf1`.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -613,6 +650,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 8 | 74 | 87 | 43 |
 | 9 | 136 | 171 | 425 |
 | 10 | 35 | 39 | 265 |
+| 11 | 47 | 27 | 119 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes

@@ -491,3 +491,30 @@ def review_ten(seed, rows):
             row["ms"] = None
         lines.append(json.dumps(row) + "\n")
     return "".join(lines).encode()
+
+
+def review_eleven(seed, rows, kind):
+    """Emit the same bytes for redirected, piped and paced input."""
+    rng = random.Random(seed)
+    data = bytearray()
+    for i in range(1, rows + 1):
+        row = {"id": i, "host": f"h{rng.randrange(6)}"}
+        if rng.random() < 0.85:
+            row["mem_used"] = rng.randrange(1000)
+        if rng.random() < 0.3:
+            row["mem"] = rng.randrange(1000)
+        if rng.random() < 0.7:
+            row["net"] = {"rx_b": rng.randrange(99)}
+            if rng.random() < 0.4:
+                row["net"]["rx"] = rng.randrange(9)
+        if rng.random() < 0.2:
+            row["tag"] = rng.choice(["α", 'é"q', "a,b", "", None])
+        if kind == "kv":
+            text = f"{row['host']}={row.get('mem', '')};{i}"
+        elif kind == "bad" and i == rows * 3 // 4:
+            data.extend(b'{"id":%d,"tag":"\xff"}\n' % i)
+            continue
+        else:
+            text = json.dumps(row, ensure_ascii=False, separators=(",", ":"))
+        data.extend((text + "\n").encode())
+    return bytes(data)

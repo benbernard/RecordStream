@@ -10670,3 +10670,196 @@ id,command,at_review,replay,classification,reason
 10/u/50,xform,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
 10/u/51,eval,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
 10/u/54,generate,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/a/1,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/a/2,chain,out,out,open bug,invalid collate expression in chain prints the enclosing usage
+11/a/3,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/a/10,chain,out,out,open bug,invalid collate expression in chain prints the enclosing usage
+11/a/11,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/a/17,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/a/18,chain,out,out,open bug,invalid collate expression in chain prints the enclosing usage
+11/a/19,chain,out,match,fixed,matches on replay
+11/a/20,chain,out,match,fixed,matches on replay
+11/a/22,chain,out,match,fixed,matches on replay
+11/a/23,chain,out,match,fixed,matches on replay
+11/a/24,chain,out,match,fixed,matches on replay
+11/a/25,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/a/26,chain,out,out,open bug,invalid collate expression in chain prints the enclosing usage
+11/a/34,chain,out,out,open bug,invalid collate expression in chain prints the enclosing usage
+11/a/35,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/a/37,chain,out,match,fixed,matches on replay
+11/a/38,chain,out,match,fixed,matches on replay
+11/a/42,chain,out,out,open bug,invalid collate expression in chain prints the enclosing usage
+11/a/44,chain,out,out,open bug,delta can write through the tied hash into the annotation cache in Perl
+11/a/49,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/a/50,chain,out,out,open bug,invalid collate expression in chain prints the enclosing usage
+11/a/51,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/a/52,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/a/57,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/a/58,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/a/59,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/a/60,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/a/67,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/a/68,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/b/if-xf,chain,out,match,fixed,matches on replay
+11/b/if-xf2,chain,out,match,fixed,matches on replay
+11/b/if-sort,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/b/if-sortp,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/b/if-ev,chain,out,match,fixed,matches on replay
+11/b/if-tab,chain,out,match,fixed,matches on replay
+11/b/tern-xf,chain,out,match,fixed,matches on replay
+11/b/tern-sort,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/b/tern-sortp,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/b/tern-ev,chain,out,match,fixed,matches on replay
+11/b/and-xf,chain,out,match,fixed,matches on replay
+11/b/and-sort,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/b/and-sortp,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/b/post-xf,chain,out,match,fixed,matches on replay
+11/b/post-sort,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/b/post-sortp,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/b/post-ev,chain,out,match,fixed,matches on replay
+11/b/set-sum,chain,out,match,fixed,matches on replay
+11/b/set-sort,chain,out,match,fixed,matches on replay
+11/b/set-sortp,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/b/set-evp,SH,err,match,fixed,matches on replay
+11/b/unless-sum,chain,out,match,fixed,matches on replay
+11/b/unless-sort,chain,out,match,fixed,matches on replay
+11/b/unless-sortp,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/b/plain-sortp,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/b/grep-xf,chain,out,match,fixed,matches on replay
+11/b/three,chain,out,match,fixed,matches on replay
+11/c/late-read-sort,chain,out,match,fixed,matches on replay
+11/c/late-read-sortp,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/c/late-read-csv,chain,out,match,fixed,matches on replay
+11/c/late-read-topn,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/c/late-read-topnp,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/c/late-grep-sort,chain,out,match,fixed,matches on replay
+11/c/late-grep-sortp,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/c/late-grep-key,chain,out,match,fixed,matches on replay
+11/c/ternsimple-sort,chain,out,match,fixed,matches on replay
+11/c/ternsimple-sortp,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/c/uncond-sortp,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/c/ann-delta,chain,out+err,out+err,open bug,delta can write through the tied hash into the annotation cache in Perl
+11/c/ann-delta-at,chain,out,out,open bug,delta can write through the tied hash into the annotation cache in Perl
+11/c/ann-sortp,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/c/substream-latep,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/c/fourp,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/c/nested,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/c/nestedp,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/c/fromcsvp,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/c/seed7-late-read-sort,chain,out,match,fixed,matches on replay
+11/c/seed7-skip-up,chain,out,match,fixed,matches on replay
+11/c/seed4242-late-read-sort,chain,out,match,fixed,matches on replay
+11/c/seed4242-skip-up,chain,out,match,fixed,matches on replay
+11/d/18,collate,out,out,intended,hash order of an unsorted key group
+11/d/21,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/d/24,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/d/28,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/d/30,sort,err,err,open bug,missing numeric comparison warning
+11/d/32,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/d/33,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/d/38,totable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/d/39,tocsv,out,out,intended,memory addresses
+11/d/43,tohtml,out,out,intended,memory addresses
+11/d/53,toptable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/d/54,tognuplot,out+rc+err,match,fixed,matches on replay
+11/d/55,togdgraph,out+rc+files,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/d/61,join,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/d/64,join,rc,rc,open bug,Perl exits 25 and native exits 255 on a fatal error
+11/d/77,decollate,rc,rc,open bug,Perl exits 25 and native exits 255 on a fatal error
+11/d/78,normalizetime,rc,rc,open bug,Perl exits 25 and native exits 255 on a fatal error
+11/d/79,normalizetime,out+rc+err,match,fixed,matches on replay
+11/d/96,todb,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/d/102,xform,rc,rc,open bug,Perl exits 25 and native exits 255 on a fatal error
+11/d/110,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/d/119,assert,rc,rc,open bug,Perl exits 25 and native exits 255 on a fatal error
+11/d/121,generate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/d/123,multiplex,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/d/125,multiplex,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/d/126,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/d/127,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/d/128,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/d/129,xform,rc,rc,open bug,Perl exits 25 and native exits 255 on a fatal error
+11/d/130,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/d/131,grep,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/d/132,grep,out,out,intended,memory addresses
+11/d/133,grep,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/d/134,join,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/d/135,topn,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/d/137,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/d/138,grep,rc,rc,open bug,Perl exits 25 and native exits 255 on a fatal error
+11/d/139,fromjsonarray,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/e/1,tognuplot,out+rc+err,match,fixed,matches on replay
+11/e/3,tognuplot,out+rc+err,match,fixed,matches on replay
+11/e/5,tognuplot,out+rc+err,match,fixed,matches on replay
+11/e/7,togdgraph,out+rc+files+err,match,fixed,matches on replay
+11/e/9,togdgraph,out+rc+files+err,match,fixed,matches on replay
+11/e/11,togdgraph,out+rc,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/e/15,fromxml,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/e/20,todb,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/e/21,todb,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/e/22,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/e/23,normalizetime,out+rc+err,match,fixed,matches on replay
+11/e/26,normalizetime,out+rc+err,match,fixed,matches on replay
+11/e/27,normalizetime,out+rc+err,match,fixed,matches on replay
+11/e/31,normalizetime,out+rc+err,match,fixed,matches on replay
+11/e/32,normalizetime,out+rc+err,match,fixed,matches on replay
+11/e/33,normalizetime,out+rc+err,match,fixed,matches on replay
+11/e/34,normalizetime,out+rc+err,match,fixed,matches on replay
+11/e/35,normalizetime,out+rc+err,match,fixed,matches on replay
+11/e/36,normalizetime,rc,rc,open bug,Perl exits 25 and native exits 255 on a fatal error
+11/e/41,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/e/44,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/e/45,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/e/46,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/e/47,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/e/48,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/e/49,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/e/50,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/e/52,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/e/56,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/e/57,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/e/64,collate,out,out,intended,hash order of an unsorted key group
+11/e/65,collate,out,out,intended,hash order of an unsorted key group
+11/f/2718-3,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/f/2718-6,chain,out,out,open bug,whole number emitted with different decimal spelling
+11/f/2718-7,chain,out,out,open bug,whole number emitted with different decimal spelling
+11/f/2718-8,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/f/2718-9,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/f/2718-10,chain,out,out,open bug,whole number emitted with different decimal spelling
+11/f/2718-13,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/f/987654321-1,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/f/987654321-2,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/f/987654321-3,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/f/987654321-4,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/f/987654321-5,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/f/987654321-6,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/f/987654321-7,chain,out,out,open bug,whole number emitted with different decimal spelling
+11/f/987654321-8,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/f/987654321-9,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/g/3,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/g/4,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/g/5,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/g/16,totable,out,out,intended,Unicode characters
+11/g/17,totable,out,out,intended,Unicode characters
+11/g/21,grep,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected
+11/g/22,grep,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected
+11/g/23,grep,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected
+11/g/24,chain,out,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/g/25,chain,out,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/g/26,chain,out,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+11/u/1,xform,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected
+11/u/2,xform,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected
+11/u/3,xform,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected
+11/u/4,xform,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected
+11/u/5,xform,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected
+11/u/6,xform,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected
+11/u/7,collate,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected
+11/u/8,sort,out+rc,out+rc,intended,malformed UTF-8 rejected
+11/u/9,fromcsv,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected
+11/u/10,fromre,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected
+11/u/11,chain,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected
+11/u/12,grep,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected
+11/u/13,topn,rc+err,rc+err,intended,malformed UTF-8 rejected
+11/u/14,xform,out,out,intended,Unicode characters
+11/u/15,totable,out,out,intended,Unicode characters
+11/u/16,tocsv,err,err,intended,emit Unicode without a wide-character warning
