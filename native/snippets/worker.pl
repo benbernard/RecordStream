@@ -646,7 +646,7 @@ sub compile_snippet {
 }
 my $suffix=$mode eq 'join'?'$d':($mode eq 'xform'||$mode eq 'annotate'||($sdk && $mode eq 'eval'))?'$r':'';
 my %fn=map {$_=>compile_snippet($init->{$_},$_ eq 'code'?$suffix:'')} qw(pre code post);
-my %windows;
+my (%windows,%lookahead);
 my %scopes=(0=>\%fn);
 # A chain selects the stage before running the hook. Keep interpreter
 # globals alive across stages, with each package's own $line and imports.
@@ -715,6 +715,7 @@ while(1){
     }
     if(my $id=$q->{release}){
         delete $windows{$id};
+        delete $lookahead{$id};
         delete $scopes{$id};
         delete $programs{$id};
         delete $main::{"__MY__SafeCompartment_${id}::"};
@@ -809,12 +810,12 @@ while(1){
                 $slot=ref($$slot) eq 'ARRAY' ? \($$slot->[$k]) : \($$slot->{$k});
             }
             next unless ref $$slot;
-            if (defined $live{$id}) {
-                $$slot=$live{$id};
-            } elsif (exists $retained{$id} || $id % 4 == 0) {
+            if (exists $retained{$id} || $id % 4 == 0) {
                 $$slot=$retained{$id} //= $$slot;
             } else {
-                $$slot=$batch{$id} //= $$slot;
+                # Even a live object must stay pinned until all copies
+                # sent in this batch have traversed the pipeline.
+                $$slot=$batch{$id} //= $live{$id} // $$slot;
             }
             $identity{$$slot}=$id;
         }
@@ -891,6 +892,13 @@ while(1){
             next unless ref($v) eq 'HASH' || ref($v) eq 'App::RecordStream::Record';
             ${App::RecordStream::KeySpec::find_key($v,$q->{window_filename})}=$q->{filename};
         }
+    }
+    if (my $ahead=$q->{downstream_after}) {
+        # Keep just the roots that the next xform is waiting to run.
+        # Its first callback may be several input rows away.
+        my $pending=$lookahead{$scope} //= [];
+        push @$pending,($suppress ? () : ref($result) eq 'ARRAY' ? @$result : ($result)), @outputs;
+        shift @$pending while @$pending > $ahead+1;
     }
     $printed=take_output();
     if(defined $failure){

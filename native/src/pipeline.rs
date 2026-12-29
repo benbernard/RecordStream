@@ -772,11 +772,17 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
     // A flat sort can rearrange these records without opening a container.
     let mut linked = false;
     let mut buffered = false;
+    let mut after = 0;
     for (index, stage) in stages.iter_mut().enumerate().rev() {
         linked = match stage {
-            Stage::Script(r) => r.link(linked, buffered),
+            Stage::Script(r) => r.link(linked, buffered, after),
             Stage::Deferred(b, _) if b.flat_sort() => linked,
             _ => false,
+        };
+        after = if let Stage::Script(r) = stage {
+            r.lookahead()
+        } else {
+            0
         };
         buffered = match stage {
             Stage::Deferred(..) => true,

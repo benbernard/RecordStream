@@ -1500,6 +1500,7 @@ pub struct Runner {
     scope: u64,
     linked: bool,
     buffered: bool,
+    downstream_after: usize,
     input_id: Option<u64>,
     pub(crate) rejected: Option<Row>,
     before: VecDeque<Row>,
@@ -1545,6 +1546,7 @@ impl Runner {
             scope,
             linked: false,
             buffered: false,
+            downstream_after: 0,
             input_id: None,
             rejected: None,
             source: None,
@@ -1570,7 +1572,17 @@ impl Runner {
             id,
         ))
     }
-    pub fn link(&mut self, next: bool, buffered: bool) -> bool {
+    pub fn lookahead(&self) -> usize {
+        if self.options.language == Language::Perl && self.options.mode == "xform" {
+            self.options.after
+        } else {
+            0
+        }
+    }
+    pub fn link(&mut self, next: bool, buffered: bool, after: usize) -> bool {
+        if self.options.language == Language::Perl && self.options.mode == "xform" {
+            self.downstream_after = after;
+        }
         self.buffered =
             buffered && self.options.language == Language::Perl && self.options.mode == "xform";
 
@@ -1730,6 +1742,9 @@ impl Runner {
         if phase == "code" {
             if let Some(id) = self.input_id.take() {
                 context.insert("root_id".into(), id.into());
+            }
+            if self.downstream_after > 0 {
+                context.insert("downstream_after".into(), self.downstream_after.into());
             }
             if self.buffered {
                 context.insert("buffered".into(), true.into());
