@@ -296,8 +296,8 @@ my $init=$codec->decode(read_request());
             # A comparison may add an exact integer to an NV. Keep both
             # forms in the private frame for downstream keys and JSON.
             if (($flags & B::SVf_NOK()) && ($flags & B::SVf_IOK()) &&
-                !($flags & B::SVf_POK()) && abs($v) >= 1e15 && abs($v) < 2**53) {
-                return sprintf('%d',$v)."\t";
+                !($flags & B::SVf_POK()) && abs($v) >= 1e15) {
+                return sprintf($v < 0 ? '%d' : '%u',$v)."\t";
             }
             if (($flags & B::SVf_NOK()) && !($flags & (B::SVf_POK() | B::SVf_IOK()))) {
                 my $token=sprintf('%.17g',$v);
@@ -475,6 +475,7 @@ sub App::RecordStream::KeySpec::find_key {
     if (!@parts && defined $row) {
         if (!exists $compiled_path{$spec}) {
             warn "Use of uninitialized value in key spec\n";
+            die "Cannot look for an empty key in scalar\n" unless (reftype($row)||'') eq 'HASH';
             my ($last)=reverse sort keys %$row;
             $compiled_path{$spec}=[$last // ''];
         }

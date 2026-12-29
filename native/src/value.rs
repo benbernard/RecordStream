@@ -50,7 +50,7 @@ pub enum Value {
     Number(Number),
     // XS keeps the floating JSON representation after an integer
     // comparison, but the scalar now has exact integer text for keys.
-    Compared(i64),
+    Compared(i128),
     // Only validated number tokens enter here. Their JSON spelling and their
     // arithmetic value live independently so even a nested copy round-trips.
     Literal(Box<(Number, String)>),
@@ -246,7 +246,7 @@ impl Value {
     pub fn num(&self) -> Number {
         match self {
             Self::Number(n) => *n,
-            Self::Compared(i) => Number::Int((*i).into()),
+            Self::Compared(i) => Number::Int(*i),
             Self::Literal(pair) => pair.0,
             Self::Bool(b) | Self::Comparison(b) => Number::Int(i128::from(*b)),
             Self::Null => Number::Float(0.),
@@ -297,6 +297,16 @@ impl Value {
             Self::Comparison(b) => if *b { "1" } else { "" }.into(),
             Self::Number(n) => n.to_string(),
             Self::Compared(i) => i.to_string(),
+            // XS decodes decimal and exponent tokens as NVs. Preserve their
+            // exact digits for arithmetic and JSON, but stringify them like
+            // Perl so a key also matches its computed floating counterpart.
+            Self::Literal(pair)
+                if matches!(pair.0, Number::Int(_))
+                    && pair.1.contains(['.', 'e', 'E'])
+                    && (!*PURE || *JSON_XS) =>
+            {
+                decimal(pair.0.float(), false)
+            }
             Self::Literal(pair) => pair.0.to_string(),
             Self::String(s) => s.clone(),
             Self::PerlRef(_) => operand("text", self, &Self::Null)
@@ -342,7 +352,17 @@ impl Value {
             // The Perl display precision is too low for operands which
             // will be used again. Round only at the CLI output boundary.
             Self::Number(Number::Float(x)) if WIRE && x.is_finite() => {
-                Ok(serde_json::to_writer(out, x)?)
+                // JSON::PP otherwise parses some integral exponents as IVs.
+                if (9_007_199_254_740_992.0..=18_446_744_073_709_551_616.0).contains(&x.abs()) {
+                    return write!(out, "{x:.1}\t");
+                }
+                serde_json::to_writer(&mut *out, x)?;
+                // Match the Perl worker's tag. A computed NV cannot be
+                // converted back to an exact decimal source literal.
+                if x.abs() >= 9_007_199_254_740_992.0 {
+                    out.write_all(b"\t")?;
+                }
+                Ok(())
             }
             Self::Compared(i) if WIRE => write!(out, "{i}\t"),
             Self::Compared(i) => Number::Float(*i as f64).write(out),

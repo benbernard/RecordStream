@@ -1835,6 +1835,42 @@ def cases(Case, tmp):
         yield Case("review replay review forty nine microseconds SQLite",
                    [*micros, "|", "recs-todb", "--table", "sample", "-k", "us=TEXT", "--dbfile", str(db)],
                    ticks.encode(), artifact=db)
+    ticks = ''.join('{"s":' + t + '}\n' for t in (
+        '1712345678.111221', '1712345678.111223', '1712345678.111218', '1712345699.5'))
+    nanos = ["chain", "recs-xform", "{{ns}} = {{s}} * 1e9", "|"]
+    reference = tmp / "nanos.json"
+    reference.write_text('{"ns":1.71234567811122e+18}\n' * 3 + '{"ns":1.7123456995e+18}\n')
+    for i, command in enumerate([
+        ["recs-collate", "-k", "ns", "-a", "ct"],
+        ["recs-grep", "{{ns}} > 0", "|", "recs-collate", "-k", "ns", "-a", "ct"],
+        ["recs-sort", "-k", "ns=n", "|", "recs-collate", "-k", "ns", "-a", "ct"],
+        ["recs-join", "ns", "ns", str(reference), "|", "recs-collate", "-a", "ct"],
+        ["recs-topn", "-n", "1", "-k", "ns"], ["recs-collate", "-a", "dct,ns"],
+        ["recs-tocsv"], ["recs-totable"], ["recs-eval", "{{ns}}"],
+    ]):
+        yield case([*nanos, *command], ticks, f"review fifty nanoseconds {i}")
+    if subprocess.run(["perl", "-MDBD::SQLite", "-e1"], capture_output=True).returncode == 0:
+        db = tmp / "nanos.sqlite"
+        yield Case("review replay review fifty nanoseconds SQLite",
+                   [*nanos, "recs-todb", "--table", "sample", "-k", "ns=TEXT", "--dbfile", str(db)],
+                   ticks.encode(), artifact=db)
+    yield case(["chain", "recs-collate", "-a", "n=sum,s", "|", "recs-xform",
+                "{{n}} *= 1e9; {{q}}={{n}} > 5", "|", "recs-eval", "{{n}}"],
+               ticks, "review fifty nanoseconds sum")
+    yield case(["chain", "recs-xform", "{{u}}={{s}}*{{s}}", "|", "recs-grep", "{{u}} == 1.5 or 1",
+                "|", "recs-collate", "-k", "u", "-a", "ct"],
+               '{"s":4294967296}\n{"s":3037000500}\n{"s":94906267}\n', "review fifty wide square")
+    yield case(["collate", "-a", "sum,n"], '{"n":"1.0"}\n{"n":"2.0"}\n', "review fifty sum decimal strings")
+    yield case(["totable", "-k", ""], pair, "review fifty empty columns")
+    yield case(["tohtml", "--noheaders"], pair, "review fifty unknown file")
+    yield case(["chain", "recs-sort", "-k", "a=bogus", "|", "recs-nosuch"], pair,
+               "review fifty invalid comparator at eof")
+    yield case(["collate", "-k", "b", "-A", "q=xform(sum(a),<<{{$_}}//$_>>)"], pair,
+               "review fifty aggregate scalar lookup")
+    literal_ns = ('{"v":1.712345678111220992e18}\n{"v":1.712345678111223040e18}\n'
+                  '{"v":1.712345678111217920e18}\n{"v":1.65e18}\n')
+    yield case(["tocsv"], literal_ns, "review fifty literal nanoseconds text")
+    yield case(["collate", "-a", "dct,v"], literal_ns, "review fifty literal nanoseconds count")
     yield case(["tocsv", "--nope"], pair, "review forty two csv unknown operand")
     yield case(["chain", "recs-stream2table", "--field", "kind", "|", "recs-xform", "{{x}}=$r->{a}; {{y}}={{kind}}"],
                '{"kind":"a","q":1}\n{"kind":"kinder","q":2}\n', "review forty two pivot key")

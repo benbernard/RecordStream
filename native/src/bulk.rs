@@ -304,11 +304,24 @@ impl Bulk {
                 let mut it = opts.iter();
                 while let Some(flag) = it.next() {
                     match flag.as_str() {
-                        "-k" | "--k" | "--key" | "-f" | "--field" => patterns.extend(
-                            it.next()?
-                                .split(',')
-                                .map(|k| crate::groups::canonical_key(k).to_owned()),
-                        ),
+                        "-k" | "--k" | "--key" | "-f" | "--field" => {
+                            let mut keys = it.next()?.as_str();
+                            if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+                                // Perl split drops all trailing empty fields.
+                                // An empty list keeps the default column set.
+                                keys = keys.trim_end_matches(',');
+                                if keys.is_empty() {
+                                    continue;
+                                }
+                                if keys.starts_with(',') || keys.contains(",,") {
+                                    eprintln!("Use of uninitialized value $key in hash element");
+                                }
+                            }
+                            patterns.extend(
+                                keys.split(',')
+                                    .map(|k| crate::groups::canonical_key(k).to_owned()),
+                            );
+                        }
                         "-n" | "--no-header" => header = false,
                         "-s" | "--spreadsheet" => spreadsheet = true,
                         "-d" | "--delim" => delim = it.next()?.clone(),

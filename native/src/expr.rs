@@ -956,7 +956,7 @@ impl Expr {
                         *v = if *PURE && !*crate::value::JSON_XS {
                             Number::Int(i).into()
                         } else {
-                            Value::Compared(i as i64)
+                            Value::Compared(i)
                         };
                     }
                 }
@@ -973,6 +973,15 @@ impl Expr {
                                 n.into()
                             }
                         }
+                    }
+                    // The converse of comparing a float to an integer:
+                    // a fractional operand adds an NV to a wide IV but
+                    // does not change the key's exact integer text.
+                    Value::Number(Number::Int(i))
+                        if context == Context::FractionalOperand
+                            && i.abs() >= 1_000_000_000_000_000 =>
+                    {
+                        *v = Value::Compared(*i);
                     }
                     // Coercion depends on this operand only. Never let
                     // a previous record change an expression's type.

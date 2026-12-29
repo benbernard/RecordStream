@@ -1515,7 +1515,11 @@ impl Cell {
                     let bad =
                         self.value.warn_numeric("addition (+)") | x.warn_numeric("addition (+)");
                     let total = arithmetic(&self.value).math(arithmetic(&x), "+").unwrap();
-                    if bad && total.float().abs() < 1e15 {
+                    // Adding a quoted decimal first converts it to an
+                    // NV, even if its fractional part consists of zeros.
+                    // Keep wide whole sums exact, independent of history.
+                    let decimal = |v: &Value| matches!(v, Value::String(s) if s.contains('.'));
+                    if (bad || decimal(&self.value) || decimal(&x)) && total.float().abs() < 1e15 {
                         total.float().into()
                     } else {
                         total.into()

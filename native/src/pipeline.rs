@@ -622,7 +622,18 @@ fn plan_chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32
         show = true;
         args = rest;
     }
-    if !ts && args.first().is_some_and(|name| !name.starts_with("recs-")) {
+    // Perl calls load_operation to distinguish built-ins from external
+    // commands. The prefix alone does not make an unknown name a stage.
+    let known = |name: &str| {
+        include_str!("../options.tsv")
+            .lines()
+            .any(|s| s.split('\t').next() == Some(name))
+    };
+    if !ts
+        && args
+            .first()
+            .is_some_and(|name| !name.strip_prefix("recs-").is_some_and(known))
+    {
         eprintln!("First chained command must be standard recs command not shell command!");
         crate::help::show(&["chain".into(), "--help".into()])?;
         return Ok(1);
@@ -670,11 +681,8 @@ fn plan_chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32
             None
         };
         let recs = plugin.is_some()
-            || name.starts_with("recs-")
-            || ts
-                && include_str!("../options.tsv")
-                    .lines()
-                    .any(|s| s.split('\t').next() == Some(name));
+            || name.strip_prefix("recs-").is_some_and(|s| ts || known(s))
+            || ts && known(name);
         if show && ts {
             let kind = if recs && !name.starts_with("recs-") {
                 "recs"
@@ -1150,6 +1158,7 @@ fn run_chain(
     mut shared: SharedInput,
 ) -> io::Result<i32> {
     let _restore = RestoreOutput(SHELL_OUTPUT.replace(destination(&stages)?));
+    let mut at_eof = false;
     let result = (|| {
         if !ts {
             // Perl constructs operations from left to right. If a pre-hook
@@ -1240,6 +1249,7 @@ fn run_chain(
                 }
             }
         }
+        at_eof = true;
         finish_chain(&mut stages, out, !ts)
     })();
     let Err(error) = result else {
@@ -1259,9 +1269,10 @@ fn run_chain(
             break;
         }
     }
-    if piped && !ts && crate::exit_code(&error) == Some(255) {
+    if piped && !ts && !at_eof && crate::exit_code(&error) == Some(255) {
         // The Perl parent exits with ESPIPE on a fatal error while
-        // writing to a shell filter. Preserve explicit UTF-8 status 2.
+        // writing to a shell filter. Failures after EOF, such as an
+        // invalid sort comparator, keep their original exit status.
         return Ok(29);
     }
     Err(error)

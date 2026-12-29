@@ -133,12 +133,17 @@ impl Sort {
     pub fn push_line(&mut self, line: &[u8]) -> io::Result<bool> {
         // Perl does not evaluate the comparator for a singleton. Delay
         // resolving absent paths until we actually have a second record.
-        if (self.seq != 0 || self.first.is_some()) && self.invalid.is_some() {
-            eprintln!(
-                "Not a valid comparator: {}",
-                self.invalid.as_deref().unwrap_or_default()
-            );
-            return Err(crate::status_error(255));
+        if self.invalid.is_some() {
+            // The comparator is only invoked during finalization. Continue
+            // validating input, but retain at most the singleton result.
+            let Some(row) = crate::json::decode(line, false) else {
+                return Ok(false);
+            };
+            if self.seq == 0 {
+                self.first = Some((row, crate::json::frame_id(line)));
+            }
+            self.seq += 1;
+            return Ok(true);
         }
         // A prior chain stage can bind a short key to a longer name.
         // Use the same name for both flat and general object decoders.
@@ -363,6 +368,10 @@ impl Sort {
     }
 
     pub fn finish(mut self, out: &mut impl Write) -> io::Result<()> {
+        if let Some(kind) = self.invalid.as_ref().filter(|_| self.seq > 1) {
+            eprintln!("Not a valid comparator: {kind}");
+            return Err(crate::status_error(255));
+        }
         if let Some((single, id)) = self.first.take() {
             crate::value::write_tagged(out, &single, id)?;
             return writeln!(out);
