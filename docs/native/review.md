@@ -1069,6 +1069,61 @@ The reviewer did not test database servers, large inputs or other
 platforms. Automatic detection of byte-oriented Perl code still depends
 on the source text and cannot resolve arbitrary runtime dispatch.
 
+### Twenty-second independent review
+
+The reviewer tested
+[e393de4](https://github.com/benbernard/RecordStream/tree/e393de4b7b0d1721db83fcbbe4676f4ea7753017)
+(SHA-256 `2cb92cf2c2ccf0b0214c1b36f1e861e4b42e6481403ead8dbb4caaa8a51b36cb`).
+The 438 initial probes and 41 follow-ups used seed 460996990 and offsets
+one through four. The reviewer saw 88 discrepancies beyond diagnostics
+and 115 in diagnostic wording alone. TypeScript differed from Perl on
+441 cases. Fresh inputs for the preceding high and medium findings
+passed. This round found **two medium issues** across five probes,
+15 low-severity cases and 68 intended differences. It found no high
+issue.
+
+| Finding | Reproduction | Change |
+|---|---|---|
+| Byte-oriented calls failed on non-ASCII strings or read the wrong bytes. | `JSON::PP->new->utf8->decode`, HTTP message bodies and `vec` | Supply UTF-8 bytes for HTTP and vector operations. Encode character operands of UTF-8 JSON decoders without changing the text passed to encoders. |
+| Field factories rejected valid Perl programs. | `for_field(qr/^t/, <<$f eq "tx" ? sum($f) : max($f)>>)` | Run the factory once per matched field or pair in a persistent interpreter and retain the resulting aggregate for that group. |
+
+Replay on [3d49b0c](https://github.com/benbernard/RecordStream/tree/3d49b0c29bfe6b8631efe37e9bdd382b00b28612)
+matched two of the five medium cases byte for byte. A composite probe
+matched stdout and all seven statuses, including two rejected operations
+with different diagnostics. The other two cases now preserve Unicode
+where Perl emitted malformed or double-encoded text. The checks include
+five nested JSON round trips and eight operations on four records each,
+including byte counts and equality after decoding. The worker still
+relies on recognizing byte-oriented APIs in source text.
+
+The replay also covered file arguments immediately after a shell filter,
+strict Apache requests ending in `HTTP/2` and the rejection of an
+unterminated inline grouping expression. A double-quoted field template
+now interpolates at setup and a single-quoted template defers evaluation.
+All six previously failing standalone cases for field and fold templates
+passed.
+
+I replayed three order-sensitive cases with 20 full-width Perl hash
+seeds each. The outer join produced 14 orders of the same records.
+Tied modes produced six outputs, two of the 20 matching Rust. The table
+had two column orders and also differed in padding for two Japanese
+characters. Rust uses their display width and Perl counts encoded bytes.
+With four ASCII letters in their place, the table matched on the second
+seed.
+
+Of 122 open rows, 117 differ only in diagnostic text, location or
+repetition. The others involve a generated source line number, an
+uninitialized-key warning, two invalid command combinations and a
+pipe-like filename. The native CLI treats that filename literally
+because executing a command from a file argument is unsafe.
+
+The reviewer included SQLite reads and writes. Seventy-three probes
+produced no output or files in either implementation. One unbounded
+input timed out on all three and provides no evidence about early exit.
+The reviewer reran a set with the required environment and discarded
+the first attempt. This round did not cover remote services, large
+inputs, performance or other platforms.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -1085,9 +1140,9 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Reviews ten through twenty-one were replayed on `a4bb344`, `101edf1`,
+Reviews ten through twenty-two were replayed on `a4bb344`, `101edf1`,
 `72326c7`, `a592fda`, `78bd2a7`, `33aa15a`, `c30d2a6`, `a0248a8`, `14fec1b`,
-`6d80a3b`, `742fed3` and `e393de4` respectively.
+`6d80a3b`, `742fed3`, `e393de4` and `3d49b0c` respectively.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -1115,6 +1170,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 19 | 46 | 55 | 92 |
 | 20 | 45 | 91 | 73 |
 | 21 | 31 | 82 | 76 |
+| 22 | 6 | 75 | 122 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes
