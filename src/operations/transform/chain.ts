@@ -1,3 +1,4 @@
+import { FatalRecordError } from "../../FatalRecordError.ts";
 import { Operation } from "../../Operation.ts";
 import type { RecordReceiver } from "../../Operation.ts";
 import { Record } from "../../Record.ts";
@@ -144,7 +145,8 @@ class ShellOperation extends Operation {
           if (line.trim() === "") continue;
           try {
             this.pushRecord(Record.fromJSON(line));
-          } catch {
+          } catch (error) {
+            if (error instanceof FatalRecordError) throw error;
             this.pushLine(line);
           }
         }
@@ -158,7 +160,8 @@ class ShellOperation extends Operation {
     if (partial.trim()) {
       try {
         this.pushRecord(Record.fromJSON(partial));
-      } catch {
+      } catch (error) {
+        if (error instanceof FatalRecordError) throw error;
         this.pushLine(partial);
       }
     }
@@ -401,7 +404,8 @@ export class ChainOperation extends Operation {
     try {
       const record = Record.fromJSON(line);
       return first.acceptRecord(record);
-    } catch {
+    } catch (error) {
+      if (error instanceof FatalRecordError) throw error;
       return true;
     }
   }

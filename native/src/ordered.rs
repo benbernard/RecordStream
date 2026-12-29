@@ -124,7 +124,7 @@ pub(crate) fn resume_named(
     }
 }
 
-fn options(args: &[String]) -> Vec<String> {
+pub(crate) fn options(args: &[String]) -> Vec<String> {
     args.iter()
         .flat_map(|a| {
             if a.starts_with("--") {
@@ -1611,6 +1611,7 @@ pub fn parse(args: &[String]) -> Option<Operation> {
                 Some(Flow::Next)
             }))
         }
+        "validate" => crate::validate::parse(opts),
         "toptable" => crate::pivot::parse(opts),
         "join" => join(opts),
         "fromapache" | "fromxferlog" => crate::logs::parse(cmd, opts),

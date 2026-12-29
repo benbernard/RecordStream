@@ -32,6 +32,7 @@ mod stream;
 mod text;
 mod ts_help;
 mod update;
+mod validate;
 mod value;
 mod xml;
 

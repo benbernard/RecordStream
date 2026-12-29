@@ -47,6 +47,7 @@ These commands reshape, filter, sort, and aggregate records.
 | [stream2table](./stream2table) | Transforms a list of records, combining records based on a column field |
 | [substream](./substream) | Filter to a range of records delimited from when the begin snippet becomes true to when the end snippet becomes true, i.e |
 | [topn](./topn) | Output the top N records from the input stream or from files |
+| [validate](./validate) | Validate records against required field types |
 | [xform](./xform) | Transform records with a JS snippet |
 
 ## Output Operations

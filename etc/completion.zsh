@@ -37,6 +37,7 @@ _recs() {
     'stream2table:Pivot a record stream into a table'
     'substream:Select a sub-range of the record stream'
     'topn:Select top N records by key'
+    'validate:Validate records against required field types'
     'xform:Transform records with snippets'
     'tocsv:Output records as CSV'
     'todb:Insert records into a SQLite database'
@@ -267,6 +268,13 @@ _recs() {
         '(--begin -b)'{--begin,-b}'[Begin expression]:expression' \
         '(--end -e)'{--end,-e}'[End expression]:expression' \
         '*:file:_files'
+      ;;
+    validate)
+      _arguments \
+        '(--schema --key -k)'{--schema,--key,-k}'[Schema]:key' \
+        '--coerce[Coerce named keys]:keys' \
+        '--errors-key[Attach violations]:field' \
+        '--rejects[Reject file]:file:_files'
       ;;
     topn)
       _arguments \

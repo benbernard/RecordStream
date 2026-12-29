@@ -76,6 +76,7 @@ def samples(uri):
         "togdgraph":(["--key","x,v","--png-file","test.png","--dump-use-spec"],'{"x":1,"v":1.5}\n{"x":2,"v":2.5}\n',"field: v"),
         "tognuplot":(["--dump-to-screen","--key","g,v"],DATA,"plot"),
         "tohtml":(["-k","g,v"],DATA,"ab"),
+        "validate":(["--schema","g:string"],DATA,"ab"),
         "tojsonarray":([],DATA,"["),
         "topn":(["-k","g","-n","1"],DATA,'"v":1.5'),
         "toprettyprint":([],DATA,"ab"),

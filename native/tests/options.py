@@ -65,6 +65,12 @@ def probe(command, name, flag, rows, d, ts):
         return [flag, *extra], ""
     if name == "filename-key":
         return [flag, "_src", *args], data
+    if command == "validate":
+        if name == "schema":
+            return [flag, "g:string"], data
+        if name == "coerce":
+            return [flag, "v", "--schema", "v:number"], data
+        return [flag, "issues" if name == "errors-key" else "rejects.jsonl", *args], data
     if command == "chain":
         return [flag, *args], data
     if command in ("grep", "xform", "eval", "assert", "generate", "annotate"):
@@ -378,6 +384,7 @@ def main():
                 def invoke(native):
                     for path in (
                         "table.db",
+                        "rejects.jsonl",
                         "test.png",
                         "chart.svg",
                         "ab",

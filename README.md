@@ -114,7 +114,7 @@ Filter, sort, aggregate, and modify record streams.
 
 `annotate` `assert` `chain` `collate` `decollate` `delta` `eval` `expandjson`
 `flatten` `generate` `grep` `join` `multiplex` `normalizetime` `sort`
-`stream2table` `substream` `topn` `xform`
+`stream2table` `substream` `topn` `validate` `xform`
 
 ### Output (`to*`)
 
