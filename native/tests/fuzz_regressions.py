@@ -101,6 +101,11 @@ def cases(Case, tmp):
         yield case(["xform", "-e", "{{y}}=1", "-e", second], pair, "literal concatenation " + second)
     unused = tmp / "later.jsonl"
     unused.write_text(pair)
+    first, second = tmp / "first.csv", tmp / "second.csv"
+    first.write_text("a,b\n1,2\n")
+    second.write_text("b,a\n3,4\n")
+    for cmd in ("fromsplit", "fromcsv"):
+        yield case([cmd, "--header", str(first), str(second)], "", "two headers " + cmd)
     yield case(["chain", "recs-xform", "{{z}}=1", "|", "recs-collate", "-a", "ct", str(unused), str(unused)], pair, "later file operands")
     yield case(["multiplex", "-k", "a", "recs-topn", "-n", "2", str(unused)], pair, "child file operands")
     flags = '{"a":1,"g":"x","b":false\t}\n{"a":2,"g":"y","b":true}\n'

@@ -166,8 +166,17 @@ pub fn delimited(args: &[String], out: &mut impl Write) -> io::Result<Option<i32
         }
         files.push("-".into())
     }
+    // Perl fromsplit reads all files through one operation. The first
+    // nonempty file supplies the sole header. fromcsv opens a new parser
+    // for each file, including a fresh header and quote state.
+    let shared =
+        args[0] == "fromsplit" && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default();
+    let mut parser = None;
     for path in files {
-        let Some(mut parse) = crate::delimited::parse(&args[0], &options) else {
+        if !shared || parser.is_none() {
+            parser = crate::delimited::parse(&args[0], &options);
+        }
+        let Some(parse) = parser.as_mut() else {
             return Ok(None);
         };
         let field = key.clone();
@@ -176,7 +185,7 @@ pub fn delimited(args: &[String], out: &mut impl Write) -> io::Result<Option<i32
         } else {
             path.clone()
         };
-        let op: Operation = Box::new(move |line, buf| {
+        let op = |line: Option<&[u8]>, buf: &mut Vec<u8>| {
             let result = parse(line, buf)?;
             if let Some(k) = &field {
                 if !buf.is_empty() {
@@ -187,7 +196,7 @@ pub fn delimited(args: &[String], out: &mut impl Write) -> io::Result<Option<i32
                 }
             }
             Some(result)
-        });
+        };
         let status = if path == "-" && (stdin || args[0] != "fromcsv") {
             resume(op, args, out, io::stdin())?
         } else {

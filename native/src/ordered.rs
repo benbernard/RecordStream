@@ -25,7 +25,7 @@ pub fn run(op: Operation, args: &[String], out: &mut impl Write) -> io::Result<i
 }
 
 pub fn resume(
-    mut op: Operation,
+    mut op: impl FnMut(Option<&[u8]>, &mut Vec<u8>) -> Option<Flow>,
     args: &[String],
     out: &mut impl Write,
     source: impl Read + Send + 'static,
