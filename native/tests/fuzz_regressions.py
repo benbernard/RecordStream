@@ -92,6 +92,11 @@ def cases(Case, tmp):
     yield case(["collate", "-k", "a/#-1", "-a", "count"], '{"a":[5]}\n', "invalid array index")
     for key in ("h/q", "l/#0"):
         yield case(["multiplex", "-k", key, "recs-xform", "{{z}}=1"], grouped, "multiplex nested " + key)
+    for code in (";", "# only a comment", "scalar @_", "join(':', map { ref } @_)"):
+        yield case(["eval", code], pair, "executor " + code)
+    yield case(["xform", "{{n}} = scalar @_"], pair, "xform argument count")
+    yield case(["xform", '{{w}} = {{v}} * 2; {{k}} = "{{g}}-{{id}}"'],
+               '{"id":13,"g":"c","v":1.8571428571428572}\n' * 5, "worker preserves floating operands")
     for key in ("p/q/r", "l/#1", "@ge"):
         yield case(["generate", "--keychain", key, "\"echo '{\\\"get\\\":1}'\""], pair, "generate path " + key)
     for i, flag in enumerate(("-o", "-O", "--output-file-key", "--output-file-eval", "--lru")):

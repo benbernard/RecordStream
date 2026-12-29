@@ -396,7 +396,7 @@ fn retain_numbers(source: &Row, target: &mut Row) {
 // The exponent communicates infinity without confusing it with user text.
 fn write_message(buf: &mut Vec<u8>, msg: &Row) -> io::Result<()> {
     let start = buf.len();
-    write_row(buf, msg)?;
+    crate::value::write_operands(buf, msg)?;
     let inf = if *crate::value::JSON_XS {
         b"inf"
     } else {
@@ -560,7 +560,7 @@ impl Evaluator {
                 Err(e) => Row::from([("error".to_owned(), e.to_string().into())]),
             };
             buffer.clear();
-            write_row(&mut buffer, &reply)?;
+            crate::value::write_operands(&mut buffer, &reply)?;
             buffer.push(10);
             input.write_all(&buffer)?;
         }

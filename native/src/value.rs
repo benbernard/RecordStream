@@ -144,20 +144,28 @@ impl Value {
         }
     }
     pub fn write(&self, out: &mut impl Write) -> io::Result<()> {
+        self.encode::<false>(out)
+    }
+    fn encode<const WIRE: bool>(&self, out: &mut impl Write) -> io::Result<()> {
         match self {
             Self::Null => out.write_all(b"null"),
             Self::Bool(b) => out.write_all(if *b { b"true" } else { b"false" }),
+            // The Perl display precision is too low for operands which
+            // will be used again. Round only at the CLI output boundary.
+            Self::Number(Number::Float(x)) if WIRE && x.is_finite() => {
+                Ok(serde_json::to_writer(out, x)?)
+            }
             Self::Number(n) => n.write(out),
             Self::Literal(pair) => out.write_all(pair.1.as_bytes()),
             Self::String(s) => Ok(serde_json::to_writer(out, s)?),
-            Self::Object(row) => write_row(out, row),
+            Self::Object(row) => encode_row::<WIRE>(out, row),
             Self::Array(list) => {
                 out.write_all(b"[")?;
                 for (i, v) in list.iter().enumerate() {
                     if i > 0 {
                         out.write_all(b",")?;
                     }
-                    v.write(out)?;
+                    v.encode::<WIRE>(out)?;
                 }
                 out.write_all(b"]")
             }
@@ -165,6 +173,14 @@ impl Value {
     }
 }
 pub fn write_row(out: &mut impl Write, row: &Row) -> io::Result<()> {
+    encode_row::<false>(out, row)
+}
+
+pub fn write_operands(out: &mut impl Write, row: &Row) -> io::Result<()> {
+    encode_row::<true>(out, row)
+}
+
+fn encode_row<const WIRE: bool>(out: &mut impl Write, row: &Row) -> io::Result<()> {
     out.write_all(b"{")?;
     for (i, (k, v)) in row.iter().enumerate() {
         if i > 0 {
@@ -172,7 +188,7 @@ pub fn write_row(out: &mut impl Write, row: &Row) -> io::Result<()> {
         }
         serde_json::to_writer(&mut *out, k)?;
         out.write_all(b":")?;
-        v.write(out)?;
+        v.encode::<WIRE>(out)?;
     }
     out.write_all(b"}")
 }

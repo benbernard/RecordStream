@@ -190,10 +190,19 @@ sub App::RecordStream::KeySpec::find_key {
 }
 sub compile_snippet {
     my ($code,$suffix,$scope)=@_;
+    # Expose only the arguments passed by the original Executor. Its
+    # final statement before a plain expression is a post-increment,
+    # whose return value is observable for an empty statement.
+    my $args='';
+    if (!$sdk && $mode =~ /^(?:grep|eval|assert|annotate|generate)$/) {
+        $args='$#_=0; $line--; $line++;';
+    } elsif (!$sdk && $mode eq 'xform') {
+        $args=$suffix ? '$#_=3;' : '@_=();';
+    }
     my $src='sub { my ($r,$filename,$B,$A,$line)=@_; my $d=$r; '.
             ($mode eq "join" ? 'my $i=$_[5]; $r=undef;' : "").
             ($mode eq "aggregate" ? 'local ($a,$b)=@_[6,7];' : "").
-            $init->{imports}."\n".$code."\n;".$suffix."\n}";
+            $init->{imports}."\n".$args."\n".$code."\n;".$suffix."\n}";
     if($scope){
         my $pkg="main::RecsGroup$scope";
         for my $method (qw(slot push_input push_output push_record)){
