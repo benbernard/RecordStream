@@ -22,7 +22,7 @@ python3 native/tests/explorer_tmux.py \
   --captures .cache/explorer-focused
 ```
 
-Each test has its own directory of `capture-pane` text files and a `keys.txt` transcript. The driver uses `send-keys`, literal input, bracketed paste and actual resizes. It waits for observable conditions and saves the failing frame on timeout. The Linux x64 native workflow runs the large cases and uploads **explorer-frames**, including failed runs. The screens in these guides come from the `walkthrough` case. Use its `orders-*.txt` frames to check the examples against the current binary.
+Each test has its own directory of `capture-pane` text files and a `keys.txt` transcript. The driver uses `send-keys`, literal input, bracketed paste and actual resizes. After a resize it checks for a separator spanning the new width to distinguish a fresh frame from reflowed text. It waits for observable conditions and saves the failing frame on timeout. The Linux x64 native workflow runs the large cases and uploads **explorer-frames**, including failed runs. The screens in these guides come from the `walkthrough` case. Use its `orders-*.txt` frames to check the examples against the current binary.
 
 The existing compatibility checks also run with Bun as a test harness. `native/tests/explorer.py` replays the original model, session, Vim and executor assertions through the Rust test executable. `native/tests/wiring.py` checks the native source connections. `native/tests/terminal.py` runs the original ten terminal smoke cases. The new tmux driver exercises the shipped executable, including the paged execution path and its subprocesses.
 
@@ -85,12 +85,14 @@ The recheck found more cases where an external program could run twice. Run `--f
 | Edit a packet reader or a CSV reader with filename metadata | `repeat_binary_preview`, `repeat_filename_preview` and `preview_budget` compare samples with the applied result |
 | Search by each operation's exact name, open the form, cancel | `catalog_search_and_edit` checks the picker against the embedded operation list |
 
-Further manual checks and the third review added the following cases.
+Further manual checks and review passes added the following cases.
 
 - `inspect_while_waiting` and `inspect_waiting_error` send navigation while an external command is running and check that gestures stay on their intended stage. `gibibyte` sends `End` while indexing.
 - `save_under_long_tmpdir` checks a complete path including spaces after saving and resizing. `chart_line_detail` checks a color chart in the inspector, clipboard and preview.
 - `third_warning` checks diagnostics even on exit code zero. `third_redirect_attached` checks `<FILE`. `third_guard_scope` repairs a failed snippet, inserts an earlier stage and checks which stages run.
 - `third_grep_example` and `picker_snippet_examples` run the commands read back from the operation help against actual records.
+- `failed_after_file_change` and `failed_after_history` count external invocations after changing files, editing, undoing, redoing and explicitly retrying. `notice_wrap_words` checks the 80-column redirection warning.
+- `progress_large_reader` checks the estimate against fixed-width records. `progress_consuming_input` stops a reader at 50%, opens Help, queues navigation and verifies that the progress indicator disappears on completion.
 
 ## Compatibility choices
 

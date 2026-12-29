@@ -115,12 +115,17 @@ pub fn notice(value: &str, w: usize) -> Vec<String> {
         }
         for g in part.graphemes(true) {
             if used + width(g) > w {
-                // Line-end spaces disappear on capture or copy.
-                let spaces = line.len() - line.trim_end_matches(' ').len();
-                let spaces = if spaces == line.len() { 0 } else { spaces };
-                line.truncate(line.len() - spaces);
-                lines.push(std::mem::replace(&mut line, " ".repeat(spaces)));
-                used = spaces;
+                // A long component can be a sentence. Carry its final word
+                // and the preceding spaces together. Spaces at the end of
+                // a terminal row disappear on capture or copy.
+                let split = line
+                    .rfind(' ')
+                    .map(|i| line[..i].trim_end_matches(' ').len())
+                    .filter(|&i| i > 0 && width(&line[i..]) + width(g) <= w)
+                    .unwrap_or(line.len());
+                let carry = line.split_off(split);
+                lines.push(std::mem::replace(&mut line, carry));
+                used = width(&line);
             }
             line.push_str(g);
             used += width(g);
@@ -259,6 +264,19 @@ impl Drop for Screen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notices_keep_words_and_path_spaces() {
+        let s = "Use this file separately.";
+        assert_eq!(notice(s, 17), ["Use this file", " separately."]);
+        let s = "Saved to /tmp/東京 data  files/a long filename.txt";
+        for size in 3..50 {
+            let lines = notice(s, size);
+            assert_eq!(lines.concat(), s);
+            assert!(lines.iter().all(|line| width(line) <= size));
+        }
+    }
+
     #[test]
     fn unicode_windows_respect_terminal_cells() {
         assert_eq!(slice("東京 abc", 1, 4), " 京 ");

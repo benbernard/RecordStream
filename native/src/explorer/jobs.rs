@@ -4,7 +4,7 @@ use super::{command, data, model::*, session};
 use serde_json::{json, Value as V};
 use std::{
     fs::File,
-    io::{self, BufRead, BufReader, Read, Write},
+    io::{self, BufRead, BufReader, Read, Seek, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
@@ -41,6 +41,7 @@ pub struct Preview {
 
 pub enum Event {
     Sample(V),
+    Progress(String),
     Ready(Artifact),
     Error(String, String),
     Preview(Preview),
@@ -138,13 +139,24 @@ impl Worker {
             cmd
         };
         let err = tempfile::tempfile()?;
+        let mut reading = None;
         if let Some(path) = source.filter(|_| !command::independent(cfg)) {
             // A cached stage represents a pipe. Exposing its temporary
             // path to --filename-key would change the records on export.
             if matches!(mode, RunMode::File | RunMode::PreviewFile) && command::file_argument(cfg) {
                 cmd.arg(path).stdin(Stdio::null());
             } else {
-                cmd.stdin(File::open(path)?);
+                let input = File::open(path)?;
+                // A duplicate file handle shares the child's read offset.
+                // Observe it without reading data or sitting in the pipe.
+                if matches!(mode, RunMode::File | RunMode::Pipe) {
+                    if let Ok(meta) = input.metadata() {
+                        if meta.is_file() && meta.len() > PREVIEW_BYTES {
+                            reading = input.try_clone().ok().map(|file| (file, meta.len()));
+                        }
+                    }
+                }
+                cmd.stdin(input);
             }
         } else {
             cmd.stdin(Stdio::null());
@@ -176,6 +188,8 @@ impl Worker {
             .spawn()
             .map_err(|e| io::Error::other(format!("{}: {e}", command::name(cfg))))?;
         let started = Instant::now();
+        let mut reported = started;
+        let mut last_percent = 0;
         let status = loop {
             if let Some(status) = child.try_wait()? {
                 break status;
@@ -197,9 +211,21 @@ impl Worker {
                     "Cancelled"
                 }));
             }
+            if let Some((input, size)) = &mut reading {
+                if reported.elapsed() >= Duration::from_millis(250) {
+                    reported = Instant::now();
+                    if let Ok(at) = input.stream_position() {
+                        let percent = (at.saturating_mul(100) / *size).min(100);
+                        if percent != last_percent {
+                            last_percent = percent;
+                            // Never return early while responsible for a live child.
+                            let _ = self.send(Event::Progress(format!("read {percent}%")));
+                        }
+                    }
+                }
+            }
             thread::sleep(Duration::from_millis(8));
         };
-        use std::io::Seek;
         let mut err = err;
         err.rewind()?;
         let mut bytes = Vec::new();
@@ -361,12 +387,15 @@ impl Plan {
         } else {
             path.file_name().and_then(|n| n.to_str())
         };
-        let scanned = data::scan(&path, rendered, start, |sample| {
-            worker.check()?;
-            if let Some(sample) = sample {
-                worker.send(Event::Sample(self.tag(step, sample, token)))?;
+        let scanned = data::scan(&path, rendered, start, |sample| match sample {
+            data::Scan::Check => worker.check(),
+            data::Scan::Sample(meta) => worker.send(Event::Sample(self.tag(step, meta, token))),
+            data::Scan::Progress { percent, rows } => {
+                let unit = if rendered { "lines" } else { "records" };
+                worker.send(Event::Progress(format!(
+                    "indexing {percent}% · {rows} {unit}"
+                )))
             }
-            Ok(())
         })?;
         if legacy && scanned["recordCount"] != step.cached["recordCount"] {
             return Err(io::Error::other(

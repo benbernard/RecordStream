@@ -40,7 +40,11 @@ Use `!program` for an external command, for example `!head -n 10`. You can also 
 
 User code, external programs, network sources and writers can have side effects. Where automatic preview is off, `Ctrl+E` requests a real sample run. This can change files or contact services. A preview has a three-second execution limit. Confirming runs the actual stage again. On resume, an uncached saved command that needs explicit execution stays stale. Review the active branch, then use `r` to run it. Confirming an edited command permits that command alone. Neither gesture grants permission on a different branch.
 
-If a command fails or you cancel it with `Esc`, switching forks or inputs and editing later stages leave it stopped. Press `r` on the affected stage or a blocked stage to retry from the failure. If you switch away from a running external command, Explorer stops it and asks for `r` before starting it again. A stopped command may already have changed external data.
+A stopped command may already have changed external data. For commands that require explicit execution, these rules apply.
+
+- If a command fails, a direct edit at or above it can retry it on the same input. Switching inputs or forks, changing a later stage, undoing or redoing an edit, and returning to a modified file leave the failed command stopped.
+- If you cancel with `Esc` or switch away while the command runs, Explorer stops it. An earlier edit leaves it paused.
+- Press `r` on the affected stage or a blocked stage to retry. Confirming a change to the command itself runs the new version.
 
 For expressions use `--lang fast` when possible. For example, `grep --lang fast '{{amount}} >= 40'` uses native evaluation. Unqualified snippets use the Explorer’s JavaScript convention and may need Node. The pipeline export includes the language choice.
 
@@ -126,7 +130,7 @@ Use the ID when old sessions have duplicate names. `recs explorer --clean` **del
 
 ### Large files
 
-Files larger than 100 MiB prompt for a cache policy. The prompt shows a stronger warning from 1 GiB. The row estimate uses an assumed 200 bytes per row. An expanding stage can require considerably more disk than its input.
+Files larger than 100 MiB prompt for a cache policy. The prompt shows a stronger warning from 1 GiB. The estimate uses complete lines in the first 128 KiB. Multiline records and variable line lengths can affect the estimate. An expanding stage can require considerably more disk than its input.
 
 | Policy | Results retained after exit |
 |---|---|
@@ -134,7 +138,7 @@ Files larger than 100 MiB prompt for a cache policy. The prompt shows a stronger
 | Selective | Stages pinned with `p`, shown with an asterisk |
 | None | No saved stage results |
 
-The inspector reads pages using a sparse index. A direct JSONL input can be indexed in place. Processing a stage uses a private working file even under the no-cache policy. Moving between stages reuses those results for the duration of this visit. While indexing large results, the first page can appear before the final count. You can still navigate, open help or cancel. Operations such as sort have their own memory and time requirements. Individual input lines above 32 MiB are rejected. Spotlight stops above 100,000 distinct values. For higher cardinalities, add a `collate` stage.
+The inspector reads pages using a sparse index. A direct JSONL input can be indexed in place. Processing a stage uses a private working file even under the no-cache policy. Moving between stages reuses those results for the duration of this visit. While indexing large results, the first page can appear before the final count. The status row reports the percentage indexed and the number of records or lines so far. For stages reading a large file through standard input, `read 50%` means the program has read half the input bytes. It may still have work to do after reading the whole file. You can navigate, open Help or cancel during either step. Operations such as sort have their own memory and time requirements. Individual input lines above 32 MiB are rejected. Spotlight stops above 100,000 distinct values. For higher cardinalities, add a `collate` stage.
 
 ## Export and compatibility
 

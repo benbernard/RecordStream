@@ -128,6 +128,22 @@ struct Running {
     legacy: V,
 }
 
+struct Approval {
+    config: V,
+    // A failure can be retried by a direct edit to its input pipeline.
+    // Neither restoring history nor revisiting a modified file is an edit.
+    retry_only: bool,
+}
+
+impl Approval {
+    fn confirmed(config: &V) -> Self {
+        Self {
+            config: config.clone(),
+            retry_only: false,
+        }
+    }
+}
+
 struct View {
     base: PathBuf,
     dir: PathBuf,
@@ -141,18 +157,20 @@ struct View {
     paused: HashSet<String>,
     // Deliberately local to one visit. Neither a branch switch nor a
     // different command restored by undo inherits consent.
-    consent: HashMap<String, V>,
+    consent: HashMap<String, Approval>,
     source_available: bool,
     deferred: bool,
     sessions: Vec<V>,
     from_welcome: bool,
     pending_file: Option<String>,
+    estimated_rows: Option<u64>,
     message: String,
     dirty: bool,
     owned: HashSet<String>,
     worker: Option<Job>,
     auxiliary: Option<Job>,
     running: Option<Running>,
+    progress: String,
     navigation: Vec<K>,
     partial: V,
     page: Page,
@@ -187,12 +205,14 @@ impl View {
             sessions: vec![],
             from_welcome: false,
             pending_file: None,
+            estimated_rows: None,
             message: String::new(),
             dirty: false,
             owned,
             worker: None,
             auxiliary: None,
             running: None,
+            progress: String::new(),
             navigation: vec![],
             partial: V::Null,
             page: Page::default(),
@@ -222,6 +242,12 @@ impl View {
         self.form.query.clear();
         if modal == Welcome {
             self.sessions = session::sessions(&self.base);
+        } else if modal == Large {
+            let path = self
+                .pending_file
+                .as_deref()
+                .unwrap_or(text(&self.input()["source"]["path"]));
+            self.estimated_rows = data::estimated_rows(Path::new(path));
         }
     }
 
@@ -388,6 +414,7 @@ impl View {
 
     fn edit(&mut self, action: V) -> io::Result<()> {
         let forked = action["type"] == "CREATE_FORK";
+        let history = matches!(text(&action["type"]), "UNDO" | "REDO");
         let committed = matches!(
             text(&action["type"]),
             "ADD_STAGE" | "INSERT_STAGE_BEFORE" | "UPDATE_STAGE_ARGS"
@@ -416,6 +443,9 @@ impl View {
             if forked {
                 self.inherit_pauses();
             }
+            if history {
+                self.consent.retain(|_, approval| !approval.retry_only);
+            }
             if committed {
                 let last = self.position();
                 for id in &path(&self.s)[last.saturating_sub(following)..=last] {
@@ -423,7 +453,7 @@ impl View {
                     if self.gated(id) {
                         self.consent.insert(
                             self.approval_key(id),
-                            self.s["stages"][id]["config"].clone(),
+                            Approval::confirmed(&self.s["stages"][id]["config"]),
                         );
                     }
                 }
@@ -439,6 +469,7 @@ impl View {
         self.worker = None;
         self.partial = V::Null;
         self.running = None;
+        self.progress.clear();
     }
 
     fn running_stage(&self) -> Option<&str> {
@@ -455,13 +486,19 @@ impl View {
             if cancelled {
                 self.consent.remove(&key);
             } else {
-                self.consent
-                    .insert(key, self.s["stages"][stage]["config"].clone());
+                self.consent.insert(
+                    key,
+                    Approval {
+                        config: self.s["stages"][stage]["config"].clone(),
+                        retry_only: true,
+                    },
+                );
             }
             self.paused.insert(stage.to_owned());
         }
         remember_failure(&mut self.s, stage, message, cancelled);
         self.running = None;
+        self.progress.clear();
         self.partial = V::Null;
         self.page = Page::default();
         self.dirty = true;
@@ -503,6 +540,10 @@ impl View {
                 Ok(stamp) => {
                     if !self.input()["stamp"].is_null() && self.input()["stamp"] != stamp {
                         self.stop();
+                        let prefix = format!("{input}:");
+                        self.consent.retain(|key, approval| {
+                            !approval.retry_only || !key.starts_with(&prefix)
+                        });
                         clear_input_results(&mut self.s, &input);
                         self.s["lastError"] = V::Null;
                         self.message = "Input changed · rebuilding results".into();
@@ -573,7 +614,7 @@ impl View {
             && cfg["enabled"] == true
             && meta["legacy"] != true
             && !command::previewable(cfg)
-            && self.consent.get(&self.approval_key(&id)) != Some(cfg)
+            && self.consent.get(&self.approval_key(&id)).map(|a| &a.config) != Some(cfg)
         {
             self.stop();
             self.deferred = true;
@@ -626,6 +667,7 @@ impl View {
             };
             changed = true;
             match event {
+                ResultEvent::Progress(progress) => self.progress = progress,
                 ResultEvent::Sample(meta) => {
                     self.partial = meta;
                     self.page = Page::default();
@@ -641,6 +683,16 @@ impl View {
                         self.owned.insert(token.to_owned());
                     }
                     let key = text(&meta["key"]).to_owned();
+                    if let Some(approval) = self.consent.get_mut(&key) {
+                        // A disabled stage passed its input through without running.
+                        if self
+                            .running
+                            .as_ref()
+                            .is_some_and(|job| job.config == approval.config)
+                        {
+                            approval.retry_only = false;
+                        }
+                    }
                     if meta["stageId"] == self.current() {
                         self.page = Page::default();
                         self.page_error.clear();
@@ -648,6 +700,7 @@ impl View {
                     self.s["cache"][&key] = meta;
                     self.partial = V::Null;
                     self.running = None;
+                    self.progress.clear();
                     self.dirty = true;
                 }
                 ResultEvent::Error(_, message) if auxiliary => {

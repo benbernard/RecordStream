@@ -126,6 +126,15 @@ class Explorer(unittest.TestCase):
     def resize(self, cols, rows):
         self.log("resize", cols, rows)
         self.tmux("resize-window", "-t", "ui", "-x", str(cols), "-y", str(rows))
+        # tmux reflows the previous image before Explorer gets SIGWINCH.
+        # A full-width separator proves the application repainted too.
+        if cols < 38 or rows < 9:
+            frame = "Resize to"
+        else:
+            left = min(max(cols * 35 // 100, 23), 51, cols // 2)
+            frame = rf"^(?:─{{{cols}}}|─{{{left}}}┼─{{{cols - left - 1}}})$"
+        screen = self.see(f"geometry-{cols}x{rows}", frame)
+        self.assertEqual(len(screen.splitlines()), rows)
 
     def quit(self, key="q"):
         self.keys(key)
@@ -246,7 +255,7 @@ class Explorer(unittest.TestCase):
         self.keys("Tab", "l", "c")
         self.see("draft", "Edit:", "collate")
         self.keys("Escape")
-        self.see("normal", "normal|\\[N\\]")
+        self.see("normal", r"Args \[normal\]")
         self.keys("Escape")
         self.see("no-collate", "Paris", absent=(r"recs collate|\d collate|ERROR",))
         self.keys("Tab", "A")
@@ -255,7 +264,7 @@ class Explorer(unittest.TestCase):
         self.keys("Enter")
         self.see("draft-sort", "Edit:", "sort")
         self.keys("Escape")
-        self.see("normal-sort", "normal|\\[N\\]")
+        self.see("normal-sort", r"Args \[normal\]")
         self.keys("Escape")
         self.see("unchanged", "Paris", absent=("sort", "ERROR"))
 
@@ -372,7 +381,9 @@ class Explorer(unittest.TestCase):
         self.see("confirm", r"Delete stage 3 \(grep\)")
         self.keys("n")
         self.see("no", "3 grep.*2 cached")
-        self.keys("d", "Escape")
+        self.keys("d")
+        self.see("ask-again", r"Delete stage 3 \(grep\)")
+        self.keys("Escape")
         self.see("no-again", "3 grep.*2 cached")
         self.keys("d", "y")
         self.see("removed", "3 totable.*5L cached", absent=("grep",))
@@ -559,7 +570,7 @@ class Explorer(unittest.TestCase):
         self.keys("u")
         self.see("undo", "other.csv", "London", "4 lines")
         self.keys("i", "Up", "d")
-        self.see("remove-other", "other.csv", "4 lines")
+        self.see("remove-other", "other.csv", "4 lines", "undo 2  redo 0")
         self.keys("i")
         self.see("alone", "Inputs", "other.csv", absent=("orders.csv",))
         self.keys("Escape")
@@ -568,7 +579,9 @@ class Explorer(unittest.TestCase):
     def test_welcome_paths(self):
         self.start()
         self.see("welcome", "Welcome")
-        self.keys("o", "Escape", "Escape")
+        self.keys("o")
+        self.see("open", "Open file", r"Path \[insert\]")
+        self.keys("Escape", "Escape")
         self.see("cancel", "Welcome")
         self.keys("o", "orders.csvv", "BSpace", "Enter")
         self.see("opened", "fromcsv", "東京", "Paris")
@@ -576,7 +589,7 @@ class Explorer(unittest.TestCase):
         self.start()
         self.see("recent", "orders.csv")
         self.keys("n")
-        self.see("blank", "empty pipeline", "no file")
+        self.see("blank", "empty pipeline", "no file", "Inspector", absent=("Welcome",))
         self.keys("i", "a", "orders.csv", "Enter")
         self.see("add", "fromcsv", "東京", "Paris")
         self.quit()
@@ -800,7 +813,7 @@ class Explorer(unittest.TestCase):
         self.see("large", "Large file warning", "1024.0 MiB", "rows", "Cache all", "No caching")
         started = time.monotonic()
         self.keys("Enter")
-        self.see("first-screen", "first", "payload", timeout=6)
+        self.see("first-screen", "first", "payload", r"indexing [0-9]+%|262144 cached", timeout=6)
         self.log("seconds to first records", round(time.monotonic() - started, 3))
         then = time.monotonic()
         self.keys("Tab", "PageDown", "?")
@@ -941,7 +954,9 @@ class Explorer(unittest.TestCase):
         self.see("reverse", "a▏-b-c-d")
         self.keys("t", "c")
         self.see("til", "a-b▏-c-d")
-        self.keys("$", "T", "b")
+        self.keys("$")
+        self.see("end-of-name", "a-b-c-▏d")
+        self.keys("T", "b")
         self.see("back-til", "a-b▏-c-d")
         self.keys("F", "-")
         self.see("back-find", "a▏-b-c-d")
@@ -1000,8 +1015,8 @@ class Explorer(unittest.TestCase):
             pattern = "Resize to" if rows < 9 else "Inspector"
             s = self.see(f"size-{cols}", pattern)
             self.assertEqual(len(s.splitlines()), rows)
-        self.keys("C-l")
-        self.see("refresh", "東京札幌", "123", "e\u0301té", absent=("Resize", "field_079"))
+        self.keys("Tab", "C-l")
+        self.see("refresh", "▸ Pipeline", "東京札幌", "123", "e\u0301té", absent=("Resize", "field_079"))
 
     def test_text_and_scroll_N10(self):
         content = [f"line-{i:03} " + "好" * 60 + "TAIL" for i in range(120)]
@@ -1050,7 +1065,9 @@ class Explorer(unittest.TestCase):
         self.see("first", "Move between stages")
         self.keys("?")
         self.see("toggle", "fromcsv", "Paris")
-        self.keys("?", "Escape")
+        self.keys("?")
+        self.see("opened-again", "Keyboard Help", "Move between stages")
+        self.keys("Escape")
         self.see("esc", "fromcsv", "Paris")
         self.keys("d", "Enter")
         self.see("delete-enter", "empty pipeline", "4 lines")
@@ -1500,7 +1517,9 @@ class Explorer(unittest.TestCase):
         self.see("first", "0 units")
         self.keys("Tab", "h")
         self.see("highlight", "Column key-14", "14 units")
-        self.keys(*(["]"] * 8))
+        self.keys(*(["]"] * 8), "?")
+        self.see("after-panning", "Keyboard Help")
+        self.keys("Escape")
         self.see("still-visible", "Column key-14", "14 units")
         self.keys("Escape", "Home", *(["]"] * 25))
         self.see("right-limit", r"x\+[1-9]", "14 units")
@@ -1670,7 +1689,14 @@ class Explorer(unittest.TestCase):
         self.see("main", "1/1", "fromcsv.*3 cached")
         self.keys("a", "totable", "Enter", "Enter")
         self.see("edit", "totable.*5L cached")
+        table = self.active_stages()[-1]["id"]
+        old = self.tokens()[table]
         self.keys("r")
+        end = time.monotonic() + ARGS.timeout
+        while self.tokens().get(table) in (None, old):
+            if time.monotonic() >= end:
+                self.fail("Rerun never replaced the table\n" + self.capture("stale-rerun", self.pane()))
+            time.sleep(.035)
         self.see("main-r", "totable.*5L cached")
         self.keys("b", "Down", "Enter")
         self.see("still-paused", "observe.*stale", "press r")
@@ -1788,7 +1814,11 @@ class Explorer(unittest.TestCase):
         self.see("input", "3 records", "a/b")
         for key in ("s", "c"):
             self.keys("Tab", "l", key, "Enter")
-            self.see("literal-" + key, "3 records", "a/b", absent=("null", "ERROR"))
+            # The input pane also has three rows and this field. Require
+            # the requested stage to finish before reading its manifest.
+            op = "sort" if key == "s" else "collate"
+            self.see("literal-" + key, rf"1 {op}.*3 cached", "3 records", "a/b",
+                     absent=("null", "ERROR"))
             saved = self.active()
             token = self.tokens()[self.active_stages()[-1]["id"]]
             content = (self.sessions / saved["sessionId"] / "cache" / token).read_text()
@@ -1802,11 +1832,14 @@ class Explorer(unittest.TestCase):
             self.compare_exports()
             self.keys("u")
             self.see("undo", "empty pipeline", "3 records")
-        self.keys("Tab", "h")
+        self.keys("Tab")
         for key in ("s", "c"):
+            self.keys("h")
+            self.see("column-" + key, "Column last, first", absent=("Rename",))
             self.keys(key)
             self.see("comma-" + key, "Rename", "comma", absent=("Edit:",))
             self.assertEqual(self.active_stages(), [])
+            self.keys("Escape")
 
     def test_review_edit_below_running(self):
         self.make_counter(wait=True)
@@ -1835,7 +1868,7 @@ class Explorer(unittest.TestCase):
         self.keys("a", "sort", "Enter", "-k name", "Enter")
         self.see("new-stage", "sort.*3 cached", "Paris", absent=("ERROR",))
         self.keys("Home", "r")
-        self.see("cannot-reload", "unavailable", "3 records", absent=("ERROR",))
+        self.see("cannot-reload", "unavailable.*keeping saved output", "3 records", absent=("ERROR",))
         self.keys("b", "Up", "Enter")
         self.see("main", "1/1", "3 records", "東京")
         self.assertEqual({k: self.tokens()[k] for k in original}, original)
@@ -1905,7 +1938,7 @@ class Explorer(unittest.TestCase):
         self.paste("-k name |")
         self.see("pasted", "Edit: sort", "Empty stage in pipeline")
         self.keys("Enter")
-        self.see("invalid", "Edit: sort", "Stage 3", "Empty stage")
+        self.see("invalid", "Edit: sort", r"^ Stage 3 · Empty stage")
         self.assertEqual(len(self.active_stages()), 1)
         self.keys("Space", "totable", "Enter")
         self.see("appended", "sort.*3 cached", "totable.*5L cached", "Paris")
@@ -2088,15 +2121,17 @@ class Explorer(unittest.TestCase):
         self.start("-s", key)
         self.see("offline", "Source unavailable", "3 records", "Paris")
         self.keys("K")
-        self.see("blocked-move", "Source unavailable", "1 fromcsv.*3 cached", "2 sort.*3 cached", "Paris")
+        self.see("blocked-move", "Source unavailable.*restore the file", "1 fromcsv.*3 cached", "2 sort.*3 cached", "Paris")
         self.keys("u")
         self.see("undo", "Nothing to undo", "Paris", "東京")
         self.keys("Home", "e", "C-u", "--header -d '|'", "Enter")
         self.see("blocked-edit", "Source unavailable", "Edit: fromcsv", "--header")
         self.keys("C-c", "Space")
         self.see("blocked-toggle", "Source unavailable", "1 fromcsv.*3 cached", "東京")
-        self.keys("d", "y")
-        self.see("blocked-delete", "Source unavailable", "1 fromcsv.*3 cached", "2 sort.*3 cached")
+        self.keys("d")
+        self.see("ask-delete", r"Delete stage 1 \(fromcsv\)")
+        self.keys("y")
+        self.see("blocked-delete", "Source unavailable.*restore the file", "1 fromcsv.*3 cached", "2 sort.*3 cached")
         self.assertEqual(self.tokens(), original)
         self.quit()
         self.start("-s", key)
@@ -2384,6 +2419,76 @@ class Explorer(unittest.TestCase):
                         self.assertEqual(seen, rows)
                 self.keys("C-c")
                 self.see(stage + "-close", "2 records", "empty pipeline")
+
+
+    def test_progress_large_reader(self):
+        # The prompt only reads a prefix. The separate GiB test scans every byte.
+        path = self.d / "big.ndjson"
+        self.make_large(path, 1)
+        with path.open("ab") as f:
+            f.truncate(101 * 1024**2)
+        self.start("big.ndjson")
+        self.see("estimate", "About 25856 rows", "sample", "101.0 MiB")
+
+    def test_progress_consuming_input(self):
+        self.make_large(self.d / "two.ndjson", 2)
+        reader = self.d / "pause-at-half"
+        reader.write_text("#!/bin/sh\nset -eu\ndd bs=4096 count=256 of=/dev/null 2>/dev/null\n"
+                          "while ! test -f resume; do sleep .02; done\ncat >/dev/null\n"
+                          "printf '{\"done\":true}\\n'\n")
+        reader.chmod(0o700)
+        self.start("-p", "!pause-at-half | totable", "two.ndjson")
+        self.see("half", "pause-at-half.*running", "read 50%", "totable.*stale")
+        self.keys("?")
+        self.see("help", "Keyboard Help")
+        self.keys("Escape", "Tab", "End")
+        self.see("pending", "Waiting for output", "read 50%")
+        (self.d / "resume").touch()
+        self.see("complete", "totable.*cached", "done", absent=("read 50%", "running", "Waiting for output"))
+
+
+    def failed_delivery(self):
+        program = self.d / "delivery"
+        program.write_text('#!/bin/sh\necho attempt >> calls\necho "not delivered" >&2\nexit 3\n')
+        program.chmod(0o700)
+        self.start("-p", "sort -k name | !delivery", "orders.csv")
+        self.see("first", "ERROR at stage 3", "not delivered")
+        self.assertEqual((self.d / "calls").read_text(), "attempt\n")
+
+    def test_failed_after_file_change(self):
+        self.failed_delivery()
+        (self.d / "other.csv").write_text("name,price\nLondon,12\n")
+        self.keys("i", "a", "other.csv", "Enter")
+        self.see("new", "other.csv", "sort.*1 cached", "press r", "delivery.*stale")
+        with (self.d / "orders.csv").open("a") as f:
+            f.write("Brussels,8\n")
+        self.keys("i", "Up", "Enter")
+        self.see("changed", "orders.csv", "sort.*4 cached", "press r", "delivery.*stale")
+        self.assertEqual((self.d / "calls").read_text(), "attempt\n")
+        self.keys("r")
+        self.see("explicit", "ERROR at stage 3", "not delivered")
+        self.assertEqual((self.d / "calls").read_text(), "attempt\n" * 2)
+
+    def test_failed_after_history(self):
+        self.failed_delivery()
+        self.keys("k", "e", "C-u", "-k price", "Enter")
+        self.see("direct", "sort.*3 cached", "-k price", "delivery.*ERROR")
+        self.assertEqual((self.d / "calls").read_text(), "attempt\n" * 2)
+        self.keys("u")
+        self.see("undo", "sort.*3 cached", "-k name", "press r", "delivery.*stale")
+        self.keys("C-r")
+        self.see("redo", "sort.*3 cached", "-k price", "press r", "delivery.*stale")
+        self.assertEqual((self.d / "calls").read_text(), "attempt\n" * 2)
+        self.keys("j", "r")
+        self.see("explicit", "ERROR at stage 3", "not delivered")
+        self.assertEqual((self.d / "calls").read_text(), "attempt\n" * 3)
+
+    def test_notice_wrap_words(self):
+        self.csv()
+        self.keys("a")
+        self.paste("recs sort -k name <orders.csv")
+        self.keys("Enter")
+        self.see("words", "Input redirection", "supply FILE", "^ +separately\\.$", "Stage 2")
 
 
 if __name__ == "__main__":

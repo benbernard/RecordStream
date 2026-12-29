@@ -8,11 +8,28 @@ use std::{
     fs::{self, File},
     io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    time::{Instant, UNIX_EPOCH},
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 
 const STRIDE: usize = 256;
 const LINE_LIMIT: u64 = 32 * 1024 * 1024;
+
+/// Large-file prompt only. Exclude any partial last line from both the
+/// numerator and denominator. There is no useful estimate for binary data.
+pub fn estimated_rows(path: &Path) -> Option<u64> {
+    let meta = path.metadata().ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let mut bytes = vec![0; 128 * 1024];
+    let n = File::open(path).ok()?.read(&mut bytes).ok()?;
+    if bytes[..n].contains(&0) {
+        return None;
+    }
+    let end = memchr::memrchr(b'\n', &bytes[..n])? + 1;
+    let rows = memchr::memchr_iter(b'\n', &bytes[..end]).count();
+    Some((meta.len() as u128 * rows as u128 / end as u128) as u64)
+}
 
 pub fn stamp(path: &Path) -> io::Result<V> {
     let meta = fs::metadata(path)?;
@@ -184,13 +201,19 @@ pub fn match_json(
     output.flush()
 }
 
-/// A progress frame contains just the first page and is never marked reusable.
-/// A job checks cancellation even for an input containing only blank lines.
+pub enum Scan {
+    Check,
+    Sample(V),
+    Progress { percent: u64, rows: usize },
+}
+
+/// Only the first page is shared during indexing. Progress reports never
+/// clone the growing index. Check for cancellation even on blank lines.
 pub fn scan(
     path: &Path,
     text: bool,
     start: Instant,
-    mut check: impl FnMut(Option<V>) -> io::Result<()>,
+    mut check: impl FnMut(Scan) -> io::Result<()>,
 ) -> io::Result<V> {
     let file = File::open(path)?;
     let size = file.metadata()?.len();
@@ -198,21 +221,32 @@ pub fn scan(
     let mut index = Index::default();
     let (mut number, mut at) = (0, 0u64);
     let mut bytes = Vec::new();
+    let mut last_report = Instant::now();
     loop {
         let n = read_line(&mut reader, &mut bytes)?;
         if n == 0 {
             break;
         }
         number += 1;
-        check(None)?;
+        check(Scan::Check)?;
         if text {
             index.add(at, None);
         } else if let Some(row) = decode(&bytes, number)? {
             index.add(at, Some(&row));
         }
         at += n as u64;
-        if number == 128 && size > 512 * 1024 {
-            check(Some(index.meta(text, size, start)))?;
+        if size > 512 * 1024
+            && number % 128 == 0
+            && (number == 128 || last_report.elapsed() >= Duration::from_millis(250))
+        {
+            if number == 128 {
+                check(Scan::Sample(index.meta(text, size, start)))?;
+            }
+            check(Scan::Progress {
+                percent: (at.saturating_mul(100) / size).min(99),
+                rows: index.count,
+            })?;
+            last_report = Instant::now();
         }
     }
     Ok(index.meta(text, size, start))
@@ -323,6 +357,23 @@ pub fn frequencies(
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn large_file_estimate_uses_complete_sample_lines() {
+        let mut f = tempfile::NamedTempFile::new().unwrap();
+        // A 128 KiB sample ends partway through a line. Using the whole
+        // sample length instead of the complete rows would undercount.
+        let mut row = [b'x'; 1025];
+        row[1024] = b'\n';
+        for _ in 0..500 {
+            f.write_all(&row).unwrap();
+        }
+        assert_eq!(estimated_rows(f.path()), Some(500));
+        fs::write(f.path(), b"\0\0\nbinary").unwrap();
+        assert_eq!(estimated_rows(f.path()), None);
+        fs::write(f.path(), b"no full line").unwrap();
+        assert_eq!(estimated_rows(f.path()), None);
+    }
 
     #[test]
     fn sparse_pages_skip_blank_lines_and_preserve_rendered_empty_lines() {

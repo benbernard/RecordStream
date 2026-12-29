@@ -610,7 +610,8 @@ impl View {
         for id in path(&self.s).iter().map(text) {
             let cfg = &self.s["stages"][id]["config"];
             if self.gated(id) && cfg["enabled"] == true && output(&self.s, id)["paged"] != true {
-                self.consent.insert(self.approval_key(id), cfg.clone());
+                self.consent
+                    .insert(self.approval_key(id), Approval::confirmed(cfg));
             }
         }
         self.reset_scroll();

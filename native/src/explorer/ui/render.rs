@@ -491,8 +491,13 @@ impl View {
             };
             let suffix = if let Some(id) = self.running_stage() {
                 let name = text(&self.s["stages"][id]["config"]["operationName"]);
+                let progress = if self.progress.is_empty() {
+                    String::new()
+                } else {
+                    format!(" · {}", self.progress)
+                };
                 format!(
-                    "  running {}  ",
+                    "  running {}{progress}  ",
                     if name.is_empty() { "input" } else { name }
                 )
             } else if self.deferred {
@@ -636,6 +641,9 @@ impl View {
                     .iter()
                     .map(|s| format!(" {s}")),
             );
+            if current.waiting_for.is_some() && !self.progress.is_empty() {
+                output.push(format!(" {}", self.progress));
+            }
         }
         for i in 0..h {
             lines.push(format!(
@@ -859,10 +867,11 @@ impl View {
                         size as f64 / 1048576.0
                     ));
                     lines.push(format!(" {}", pad(path, w - 2)));
-                    lines.push(format!(
-                        " About {} rows at 200 bytes each. Each stage may need this much disk.",
-                        size / 200
+                    lines.push(self.estimated_rows.map_or_else(
+                        || " Could not estimate rows from the first 128 KiB.".into(),
+                        |rows| format!(" About {rows} rows from a sample of the first 128 KiB."),
                     ));
+                    lines.push(" Each stage may need this much disk space.".into());
                     lines.push(
                         " Results are paged. Working files are used even with caching off.".into(),
                     );
@@ -1041,7 +1050,12 @@ impl View {
             self.modal_lines(w, h)
         };
         lines.resize(h - 1, String::new());
-        if !self.message.is_empty() {
+        if !self.navigation.is_empty() && !self.progress.is_empty() {
+            lines[h - 2] = format!(
+                " Waiting for output · {} · Esc cancels navigation",
+                self.progress
+            );
+        } else if !self.message.is_empty() {
             let mut message = screen::notice(&self.message, w - 1);
             // Leave the heading and first rows visible even for an
             // exceptionally long diagnostic. Preserve both ends.
