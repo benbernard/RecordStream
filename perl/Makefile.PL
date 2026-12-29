@@ -50,6 +50,7 @@ my %WriteMakefileArgs = (
     "bin/recs-substream",
     "bin/recs-tocsv",
     "bin/recs-todb",
+    "bin/recs-tofiles",
     "bin/recs-togdgraph",
     "bin/recs-tognuplot",
     "bin/recs-tohtml",

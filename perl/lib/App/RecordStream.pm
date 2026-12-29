@@ -251,6 +251,10 @@ Prints out an HTML table of the record stream
 
 Write rotated JSONL shards with a manifest.
 
+=item tofiles
+
+Route records to local files by key.
+
 =item toprettyprint
 
 Prettily prints records, one key to a line, great for making sense of very large records

@@ -156,6 +156,7 @@ export default defineConfig({
           items: [
             { text: "tocsv", link: "/reference/tocsv" },
             { text: "todb", link: "/reference/todb" },
+            { text: "tofiles", link: "/reference/tofiles" },
             { text: "togdgraph", link: "/reference/togdgraph" },
             { text: "tognuplot", link: "/reference/tognuplot" },
             { text: "tohtml", link: "/reference/tohtml" },

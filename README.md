@@ -120,7 +120,7 @@ Filter, sort, aggregate, and modify record streams.
 
 Format and output record streams.
 
-`tocsv` `todb` `togdgraph` `tognuplot` `tohtml` `tojsonarray` `tojsonl` `toprettyprint`
+`tocsv` `todb` `tofiles` `togdgraph` `tognuplot` `tohtml` `tojsonarray` `tojsonl` `toprettyprint`
 `toptable` `totable`
 
 ## Documentation
