@@ -9,6 +9,7 @@ _recs() {
     'fromapache:Parse Apache log files into records'
     'fromatomfeed:Parse Atom/RSS feeds into records'
     'fromcsv:Parse CSV files into records'
+    'fromarchive:Read JSONL or CSV records from ZIP and tar members'
     'fromdb:Query SQLite databases into records'
     'fromjsonarray:Parse a JSON array into records'
     'fromkv:Parse key-value pairs into records'
@@ -71,6 +72,16 @@ _recs() {
         '--nofollow[Do not follow pagination links]' \
         '--max[Maximum number of entries]:count' \
         '*:file:_files'
+      ;;
+    fromarchive)
+      _arguments \
+        '--match[Member pattern]:pattern' \
+        '--format[Record format]:format:(jsonl csv)' \
+        '--header[Read per-member CSV headers]' \
+        '--name-key[Member path field]:field' \
+        '--row-key[Within-member row field]:field' \
+        '--max-bytes[Maximum total decompressed bytes]:bytes' \
+        '1:archive:_files'
       ;;
     fromcsv)
       _arguments \

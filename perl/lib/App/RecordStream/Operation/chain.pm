@@ -169,6 +169,7 @@ sub add_operation {
   if ( App::RecordStream::Operation::is_recs_operation($single_command->[0]) ) {
     my ($sc1, @args) = @$single_command;
     my $operation = App::RecordStream::Operation::create_operation($sc1, \@args, $push_shim);
+    die "fromarchive must start the chain\n" if $idx && $operation->isa('App::RecordStream::Operation::fromarchive');
     push @$operations, ['RECS', $operation, \@args];
   }
   else {

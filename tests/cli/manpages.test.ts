@@ -1,7 +1,9 @@
+import { expectedCommands } from "./commands.ts";
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { existsSync, readFileSync, rmSync, mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { loadAllDocs } from "../../src/cli/help.ts";
 import { generateManPages } from "../../scripts/generate-manpages.ts";
 
 let MAN_DIR: string;
@@ -23,29 +25,18 @@ describe("man page generation", () => {
   });
 
   test("generates man page for every operation", () => {
-    const expectedCommands = [
-      "fromapache", "fromatomfeed", "fromcsv", "fromdb", "fromjsonarray",
-      "fromkv", "frommongo", "frommultire", "fromps", "fromre",
-      "fromsplit", "fromtcpdump", "fromxferlog", "fromxls", "fromxml",
-      "annotate", "assert", "chain", "collate", "decollate", "delta",
-      "eval", "expandjson", "flatten", "generate", "grep", "join", "multiplex",
-      "normalizetime", "parsedate", "sort", "stream2table", "substream", "topn", "xform",
-      "tochart", "tocsv", "todb", "togdgraph", "tognuplot", "tohtml",
-      "tojsonarray", "toprettyprint", "toptable", "totable",
-    ];
-
     for (const cmd of expectedCommands) {
       const path = join(MAN_DIR, `recs-${cmd}.1`);
       expect(existsSync(path)).toBe(true);
     }
   });
 
-  test("generates exactly 46 man pages (45 commands + recs.1)", () => {
+  test("generates one man page per command plus recs.1", () => {
     const { readdirSync } = require("node:fs");
     const files = (readdirSync(MAN_DIR) as string[]).filter(
       (f: string) => f.endsWith(".1")
     );
-    expect(files.length).toBe(46);
+    expect(files.length).toBe(loadAllDocs().length + 1);
   });
 
   test("recs.1 contains proper troff header", () => {

@@ -40,6 +40,7 @@ fn normal(args: &[String]) -> Option<Vec<String>> {
 type Filename = Rc<RefCell<String>>;
 
 enum Source {
+    Archive(crate::fromarchive::Source),
     Array(crate::array::Import),
     Database(Box<crate::database::Database>),
     Xml(Box<crate::xml::Xml>),
@@ -770,6 +771,11 @@ fn plan_chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32
                 return Ok(code);
             }
         }
+        if i == 0 && cmd[0] == "fromarchive" {
+            // Validate before any later shell stage can run.
+            record_source = Some(Source::Archive(crate::fromarchive::Source::from_args(&cmd[1..])?));
+            continue;
+        }
         if i == 0 && !ts {
             record_source = match cmd[0].as_str() {
                 "fromjsonarray" => crate::array::Import::parse(&cmd).map(Source::Array),
@@ -1196,6 +1202,13 @@ fn run_chain(
                 partial: vec![],
             };
             let code = match import {
+                Source::Archive(archive) => {
+                    crate::fromarchive::records(archive, &mut |row| {
+                        write_row(&mut sink, row)?;
+                        writeln!(sink)
+                    })?;
+                    0
+                }
                 Source::Array(import) => {
                     import.run_with(&mut sink, |name| name.clone_into(&mut source.borrow_mut()))?
                 }

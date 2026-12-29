@@ -76,6 +76,7 @@ def samples(uri):
         "togdgraph":(["--key","x,v","--png-file","test.png","--dump-use-spec"],'{"x":1,"v":1.5}\n{"x":2,"v":2.5}\n',"field: v"),
         "tognuplot":(["--dump-to-screen","--key","g,v"],DATA,"plot"),
         "tohtml":(["-k","g,v"],DATA,"ab"),
+        "fromarchive":(["sample.zip"],"",'"v":1'),
         "tojsonarray":([],DATA,"["),
         "topn":(["-k","g","-n","1"],DATA,'"v":1.5'),
         "toprettyprint":([],DATA,"ab"),
@@ -96,6 +97,11 @@ def prepare(d,binary):
     files.mkdir()
     for f in ["testFeed1","test-capture1.pcap"]:
         shutil.copy2(ROOT/"perl/tests/files"/f,files/f)
+    import zipfile
+    with zipfile.ZipFile(d/"sample.zip", "w") as z:
+        z.writestr("sample.jsonl", '{"v":1}\n')
+    with zipfile.ZipFile(d/"csv.zip", "w") as z:
+        z.writestr("sample.csv", 'v\n1\n')
     (d/"lookup").write_text('{"g":"ab","extra":1}\n')
     shutil.copy2(binary,d/"bin/recs")
     return dict(PATH=str(d/"bin"),HOME=str(d),TZ="UTC",LC_ALL="C",COLUMNS="100",LINES="30",

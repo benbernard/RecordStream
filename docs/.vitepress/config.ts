@@ -112,6 +112,7 @@ export default defineConfig({
             { text: "fromapache", link: "/reference/fromapache" },
             { text: "fromatomfeed", link: "/reference/fromatomfeed" },
             { text: "fromcsv", link: "/reference/fromcsv" },
+            { text: "fromarchive", link: "/reference/fromarchive" },
             { text: "fromdb", link: "/reference/fromdb" },
             { text: "fromjsonarray", link: "/reference/fromjsonarray" },
             { text: "fromkv", link: "/reference/fromkv" },

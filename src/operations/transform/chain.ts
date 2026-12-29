@@ -325,6 +325,7 @@ export class ChainOperation extends Operation {
 
       let op: Operation;
       if (isKnownRecsOp(name)) {
+        if (i && name === "fromarchive") throw new Error("fromarchive must start the chain");
         op = createOperation(name, cmdArgs, barrier);
       } else {
         // Shell command: pipe JSONL through it

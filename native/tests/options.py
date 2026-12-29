@@ -65,6 +65,11 @@ def probe(command, name, flag, rows, d, ts):
         return [flag, *extra], ""
     if name == "filename-key":
         return [flag, "_src", *args], data
+    if command == "fromarchive":
+        if name == "header":
+            return [flag, "--format", "csv", "csv.zip"], ""
+        value = {"match": "*.jsonl", "format": "jsonl", "max-bytes": "128"}.get(name, "meta")
+        return [flag, value, *args], ""
     if command == "chain":
         return [flag, *args], data
     if command in ("grep", "xform", "eval", "assert", "generate", "annotate"):

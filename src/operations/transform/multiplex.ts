@@ -267,6 +267,9 @@ export class MultiplexOperation extends Operation {
     }
 
     const operationName = remaining[0]!;
+    if (operationName === "fromarchive" || operationName === "recs-fromarchive") {
+      throw new Error("fromarchive cannot consume a multiplex group");
+    }
     const operationArgs = remaining.slice(1);
 
     const callback = new MultiplexClumperCallback(
