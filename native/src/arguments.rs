@@ -308,6 +308,15 @@ pub fn registry_error(cmd: &str, flags: &[String]) -> std::io::Result<Option<i32
             if flags[i] == "recs-decollate" {
                 return registry_error("decollate", &flags[i + 1..]);
             }
+            if flags[i] == "recs-collate" {
+                let mut child = flags[i..].to_vec();
+                child[0] = "collate".into();
+                normalize(&mut child);
+                if sources(&child).is_some_and(|(_, files, _)| !files.is_empty()) {
+                    eprintln!("Extra options to multiplex operation.");
+                    return Ok(Some(2));
+                }
+            }
         }
     }
     if !matches!(cmd, "collate" | "decollate") {
@@ -327,6 +336,12 @@ pub fn registry_error(cmd: &str, flags: &[String]) -> std::io::Result<Option<i32
             continue;
         }
         let Some(value) = it.next() else { break };
+        if n > 1 && it.len() < n - 1 {
+            eprintln!("Insufficient arguments for option {flag}");
+            eprintln!("Use of uninitialized value $code in pattern match (m//)");
+            crate::help::show(&[cmd.into(), "--help".into()])?;
+            return Ok(Some(1));
+        }
         for _ in 1..n {
             it.next();
         }

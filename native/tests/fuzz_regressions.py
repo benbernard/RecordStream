@@ -291,6 +291,8 @@ def cases(Case, tmp):
     for child in [["recs-chain", "recs-topn", "-n", "2"],
                   ["recs-decollate", "-d", "split,t,/,/,w"]]:
         yield case(["multiplex", "-k", "a", *child], pair, "review six child " + child[0])
+    yield case(["multiplex", "-k", "a", "recs-collate", "-a", "ct", "extra.json"],
+               pair, "review six child with own file")
     segments = '{"i":1,"b":1,"e":1}\n{"i":2,"b":0,"e":0}\n{"i":3,"b":1,"e":1}\n'
     segment = ["recs-substream", "-b", "{{b}}", "-e", "{{e}}"]
     yield case(["multiplex", "-k", "g", *segment],
