@@ -834,11 +834,6 @@ def cases(Case, tmp):
     yield case(["decollate", "--dldeaggregator", '$f="a"; unarray(<<{{v}}>>,$f)'],
                '{"v":[1,2]}\n', "review fourteen computed deaggregator")
 
-    for n, inputs in enumerate(["", pair]):
-        for m, dest in enumerate([["recs-tocsv"], ["recs-xform","{{extra}}=2"],
-                                   ["recs-collate","-a","ct"]]):
-            yield case(["chain", "recs-xform", "--pre-snippet", "push_output({s=>1})",
-                        "1", "|", *dest], inputs, f"review fourteen pre output {n} {m}")
     refs = "".join(json.dumps({"h":{"q":1}, "a":[1], "v":i}) + "\n" for i in range(6))
     for key in ("h","a"):
         yield case(["chain", "recs-toptable", "--records", "-x", "FIELD", "-y", key,

@@ -57,6 +57,7 @@ pub enum Stage {
         stdin_label: &'static str,
     },
     Ordered(Operation),
+    AsofJoin(Operation),
     Substream(Operation, ordered::AfterPush),
     Bulk(Box<Bulk>),
     Deferred(Box<Bulk>, SpooledTempFile),
@@ -119,7 +120,11 @@ impl Stage {
                     op(line, out)
                 }))));
             }
-            return Ok(Some(Self::Ordered(op)));
+            return Ok(Some(if args[0] == "asofjoin" {
+                Self::AsofJoin(op)
+            } else {
+                Self::Ordered(op)
+            }));
         }
         if let Some(b) = Bulk::parse(args) {
             return Ok(Some(Self::Bulk(Box::new(b))));
@@ -149,7 +154,7 @@ impl Stage {
                 })?;
                 return flow;
             }
-            Self::Ordered(op) | Self::Substream(op, _) => {
+            Self::Ordered(op) | Self::AsofJoin(op) | Self::Substream(op, _) => {
                 let failed = || crate::status_error(crate::json::invalid(line, false));
                 return match op(Some(line), out).ok_or_else(failed)? {
                     Flow::Exit(n) if n != 0 => Err(crate::status_error(n)),
@@ -175,6 +180,7 @@ impl Stage {
         Ok(Flow::Next)
     }
     pub(crate) fn close(self, out: &mut SpooledTempFile) -> io::Result<i32> {
+        let validate_tail = matches!(self, Self::AsofJoin(_));
         let mut status = 0;
         let mut buf = vec![];
         match self {
@@ -195,8 +201,13 @@ impl Stage {
                 crate::json::internal_input(true, || io::copy(&mut spool, &mut sink))?;
                 return Ok(code);
             }
-            Self::Ordered(mut op) | Self::Substream(mut op, _) => {
+            Self::Ordered(mut op) | Self::AsofJoin(mut op) | Self::Substream(mut op, _) => {
                 if let Flow::Exit(code) = op(None, &mut buf).ok_or_else(invalid)? {
+                    // An unused observation tail is still input. A bad
+                    // tail is a data error, unlike grep finding no matches.
+                    if validate_tail && code != 0 {
+                        return Err(crate::status_error(code));
+                    }
                     status = code;
                 }
             }
@@ -871,7 +882,7 @@ fn plan_chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32
                 while cmd.len() > 1
                     && cmd.last().is_some_and(|s| crate::files::is_input(s))
                     && !matches!(cmd[cmd.len() - 2].as_str(), "-E" | "--snippet-file")
-                    && cmd[0] != "join"
+                    && !matches!(cmd[0].as_str(), "join" | "asofjoin")
                 {
                     paths_for_stage.insert(0, cmd.pop().unwrap());
                 }
@@ -943,7 +954,7 @@ fn plan_chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32
             })
         };
         let mut parsed = parse(&cmd)?;
-        if i > 0 && !ts && cmd[0] != "join" {
+        if i > 0 && !ts && !matches!(cmd[0].as_str(), "join" | "asofjoin") {
             while cmd.len() > 1
                 && cmd.last().is_some_and(|s| crate::files::is_input(s))
                 && !matches!(cmd[cmd.len() - 2].as_str(), "-E" | "--snippet-file")
@@ -1196,20 +1207,28 @@ fn run_chain(
     let mut at_eof = false;
     let result = (|| {
         if !ts {
-            // Perl constructs operations from left to right. If a pre-hook
-            // emits a row before its successor exists, PushShim caches the
-            // printer as its destination for the rest of the invocation.
-            let mut pre = Vec::new();
+            // Initialize hooks in command order before delivering any rows.
+            // A downstream hook's own output precedes its first input.
+            let mut initial = Vec::new();
             for (i, stage) in stages.iter_mut().enumerate() {
                 if matches!(stage, Stage::Program(..)) {
                     break;
                 }
                 if let Stage::Script(runner) = stage {
-                    runner.chain_pre(&mut pre)?;
-                    if !pre.is_empty() {
-                        out.write_all(&pre)?;
-                        stages.truncate(i + 1);
-                        break;
+                    let mut rows = Vec::new();
+                    runner.chain_pre(&mut rows)?;
+                    if !rows.is_empty() {
+                        initial.push((i + 1, rows));
+                    }
+                }
+            }
+            for (next, rows) in initial.into_iter().rev() {
+                let tail = &mut stages[next..];
+                if tail.is_empty() {
+                    out.write_all(&rows)?;
+                } else {
+                    for row in rows.split_inclusive(|b| *b == b'\n') {
+                        feed(tail, row.strip_suffix(b"\n").unwrap_or(row), out, false)?;
                     }
                 }
             }
@@ -1339,7 +1358,24 @@ fn finish_chain(
             stages.first(),
             None | Some(Stage::Program(..) | Stage::Sink(_, _, false))
         );
-        let code = crate::value::intermediate(internal, || stage.close(&mut spool))?;
+        let validate_tail = matches!(stage, Stage::AsofJoin(_));
+        let closed = crate::value::intermediate(internal, || stage.close(&mut spool));
+        if let Err(error) = &closed {
+            if let Some(code) = crate::exit_code(error).filter(|_| validate_tail) {
+                // Abandon in-memory aggregates on invalid input. A separate
+                // shell process can still finish with the rows already sent.
+                if parent || crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+                    status = code;
+                }
+                let skip = stages
+                    .iter()
+                    .take_while(|s| !matches!(s, Stage::Program(..)))
+                    .count();
+                stages.drain(..skip);
+                continue;
+            }
+        }
+        let code = closed?;
         if parent {
             status = code;
         }

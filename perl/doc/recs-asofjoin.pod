@@ -1,0 +1,28 @@
+=head1 NAME
+
+recs-asofjoin - Join each event to the last matching observation
+
+=head1 USAGE
+
+ Usage: recs-asofjoin --time <key> --field <keys> [options] OBSERVATIONS
+    Join ordered events to the last matching observation at or before each event.
+
+ Arguments:
+    --time <key>                 Numeric timestamp key in both inputs.
+    --by|key|k <key>             Optional grouping key in both inputs.
+    --field|f <keys>             Copy top-level observation fields. Repeat or
+                                 use commas.
+    --max-age <N>                Inclusive maximum observation age.
+    --filename-key|fk <keyspec>  Add a key with the source filename (if no
+                                 filename is applicable will put NONE)
+
+   Help Options:
+       --help  This help screen
+
+ Examples:
+    Join prices by host
+       recs-asofjoin --time t --by host --field price prices.jsonl
+    Expire old observations
+       recs-asofjoin --time t --max-age 2 -f price prices.jsonl
+
+=cut

@@ -32,6 +32,7 @@ _recs() {
     'generate:Generate new records from a snippet'
     'grep:Filter records matching an expression'
     'join:Join two record streams'
+    'asofjoin:Join each event to the last matching observation'
     'multiplex:Run operations on substreams grouped by key'
     'normalizetime:Normalize time fields to epoch seconds'
     'sort:Sort records by key'
@@ -234,6 +235,14 @@ _recs() {
         '(--after-context -A)'{--after-context,-A}'[After context lines]:lines' \
         '(--before-context -B)'{--before-context,-B}'[Before context lines]:lines' \
         '*:file:_files'
+      ;;
+    asofjoin)
+      _arguments \
+        '(--by --key -k)'{--by,--key,-k}'[Group key]:key' \
+        '(-f --field)'{-f,--field}'[Observation fields]:fields' \
+        '--time[Timestamp key]:key' \
+        '--max-age[Maximum age]:age' \
+        '1:observations:_files'
       ;;
     join)
       _arguments \

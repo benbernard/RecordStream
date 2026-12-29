@@ -42,6 +42,7 @@ These commands reshape, filter, sort, and aggregate records.
 | [generate](./generate) | Execute an expression for each record to generate new records |
 | [grep](./grep) | Filter records where an expression evaluates to true |
 | [join](./join) | Join two record streams on a key |
+| [asofjoin](./asofjoin) | Join each event to the last matching observation |
 | [multiplex](./multiplex) | Take records, grouped together by --keys, and run a separate operation instance for each group |
 | [normalizetime](./normalizetime) | Given a single key field containing a date/time value, construct a normalized version of the value and place it into a field named 'n_&lt;key&gt;' |
 | [sort](./sort) | Sort records from input or from files |

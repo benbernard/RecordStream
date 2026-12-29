@@ -79,6 +79,7 @@ def samples(uri):
         "tohtml":(["-k","g,v"],DATA,"ab"),
         "tofiles":(["--by","g","output-files"],DATA,""),
         "validate":(["--schema","g:string"],DATA,"ab"),
+        "asofjoin":(["--time","v","--field","price","prices"],DATA,'"price":3'),
         "tojsonarray":([],DATA,"["),
         "tojsonl":(["shards"],DATA,""),
         "topn":(["-k","g","-n","1"],DATA,'"v":1.5'),
@@ -100,6 +101,7 @@ def prepare(d,binary):
     files.mkdir()
     for f in ["testFeed1","test-capture1.pcap"]:
         shutil.copy2(ROOT/"perl/tests/files"/f,files/f)
+    (d/"prices").write_text('{"v":1,"g":"ab","price":3}\n')
     (d/"lookup").write_text('{"g":"ab","extra":1}\n')
     shutil.copy2(binary,d/"bin/recs")
     return dict(PATH=str(d/"bin"),HOME=str(d),TZ="UTC",LC_ALL="C",COLUMNS="100",LINES="30",

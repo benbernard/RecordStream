@@ -32,6 +32,7 @@ import { EvalOperation } from "../operations/transform/eval.ts";
 import { XformOperation } from "../operations/transform/xform.ts";
 import { SortOperation } from "../operations/transform/sort.ts";
 import { Validate } from "../operations/transform/validate.ts";
+import { AsOfJoin } from "../operations/transform/asofjoin.ts";
 import { TopnOperation } from "../operations/transform/topn.ts";
 import { AssertOperation } from "../operations/transform/assert.ts";
 import { DeltaOperation } from "../operations/transform/delta.ts";
@@ -91,6 +92,7 @@ const operationRegistry = new Map<string, OpConstructor>([
   ["eval", EvalOperation],
   ["xform", XformOperation],
   ["sort", SortOperation],
+  ["asofjoin", AsOfJoin],
   ["topn", TopnOperation],
   ["validate", Validate],
   ["assert", AssertOperation],
@@ -157,9 +159,9 @@ async function readAllStdin(): Promise<string> {
 /**
  * Read stdin line by line, calling callback for each non-empty line.
  */
-async function readStdinLines(callback: (line: string) => boolean): Promise<void> {
+async function readStdinLines(callback: (line: string) => boolean, strict = false): Promise<void> {
   const reader = Bun.stdin.stream().getReader();
-  const decoder = new TextDecoder();
+  const decoder = new TextDecoder("utf-8", { fatal: strict });
   let buffer = "";
 
   while (true) {
@@ -171,7 +173,7 @@ async function readStdinLines(callback: (line: string) => boolean): Promise<void
     while (newlineIdx >= 0) {
       const line = buffer.slice(0, newlineIdx).trim();
       buffer = buffer.slice(newlineIdx + 1);
-      if (line !== "") {
+      if (strict || line !== "") {
         if (!callback(line)) return;
       }
       newlineIdx = buffer.indexOf("\n");
@@ -180,7 +182,7 @@ async function readStdinLines(callback: (line: string) => boolean): Promise<void
 
   // Handle remaining content
   buffer += decoder.decode();
-  const remaining = buffer.trim();
+  const remaining = strict ? buffer : buffer.trim();
   if (remaining !== "") {
     callback(remaining);
   }
@@ -374,7 +376,7 @@ async function feedOperation(command: string, op: Operation): Promise<void> {
   } else if (op.wantsInput()) {
     // --- Feed from stdin (line or record oriented) ---
     if (isLineOriented) {
-      await readStdinLines((line) => op.acceptLine(line));
+      await readStdinLines((line) => op.acceptLine(line), command === "asofjoin");
     } else {
       await readStdinLines((line) => {
         try {

@@ -42,6 +42,10 @@ show what each program produced.
   deterministic choices for tied modes and unmatched keys, and treats
   filenames literally. An input named `>odd` is read as a file, never
   interpreted as a request to truncate `odd`.
+* **[Chain output before input](asofjoin.md).** Records emitted with
+  `push_output` in a pre-snippet pass through subsequent stages, as do
+  ordinary input records. Perl can cache an early output destination and
+  bypass the remaining transformations or a join.
 
 The [review record](review.md) separates intentional behavior from open
 bugs. An unexpected type change, missing row or unsupported documented

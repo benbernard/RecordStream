@@ -46,6 +46,7 @@ import { documentation as sort } from "../operations/transform/sort.ts";
 import { documentation as stream2table } from "../operations/transform/stream2table.ts";
 import { documentation as substream } from "../operations/transform/substream.ts";
 import { documentation as validate } from "../operations/transform/validate.ts";
+import { documentation as asofjoin } from "../operations/transform/asofjoin.ts";
 import { documentation as topn } from "../operations/transform/topn.ts";
 import { documentation as xform } from "../operations/transform/xform.ts";
 
@@ -100,6 +101,7 @@ export const allDocs: CommandDoc[] = [
   sort,
   stream2table,
   substream,
+  asofjoin,
   topn,
   validate,
   xform,

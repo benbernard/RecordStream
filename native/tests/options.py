@@ -71,6 +71,10 @@ def probe(command, name, flag, rows, d, ts):
         if name == "coerce":
             return [flag, "v", "--schema", "v:number"], data
         return [flag, "issues" if name == "errors-key" else "rejects.jsonl", *args], data
+    if command == "asofjoin":
+        if name in ("time", "field"):
+            return replace("--" + name), data
+        return [flag, "g" if name == "by" else "10", *args], data
     if command == "chain":
         return [flag, *args], data
     if command in ("grep", "xform", "eval", "assert", "generate", "annotate"):
