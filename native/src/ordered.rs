@@ -1019,7 +1019,13 @@ fn decollate(args: &[String]) -> Option<Operation> {
             // In Perl DL, split(...) calls the built-in at compile time.
             // A bare {{key}} also runs before a current record exists.
             // The <<...>> form delays the lookup until each input row.
-            if perl && (name == "split" || raw.first().is_some_and(|s| s.trim().starts_with("{{")))
+            // Bare s and y are substitution and transliteration operators,
+            // just as in aggregate expressions. Quote them to name fields.
+            if perl
+                && (raw.contains(&"s")
+                    || raw.contains(&"y")
+                    || name == "split"
+                    || raw.first().is_some_and(|s| s.trim().starts_with("{{")))
             {
                 return None;
             }
@@ -1429,7 +1435,17 @@ fn ordered_snippet(cmd: &str, opts: &[String]) -> Option<Operation> {
                     _ => context = n,
                 }
             }
-            s if !s.starts_with('-') && code.is_none() => code = Some(a),
+            s if !s.starts_with('-') && code.is_none() => {
+                // Positional Perl snippets end option processing. Let the
+                // input reader handle any remaining arguments as filenames.
+                if !fast
+                    && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default()
+                    && it.len() != 0
+                {
+                    return None;
+                }
+                code = Some(a)
+            }
             _ => return None,
         }
     }
@@ -1549,7 +1565,9 @@ pub fn parse(args: &[String]) -> Option<Operation> {
                 if let Some(data) = line {
                     out.push(if first { b'[' } else { b',' });
                     first = false;
-                    if crate::json::is_internal() && data.contains(&b'\t') {
+                    // Untagged private floats also carry extra precision.
+                    // Format them once at the public JSON boundary.
+                    if crate::json::is_internal() {
                         crate::value::write_row(out, &decode(data, false)?).ok()?;
                     } else {
                         out.extend_from_slice(data);

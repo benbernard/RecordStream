@@ -237,6 +237,10 @@ impl Sort {
                 eprintln!("Use of uninitialized value in comparison");
             } else if field.numeric && !(field.all && v.as_str() == Some("ALL")) {
                 v.warn_numeric("numeric comparison");
+                if v.num().float().is_nan() {
+                    // Perl's <=> returns undef when either operand is NaN.
+                    eprintln!("Use of uninitialized value $val in numeric ne (!=)");
+                }
             }
             if let Some(tag) = create {
                 // Taking the sort key's reference can create its parents.

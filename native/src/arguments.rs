@@ -702,6 +702,15 @@ pub(crate) fn register_group_paths(cmd: &[String]) {
 /// An operation downstream in a Perl chain reads the upstream records,
 /// ignoring any remaining arguments in its own input file list.
 pub(crate) fn discard_stage_files(cmd: &mut Vec<String>) {
+    if matches!(
+        cmd[0].as_str(),
+        "grep" | "xform" | "eval" | "assert" | "annotate"
+    ) {
+        if let Some(paths) = crate::snippets::Runner::stage_files(cmd) {
+            cmd.truncate(cmd.len() - paths.len());
+        }
+        return;
+    }
     if !matches!(
         cmd[0].as_str(),
         "tocsv" | "toptable" | "tohtml" | "totable" | "flatten" | "sort" | "topn" | "collate"

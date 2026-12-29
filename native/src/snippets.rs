@@ -488,7 +488,7 @@ fn write_message(buf: &mut Vec<u8>, msg: &Row) -> io::Result<()> {
     let start = buf.len();
     crate::value::write_operands(buf, msg)?;
     // No user string contains a literal tab after JSON encoding.
-    // Send paths only on messages which contain scalar comparisons or records.
+    // Restore private scalar and record tags after Perl decodes the JSON.
     if memchr::memchr(b'\t', &buf[start..]).is_some() {
         fn visit(
             v: &Value,
@@ -506,6 +506,9 @@ fn write_message(buf: &mut Vec<u8>, msg: &Row) -> io::Result<()> {
             match v.inner() {
                 Value::PerlRef(_) => refs.push(Value::Array(path.clone())),
                 Value::Comparison(_) => paths.push(Value::Array(path.clone())),
+                Value::Number(Number::Float(x)) if x.is_nan() => {
+                    paths.push(Value::Array(path.clone()))
+                }
                 Value::Object(map) | Value::Record(map) => {
                     if matches!(v.inner(), Value::Record(_)) {
                         records.push(Value::Array(path.clone()));

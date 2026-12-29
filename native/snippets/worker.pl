@@ -697,14 +697,14 @@ while(1){
         send_result({});
         next;
     }
-    # A JSON boolean is a reference. Restore only scalar comparisons
-    # identified by the host, including values nested in arrays.
+    # A tagged boolean represents a scalar comparison and a tagged null
+    # represents NaN. Untagged JSON values keep their ordinary meaning.
     for my $path (@{delete($q->{comparison_paths}) || []}) {
         my $slot=\$q;
         for my $k (@$path) {
             $slot=ref($$slot) eq 'ARRAY' ? \($$slot->[$k]) : \($$slot->{$k});
         }
-        $$slot=!!$$slot;
+        $$slot=defined($$slot) ? !!$$slot : 0+'NaN';
     }
     if($mode eq 'script' && exists $q->{script}){
         my ($printed,$error)=('','');

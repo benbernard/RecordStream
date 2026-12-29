@@ -1245,6 +1245,7 @@ struct Cell {
     counts: Row,
     sums: [f64; 5],
     integer_sum: Option<i128>,
+    decimal_operand: bool,
     integer_squares: Option<u64>,
     overloaded_moments: Option<Box<Value>>,
     origin: [i128; 2],
@@ -1304,7 +1305,7 @@ impl Cell {
             if sum.unsigned_abs() >= 1 << 53 || self.origin[0] != 0 {
                 if sum % i128::from(n) == 0 {
                     if let Some(mean) = Number::integer(sum / i128::from(n)) {
-                        return mean.into();
+                        return Value::arithmetic_result(mean, self.decimal_operand);
                     }
                 }
                 return (sum as f64 / n as f64).into();
@@ -1505,6 +1506,7 @@ impl Cell {
         }
         match f.op {
             Sum if !x.is_null() => {
+                self.decimal_operand |= x.wide_decimal();
                 self.value = if self.value.is_null() {
                     x.into_owned()
                 } else if matches!(self.value, Value::PerlRef(_))
@@ -1522,7 +1524,7 @@ impl Cell {
                     if (bad || decimal(&self.value) || decimal(&x)) && total.float().abs() < 1e15 {
                         total.float().into()
                     } else {
-                        total.into()
+                        Value::arithmetic_result(total, self.decimal_operand)
                     }
                 }
             }
@@ -1646,6 +1648,7 @@ impl Cell {
                 if matches!(f.op, Covariance | Correlation | Regression) && y.is_null() {
                     eprintln!("Use of uninitialized value $y in multiplication (*)");
                 }
+                self.decimal_operand |= x.wide_decimal();
                 let integer = x.num().integral();
                 let [x, y] = self.sample(n, x.num(), y.num());
                 let mut square = x * x;
@@ -2363,6 +2366,7 @@ impl Bucket {
                                 "".into()
                             } else if capacity.is_none()
                                 && (matches!(value, Value::Compared(_))
+                                    || matches!(value, Value::Number(Number::Float(x)) if !x.is_finite())
                                     || *PURE && matches!(value, Value::Number(Number::Int(_))))
                             {
                                 value.text().into()

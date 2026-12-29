@@ -1871,6 +1871,39 @@ def cases(Case, tmp):
                   '{"v":1.712345678111217920e18}\n{"v":1.65e18}\n')
     yield case(["tocsv"], literal_ns, "review fifty literal nanoseconds text")
     yield case(["collate", "-a", "dct,v"], literal_ns, "review fifty literal nanoseconds count")
+    # XS prints integral floating-point expressions in exponent form.
+    # Join a computed field to existing text and numeric keys, and verify
+    # that summing float inputs preserves the same key across stages.
+    numbers = '{"n":1}\n{"n":2}\n{"n":2.5}\n{"n":2}\n'
+    wide = ["chain", "recs-xform", "{{k}} = {{n}} * 1e18", "|"]
+    lookup = tmp / "wide-lookup"
+    lookup.write_text('{"k":1e18,"tag":"one"}\n{"k":2e18,"tag":"two"}\n{"k":2.5e18,"tag":"fraction"}\n')
+    yield case([*wide, "recs-join", "k", "k", str(lookup)], numbers, "review fifty one join decimal keys")
+    yield case([*wide, "recs-collate", "-k", "k", "-a", "ct", "|", "recs-tocsv"],
+               numbers, "review fifty one decimal csv")
+    yield case(["eval", "length({{n}} * 1e18)"], numbers, "review fifty one decimal length")
+    yield case(["grep", '{{n}} * 1e18 eq "2e+18"'], numbers, "review fifty one decimal predicate")
+    yield case(["collate", "-a", "sum,v", "-a", "avg,v"],
+               '{"v":4e18}\n{"v":1e18}\n{"v":2500000000000000000}\n{"v":"3e18"}\n',
+               "review fifty one decimal aggregates")
+    yield case(["grep", "$line % 2", "-C", "1"], pair, "review fifty one context after expression")
+    yield case(["chain", "recs-xform", "{{z}}=0", "|", "recs-grep", "{{a}}==1", "-C", "1"],
+               pair, "review fifty one context after chained expression")
+    yield case(["decollate", "--dldeaggregator", "_split(s,qr/[ ,]/,word)"],
+               pair, "review fifty one bare substitution")
+    yield case(["decollate", "--dldeaggregator", "_split('s',qr/[ ,]/,word)"],
+               pair, "review fifty one quoted split")
+    nonfinite = ('{"v":"inf"}\n{"v":"-inf"}\n{"v":"nan"}\n{"v":"1e400"}\n{"v":3}\n')
+    for i, operation in enumerate((["recs-collate", "-k", "o", "-a", "ct", "-a", "concat,;,o"],
+                                   ["recs-tocsv"], ["recs-eval", 'sprintf("%s", {{o}})'])):
+        yield case(["chain", "recs-xform", "{{o}} = {{v}} * 100", "|", *operation],
+                   nonfinite, f"review fifty one nonfinite {i}")
+    yield case(["eval", "int({{v}})"], '{"v":"-9223372036854775809"}\n{"v":"-9223372036854775808"}\n',
+               "review fifty one int underflow")
+    yield case(["xform", "{{o}} = 0 - {{v}}"], '{"v":"0 but true"}\n',
+               "review fifty one true zero")
+    yield case(["chain", "recs-xform", "{{x}} = {{v}} / 3", "|", "recs-tojsonarray"],
+               '{"v":1}\n{"v":2}\n', "review fifty one array precision")
     yield case(["tocsv", "--nope"], pair, "review forty two csv unknown operand")
     yield case(["chain", "recs-stream2table", "--field", "kind", "|", "recs-xform", "{{x}}=$r->{a}; {{y}}={{kind}}"],
                '{"kind":"a","q":1}\n{"kind":"kinder","q":2}\n', "review forty two pivot key")

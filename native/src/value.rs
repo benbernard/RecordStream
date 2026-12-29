@@ -108,6 +108,24 @@ macro_rules! numbers {
 }
 numbers!(u8, i32, i64, u32, u64, usize);
 impl Value {
+    pub fn wide_decimal(&self) -> bool {
+        matches!(self, Self::Literal(pair) if matches!(pair.0, Number::Int(_))
+            && pair.1.contains(['.', 'e', 'E']))
+    }
+
+    /// Keep the Perl floating-point spelling of an exact whole result when
+    /// the same decimal digits can be recovered on a subsequent JSON read.
+    /// A result such as 1e18 + 1 must still be encoded as an integer.
+    pub fn arithmetic_result(n: Number, decimal_operand: bool) -> Self {
+        if decimal_operand && matches!(n, Number::Int(i) if i.unsigned_abs() >= 1 << 53) {
+            let token = decimal(n.float(), true);
+            if Number::decimal(&token) == Some(n) {
+                return Self::Literal(Box::new((n, token)));
+            }
+        }
+        n.into()
+    }
+
     // Worker IDs are odd. Native IDs distinguish retained lookup
     // tables from references shared only within one input batch.
     pub fn new_id(retained: bool) -> u64 {
@@ -300,13 +318,7 @@ impl Value {
             // XS decodes decimal and exponent tokens as NVs. Preserve their
             // exact digits for arithmetic and JSON, but stringify them like
             // Perl so a key also matches its computed floating counterpart.
-            Self::Literal(pair)
-                if matches!(pair.0, Number::Int(_))
-                    && pair.1.contains(['.', 'e', 'E'])
-                    && (!*PURE || *JSON_XS) =>
-            {
-                decimal(pair.0.float(), false)
-            }
+            Self::Literal(pair) if self.wide_decimal() => decimal(pair.0.float(), false),
             Self::Literal(pair) => pair.0.to_string(),
             Self::String(s) => s.clone(),
             Self::PerlRef(_) => operand("text", self, &Self::Null)
@@ -351,7 +363,14 @@ impl Value {
             }
             // The Perl display precision is too low for operands which
             // will be used again. Round only at the CLI output boundary.
-            Self::Number(Number::Float(x)) if WIRE && x.is_finite() => {
+            // Keep non-finite operands distinct until the public encoder.
+            // Overflowing exponents are legal JSON. A tagged null is NaN
+            // only inside a private frame, never in a user's input.
+            Self::Number(Number::Float(x)) if WIRE && x.is_nan() => out.write_all(b"null\t"),
+            Self::Number(Number::Float(x)) if WIRE && x.is_infinite() => {
+                out.write_all(if *x < 0. { b"-1e999" } else { b"1e999" })
+            }
+            Self::Number(Number::Float(x)) if WIRE => {
                 // JSON::PP otherwise parses some integral exponents as IVs.
                 if (9_007_199_254_740_992.0..=18_446_744_073_709_551_616.0).contains(&x.abs()) {
                     return write!(out, "{x:.1}\t");
@@ -367,6 +386,11 @@ impl Value {
             Self::Compared(i) if WIRE => write!(out, "{i}\t"),
             Self::Compared(i) => Number::Float(*i as f64).write(out),
             Self::Number(n) => n.write(out),
+            // PP decodes public exponent tokens as integers, but a computed
+            // expression remains floating until the end of a chain.
+            Self::Literal(pair) if WIRE && *PURE && !*JSON_XS && self.wide_decimal() => {
+                write!(out, "{}.0\t", pair.0)
+            }
             Self::Literal(pair) => out.write_all(pair.1.as_bytes()),
             Self::String(s) => Ok(serde_json::to_writer(out, s)?),
             Self::Record(row) if WIRE => {
@@ -586,6 +610,10 @@ impl Number {
         Self::integer(sign * significant.parse::<i128>().ok()?.checked_mul(factor)?)
     }
     pub fn coerce(s: &str) -> Self {
+        // Perl's documented true-but-zero string has integer semantics.
+        if s == "0 but true" {
+            return Self::Int(0);
+        }
         let s = s.trim_matches(|c: char| c.is_ascii_whitespace());
         if let Ok(n) = s.parse::<i128>() {
             if let Some(n) = Self::integer(n) {

@@ -244,7 +244,10 @@ impl<'a> Parser<'a> {
             if let Some(n) = raw.parse().ok().and_then(Number::integer) {
                 return Some(Atom::Literal(n.into()));
             }
-            return Some(Atom::Literal(Number::decimal(raw)?.into()));
+            return Some(Atom::Literal(Value::arithmetic_result(
+                Number::decimal(raw)?,
+                !self.fast,
+            )));
         }
         let name = self.ident()?;
         match name {
@@ -553,7 +556,9 @@ impl Atom {
                     }
                     "int" => match numeric(&v) {
                         n @ Number::Int(_) => n.into(),
-                        n if !n.float().is_finite() => n.into(),
+                        // An IV at the signed lower bound remains an IV. An
+                        // NV rounded there from below stays floating in Perl.
+                        n if !n.float().is_finite() || n.float() <= i64::MIN as f64 => n.into(),
                         n => Number::integer(n.float() as i128).unwrap_or(n).into(),
                     },
                     "contains" | "starts_with" | "ends_with" | "index" => {
@@ -663,7 +668,10 @@ impl Atom {
                             _ => {}
                         }
                     }
-                    return Some(result?.into());
+                    return Some(Value::arithmetic_result(
+                        result?,
+                        x.wide_decimal() || y.wide_decimal(),
+                    ));
                 }
                 // Cpanel::JSON::XS overloads eq/ne for booleans. An
                 // empty string or "false" can compare equal to false.
