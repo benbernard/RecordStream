@@ -2,7 +2,7 @@
 
 ## Run the checks
 
-Use a checkout with Rust, Python 3, Bash and tmux. The terminal tests create private, detached tmux servers. They work without an attached terminal, a desktop, a real clipboard or a configured editor. Node is needed for the case that explicitly supplies JavaScript. Run from the repository root.
+Use a checkout with Rust, Python 3, Bash and tmux. The terminal tests create private, detached tmux servers. They work without an attached terminal, a desktop, a real clipboard or a configured editor. Node is needed for the cases that use JavaScript snippets. Run from the repository root.
 
 ```bash
 cargo test --locked --manifest-path native/Cargo.toml explorer
@@ -131,6 +131,8 @@ The twelfth review found that the old `multiplex` example used a separator that 
 `multiplex_inline_flag` checks the `--key=thread` spelling with a CSV child operation. `multiplex_filename` checks that `--filename-key` does not send the input path to the child as an extra argument. `group_example_options` splits a delimited field and expands an array using the displayed `decollate` examples. It checks the resulting field values in the cache.
 
 The thirteenth review found that adding `--lang js` before a grouping expression made the inspector parse a CSV child’s output as JSON. The four `multiplex_key_language` cases check CSV and record views, explicit and default languages on both sides of the child operation, argument editing, resume and byte-for-byte exports.
+
+In a manual run on 2,118 parcel scans, changing the delay threshold after resuming left a simple grouping stage paused. `resume_plain_groups` and `resume_plain_pivot` check automatic updates. `multiplex_script_confirmation` checks that a saved snippet still waits for approval. `runtime_missing_direct` and `runtime_missing_in_group` start with only the binary on `PATH`, check the interpreter diagnostics and fix the pipeline using native operations. The fourteenth review led to `multiplex_child_equals`, which runs `--option=value` on nested top, count and sort operations and verifies all their exports.
 
 ## Compatibility choices
 

@@ -3245,9 +3245,7 @@ class Explorer(unittest.TestCase):
                              absent=(" -- recs", "--output-file-key", "--output-file-eval"))
         args = re.search(r"\$ recs multiplex (.+)", help_text)[1].strip()
         self.type(args)
-        self.see("paused", r"Ctrl\+E to run")
-        self.keys("C-e")
-        self.see("preview", "Output preview · 2 rows")
+        self.see("preview", "Output preview · 2 rows", absent=(r"Ctrl\+E to run",))
         self.keys("Enter")
         self.see("groups", "multiplex.*2 cached", "Paris", "Perth", absent=("Tokyo", "Rome"))
         self.compare_exports()
@@ -3413,6 +3411,79 @@ class Explorer(unittest.TestCase):
         self.keys("e", "C-u", "--ke=thread -- recs tocsv -k host", "Enter")
         self.see("alias", "6 lines · text", "host")
         self.assertIn("multiplex --key thread recs-tocsv -k host", self.compare_exports())
+
+    def test_resume_plain_groups(self):
+        command = ("grep --lang fast '{{count}} > 2' | multiplex -k thread recs-collate -a count | "
+                   "sort -k thread | tocsv -k thread,count")
+        self.start("-p", command, self.group_input(), env=dict(PATH=str(self.d)))
+        self.see("grouped", "3 lines · text", "A,1", "B,2")
+        self.quit()
+        self.start("-s", self.active()["sessionId"], env=dict(PATH=str(self.d)))
+        self.see("opened", "A,1", "B,2")
+        self.keys("Home", "e", "C-u", "--lang fast '{{count}} > 3'", "Enter", "End")
+        self.see("smaller", "2 lines · text", "B,2", absent=("A,1", "paused"))
+        self.keys("u", "End")
+        self.see("undo", "A,1", "B,2")
+        self.keys("C-r", "End")
+        self.see("redo", "2 lines · text", "B,2", absent=("A,1",))
+        self.compare_exports()
+
+    def test_resume_plain_pivot(self):
+        command = ("grep --lang fast '{{count}} > 1' | "
+                   "toptable -x thread -y host -v count --records")
+        self.start("-p", command, self.group_input())
+        self.see("pivot", "2 records · table", '"A":2', '"B":5')
+        self.quit()
+        self.start("-s", self.active()["sessionId"])
+        self.see("opened", '"A":2', '"B":5')
+        self.keys("Home", "e", "C-u", "--lang fast '{{count}} > 4'", "Enter", "End")
+        self.see("smaller", "1 record", '"B":5', absent=('"A":2', "paused"))
+        self.compare_exports()
+
+    def test_runtime_missing_in_group(self):
+        args = "--lang js --dlkey 'odd={{count}}%2' recs-tocsv -k count"
+        self.start("-p", "multiplex " + args, self.group_input(), env=dict(PATH=str(self.d)))
+        self.see("group", "ERROR at stage 1", "Node", "RECS_SNIPPET_NODE", "multiplex")
+        self.keys("e", "C-e")
+        self.see("preview", "Output preview", "Node")
+        self.keys("C-u", "-k thread recs-tocsv -k count", "Enter")
+        self.see("repaired", "6 lines · text", absent=("Node", "ERROR"))
+
+    def test_runtime_missing_direct(self):
+        self.start("-p", "grep --lang js 'r.get(\"count\")' | totable", self.group_input(),
+                   env=dict(PATH=str(self.d)))
+        self.see("js", "ERROR at stage 1", "Node", "RECS_SNIPPET_NODE", "totable")
+        self.keys("Home", "e", "C-u", "--lang python 'True'", "Enter")
+        self.see("python", "ERROR at stage 1", "Python", "RECS_SNIPPET_PYTHON3", absent=("Node",))
+        self.keys("e", "C-u", "--lang fast '{{count}} > 3'", "Enter", "End")
+        self.see("working", "4 lines · text", "Rome", "Perth", absent=("Node", "Python", "ERROR"))
+
+    def test_multiplex_child_equals(self):
+        self.start("-p", "multiplex -k thread recs-topn --topn=1", self.group_input())
+        self.see("top", "2 records", "Paris", "Perth", absent=("Tokyo",))
+        self.assertIn("recs-topn --topn 1", self.compare_exports())
+        self.keys("e", "C-u", "-k thread -- recs collate --aggregator=count", "Enter")
+        self.see("count", "2 records", "thread", "count", absent=("Tokyo", "Perth"))
+        self.assertIn("recs-collate --lang js --aggregator count", self.compare_exports())
+        self.keys("e", "C-u", "--key=thread recs-sort --key=count=-n", "Enter")
+        pane = self.see("sorted", "4 records", "Tokyo", "Paris")
+        self.assertLess(pane.index("Tokyo"), pane.index("Paris"))
+        self.assertIn("recs-sort --key count=-n", self.compare_exports())
+
+    def test_multiplex_script_confirmation(self):
+        program = ("grep --lang fast '{{count}} > 1' | "
+                   "multiplex -k thread recs-xform --lang js 'r.set(\"extra\",1)'")
+        self.start("-p", program, self.group_input())
+        self.see("all", "4 records", "extra")
+        self.quit()
+        self.start("-s", self.active()["sessionId"])
+        self.see("opened", "4 records", "extra")
+        self.keys("Home", "e", "C-u", "--lang fast '{{count}} > 3'", "Enter", "End")
+        self.see("paused", "multiplex.*stale", "press r", absent=("extra +1",))
+        self.keys("e")
+        self.see("sample", r"Ctrl\+E to run")
+        self.keys("C-c", "r")
+        self.see("approved", "2 records", "extra", "Rome")
 
 
 if __name__ == "__main__":

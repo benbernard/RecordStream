@@ -226,6 +226,24 @@ pub fn bar_chart(cfg: &V) -> bool {
     true
 }
 
+// These grouped operations consume a stream and write only their result.
+// Collate additionally needs an argument check before automatic execution.
+// Do not use the option normalizer on snippet stages here: it can read -E.
+fn local_child(name: &str) -> bool {
+    matches!(
+        name,
+        "collate"
+            | "sort"
+            | "topn"
+            | "toptable"
+            | "totable"
+            | "tocsv"
+            | "tohtml"
+            | "toprettyprint"
+            | "tojsonarray"
+    )
+}
+
 // The Explorer has always used JS for unqualified snippets. Do not silently
 // fall through to the compatibility CLI's default interpreter on export.
 pub fn argv(cfg: &V) -> Vec<String> {
@@ -234,6 +252,7 @@ pub fn argv(cfg: &V) -> Vec<String> {
         command.extend(prefix);
         command.push(format!("recs-{child}"));
     });
+    let child_args = command.len();
     if cfg["external"] != true {
         if matches!(
             name,
@@ -259,6 +278,14 @@ pub fn argv(cfg: &V) -> Vec<String> {
         }
     }
     command.extend(args.iter().map(|v| text(v).to_string()));
+    if child_args > 1 && local_child(name) {
+        // The native CLI normalizes the outer command only. Use the
+        // same spelling for e.g. --topn=1 when it belongs to a child.
+        let mut nested = vec![name.to_owned()];
+        nested.extend(command.split_off(child_args));
+        crate::arguments::normalize(&mut nested);
+        command.extend(nested.into_iter().skip(1));
+    }
     command
 }
 
@@ -371,8 +398,17 @@ pub fn previewable(cfg: &V) -> bool {
         "explorer" => valid(cfg).is_ok(),
         "grep" | "xform" | "eval" => crate::arguments::fast_options(&argv(cfg)[1..]).is_some(),
         "collate" => simple_collate(args),
-        "sort" | "totable" | "toprettyprint" | "tojsonarray" | "tocsv" | "tohtml" | "tochart"
-        | "topn" | "fromcsv" | "fromsplit" | "fromre" | "fromkv" | "fromapache"
+        "multiplex" => {
+            let mut plain = true;
+            let (child, operands) = leaf_operation(cfg, |flags, _| {
+                plain &= !flags
+                    .iter()
+                    .any(|f| matches!(f.as_str(), "-K" | "--dlkey" | "-C" | "--dlclumper"));
+            });
+            plain && local_child(child) && (child != "collate" || simple_collate(operands))
+        }
+        "sort" | "toptable" | "totable" | "toprettyprint" | "tojsonarray" | "tocsv" | "tohtml"
+        | "tochart" | "topn" | "fromcsv" | "fromsplit" | "fromre" | "fromkv" | "fromapache"
         | "fromjsonarray" | "frommultire" | "delta" | "expandjson" | "flatten"
         | "normalizetime" | "parsedate" | "stream2table" => true,
         _ => false,
@@ -551,7 +587,7 @@ mod tests {
                 ]
             );
             assert!(!text_output(&cfg));
-            assert!(!previewable(&cfg));
+            assert!(previewable(&cfg));
         }
         let nested = parse("multiplex -k x -- multiplex -k y recs-tocsv -k recs-topn").unwrap();
         assert_eq!(
@@ -575,6 +611,31 @@ mod tests {
             ["multiplex", "-k", "x", "--", "recs", "tocsv"]
         );
         assert!(!text_output(&program[0]));
+    }
+
+    #[test]
+    fn group_preview_requires_both_parts_to_be_plain_transforms() {
+        for cmd in [
+            "multiplex -K 'x={{n}}%2' recs-tocsv",
+            "multiplex --dlke='x={{n}}%2' recs-topn -n 1",
+            "multiplex --dlclumper window recs-sort -k price",
+            "multiplex -k category recs-collate -A 'x=first({{amount}})'",
+            "multiplex -k category recs-collate --dlkey='x={{count}}' -a count",
+            "multiplex -k category recs-xform --lang js 'r.set(1)'",
+            "multiplex -k category --output-file-key category recs-topn -n 1",
+            "multiplex --unknown recs-sort",
+            "multiplex -k host -- recs todb",
+        ] {
+            assert!(!previewable(&parse_stage(cmd).unwrap()), "{cmd}");
+        }
+        for cmd in [
+            "multiplex -k category -- recs collate -a count",
+            "multiplex --key=host recs-sort --key=count=-n",
+            "multiplex -k category recs-tocsv -k name,amount",
+            "toptable -x host -y name -v minutes",
+        ] {
+            assert!(previewable(&parse_stage(cmd).unwrap()), "{cmd}");
+        }
     }
 
     #[test]

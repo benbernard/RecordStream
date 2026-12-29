@@ -16,6 +16,54 @@ use std::{
 };
 use tempfile::{NamedTempFile, TempPath};
 
+// Report a missing interpreter only after the CLI has failed. An ordinary
+// collate needs no interpreter even when argv includes its default language.
+// Check paths without running another program or printing local path values.
+fn available(program: &Path) -> bool {
+    let exists = |p: &Path| {
+        p.is_file()
+            || (cfg!(windows) && p.extension().is_none() && p.with_extension("exe").is_file())
+    };
+    if program.components().count() > 1 {
+        return exists(program);
+    }
+    std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| exists(&dir.join(program))))
+}
+
+fn missing_runtime(args: &[String]) -> Option<&'static str> {
+    let mut it = args.iter().map(String::as_str);
+    while let Some(arg) = it.next() {
+        let lang = match arg {
+            "--lang" | "-l" => it.next()?,
+            _ => {
+                let Some(lang) = arg.strip_prefix("--lang=") else {
+                    continue;
+                };
+                lang
+            }
+        };
+        let (key, default, hint) = match lang.to_ascii_lowercase().as_str() {
+            "javascript" | "js" | "typescript" | "ts" => (
+                "RECS_SNIPPET_NODE",
+                "node",
+                "JavaScript snippets need Node. Add node to PATH or set RECS_SNIPPET_NODE.",
+            ),
+            "python" | "py" => (
+                "RECS_SNIPPET_PYTHON3",
+                "python3",
+                "Python snippets need python3. Add python3 to PATH or set RECS_SNIPPET_PYTHON3.",
+            ),
+            _ => continue,
+        };
+        let program = std::env::var_os(key).unwrap_or_else(|| default.into());
+        if !available(Path::new(&program)) {
+            return Some(hint);
+        }
+    }
+    None
+}
+
 pub struct Artifact {
     pub meta: V,
     pub temp: Option<TempPath>,
@@ -157,7 +205,7 @@ impl Worker {
                 _ => std::env::current_exe()?,
             };
             let mut cmd = Command::new(exe);
-            cmd.args(args);
+            cmd.args(&args);
             cmd
         };
         let err = tempfile::tempfile()?;
@@ -273,7 +321,7 @@ impl Worker {
             }
             let message = String::from_utf8_lossy(&bytes);
             let message = message.trim();
-            return Err(io::Error::other(if message.is_empty() {
+            let detail = if message.is_empty() {
                 format!("{} exited with {status}", command::name(cfg))
             } else if message.contains("invalid arguments") && !list(&cfg["args"]).is_empty() {
                 format!(
@@ -283,7 +331,13 @@ impl Worker {
                 )
             } else {
                 message.to_owned()
-            }));
+            };
+            if cfg["external"] != true && !command::previewable(cfg) {
+                if let Some(hint) = missing_runtime(&args) {
+                    return Err(io::Error::other(format!("{hint}\n{detail}")));
+                }
+            }
+            return Err(io::Error::other(detail));
         }
         self.check()?;
         // Some readers and transforms warn about an unreadable file but

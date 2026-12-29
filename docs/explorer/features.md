@@ -46,7 +46,9 @@ A stopped command may already have changed external data. For commands that requ
 - If you cancel with `Esc`, switch inputs or branches, or change the input to a running command by editing, undoing or redoing an earlier stage, Explorer stops the command. It stays paused until you explicitly run or edit it. Editing a later stage lets the running command finish.
 - Press `r` on the affected stage or a blocked stage to retry. Confirming a change to the command itself runs the new version.
 
-For expressions use `--lang fast` when possible. For example, `grep --lang fast '{{amount}} >= 40'` uses native evaluation. Unqualified snippets use the Explorer’s JavaScript convention and may need Node. The pipeline export includes the language choice.
+For expressions use `--lang fast` when possible. For example, `grep --lang fast '{{amount}} >= 40'` uses native evaluation. Unqualified snippets use the Explorer’s JavaScript convention. The pipeline export includes the language choice.
+
+For JavaScript snippets, put `node` on `PATH` or set `RECS_SNIPPET_NODE` to its path. Python snippets use `python3` or `RECS_SNIPPET_PYTHON3`. When a snippet fails and the interpreter is missing, the stage and preview show which program to make available. Native operations such as `collate -k city -a count` run without those programs.
 
 ## Read each result
 
@@ -71,7 +73,9 @@ For a pivot table, `toptable -x state -y priority -v count` renders text. Add `-
 
 To run the same operation separately for each group, use `multiplex -k thread recs-topn -n 1`. This returns the first record of each thread. A formatter such as `multiplex -k thread recs-tocsv -k host,count` displays the CSV lines for each group. Older Explorer stages using `-- recs topn` or just `topn` remain editable. Explorer uses `recs-topn` in both execution and the exported script.
 
-A grouping expression and its child operation have independent language settings. For example, `multiplex --lang js --dlkey 'odd={{count}}%2' recs-grep --lang fast '{{count}} > 3'` groups by parity in JavaScript, then filters each group using the native expression evaluator. Explorer supplies `--lang js` for an unqualified grouping expression or snippet.
+A grouping expression and its child operation have independent language settings. For example, `multiplex --lang js --dlkey 'odd={{count}}%2' recs-grep --lang fast '{{count}} > 3'` groups by parity in JavaScript, then filters each group using the native expression evaluator. Explorer supplies `--lang js` for an unqualified grouping expression or snippet. The native `--dlkey` parser accepts a limited expression syntax. Use `{{field}}` for field access here. Calls such as `r.get("field")` and `Math.floor(...)` in that position are unsupported.
+
+Simple grouped stages such as `multiplex -k thread recs-topn --topn=1` and ordinary pivot tables preview automatically. They also rerun after an upstream edit in a resumed session. A grouping expression or child snippet still needs `Ctrl+E` for a sample and `r` to run a stale saved command.
 
 Press `Enter` on a row to explore the full record. Fold nested arrays or objects with `Space`, compare neighboring records with `h` / `l`, or copy one value with `y`. `v` opens a temporary copy of the entire selected stage in `$EDITOR`, defaulting to `vim`. Closing the editor brings you back to Explorer and discards the copy.
 
