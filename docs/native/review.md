@@ -1472,6 +1472,53 @@ only error handling. Perl's in-process chain can recurse when a record
 is passed directly to `fromcsv`. Native reports an error on this input.
 Use `fromcsv` at the start of a pipeline or after a shell pipe.
 
+### Thirtieth independent review
+
+A fresh reviewer compared the executable built from
+[bfaf314](https://github.com/benbernard/RecordStream/tree/bfaf3142467a8d694b3712206b9c6da3d2301e31)
+(SHA-256 `0b5c5189069709f43349df419e43bdfc349d8310f20d531588e3cd02ee5fd68b`)
+with Perl and TypeScript. The reviewer saw five commit subjects but read
+no patches. With seed 7304411, the first 472 probes and 72 subsequent
+comparisons produced 99 differences in output, exit status or files and
+66 more in diagnostics alone. TypeScript differed from Perl on 484 plus
+four with different diagnostics only.
+
+The reviewer found **one high and three medium issues**.
+
+| Severity | Cases | Finding and change |
+|---|---:|---|
+| High | 8 | `fromapache` silently lost common-format lines with extra fields. Accept the common prefix, respect explicit format selection, and stop at the first user-agent quote in fast mode. |
+| Medium | 11 | A record passed to another snippet could lose its methods. Carry the class separately from JSON fields across the interpreter boundary, including records nested in a fold accumulator. Ordinary hash fields remain plain hashes. |
+| Medium | 7 | A commented-out `<<...>>` could become executable Perl. Keep the inline substitution on one line so a comment stays a comment. |
+| Medium | 4 | A fold or field factory after `&&` could fail at setup. Distinguish literal registry calls from computed expressions before deciding which callbacks to bind. |
+
+On [b86da9a](https://github.com/benbernard/RecordStream/tree/b86da9a64cf5b72133c142e78cee024bdfca2a76),
+all 30 high and medium comparisons matched Perl on output, status,
+files and diagnostics. The focused regression run passed 1,878
+comparisons across four Perl configurations. The upstream Perl replay
+passed all 455 cases.
+
+Of 165 differences, 30 matched exactly on replay, 63 were intended
+and 72 remained open. Sixty-five open cases involve diagnostic
+text alone. Five report the same numeric value with different spelling,
+such as `2.0` instead of `2`. In another case Perl expands `<<x>>`
+inside a quoted string into a snippet constructor and native retains the
+literal. In a pipeline ending in `head -1`, both printed the same row.
+The intermediate producer statuses were 141 with Perl and 0 with native.
+Pipe timing can affect these statuses, so this remains open.
+
+The intended exceptions cover Unicode and process-specific addresses.
+In particular, CSV fields containing UTF-8 bytes are quoted even when
+Perl emits the Latin-1 equivalent without quotes.
+
+The review included a 4,000-row pipeline, filenames containing spaces
+and punctuation, five valid multiplex examples and a SQLite round trip.
+Malformed UTF-8 stopped processing with status 2. Streaming commands
+could have written earlier records. Grouped or sorted output could still
+be buffered. A JSON array could be left open. Several invalid programs
+only tested rejection. The reviewer did not exercise live databases,
+feeds, packet capture, process listings, graphs or performance.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -1488,9 +1535,9 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Reviews ten through twenty-nine were replayed on `a4bb344`, `101edf1`,
+Reviews ten through thirty were replayed on `a4bb344`, `101edf1`,
 `72326c7`, `a592fda`, `78bd2a7`, `33aa15a`, `c30d2a6`, `a0248a8`, `14fec1b`,
-`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c` and `bfaf314` respectively.
+`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314` and `b86da9a` respectively.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -1526,6 +1573,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 27 | 42 | 42 | 81 |
 | 28 | 39 | 40 | 122 |
 | 29 | 23 | 55 | 126 |
+| 30 | 30 | 63 | 72 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes
