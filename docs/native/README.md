@@ -206,14 +206,20 @@ In a Perl `chain`, connected snippets share one interpreter, including
 callbacks in `collate`, `join`, `multiplex` and `substream`. Each script
 stage and multiplex group has its own package and line counter. Use a
 qualified name such as `$main::sum` to share a variable. A shell stage
-starts a separate segment. The explicit `--lang perl` SDK uses a separate
+starts a separate segment. Once a segment needs Perl, later default Perl
+expressions run in that interpreter too. This lets a comparison use
+an object's overloaded operators. Explicit `--lang fast` expressions
+still run in Rust. The explicit `--lang perl` SDK uses a separate
 evaluator.
 
 Record methods survive on nested records from `collate`,
 `stream2table` and snippet windows. A Perl snippet can also pass a regex,
 object, scalar reference or callback to a later Perl snippet. The
 interpreter holds the value while native stages pass an internal handle.
-Remove such fields before writing JSON. A simple chain of unwindowed
+Native stages ask the interpreter for a conversion when, for example,
+a CSV writer needs the string representation of a regex. Remove objects
+before writing JSON unless their JSON encoding is deliberate. Some
+Perl encoders turn blessed objects into null. A simple chain of unwindowed
 filters and transforms releases its handles between input records.
 Chains with buffering stages can retain these Perl values until the
 segment ends, even if sort spills its own data to disk.
@@ -222,8 +228,11 @@ Stage boundaries can still copy shared references. For example, if
 `firstrec` and `lastrec` refer to the same input, mutating one need
 not change the other.
 
-For custom Apache logs, `fromapache --strict` accepts a separator, field
-list and optional Perl checker. The parser handles fields in Rust. A
+For custom Apache logs, `fromapache --fast` takes an ordered list of
+additional fields following the common prefix. For example,
+`recs fromapache --fast '[[qw(referer agent userid usertrack)],"combined","common"]'`
+tries four extra fields, then two, then the common prefix alone.
+The `--strict` option takes a separator, field list and optional Perl checker. The parser handles fields in Rust. A
 checker runs in a persistent Perl interpreter and can reject a record
 so the parser tries the next layout. For example, this accepts tab-separated
 requests with a virtual host and falls back to the common log format.
