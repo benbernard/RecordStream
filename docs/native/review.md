@@ -2151,6 +2151,63 @@ All twelve malformed UTF-8 probes stopped the native reader with status
 Perl counted 3. Use `pipefail` to detect that failure. The diagnostic
 did not identify the file or line.
 
+### Forty-third independent review
+
+A new reviewer ran 400 initial cases and 79 follow-ups on
+[b9e0c60](https://github.com/benbernard/RecordStream/tree/b9e0c60aef37f1d350c50d4736c03e44021f5531)
+(SHA-256 `89a81275d57e1d88c00a8d617123dfd745440475eb272476f741ae8a85d376a7`,
+seed 30265854). The reviewer saw the previous report and five recent
+commit subjects and used black-box tests. All 479 native calls traced
+to Rust, including 218 that also ran a Perl interpreter. Native and
+Perl differed in output, files or status on 77 cases and only on stderr
+in another 40. Both engines failed in 36 cases. TypeScript differed from
+Perl on 411, including diagnostics, even with the Perl language selected
+and the `recs-` prefix removed from the names of chain stages.
+
+The reviewer reported **one high and four medium findings**. The
+previous round's high finding no longer reproduced on new inputs.
+
+* In three cases `annotate` followed by `flatten --separator / -2 h`
+  replaced a later record's nested `h` with null. The first annotated
+  record in the group lacked `h`. The fix reproduces Perl's empty
+  key in that case, preserving the later records' nested fields.
+* In seven cases `--fk src/file` or a similar filename key tried to
+  descend into a field such as `src_line`. Filename keys now use
+  literal components unless the user asks for a fuzzy lookup with
+  `@`. Nine additional comparisons combined files, redirected stdin
+  and pipes with a native assignment, a Perl snippet and a chain.
+  All preserved an existing `src_info` object, including its own
+  `file` key, and wrote the filename to `src/file`.
+* Five cases lost edits made by the begin predicate of `substream` to
+  annotated rows. Two others wrote through to both aliases when
+  annotating a record. Perl ties each ordinary container in a group's
+  first row separately. Later rows get the saved changes in place.
+* Seven cases exposed further sharing errors between `collate` outputs.
+  The fixes keep the same group array for `--no-bucket`, preserve edits
+  through intervening sorts and filters and keep accumulators available
+  across interleaved incremental groups.
+
+On [8c1d696](https://github.com/benbernard/RecordStream/tree/8c1d696e52ec6cdc3ecb63b52b766990e9476681)
+all 24 matched on output, files, status and diagnostic presence.
+The three examples of the high finding still differ in warning text.
+Additional checks cover empty keys in `toprettyprint`, numeric strings
+read from tied records and edits to buffered rows made by end predicates.
+
+Of 117 disagreements, **34 matched exactly, 34 were intended differences
+and 49 remain open**. Of those 49, 43 concern diagnostic text, location
+or repetition. Two key errors on named files returned 255 instead of 25,
+two computed maxima differed by `.0`, and a numeric string converted to
+0 instead of -0. In one `--show-chain` case Perl passed its description
+through the shell stage and reported invalid JSON. Native printed a
+table. Intended differences cover Unicode, preserving floating-point
+input types, hash order and process-dependent reference addresses,
+including arithmetic on them.
+
+The eleven malformed UTF-8 probes stopped the native reader with status
+2 or exposed the reader's diagnostic in a shell pipeline. One downstream
+count returned 2 instead of Perl's 4. Without `pipefail` the pipeline
+returned 0.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -2167,9 +2224,9 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Reviews ten through forty-two were replayed on `a4bb344`, `101edf1`,
+Reviews ten through forty-three were replayed on `a4bb344`, `101edf1`,
 `72326c7`, `a592fda`, `78bd2a7`, `33aa15a`, `c30d2a6`, `a0248a8`, `14fec1b`,
-`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5`, `aedd513`, `0cfb7eb`, `34f135c`, `aa6fd4d`, `8376d97`, `732465a`, `001f91f`, `35a9749`, `f564133` and `b9e0c60` respectively.
+`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5`, `aedd513`, `0cfb7eb`, `34f135c`, `aa6fd4d`, `8376d97`, `732465a`, `001f91f`, `35a9749`, `f564133`, `b9e0c60` and `8c1d696` respectively.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -2218,6 +2275,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 40 | 40 | 29 | 87 |
 | 41 | 59 | 37 | 96 |
 | 42 | 45 | 41 | 93 |
+| 43 | 34 | 34 | 49 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes

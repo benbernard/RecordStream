@@ -16363,3 +16363,120 @@ id,command,at_review,replay,classification,reason
 42/kc/9,chain,out,match,fixed,matches on replay
 42/kc/10,chain,out+rc,match,fixed,matches on replay
 42/kc/12,chain,out,match,fixed,matches on replay
+43/a/14,chain,out,match,fixed,matches on replay
+43/a/24,chain,out,match,fixed,matches on replay
+43/a/26,chain,out,match,fixed,matches on replay
+43/a/27,chain,out,match,fixed,matches on replay
+43/a/29,chain,out,match,fixed,matches on replay
+43/a/35,chain,out,match,fixed,matches on replay
+43/a/36,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/a/37,chain,out,match,fixed,matches on replay
+43/a/45,chain,out,match,fixed,matches on replay
+43/a/53,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/a/64,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/a/65,collate,out,out,intended,retain a floating-point input type rather than changing it on numeric comparison
+43/a/66,collate,out,out,intended,retain a floating-point input type rather than changing it on numeric comparison
+43/a/68,xform,out,out,intended,retain a floating-point input type rather than changing it on numeric comparison
+43/a/69,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/a/70,tocsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/a/71,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/a/72,xform,rc,rc,open bug,named-file key lookup failed with status 255 instead of 25
+43/a/74,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/b/4,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/b/8,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/b/17,chain,out,match,fixed,matches on replay
+43/b/18,chain,out,out,intended,same output except process addresses in reference labels
+43/b/22,chain,out,out,intended,same output except process addresses in reference labels
+43/b/24,chain,out,out,intended,same output except process addresses in reference labels
+43/b/29,chain,out,out,intended,same output except process addresses in reference labels
+43/b/31,chain,out,match,fixed,matches on replay
+43/b/38,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/b/39,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/b/42,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/b/61,chain,out+err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/b/65,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/b/67,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/b/71,chain,out,out,intended,same output except process addresses in reference labels
+43/b/75,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/b/79,chain,out,out,intended,same output except process addresses in reference labels
+43/b/81,chain,out,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/b/84,chain,out,match,fixed,matches on replay
+43/c/2,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/c/5,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/c/6,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/c/7,collate,out,out,open bug,a maximum printed as 12 instead of 12.0
+43/c/8,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/c/15,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/c/21,collate,out,out,open bug,maximum of computed squares had a different integral representation
+43/c/29,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/c/46,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/d/11,fromcsv,out+err,out+err,intended,"read Unicode by character, calculate widths by character and emit UTF-8"
+43/d/19,fromre,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/d/31,fromjsonarray,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/d/41,tocsv,out,out,intended,same output except process addresses in reference labels
+43/d/42,tocsv,out,out,intended,Perl hash order affects columns selected by an unsorted regular expression
+43/d/51,toptable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/d/60,tognuplot,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/d/68,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/d/69,xform,out+rc+err,match,fixed,matches on replay
+43/d/72,grep,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/d/73,grep,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/d/74,grep,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/d/75,grep,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/d/76,grep,out,out,intended,same output except process addresses in reference labels
+43/e/2,xform,out,out,intended,retain a floating-point input type rather than changing it on numeric comparison
+43/e/6,xform,out,out,open bug,formatting a numeric string resulted in 0 instead of -0 in its source field
+43/e/16,xform,out,out,intended,retain a floating-point input type rather than changing it on numeric comparison
+43/e/29,xform,err,err,intended,valid UTF-8 output without a Perl wide character warning
+43/e/43,xform,out,out,intended,"read Unicode by character, calculate widths by character and emit UTF-8"
+43/e/56,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/e/62,assert,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/f/1,tocsv,out+rc+err,out+rc+err,intended,stop the reader on malformed UTF-8 with status 2
+43/f/2,sort,out+rc+err,out+rc+err,intended,stop the reader on malformed UTF-8 with status 2
+43/f/3,xform,out+rc+err,out+rc+err,intended,stop the reader on malformed UTF-8 with status 2
+43/f/4,xform,out+rc+err,out+rc+err,intended,stop the reader on malformed UTF-8 with status 2
+43/f/5,fromcsv,out+rc+err,out+rc+err,intended,stop the reader on malformed UTF-8 with status 2
+43/f/6,fromre,out+rc+err,out+rc+err,intended,stop the reader on malformed UTF-8 with status 2
+43/f/7,collate,out+rc+err,out+rc+err,intended,stop the reader on malformed UTF-8 with status 2
+43/f/8,chain,out+rc+err,out+rc+err,intended,stop the reader on malformed UTF-8 with status 2
+43/f/9,SH,out+err,out+err,intended,malformed UTF-8 stops the first stage but a shell pipeline returns the successful final count
+43/f/10,SH,rc+err,rc+err,intended,stop the reader on malformed UTF-8 with status 2
+43/f/11,SH,out+err,out+err,intended,stop the reader on malformed UTF-8 with status 2
+43/f/12,xform,out,out,intended,"read Unicode by character, calculate widths by character and emit UTF-8"
+43/f/14,totable,out,out,intended,"read Unicode by character, calculate widths by character and emit UTF-8"
+43/f/18,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/f/19,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/f/21,SH,out+files,out+files,intended,process-specific memory address in reference or arithmetic on one
+43/f/29,multiplex,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/f/32,multiplex,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/f/33,multiplex,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/f/39,chain,out,match,fixed,matches on replay
+43/f/46,chain,out+err,out+err,open bug,show-chain followed by a shell stage printed a table instead of a JSON diagnostic
+43/ka/8,chain,out,out,intended,same output except process addresses in reference labels
+43/ka/24,xform,rc,rc,open bug,named-file key lookup failed with status 255 instead of 25
+43/ka/26,chain,out,match,fixed,matches on replay
+43/ka/32,chain,out,out,intended,same output except process addresses in reference labels
+43/ka/33,chain,out,match,fixed,matches on replay
+43/ka/35,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/ka/36,chain,out,match,fixed,matches on replay
+43/ka/38,toprettyprint,out,match,fixed,matches on replay
+43/ka/39,toprettyprint,out,match,fixed,matches on replay
+43/kb/1,xform,out+rc+err,match,fixed,matches on replay
+43/kb/2,xform,out+rc+err,match,fixed,matches on replay
+43/kb/3,xform,out+rc+err,match,fixed,matches on replay
+43/kb/6,chain,out+err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/kb/8,chain,out+err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+43/kb/9,chain,out,match,fixed,matches on replay
+43/kb/11,chain,out,match,fixed,matches on replay
+43/kb/12,chain,out,match,fixed,matches on replay
+43/kb/13,chain,out,match,fixed,matches on replay
+43/kb/16,chain,out,out,intended,sum of numeric reference addresses depends on process memory layout
+43/kb/18,chain,out,match,fixed,matches on replay
+43/kc/1,xform,out+rc+err,match,fixed,matches on replay
+43/kc/3,chain,out+rc+err,match,fixed,matches on replay
+43/kc/5,xform,out+rc+err,match,fixed,matches on replay
+43/kc/7,chain,out,match,fixed,matches on replay
+43/kc/8,chain,out,match,fixed,matches on replay
+43/kc/9,chain,out,match,fixed,matches on replay
+43/kc/10,chain,out,match,fixed,matches on replay
+43/kc/19,chain,out,match,fixed,matches on replay
