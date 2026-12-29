@@ -398,6 +398,20 @@ $plan"#
     pub(crate) fn nested(&self, id: &str) -> Option<Self> {
         Some(Self(Rc::clone(&self.0), Some(self.closure(id)?)))
     }
+    pub(crate) fn key(&self) -> Option<FieldClosure> {
+        let result = self
+            .0
+            .borrow_mut()
+            .apply("pre", &Row::new(), &Value::Null, &Value::Null)
+            .ok()?;
+        let Value::Array(plan) = result else {
+            return None;
+        };
+        let [name, id] = plan.as_slice() else {
+            return None;
+        };
+        (name.as_str() == Some("__closure")).then(|| FieldClosure(Rc::clone(&self.0), id.clone()))
+    }
     pub(crate) fn instantiate(&self, first: &str, second: Option<&str>) -> Option<String> {
         let input = match &self.1 {
             None => first.into(),

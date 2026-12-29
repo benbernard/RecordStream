@@ -54,8 +54,8 @@ impl Csv {
                 {
                     self.value.push(chars.next()?);
                 } else if Some(c) == self.quote {
-                    if eof && c == self.escape && chars.peek().is_none() {
-                        // CSV_XS looks ahead for a doubled quote. EOF
+                    if eof && !self.strict && c == self.escape && chars.peek().is_none() {
+                        // Loose CSV_XS looks ahead for a doubled quote. EOF
                         // before that lookahead is an unterminated field.
                         return None;
                     }
@@ -150,46 +150,11 @@ impl Csv {
     }
 }
 
-// The general reader strips line terminators. On the last physical
-// line only, a distinct escape can reach EOF instead of consuming LF.
-pub(crate) fn invalid_csv_eof(args: &[String], line: &[u8]) -> bool {
-    let mut quote = Some('"');
-    let mut escape = '"';
-    let mut sep = ',';
-    let mut it = args.iter().skip(1);
-    while let Some(flag) = it.next() {
-        match flag.as_str() {
-            "--quote" => quote = it.next().and_then(|s| s.chars().next()),
-            "--escape" => escape = it.next().and_then(|s| s.chars().next()).unwrap_or(escape),
-            "--delim" | "-d" => sep = it.next().and_then(|s| s.chars().next()).unwrap_or(sep),
-            "--header" | "--strict" => {}
-            _ => {
-                it.next();
-            }
-        }
-    }
-    let Ok(s) = std::str::from_utf8(line) else {
-        return false;
-    };
-    if !s.ends_with(escape) {
-        return false;
-    }
-    // At field start the first escape only opens the plain field.
-    // Further escapes consume a character, even a separator. Reuse
-    // the row scanner to distinguish them, including loose whitespace.
-    let mut parser = Csv {
-        sep,
-        quote,
-        escape,
-        strict: args.iter().any(|arg| arg == "--strict"),
-        state: State::Start,
-        fields: vec![],
-        value: String::new(),
-    };
-    parser.line(s, true).is_none()
+pub(crate) fn csv_records(args: &[String]) -> Option<Operation> {
+    input(args, true, false)
 }
 
-fn input(args: &[String], csv: bool) -> Option<Operation> {
+fn input(args: &[String], csv: bool, physical: bool) -> Option<Operation> {
     let mut fields = vec![];
     let mut header = false;
     let mut delim = ",".to_string();
@@ -274,6 +239,18 @@ fn input(args: &[String], csv: bool) -> Option<Operation> {
             }
             return (parser.state != State::Quoted).then_some(Flow::Next);
         };
+        let physical_eof = physical
+            && !bytes.ends_with(b"\n")
+            && !*crate::value::PURE
+            && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default();
+        let bytes = if physical {
+            bytes.strip_suffix(b"\n").unwrap_or(bytes)
+        } else {
+            bytes
+        };
+        if physical_eof && bytes.ends_with(b"\r") {
+            return None;
+        }
         let line = std::str::from_utf8(bytes).ok()?;
         let mut undefined = vec![];
         let values = if let Some(re) = &pattern {
@@ -300,7 +277,7 @@ fn input(args: &[String], csv: bool) -> Option<Operation> {
                 fields.push(line[start..].to_owned())
             }
             fields
-        } else if let Some(v) = parser.line(line, false)? {
+        } else if let Some(v) = parser.line(line, physical_eof)? {
             v
         } else {
             return Some(Flow::Next);
@@ -439,7 +416,8 @@ fn output(args: &[String]) -> Option<Operation> {
 
 pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
     match cmd {
-        "fromcsv" | "fromsplit" => input(args, cmd == "fromcsv"),
+        "fromcsv" => input(args, true, true),
+        "fromsplit" => input(args, false, false),
         "tocsv" => output(args),
         _ => None,
     }

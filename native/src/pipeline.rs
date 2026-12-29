@@ -43,7 +43,7 @@ pub enum Stage {
 }
 impl Stage {
     pub(crate) fn parse(args: &[String]) -> Option<Self> {
-        if let Some(op) = ordered::parse(args) {
+        if let Some(op) = ordered::stage(args) {
             return Some(Self::Ordered(op));
         }
         if let Some(b) = Bulk::parse(args) {

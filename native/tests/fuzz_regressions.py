@@ -1251,6 +1251,22 @@ def cases(Case, tmp):
     for option in ["--no-bucket", "--incremental"]:
         yield case(["collate", option, "-A", "r=for_field(qr/^t/,<<sum($f)>>)"],
                    '{"tb":4}\n{"tb":7}\n', f"review twenty eight finalizer {option}")
+    for i, spec in enumerate([
+        'my $t=2; # divisor\n<<t|{{tb}}%$t>>',
+        'my $t=2; 1 ? <<t|{{tb}}%$t>> : <<1>>',
+        'no strict; my $t=2; <<t|{{tb}}%$t>>',
+        '# divisor\nmy $t=2; <<t|{{tb}}%$t>>',
+    ]):
+        yield case(["collate", "-a", "ct", "-K", "q="+spec],
+                   '{"tb":4}\n{"tb":7}\n{"tb":2}\n', f"review twenty eight computed key {i}")
+    for i, spec in enumerate(['concat(",")', 'uconcat("tb")', 'perc(50)', 'percmap([50])',
+                               'cov("x")', 'corr("x")', 'linreg("x")', 'vk("x")']):
+        yield case(["collate", "-A", "r="+spec], '{"x":1}\n', f"review twenty eight missing operand {i}")
+    for i, data in enumerate(['"a"', 'x,"a""b"', '"a\nb"', 'x,"a\nb"',
+                              '"a""', 'x,"a""b","z"', '"a""b","a""b","a""b"']):
+        for mode in ([], ["--strict"]):
+            yield case(["fromcsv", *mode], data,
+                       f"review twenty eight CSV at EOF {i} {bool(mode)}")
     for i, (pattern, data) in enumerate([("(a", "a\n"), ("(a", ""), ("", "x\n0\n")]):
         yield case(["fromre", pattern], data, f"review twenty one fromre {i}")
     for i, data in enumerate(['a,""', 'a, """"', 'a,"""', 'a","', 'a""', 'a",x', 'a",x\n']):

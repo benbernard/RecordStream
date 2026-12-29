@@ -47,16 +47,16 @@ pub fn resume(
             return Ok(2);
         }
         bytes.clear();
-        let data = (!eof).then(|| line.strip_suffix(b"\n").unwrap_or(&line));
-        // Text::CSV_XS needs a record terminator after a closing
-        // quote. Keep an unterminated physical line distinct from LF.
-        let unterminated = args[0] == "fromcsv"
-            && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default()
-            && !*crate::value::PURE
-            && !eof
-            && !line.ends_with(b"\n")
-            && (line.ends_with(b"\r") || crate::delimited::invalid_csv_eof(args, &line));
-        let Some(flow) = (!unterminated).then(|| op(data, &mut bytes)).flatten() else {
+        // The stateful CSV decoder distinguishes EOF from a record
+        // terminator, including on the last line of a multi-line field.
+        let data = (!eof).then(|| {
+            if args[0] == "fromcsv" {
+                line.as_slice()
+            } else {
+                line.strip_suffix(b"\n").unwrap_or(&line)
+            }
+        });
+        let Some(flow) = op(data, &mut bytes) else {
             if matches!(
                 args[0].as_str(),
                 "fromcsv" | "fromsplit" | "fromre" | "frommultire" | "fromkv"
@@ -1146,6 +1146,16 @@ fn ordered_snippet(cmd: &str, opts: &[String]) -> Option<Operation> {
             _ => json(out, &row),
         }
     }))
+}
+
+pub(crate) fn stage(args: &[String]) -> Option<Operation> {
+    // A pipeline already separated the records and removed the LF.
+    if let [cmd, opts @ ..] = args {
+        if cmd == "fromcsv" {
+            return crate::delimited::csv_records(&options(opts));
+        }
+    }
+    parse(args)
 }
 
 pub fn parse(args: &[String]) -> Option<Operation> {

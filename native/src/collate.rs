@@ -1164,6 +1164,12 @@ impl Function {
                 y = argument(args[1])?;
                 argument(args[0])?
             }
+            Concat | UniqueConcat | Percentile | Percentiles | Biv | Correlation | Covariance
+            | Regression | ToKeys
+                if dl && !js =>
+            {
+                return None
+            }
             _ if args.len() == 1 => argument(args[0])?,
             _ => return None,
         };
@@ -2161,7 +2167,13 @@ impl Aggregate {
                         source: if js {
                             Input::dlkey(code, true)?
                         } else {
-                            Input::dlkey(&crate::domain::unescape_snippets(code), false)?
+                            let code = crate::domain::unescape_snippets(code);
+                            if let Some(source) = crate::domain::deferred_plan(&code) {
+                                let factory = crate::domain::FieldFactory::new(&source)?;
+                                Input::FieldValuation(Box::new(factory.key()?))
+                            } else {
+                                Input::dlkey(&code, false)?
+                            }
                         },
                         capacity: None,
                         cube: false,
