@@ -194,6 +194,22 @@ to user snippets as `Record.sdk`. Run only trusted snippets, generated commands 
 shell stages. Set `RECS_TRACE_BACKEND=1` to see `recs-backend=rust` plus a
 `recs-snippet` line whenever an interpreter is launched.
 
+An expression such as `collate -A 'p= my $n=90; perc($n,"latency")'`
+runs its Perl setup once to build the aggregation plan. Rust evaluates
+the resulting percentile across the stream. A captured Perl expression
+that depends on each row keeps its worker for the life of the operation.
+
+## Time zones
+
+In Perl mode, `normalizetime` uses the current offset for dates without
+an explicit zone, including dates in a different daylight-saving season.
+This follows the bundled Date::Manip DM5 implementation. It can shift a
+summer timestamp by an hour if the command runs in winter. DM5 also
+interprets the abbreviation `IST` as UTC+02 even for `Asia/Kolkata`.
+For a known instant, give an explicit offset, use UTC, or pass epoch
+seconds with `--epoch`. The local-time behavior differs from early native
+builds, which applied the zone offset at the input date.
+
 ## Explorer
 
 `recs explorer events.jsonl` opens a terminal inspector. Press `?` to

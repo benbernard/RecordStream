@@ -837,8 +837,14 @@ def cases(Case, tmp):
         yield case(["chain", "recs-toptable", "--records", "-x", "FIELD", "-y", key,
                     "-v", "v", "|", "recs-sort", "-k", "FIELD/v=n"], refs,
                    "review fourteen reference pivot " + key)
-        yield case(["chain", "recs-stream2table", "-f", key, "|", "recs-eval",
-                    "scalar keys %$r"], refs, "review fourteen reference stream " + key)
+        args = ["chain", "recs-stream2table", "-f", key, "|", "recs-eval", "scalar keys %$r"]
+        yield Case("review replay review fourteen reference stream " + key, args,
+                   refs.encode(), reference="reference-columns")
+        # A nested field remains in the record. Perl cannot recycle its
+        # address before finalizing the table, so require exact agreement.
+        nested = "".join(json.dumps({"p": json.loads(line)}) + "\n" for line in refs.splitlines())
+        yield case([*args[:3], "p/" + key, *args[4:]], nested,
+                   "review fourteen retained column " + key)
     yield case(["fromre", "-k", "a/b,#0", r"(\w)(\w)(\w)"], "abc\n",
                "review fourteen array on object")
     yield case(["generate", '"echo {}"', "--passthrough"], pair,

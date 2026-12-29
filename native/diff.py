@@ -576,6 +576,15 @@ def check(case):
     elif case.reference == "utf8":
         expected = case.expected
         reason = "UTF-8 contract, code point length and terminal cell width"
+    elif case.reference == "reference-columns":
+        # stream2table removes a top-level key before retaining each row.
+        # PP gave six distinct addresses. XS reused a single hash address
+        # six times. Both must retain all six values. Require six distinct
+        # columns on the native side, independently of allocator reuse.
+        assert perl[1:] == ("silent", 0) and sum(map(int, perl[0].splitlines())) == 6, perl
+        expected = (b"6\n", "silent", 0)
+        if perl != expected:
+            reason = "Perl reuses a freed reference address. Rust retains six distinct columns."
     elif case.reference == "date-error":
         # Date::Manip leaves the OS error code in $! on failure. A Perl
         # die hook observed ENOENT and ENOTTY on two Linux installations.
@@ -662,7 +671,7 @@ def check(case):
         native_diffs = ["address"]
     result = (case.name, expected == native, differences, reason, case.backend, case.args[0] if case.args else "(bare)",
               case.group, native[2], native_diffs)
-    if case.reference in ("utf8","integer","date-error"):
+    if case.reference in ("utf8","integer","date-error","reference-columns"):
         result += ({k: [v[0].decode("utf-8", "backslashreplace"), *v[1:]]
                     for k, v in zip(["perl", "ts", "native"], (perl, ts, native))},)
     return result

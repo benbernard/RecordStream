@@ -703,6 +703,53 @@ engine across redirects, pipes and paced writes. The named-file mode
 was invalid for the chains. The archive reader recreates the six
 generated inputs with `--stdin` or `--file in`.
 
+### Fourteenth independent review
+
+A new read-only reviewer tested
+[a592fda](https://github.com/benbernard/RecordStream/tree/a592fdaaab91acdad29c256c19541d821e89e047)
+(SHA-256 `ef6198783260f03f8e98a9906bc8ed88b63fdd48a8e1efc0dfcf7bcb4e745444`).
+Of 471 comparisons, 113 differed from Perl beyond warning text or
+repetition. The reviewer found **two high and six medium issues** in
+46 cases, plus 38 low and 29 intentional differences. Another 79
+differed in stderr wording or repetition. The TypeScript index records
+409 differences including order and formatting. The reviewer counted
+349 after excluding differences attributed only to JSON key order.
+
+| Severity | Finding | Cases | Change |
+|---|---|---:|---|
+| High | Chained CSV imports treated subsequent headers as data, silently shifting column assignments. | 5 | Start a new CSV parser for each file and retain downstream state. |
+| High | Computed aggregate arguments such as `$p=90; perc($p,"t")` silently selected the wrong values. | 6 | Evaluate the Perl setup once and pass the resulting arguments to the native aggregate. |
+| Medium | Other valid aggregate and key expressions failed, including lexical setup and user functions. | 20 | Construct a native plan from the setup result and keep captured variables in the key evaluator. |
+| Medium | A regex-selected table column omitted nested values seen before its first scalar. | 5 | Spool full rows for dynamic selection and measure widths only when the field is selected. |
+| Medium | `decollate` rebound a fuzzy key on each record. | 3 | Cache the first binding for each step. |
+| Medium | Dates with certain explicit UTC offsets failed. | 4 | Accept short and adjacent offset forms. |
+| Medium | A wall time in a daylight-saving gap failed. | 2 | Follow Date::Manip DM5's single [default offset](README.md#time-zones). |
+| Medium | `$filename` after a JSON array import was always `-`. | 1 | Notify the chain of each file as the importer opens it. |
+
+All 46 matched Perl on stdout, files, exit and diagnostic presence on
+[78bd2a7](https://github.com/benbernard/RecordStream/tree/78bd2a753e1a6275c54610c8945538fb8fba1b19).
+Four still differ in diagnostic text. A separate low finding exposed
+real data loss when six object-valued pivot headings reused one temporary
+address. Retaining distinct references restores the six values. In
+`stream2table`, removing a top-level object before storing its row lets
+Perl reuse a freed address. With six identical objects, PP gave six
+columns in one row. Three XS decoders gave one column in each of six
+rows. Rust keeps six columns. The regression requires all six values
+and checks a retained nested reference separately for exact agreement.
+A non-ASCII graph title gave different PNG bytes but an independent
+comparison found the same decoded pixels.
+
+The reviewer ran 352 main cases and 119 follow-ups, exceeding the
+follow-up allowance of 80. They separated snippet trace lines from
+diagnostics after the first two sets and reprocessed the saved results.
+Some initial multiplex and SQLite probes were invalid. Corrected probes
+covered stdin and chained multiplex, plus SQLite with Unicode. Direct
+multiplex file arguments were untested. Four `--accumulate-right`
+commands produced no output in either engine. Six seeded chains used
+40 to 1,500 records across five transports. One still differs on an
+unmatched fuzzy CSV heading. Database servers, packet capture, other
+platforms and larger inputs were outside this round.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -719,8 +766,8 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Reviews ten through thirteen were replayed on `a4bb344`, `101edf1`,
-`72326c7` and `a592fda` respectively.
+Reviews ten through fourteen were replayed on `a4bb344`, `101edf1`,
+`72326c7`, `a592fda` and `78bd2a7` respectively.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -740,6 +787,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 11 | 47 | 27 | 119 |
 | 12 | 26 | 40 | 80 |
 | 13 | 54 | 20 | 86 |
+| 14 | 55 | 38 | 99 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes
