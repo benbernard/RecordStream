@@ -349,6 +349,9 @@ def driver_cases(tmp):
     log = '127.0.0.1 - - [01/Jan/2024:10:20:30 +0000] "GET / HTTP/1.1" 200 42 "a\\"b" "UA"\n'
     for flag, formats in (("--fast", "[qw(combined)]"), ("--strict", "['combined','common']")):
         yield Case("Apache format list " + flag, ["fromapache", flag, formats], log.encode())
+    for flag, formats in (("--strict", "['common']"), ("--fast", "['common','combined']")):
+        yield Case("Apache common first " + flag, ["fromapache", flag, formats], apache + b' "-" "unknown agent"\n')
+    yield Case("Apache unknown Woothee", ["fromapache", "--woothee"], apache + b' "-" "Moz (X; 3)"\n')
     for browser in ["DoCoMo/2.0 P03B(c500;TB;W24H16)", "Mozilla/5.0 (Windows NT 6.1; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/47.0.2526.111 Safari/537.36"]:
         yield Case("Woothee " + browser[:6], ["fromapache","--woothee"], apache+b' "-" "'+browser.encode()+b'"\n')
     yield Case("Apache combined trailer", ["fromapache"], apache+b' "-" "sample" trailing\n')
@@ -698,7 +701,7 @@ def main():
                 cases.append(case)
         if opts.group == "fuzz":
             from tests.fuzz_regressions import cases as reduced_cases
-            for case in reduced_cases(Case):
+            for case in reduced_cases(Case, tmp):
                 case.group = "fuzz"
                 cases.append(case)
         with ThreadPoolExecutor(opts.jobs) as pool:

@@ -167,15 +167,23 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
             return Ok(1);
         }
     }
-    if !ts
-        && command == "multiplex"
-        && flags
-            .iter()
-            .take_while(|arg| !arg.starts_with("recs-"))
-            .any(|arg| arg == "--")
-    {
-        eprintln!("Script not named recs-*: --");
-        return Ok(255);
+    if !ts && command == "multiplex" {
+        // Unknown options become the child script name under Perl's
+        // pass_through parser. Output file switches belong to --ts.
+        let mut it = flags.iter();
+        while let Some(flag) = it.next() {
+            match flag.as_str() {
+                "-1" | "--adjacent" | "--cube" => continue,
+                "--" | "-o" | "-O" | "--output-file-key" | "--output-file-eval" | "--lru" => {
+                    eprintln!("Script not named recs-*: {flag}");
+                    return Ok(255);
+                }
+                arg if !arg.starts_with('-') => break,
+                _ => {
+                    it.next();
+                }
+            }
+        }
     }
     if !ts
         && command == "multiplex"

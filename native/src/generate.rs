@@ -190,7 +190,17 @@ fn run_shell(
                 eprintln!("malformed JSON from generator");
                 return Ok(29);
             };
-            generated.insert(key.to_owned(), row.clone().into());
+            let resolved = crate::groups::canonical_key(key);
+            let fuzzy = resolved
+                .strip_prefix('@')
+                .map(|s| crate::expr::fuzzy(&generated, s));
+            let Some(slot) =
+                crate::expr::path_mut(&mut generated, fuzzy.as_deref().unwrap_or(resolved))
+            else {
+                eprintln!("Cannot assign generated keychain {key}");
+                return Ok(255);
+            };
+            *slot = row.clone().into();
             crate::value::write_row(out, &generated)?;
             out.write_all(b"\n")?;
         }

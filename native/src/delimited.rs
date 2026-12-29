@@ -310,10 +310,15 @@ fn output(args: &[String]) -> Option<Operation> {
             out.push(10);
             header = false;
         }
-        if let Err(e) = fields
-            .iter()
-            .try_for_each(|k| crate::groups::check_index(k, &row))
-        {
+        if let Err(e) = fields.iter().try_for_each(|k| {
+            crate::groups::check_index(k, &row)?;
+            // The first record bound the fields. A later missing
+            // parent gives an empty cell, but a scalar is an error.
+            if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+                crate::groups::container_exists(&row, k)?;
+            }
+            Ok::<(), std::io::Error>(())
+        }) {
             eprintln!("{e}");
             return Some(Flow::Exit(255));
         }

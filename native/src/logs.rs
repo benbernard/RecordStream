@@ -156,24 +156,30 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
                 row.insert("agent".into(), agent.into());
             }
         }
-        if let Some(req) = row.get("request") {
-            let format = format!(
-                "{}{}",
-                if row.contains_key("vhost") {
-                    "vhost_"
+        if let Some(request) = row
+            .get("request")
+            .and_then(|r| r.as_str())
+            .map(str::to_owned)
+        {
+            if !formats.is_empty() {
+                // The first matching format wins. A common-format
+                // parser consumes just the prefix of a combined log.
+                let (common, combined) = if row.contains_key("vhost") {
+                    ("vhost_common", "vhost_combined")
                 } else {
-                    ""
-                },
-                if row.contains_key("agent") {
-                    "combined"
-                } else {
-                    "common"
+                    ("common", "combined")
+                };
+                let Some(format) = formats
+                    .iter()
+                    .find(|s| *s == common || (*s == combined && row.contains_key("agent")))
+                else {
+                    return Some(Flow::Next);
+                };
+                if format == common {
+                    row.remove("referer");
+                    row.remove("agent");
                 }
-            );
-            if !formats.is_empty() && !formats.contains(&format) {
-                return Some(Flow::Next);
             }
-            let request = req.as_str()?.to_owned();
             if row.contains_key("vhost") && formats.is_empty() && !strict {
                 return Some(Flow::Next);
             }
@@ -199,7 +205,7 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
                 .and_then(|v| v.as_str())
                 .unwrap_or_default();
             let info = parser.parse(ua).unwrap_or_default();
-            let fields = Row::from([
+            let mut fields = Row::from([
                 ("name".into(), info.name.into()),
                 ("category".into(), info.category.into()),
                 ("os".into(), info.os.into()),
@@ -207,6 +213,11 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
                 ("vendor".into(), info.vendor.into()),
                 ("version".into(), info.version.into()),
             ]);
+            for value in fields.values_mut() {
+                if value.as_str() == Some("") {
+                    *value = "UNKNOWN".into();
+                }
+            }
             row.insert("woothee".into(), fields.into());
         }
         json(out, &row)

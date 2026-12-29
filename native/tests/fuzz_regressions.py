@@ -4,7 +4,7 @@ import json
 import shutil
 
 
-def cases(Case):
+def cases(Case, tmp):
     def case(args, data, description):
         return Case("review replay " + description, args, data.encode())
 
@@ -92,10 +92,26 @@ def cases(Case):
     yield case(["collate", "-k", "a/#-1", "-a", "count"], '{"a":[5]}\n', "invalid array index")
     for key in ("h/q", "l/#0"):
         yield case(["multiplex", "-k", key, "recs-xform", "{{z}}=1"], grouped, "multiplex nested " + key)
+    for key in ("p/q/r", "l/#1", "@ge"):
+        yield case(["generate", "--keychain", key, "\"echo '{\\\"get\\\":1}'\""], pair, "generate path " + key)
+    for i, flag in enumerate(("-o", "-O", "--output-file-key", "--output-file-eval", "--lru")):
+        # TS supports output files. Always contain those in the test directory.
+        path = str(tmp / f"multiplex-{i}.csv")
+        arg = "dest" if flag in ("-o", "--output-file-key") else "2" if flag == "--lru" else path
+        data = json.dumps({"x": "p", "h": 1, "dest": path}) + "\n"
+        yield case(["multiplex", "-k", "x", flag, arg, "recs-tocsv", "-k", "h"], data, "unknown multiplex flag " + flag)
+    yield case(["tocsv", "-k", "h/q"], grouped + '{"h":"str"}\n', "later scalar container")
     for op in ("grep", "xform", "eval"):
         for control in ("last", "next", "return undef"):
             yield case([op, control + " if {{a}}==2; {{z}}=1"], '{"a":1}\n{"a":2}\n{"a":3}\n', op + " " + control)
     yield case(["xform", "--post-snippet", 'print "post\\n"', "last if {{a}}==1"], pair, "last followed by post hook")
+    skip = "if({{a}}==2){next} {{z}}=1"
+    for j, stages in enumerate((
+        ["xform", "-B", "1", skip], ["assert", skip], ["annotate", "-k", "a", skip],
+        ["chain", "recs-xform", skip, "|", "recs-collate", "-a", "ct"],
+        ["multiplex", "-k", "b", "recs-xform", skip],
+    )):
+        yield case(stages, '{"a":1,"b":1}\n{"a":2,"b":1}\n{"a":3,"b":1}\n', f"next in stage {j}")
     for j, opts in enumerate((["-k", "h"], ["-k", "h/q"], ["-k", "x", "--no-bucket"])):
         yield case(["collate", *opts, "-a", "h/z=count"], grouped, f"colliding parent {j}")
     yield case(["collate", "-k", "h", "-a", "h/z=count"], '{"h":"a"}\n', "scalar parent")
