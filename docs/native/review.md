@@ -2775,6 +2775,46 @@ warnings and one whole-number spelling in a Perl snippet. We open
 record changed Perl's grouping of `2e15` after a comparison with 12.
 The native result stays the same for those records in either order.
 
+### Fifty-sixth independent review
+
+A new reviewer ran 399 initial comparisons and 78 follow-ups against
+[4270632](https://github.com/benbernard/RecordStream/tree/4270632324c58394e86db6436b550620d284335f)
+(SHA-256 `10a5e1259aa14639aebc462d5b5f76bf55010d5f93fc6eb9a462425e95e8e6b1`,
+seed 73471333). All 477 reported Rust, 131 also used a Perl worker and
+none timed out. The 105 standalone native expressions included 99
+distinct argument lists and ten error exits. The reviewer recorded 412
+TypeScript differences, including rejected wrapper options. In particular,
+TS `substream` rejects `--lang` and TS `annotate` takes `--keys`.
+
+**One high finding, no medium findings.** The previous medium finding
+did not recur in 25 new chains. In 16 cases an `annotate` followed by
+`substream` silently changed or dropped rows. In `kf/1`, after CSV input
+and annotation, an end predicate comparing points to 90 changed later
+rows from the same team. Totals were 30 and 40 instead of 105 and 65.
+
+[1bdac93](https://github.com/benbernard/RecordStream/tree/1bdac93c610c9951a6e253b93571094cd4186c13)
+uses the same tied-record reads for native substream predicates and
+filters. Converting a numeric string for a comparison no longer records
+an assignment for the rest of the group. A buffered consumer can still
+observe the end predicate's effects on ordinary records. Tests include
+both predicate boundaries, an intermediate filter, a per-group limit,
+CSV totals, missing timestamps, empty selectors and named input errors.
+
+The reviewer's TS invocation failed on the high finding. In a separate
+replay with the corrected flags, all three engines produced red 105
+(three rows) and blue 65 (two rows). TypeScript wrote the object fields
+in a different order. All 16 high examples now match Perl. The fixes
+also cover both trailing-comma examples, all three extra null timestamps,
+two delayed numeric conversions and the named-file error status.
+The error text for that last case still differs.
+
+Of 150 differences, **23 matched exactly, 31 were intended and 96
+remain open**. These include 86 differences in diagnostic text, nine
+whole-number spellings and one closed-pipe status. In the latter case,
+a small producer can finish before the reader closes its pipe. The
+debug replay returned 141 like Perl. The release replay returned 0.
+Both emitted the same three lines.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -2791,9 +2831,9 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Reviews ten through fifty-five were replayed on `a4bb344`, `101edf1`,
+Reviews ten through fifty-six were replayed on `a4bb344`, `101edf1`,
 `72326c7`, `a592fda`, `78bd2a7`, `33aa15a`, `c30d2a6`, `a0248a8`, `14fec1b`,
-`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5`, `aedd513`, `0cfb7eb`, `34f135c`, `aa6fd4d`, `8376d97`, `732465a`, `001f91f`, `35a9749`, `f564133`, `b9e0c60`, `8c1d696`, `6e0119f`, `04cc3c6`, `3def844`, `ffc46bd`, `6e7e168`, `1f00b84`, `279c059`, `15a6cac`, `969c4e6`, `6d66218`, `d3dd7cb` and `4270632` respectively.
+`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5`, `aedd513`, `0cfb7eb`, `34f135c`, `aa6fd4d`, `8376d97`, `732465a`, `001f91f`, `35a9749`, `f564133`, `b9e0c60`, `8c1d696`, `6e0119f`, `04cc3c6`, `3def844`, `ffc46bd`, `6e7e168`, `1f00b84`, `279c059`, `15a6cac`, `969c4e6`, `6d66218`, `d3dd7cb`, `4270632` and `1bdac93` respectively.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -2855,6 +2895,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 53 | 32 | 44 | 67 |
 | 54 | 24 | 30 | 71 |
 | 55 | 28 | 36 | 87 |
+| 56 | 23 | 31 | 96 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes
