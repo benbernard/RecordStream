@@ -14546,3 +14546,174 @@ id,command,at_review,replay,classification,reason
 32/g/18,chain,out,out,open bug,invalid input differs in failure output or status
 32/g/19,chain,out,match,fixed,matches on replay
 32/h/1,join,out,out,intended,order of remaining join records depends on the Perl hash seed
+33/a/15,fromapache,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/a/19,fromapache,out,out,open bug,invalid program or option differs in failure output or status
+33/a/20,fromapache,out,out,open bug,invalid program or option differs in failure output or status
+33/a/31,chain,out,out,open bug,invalid program or option differs in failure output or status
+33/a/33,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/a/38,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/a/39,chain,out,out,open bug,invalid program or option differs in failure output or status
+33/a/48,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/a/50,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/a/53,chain,out,match,fixed,matches on replay
+33/a/54,chain,out,match,fixed,matches on replay
+33/a/55,chain,out+rc+err,match,fixed,matches on replay
+33/a/58,chain,out,out,open bug,exception variable after a failed eval differs across stages
+33/b/22,fromcsv,out+err,out+err,intended,strip the UTF-8 byte order mark from a CSV header
+33/b/23,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/b/25,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/b/26,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/b/41,fromre,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/b/55,fromsplit,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/b/56,fromjsonarray,out,out,intended,emit Unicode text as UTF-8
+33/b/57,fromjsonarray,out,out,intended,emit Unicode text as UTF-8
+33/b/58,fromjsonarray,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/b/60,fromjsonarray,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/b/61,fromjsonarray,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/b/62,fromjsonarray,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/b/64,fromjsonarray,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/b/65,fromjsonarray,err,err,intended,valid UTF-8 output without a Perl wide character warning
+33/b/71,fromxml,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/c/1,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/c/2,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/c/3,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/c/4,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/c/5,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/c/6,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/c/7,sort,out+rc,out+rc,open bug,a root array index in a sort key succeeds as a hash field instead of failing
+33/c/8,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/c/10,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/c/12,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/c/15,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/c/27,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/c/28,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/c/35,collate,out,out,intended,same groups in a different order after regex expansion over hash keys
+33/c/41,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/c/43,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/c/44,decollate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/c/47,decollate,out+rc+err,out+rc+err,open bug,"the field named s in a deaggregator is accepted, Perl parses it as substitution"
+33/c/49,delta,out,out,intended,delta on references subtracts process-specific addresses
+33/c/65,totable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/c/66,totable,out,out,intended,"regex expansion follows Perl hash order, including process-specific reference labels"
+33/c/67,tocsv,out,out,intended,same output except process addresses in reference labels
+33/c/68,tocsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/c/69,tocsv,out,out,intended,same output except process addresses in reference labels
+33/c/71,tohtml,out,out,intended,same output except process addresses in reference labels
+33/c/72,tohtml,out,out,intended,same output except process addresses in reference labels
+33/c/82,topn,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/c/83,topn,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/c/84,normalizetime,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/d/1,xform,out,out,intended,adding zero to a reference returns a process-specific numeric address
+33/d/6,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/d/27,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/d/39,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/d/42,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/d/44,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/d/52,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/d/65,xform,out,out,intended,"use characters for matching, case mapping and length and output UTF-8"
+33/d/74,assert,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/d/75,eval,out,out,intended,same output except process addresses in reference labels
+33/d/76,eval,out,out,intended,same output except process addresses in reference labels
+33/d/81,annotate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/e/2,multiplex,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/e/4,multiplex,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/e/6,multiplex,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/e/7,multiplex,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/e/9,multiplex,rc,rc,open bug,invalid program or option differs in failure output or status
+33/e/10,multiplex,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/e/11,multiplex,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/e/12,multiplex,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/e/13,multiplex,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/e/18,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/e/20,generate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/e/22,generate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/e/23,generate,err,err,open bug,generate omits a diagnostic when the child command could not start
+33/e/24,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/e/25,sort,err,err,open bug,Perl attempts to open the option terminator as a filename and prints a warning
+33/e/27,totable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/e/28,grep,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/e/29,eval,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/e/31,SH,out,out,open bug,the percentile is printed as 79.0 instead of 79
+33/e/33,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/e/37,SH,err,err,intended,"head exits early, upstream Python may or may not see a broken pipe"
+33/e/39,xform,out+rc+err,out+rc+err,intended,"stop the reader on malformed UTF-8, earlier output can remain"
+33/e/40,sort,out+rc+err,out+rc+err,intended,"stop the reader on malformed UTF-8, earlier output can remain"
+33/e/41,totable,out+rc+err,out+rc+err,intended,"stop the reader on malformed UTF-8, earlier output can remain"
+33/e/42,collate,out+rc+err,out+rc+err,intended,"stop the reader on malformed UTF-8, earlier output can remain"
+33/e/43,grep,rc+err,rc+err,intended,"stop the reader on malformed UTF-8, earlier output can remain"
+33/e/44,topn,rc+err,rc+err,intended,"stop the reader on malformed UTF-8, earlier output can remain"
+33/e/45,fromcsv,out+rc+err,out+rc+err,intended,"stop the reader on malformed UTF-8, earlier output can remain"
+33/e/46,fromkv,out+rc+err,out+rc+err,intended,"stop the reader on malformed UTF-8, earlier output can remain"
+33/e/47,fromre,out+rc+err,out+rc+err,intended,"stop the reader on malformed UTF-8, earlier output can remain"
+33/e/48,fromsplit,out+rc+err,out+rc+err,intended,"stop the reader on malformed UTF-8, earlier output can remain"
+33/e/49,fromjsonarray,out+rc+err,out+rc+err,intended,"stop the reader on malformed UTF-8, earlier output can remain"
+33/e/50,fromapache,out+rc+err,out+rc+err,intended,"stop the reader on malformed UTF-8, earlier output can remain"
+33/e/51,fromxml,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/e/52,tocsv,out+rc+err,out+rc+err,intended,"stop the reader on malformed UTF-8, earlier output can remain"
+33/e/53,xform,out+rc+err,out+rc+err,intended,"stop the reader on malformed UTF-8, earlier output can remain"
+33/e/54,join,out+rc+err,out+rc+err,intended,"stop the reader on malformed UTF-8, earlier output can remain"
+33/e/55,SH,out+err,out+err,intended,"stop the reader on malformed UTF-8, earlier output can remain"
+33/e/56,SH,out+err,out+err,intended,"stop the reader on malformed UTF-8, earlier output can remain"
+33/e/57,xform,out+rc+err,out+rc+err,intended,"stop the reader on malformed UTF-8, earlier output can remain"
+33/e/58,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/e/59,sort,out,out,intended,sort decoded characters consistently for literal and escaped Unicode
+33/e/60,xform,out,out,intended,"use characters for matching, case mapping and length and output UTF-8"
+33/e/61,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/e/62,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/e/63,sort,out,out,intended,same output except process addresses in reference labels
+33/e/64,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/e/65,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/e/66,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/e/68,topn,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/e/69,fromsplit,out+rc,out+rc,open bug,invalid program or option differs in failure output or status
+33/e/71,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/e/72,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/f/1,chain,out,match,fixed,matches on replay
+33/f/2,chain,out,match,fixed,matches on replay
+33/f/3,chain,out,match,fixed,matches on replay
+33/f/4,chain,out,match,fixed,matches on replay
+33/f/5,chain,out,match,fixed,matches on replay
+33/f/6,chain,out,match,fixed,matches on replay
+33/f/7,chain,out,match,fixed,matches on replay
+33/f/8,chain,out,match,fixed,matches on replay
+33/f/9,chain,out,match,fixed,matches on replay
+33/f/11,chain,out,match,fixed,matches on replay
+33/f/12,chain,out,match,fixed,matches on replay
+33/f/13,chain,out+rc+err,match,fixed,matches on replay
+33/f/14,chain,out+rc+err,match,fixed,matches on replay
+33/f/16,chain,out+rc+err,match,fixed,matches on replay
+33/f/17,chain,out,match,fixed,matches on replay
+33/f/22,chain,out,out,open bug,Perl can share mutable references across records or stages that native copies
+33/f/24,chain,out,match,fixed,matches on replay
+33/f/25,chain,out,match,fixed,matches on replay
+33/f/32,chain,out,out,open bug,Perl can share mutable references across records or stages that native copies
+33/f/33,chain,out,out,open bug,Perl can share mutable references across records or stages that native copies
+33/f/34,chain,out,out,open bug,Perl can share mutable references across records or stages that native copies
+33/f/35,collate,out,out,intended,"mode tied for the highest frequency, winner varies with Perl hash order"
+33/f/37,collate,out,out,open bug,the percentile is printed as 79.0 instead of 79
+33/f/40,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/f/41,totable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/f/42,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/f/43,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/f/44,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/f/46,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/f/49,collate,out,out,intended,"mode tied for the highest frequency, winner varies with Perl hash order"
+33/f/51,chain,out,out,open bug,Perl can share mutable references across records or stages that native copies
+33/f/53,chain,out,out,open bug,a missing field read after annotate adds a null field in native
+33/f/56,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/f/57,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/f/63,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+33/f/64,xform,out,out,intended,same output except process addresses in reference labels
+33/g/2,chain,out,out,open bug,a missing field read after annotate adds a null field in native
+33/g/9,chain,out,out,open bug,Perl can share mutable references across records or stages that native copies
+33/g/10,chain,out+err,match,fixed,matches on replay
+33/g/12,chain,out+rc,match,fixed,matches on replay
+33/g/15,chain,out,match,fixed,matches on replay
+33/g/16,chain,out,match,fixed,matches on replay
+33/g/17,chain,out,match,fixed,matches on replay
+33/g/18,chain,out,match,fixed,matches on replay
+33/g/19,chain,out+rc+err,match,fixed,matches on replay
+33/g/20,chain,out,match,fixed,matches on replay
+33/g/21,chain,out+rc+err,match,fixed,matches on replay
+33/h/5,chain,out,match,fixed,matches on replay
+33/k/1,fromapache,out+rc+err,match,fixed,matches on replay

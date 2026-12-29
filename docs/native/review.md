@@ -1612,6 +1612,54 @@ stage can return success on the valid prefix, so check pipeline statuses.
 Some malformed commands exercised only diagnostics. One invalid argument was rejected by the test wrapper before reaching a CLI. External database
 servers, packet capture, feeds and other platforms were outside this round.
 
+### Thirty-third independent review
+
+A fresh reviewer compared [c9e87f5](https://github.com/benbernard/RecordStream/tree/c9e87f50e56733a09671c57c51e566d9b8b88aea)
+(SHA-256 `6f5a6f5bdb5344ae6c72cbde329e655fa8117c49c0a03a7c66dea74d9f5c9e73`)
+with Perl and TypeScript using seed 794595927. The reviewer saw the prior
+report, five recent commit subjects and the start of the Perl packaging
+header. The tests treated all three programs as black boxes. There were
+378 initial comparisons and 101 follow-ups, 21 above the requested follow-up
+limit. Of those 479 cases, 88 differed from Perl on output, files or exit
+status and 83 more differed only on stderr. TypeScript differed in 438
+cases plus six with stderr differences only.
+
+The reviewer reported **three medium issues and no high issues**. The
+earlier failures with strict Apache lines and nested record methods did
+not recur. The new issues involved distinct behavior in these same areas.
+
+| Cases | Finding | Change |
+|---|---|---|
+| 22 | Passing a Perl regex to a later filter could let every record through. Other objects became null or caused an error. | Keep Perl values in the interpreter. Native operators carry a private handle, including inside arrays and through sort or collate. |
+| 8 | A package variable could disappear when entering or leaving a grouped operation. | Share the interpreter with collate, multiplex, join and substream. Each multiplex group has a separate snippet package. |
+| 1 | Strict Apache rejected a custom layout. | Read the separator and field list, then run the supplied checker on candidate rows. Try later layouts when the checker rejects a row. |
+
+On [aedd513](https://github.com/benbernard/RecordStream/tree/aedd51342d3aad01923900135ecdcb4f2ce9e717)
+all 31 medium comparisons matched Perl on output, files, diagnostics
+and status. The original regex example now selects only the row
+containing `bb`. The focused suite passed 2,078 comparisons across
+four Perl JSON configurations. The original Perl suite passed all
+455 cases.
+
+Of 171 differences on the reviewed binary, 31 matched on replay,
+40 are intended differences and 100 remain open. The intended cases
+involve Unicode, process addresses, hash order including tied modes,
+and a race with the pipe closing after `head`. Among the open cases, 79
+concern diagnostic text and two concern missing warnings. Six others
+involve invalid programs or options. Six show copies of mutable
+references and two add a null key after `annotate`. Two percentiles
+print `79.0` instead of `79`. The other three involve `$@` after a failed
+`eval`, an array index on a root hash in `sort` and an unquoted field
+named `s` that Perl reads as a substitution in a deaggregator.
+
+The malformed UTF-8 probes included file lists, joins and pipelines. The
+reader stops with status 2. Streaming commands can already have written
+earlier records. An ordinary shell pipeline can report success from its
+last stage even if the reader failed. The reviewer also exercised SQLite
+and 4,000-row pipelines. Some invalid commands tested only diagnostics.
+Server databases, packet capture, live feeds, graphics, performance and
+other platforms were outside this review.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -1628,9 +1676,9 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Reviews ten through thirty-two were replayed on `a4bb344`, `101edf1`,
+Reviews ten through thirty-three were replayed on `a4bb344`, `101edf1`,
 `72326c7`, `a592fda`, `78bd2a7`, `33aa15a`, `c30d2a6`, `a0248a8`, `14fec1b`,
-`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929` and `c9e87f5` respectively.
+`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5` and `aedd513` respectively.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -1669,6 +1717,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 30 | 30 | 63 | 72 |
 | 31 | 34 | 42 | 107 |
 | 32 | 30 | 54 | 81 |
+| 33 | 31 | 40 | 100 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes
