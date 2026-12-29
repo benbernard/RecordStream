@@ -666,6 +666,12 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
         }
         if !ts && matches!(cmd[0].as_str(), "decollate" | "collate") {
             if let Some(code) = crate::arguments::registry_error(&cmd[0], &cmd[1..])? {
+                // Chain catches an unknown aggregator during construction.
+                // Arity errors already printed the specific entry's help.
+                if code == 255 {
+                    crate::help::show(&["chain".into(), "--help".into()])?;
+                    return Ok(1);
+                }
                 return Ok(code);
             }
         }
@@ -928,7 +934,7 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
     // In a row-at-a-time chain the last consumer has returned before
     // the next input row. Other operators can retain handles past EOF
     // (for instance in a sort run or a look-ahead window).
-    if args.split(|s| s == "|").all(|stage| {
+    let streaming = args.split(|s| s == "|").all(|stage| {
         matches!(
             stage.first().map(String::as_str),
             Some(
@@ -945,14 +951,15 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
         Stage::Script(r) => !r.has_window(),
         Stage::Ordered(_) => true,
         _ => false,
-    }) {
+    });
+    if streaming {
         perl.streaming();
     }
     segments.push_back(perl);
     if dry {
         return Ok(0);
     }
-    ChainPerl::running(segments, || {
+    ChainPerl::running(segments, streaming, || {
         crate::expr::in_chain(ts, || {
             for stage in &stages {
                 if let Stage::Script(r) = stage {

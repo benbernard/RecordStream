@@ -181,6 +181,9 @@ fn flatten(row: &mut Row, name: String, value: Value, depth: i32, sep: &str) -> 
         }
     }
     let name = crate::expr::flattened_name(name);
+    // The Perl setter compiles a key for each leaf, including a
+    // missing or null field, but never for a removed parent.
+    crate::expr::bind_chain_key(&name, &name);
     *crate::expr::path_mut(row, &name)? = value;
     Some(())
 }

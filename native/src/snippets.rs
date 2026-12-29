@@ -1432,20 +1432,27 @@ thread_local! {
     // become part of the annotation replayed for later members.
     static ANNOTATION_WRITES:std::cell::RefCell<HashMap<u64,Row>>=std::cell::RefCell::new(HashMap::new());
     static REVISIONS:std::cell::RefCell<Revisions>=std::cell::RefCell::new(HashMap::new());
+    static STREAMING:std::cell::Cell<bool>=const {std::cell::Cell::new(false)};
     static EPOCH:std::cell::Cell<u64>=const {std::cell::Cell::new(0)};
     static RUNNING: std::cell::RefCell<VecDeque<ChainPerl>>=const {std::cell::RefCell::new(VecDeque::new())};
     static SEGMENT: std::cell::RefCell<Option<ChainPerl>>=const { std::cell::RefCell::new(None) };
 }
 impl ChainPerl {
-    pub(crate) fn running<T>(segments: VecDeque<Self>, run: impl FnOnce() -> T) -> T {
+    pub(crate) fn running<T>(
+        segments: VecDeque<Self>,
+        streaming: bool,
+        run: impl FnOnce() -> T,
+    ) -> T {
         crate::value::RESOLVE.get_or_init(|| Self::operand);
         let prior = RUNNING.replace(segments);
+        let previous = STREAMING.replace(streaming);
         let revisions = REVISIONS.take();
         let annotations = ANNOTATION_WRITES.take();
         let result = run();
         ANNOTATION_WRITES.set(annotations);
         REVISIONS.set(revisions);
         drop(RUNNING.replace(prior));
+        STREAMING.set(previous);
         result
     }
     pub(crate) fn next_segment() {
@@ -1549,6 +1556,11 @@ impl ChainPerl {
         Ok(result.remove("value").unwrap_or_default())
     }
     pub(crate) fn next_record() {
+        // In a synchronous pipeline every alias of the previous input
+        // has been consumed. Retaining those revisions grows with input.
+        if STREAMING.get() && has_revisions() {
+            REVISIONS.with_borrow_mut(HashMap::clear);
+        }
         EPOCH.set(EPOCH.get().wrapping_add(1));
     }
     pub(crate) fn streaming(&self) {

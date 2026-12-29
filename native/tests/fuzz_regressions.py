@@ -1538,6 +1538,7 @@ def cases(Case, tmp):
     alias = ["recs-xform", "{{copy}}={{host}}"]
     raw_hash = ["recs-xform", "$r={%$r}"]
     for i, steps in enumerate([
+        ["recs-collate", "-a", "firstrec:lastrec", "|", "recs-xform", "1"],
         [*flat, "|", "recs-grep", "{{host}}"],
         [*flat, "|", "recs-eval", "{{host}}"],
         [*flat, "|", "recs-sort", "-k", "@host"],
