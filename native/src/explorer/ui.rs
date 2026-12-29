@@ -152,6 +152,7 @@ struct View {
     worker: Option<Job>,
     auxiliary: Option<Job>,
     running: Option<Running>,
+    navigation: Vec<K>,
     partial: V,
     page: Page,
     page_error: String,
@@ -190,6 +191,7 @@ impl View {
             worker: None,
             auxiliary: None,
             running: None,
+            navigation: vec![],
             partial: V::Null,
             page: Page::default(),
             page_error: String::new(),
@@ -202,6 +204,7 @@ impl View {
     }
 
     fn open(&mut self, modal: Modal) {
+        self.navigation.clear();
         self.auxiliary = None;
         self.modal = modal;
         self.selected = 0;
@@ -298,6 +301,7 @@ impl View {
     }
 
     fn reset_scroll(&mut self) {
+        self.navigation.clear();
         self.page = Page::default();
         self.page_error.clear();
         self.s["inspector"]["scrollOffset"] = 0.into();
@@ -416,10 +420,18 @@ impl View {
 
     fn stopped(&mut self, stage: &str, message: &str, cancelled: bool) {
         if !stage.is_empty() && !command::previewable(&self.s["stages"][stage]["config"]) {
-            // A previously failing program should require r for an unseen
-            // input too, even in a session created by this process.
+            // An explicit change at or above a failed command (including
+            // re-enabling it) can retry the original command on this input.
+            // The failure blocks ordinary navigation. A cancellation revokes
+            // consent, and a different input or fork requires a fresh r.
+            let key = self.approval_key(stage);
+            if cancelled {
+                self.consent.remove(&key);
+            } else {
+                self.consent
+                    .insert(key, self.s["stages"][stage]["config"].clone());
+            }
             self.guard_saved = true;
-            self.consent.remove(&self.approval_key(stage));
         }
         remember_failure(&mut self.s, stage, message, cancelled);
         self.running = None;
@@ -733,6 +745,9 @@ pub fn run(s: V, base: &Path, launch: Launch) -> io::Result<i32> {
             changed = true;
         }
         if changed {
+            if let Err(e) = view.apply_navigation(&mut screen) {
+                view.message = e.to_string();
+            }
             view.sync_page();
             if let Err(e) = view.save() {
                 view.message = format!("Save failed: {e}");

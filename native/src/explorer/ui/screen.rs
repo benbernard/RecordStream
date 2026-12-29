@@ -101,6 +101,35 @@ pub fn wrap(value: &str, w: usize) -> Vec<String> {
     rows
 }
 
+// Unlike help paragraphs, notices can contain paths with significant spaces.
+// Prefer a break between components and keep the final filename together.
+pub fn notice(value: &str, w: usize) -> Vec<String> {
+    let value = clean(value);
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    let mut used = 0;
+    for part in value.split_inclusive(['/', '\\']) {
+        if used > 0 && used + width(part) > w {
+            lines.push(std::mem::take(&mut line));
+            used = 0;
+        }
+        for g in part.graphemes(true) {
+            if used + width(g) > w {
+                // Line-end spaces disappear on capture or copy.
+                let spaces = line.len() - line.trim_end_matches(' ').len();
+                let spaces = if spaces == line.len() { 0 } else { spaces };
+                line.truncate(line.len() - spaces);
+                lines.push(std::mem::replace(&mut line, " ".repeat(spaces)));
+                used = spaces;
+            }
+            line.push_str(g);
+            used += width(g);
+        }
+    }
+    lines.push(line);
+    lines
+}
+
 #[derive(Default)]
 pub struct Screen {
     previous: Vec<String>,

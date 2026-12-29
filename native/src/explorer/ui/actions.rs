@@ -606,6 +606,67 @@ impl View {
         self.reset_scroll();
         self.refresh(false)
     }
+    // A fast Tab, h, c after submitting a stage should group by the last
+    // column. Before the first frame there is no column to select, and c
+    // on its own means copy. Defer only inspector gestures. Never deliver
+    // delayed keys to another panel or an editor opened by a quick action.
+    fn awaiting_output(&self, end: bool) -> bool {
+        self.worker.is_some()
+            && self.s["lastError"].is_null()
+            && (self.meta()["paged"] != true || end && self.partial["stageId"] == self.current())
+    }
+
+    fn defer_navigation(&mut self, code: K) -> bool {
+        let motion = matches!(
+            code,
+            K::Char('h' | 'j' | 'k' | 'l' | 't' | '[' | ']')
+                | K::Left
+                | K::Right
+                | K::Up
+                | K::Down
+                | K::Home
+                | K::End
+                | K::PageDown
+                | K::PageUp
+                | K::Enter
+        );
+        let action = !self.navigation.is_empty() && matches!(code, K::Char('c' | 's' | 'g' | 'F'));
+        if !(motion || action)
+            || (self.navigation.is_empty() && !self.awaiting_output(code == K::End))
+        {
+            return false;
+        }
+        if self.navigation.len() < 256 {
+            self.navigation.push(code);
+            self.message = "Waiting for output · Esc cancels navigation".into();
+        } else {
+            self.message = "Navigation buffer full · Esc cancels navigation".into();
+        }
+        true
+    }
+
+    pub(super) fn apply_navigation(&mut self, screen: &mut screen::Screen) -> io::Result<()> {
+        if self.navigation.is_empty() || self.awaiting_output(self.navigation.contains(&K::End)) {
+            return Ok(());
+        }
+        let keys = std::mem::take(&mut self.navigation);
+        self.message.clear();
+        if self.meta()["paged"] != true {
+            return Ok(());
+        }
+        for code in keys {
+            if self.modal != Main || !self.inspecting() {
+                break;
+            }
+            if code == K::Char('c') && self.field().is_none() {
+                self.message = "Highlight a table column with h or l first".into();
+                break;
+            }
+            self.key(code.into(), screen)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn key(&mut self, key: KeyEvent, screen: &mut screen::Screen) -> io::Result<bool> {
         let code = key.code;
         if key.modifiers.contains(KeyModifiers::ALT)
@@ -635,6 +696,10 @@ impl View {
         }
         let cursor = self.s["cursorStageId"].clone();
         let inspecting = self.inspecting();
+        if inspecting && !ctrl && self.defer_navigation(code) {
+            return Ok(true);
+        }
+        self.navigation.clear();
         match code {
             K::Char('q') => return Ok(false),
             K::Char('?') => self.open(Help),

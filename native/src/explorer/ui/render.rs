@@ -1005,7 +1005,17 @@ impl View {
         };
         lines.resize(h - 1, String::new());
         if !self.message.is_empty() {
-            lines[h - 2] = format!(" {}", self.message);
+            let mut message = screen::notice(&self.message, w - 1);
+            // Leave the heading and first rows visible even for an
+            // exceptionally long diagnostic. Preserve both ends.
+            let available = h.saturating_sub(6).max(3);
+            if message.len() > available {
+                message.splice(1..message.len() - available + 2, ["…".into()]);
+            }
+            let start = lines.len() - message.len();
+            for (line, text) in lines[start..].iter_mut().zip(message) {
+                *line = format!(" {text}");
+            }
         }
         lines.push(self.footer().into());
         lines

@@ -807,8 +807,10 @@ class Explorer(unittest.TestCase):
         self.see("keys-while-reading", "Keyboard Help", timeout=3)
         self.log("seconds to help", round(time.monotonic() - then, 3))
         self.resize(140, 43)
-        self.keys("Escape")
-        self.see("complete", "262144 records", "cached", "first", timeout=180)
+        # End can arrive while the sparse index only has its first page.
+        # Honor it when the last row is known, even after a resize.
+        self.keys("Escape", "End")
+        self.see("complete", "262144 records", "cached", "final", "262144/262144", timeout=180)
         self.log("seconds to index", round(time.monotonic() - started, 3))
         pid = self.tmux("display-message", "-p", "-t", "ui", "#{pane_pid}").strip()
         proc = Path("/proc") / pid / "status"
@@ -816,6 +818,8 @@ class Explorer(unittest.TestCase):
             peak = int(re.search(r"VmHWM:\s*(\d+)", proc.read_text()).group(1))
             self.log("peak KiB", peak)
             self.assertLess(peak, 256 * 1024)
+        self.keys("Home")
+        self.see("home", "1/262144", "first", absent=("final",))
         self.keys("End")
         self.see("last", "final", "262144/262144", timeout=4)
         self.quit()
@@ -2195,6 +2199,64 @@ class Explorer(unittest.TestCase):
         self.see("sample", "Input · 32 rows", "Sample uses -", "Output preview · 31 rows")
         self.keys("C-c")
         self.quit()
+
+
+    def test_inspect_while_waiting(self):
+        self.make_counter(wait=True)
+        self.start("-p", "!observe | sort -k name", "orders.csv")
+        self.see("start", "observe.*running", "sort.*stale")
+        self.wait_file("calls")
+        self.keys("Tab", "h", "c")
+        self.see("pending", "Waiting for output", absent=("copy request",))
+        (self.d / "ready").touch()
+        self.see("group", "Edit: collate", "Args.*-k price -a count", "Input · 3 rows")
+        self.keys("C-c")
+        self.see("back", "sort.*3 cached", "Column price")
+        self.keys("Tab", "k")
+        self.see("program", "2/3")
+        (self.d / "ready").unlink()
+        self.keys("r", "Tab", "End", "Enter")
+        self.wait_file("calls", "started\n" * 2)
+        self.see("navigate", "Waiting for output")
+        (self.d / "ready").touch()
+        self.see("detail", "Record #3", "Paris", "7")
+        self.keys("Escape", "Tab")
+        self.see("back-again", "observe.*3 cached")
+        (self.d / "ready").unlink()
+        self.keys("r", "Tab", "j", "l")
+        self.wait_file("calls", "started\n" * 3)
+        self.see("cancel-navigation", "Waiting for output")
+        self.keys("Escape", "Home", "Tab")
+        self.see("earlier", "1/3", "row 1/3")
+        (self.d / "ready").touch()
+        self.see("complete", "1/3", "sort.*3 cached", "row 1/3", absent=("Column name", "Waiting for output"))
+
+    def test_inspect_waiting_error(self):
+        self.make_counter(wait=True)
+        self.start("-p", "!observe | mistake", "orders.csv")
+        self.see("start", "observe.*running", "mistake.*stale")
+        self.keys("Tab", "j", "Enter")
+        self.see("pending", "Waiting for output")
+        (self.d / "ready").touch()
+        self.see("failed", "ERROR at stage 3", "Unknown operation", absent=("Waiting for output", "Record #"))
+        self.keys("e", "C-o", "topn", "Enter", "-n 2", "Enter")
+        self.see("fixed", "topn.*2 cached", "2 records", absent=("Record #", "Waiting for output"))
+
+
+    def test_save_under_long_tmpdir(self):
+        target = self.d / ("reports  and receipts—" * 5)
+        target.mkdir()
+        self.start("orders.csv", env=dict(TMPDIR=str(target)))
+        self.see("reader", "fromcsv", "東京")
+        self.keys("X", "End", "Enter")
+        s = self.see("saved-name", "Saved to", r"recs-pipeline-\S+\.sh", "fromcsv")
+        file, = target.glob("recs-pipeline-*.sh")
+        self.assertIn(file.name, s)
+        self.assertIn(str(file), s.replace("\n ", ""))
+        self.resize(211, 24)
+        self.see("whole-path", re.escape("Saved to " + str(file)))
+        self.keys("Tab")
+        self.see("back", "row 1/3", absent=("Saved to",))
 
 
 if __name__ == "__main__":
