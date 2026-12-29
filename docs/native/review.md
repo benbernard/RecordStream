@@ -2699,6 +2699,45 @@ addresses and reading file names with leading or trailing spaces literally.
 The reviewer did not exercise database servers, capture, live process lists,
 feeds, graphs, XML content, large files, performance or other platforms.
 
+### Fifty-fourth independent review
+
+A new reviewer ran 400 initial comparisons and 79 follow-ups against
+[6d66218](https://github.com/benbernard/RecordStream/tree/6d662185062e4307fbd6c05abb9b53be2d2a89b1)
+(SHA-256 `a12bc08409cad16ab2bbd075d54c0fe51fea2615a4f48d894d0e818f17be1896`,
+seed 40803026). All 479 reported Rust, 111 also used a Perl worker and
+none timed out. The 127 standalone native expressions included 12 errors.
+The reviewer counted 399 TypeScript differences excluding diagnostics
+and field order. Three early TypeScript smoke probes used the wrong
+wrapper syntax (`s/5`, `s/6`, `s/8`) and do not establish a TS difference.
+
+**One medium finding, no high findings.** The two previous medium
+findings passed fresh probes. In 18 new examples, reversing a comparison,
+using two fields, dividing or running a custom reducer could change how
+XS wrote a large integer. In one pipeline, grouping after division yielded
+sums of 0.25 and 5 where Perl gave 3.25 and 2.
+
+[d3dd7cb](https://github.com/benbernard/RecordStream/tree/d3dd7cbe760140c49c335a0155b7c4da5d55a8c4)
+tracks the effect of floating arithmetic on either operand, including
+when a stored integer reaches a Perl reducer. Division preserves the
+original integer spelling when Perl can divide exactly. The tests cover
+both operand orders and both built-in and snippet-based reducers.
+The broader suite caught a case where grouping a squared integer
+after a comparison emitted a number. The fix keeps the original digits
+for JSON and preserves Perl’s string type when grouping on that value.
+A long numeric string that wins a floating comparison can retain its
+quotes. Nested option errors now follow Perl's treatment of unknown
+arguments as filenames.
+
+Of 125 disagreements, **24 matched exactly, 30 were intended and 71
+remain open**. All 18 medium examples and six quoted extrema now match.
+The open cases comprise 66 differences in diagnostic wording, four
+whole-number or signed-zero spellings and one NaN sort position. We
+preserve significant digits and literal filenames, including `0`, and
+reject malformed UTF-8. A downstream command in a shell pipe can still
+exit successfully after its producer has rejected a record. In `kd/2`
+the consumer printed a count of 1 instead of 3. Check the producer's
+status too, for example with Bash's `set -o pipefail`.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -2715,9 +2754,9 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Reviews ten through fifty-three were replayed on `a4bb344`, `101edf1`,
+Reviews ten through fifty-four were replayed on `a4bb344`, `101edf1`,
 `72326c7`, `a592fda`, `78bd2a7`, `33aa15a`, `c30d2a6`, `a0248a8`, `14fec1b`,
-`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5`, `aedd513`, `0cfb7eb`, `34f135c`, `aa6fd4d`, `8376d97`, `732465a`, `001f91f`, `35a9749`, `f564133`, `b9e0c60`, `8c1d696`, `6e0119f`, `04cc3c6`, `3def844`, `ffc46bd`, `6e7e168`, `1f00b84`, `279c059`, `15a6cac`, `969c4e6` and `6d66218` respectively.
+`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5`, `aedd513`, `0cfb7eb`, `34f135c`, `aa6fd4d`, `8376d97`, `732465a`, `001f91f`, `35a9749`, `f564133`, `b9e0c60`, `8c1d696`, `6e0119f`, `04cc3c6`, `3def844`, `ffc46bd`, `6e7e168`, `1f00b84`, `279c059`, `15a6cac`, `969c4e6`, `6d66218` and `d3dd7cb` respectively.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -2777,6 +2816,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 51 | 24 | 48 | 107 |
 | 52 | 38 | 55 | 58 |
 | 53 | 32 | 44 | 67 |
+| 54 | 24 | 30 | 71 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes

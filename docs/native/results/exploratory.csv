@@ -18002,3 +18002,128 @@ id,command,at_review,replay,classification,reason
 53/kd/3,chain,out+rc+err,match,fixed,matches on replay
 53/kd/4,SH,out,match,fixed,matches on replay
 53/s/12,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/a/11,chain,out+rc,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/a/15,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/a/19,chain,out,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/a/26,chain,out+rc,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/a/28,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/a/38,multiplex,out+rc,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/a/39,multiplex,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/a/40,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/a/42,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/a/43,chain,out+rc,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/a/45,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/a/46,chain,out+rc,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/a/51,chain,out,out,intended,Perl hash order
+54/a/52,collate,out,out,intended,retain exact integer digits instead of rounding when calculating a result
+54/a/56,collate,out,match,fixed,matches on replay
+54/a/59,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/a/60,delta,out,out,intended,retain exact integer digits instead of rounding when calculating a result
+54/a/61,delta,out,out,intended,retain exact integer digits instead of rounding when calculating a result
+54/a/63,SH,out,out,intended,retain exact integer digits instead of rounding when calculating a result
+54/a/64,xform,out,out,open bug,whole number or signed zero spelling changes after numeric or string coercion
+54/a/65,grep,out,out,open bug,whole number or signed zero spelling changes after numeric or string coercion
+54/a/66,flatten,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/a/67,SH,out+err,out+err,intended,open file names literally rather than trim leading or trailing spaces
+54/a/68,sort,out,out,open bug,all values survive but the position of NaN in numeric sort differs from Perl
+54/a/69,xform,out+rc+err,out+rc+err,intended,reject malformed UTF-8 instead of passing invalid bytes
+54/a/70,sort,out+rc+err,out+rc+err,intended,reject malformed UTF-8 instead of passing invalid bytes
+54/a/71,collate,out+rc+err,out+rc+err,intended,reject malformed UTF-8 instead of passing invalid bytes
+54/a/72,fromsplit,out+rc+err,out+rc+err,intended,reject malformed UTF-8 instead of passing invalid bytes
+54/a/73,topn,rc+err,rc+err,intended,reject malformed UTF-8 instead of passing invalid bytes
+54/a/74,SH,out+rc+err,out+rc+err,intended,reject malformed UTF-8 instead of passing invalid bytes
+54/a/75,xform,out+err,out+err,intended,valid UTF-8 output or Unicode character semantics
+54/b/1,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/b/5,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/b/7,grep,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/b/41,eval,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/b/42,xform,out,out,intended,preserve the original integer rather than round its digits during division
+54/b/87,xform,out,out,intended,memory address
+54/b/90,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/b/102,grep,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/c/1,xform,out,out,intended,retain exact integer digits instead of rounding when calculating a result
+54/c/3,xform,out,out,intended,retain exact integer digits instead of rounding when calculating a result
+54/c/4,xform,out,out,intended,retain exact integer digits instead of rounding when calculating a result
+54/c/10,xform,out,out,open bug,whole number or signed zero spelling changes after numeric or string coercion
+54/c/55,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/c/60,xform,out,out,intended,retain exact integer digits instead of rounding when calculating a result
+54/c/89,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/c/90,grep,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/c/92,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/c/93,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/d/1,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/d/2,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/d/5,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/d/6,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/d/13,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/d/15,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/d/16,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/d/17,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/d/18,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/d/19,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/d/20,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/d/21,SH,out,out,intended,retain exact integer digits instead of rounding when calculating a result
+54/d/22,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/d/24,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/d/25,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/d/28,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/d/30,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/d/33,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/d/35,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/d/37,SH,out,out,intended,preserve a literal filename of 0 rather than substitute NONE
+54/d/39,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/d/41,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/d/45,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/d/48,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/d/49,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/e/25,tocsv,out,out,intended,Perl hash order
+54/e/26,tohtml,out,out,intended,memory address
+54/e/32,toptable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/e/36,togdgraph,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/e/38,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/e/39,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/e/40,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/e/48,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/e/51,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/e/55,join,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/e/56,join,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/e/57,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/e/58,topn,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/e/62,decollate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/ka/9,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/ka/10,SH,out,match,fixed,matches on replay
+54/ka/12,SH,out,match,fixed,matches on replay
+54/ka/14,chain,out,match,fixed,matches on replay
+54/ka/15,SH,out,match,fixed,matches on replay
+54/ka/16,SH,out,match,fixed,matches on replay
+54/ka/19,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/ka/20,SH,out,out,intended,Perl hash order
+54/ka/21,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/ka/22,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/ka/23,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+54/kb/7,SH,out,match,fixed,matches on replay
+54/kb/10,SH,out,match,fixed,matches on replay
+54/kb/12,chain,out,match,fixed,matches on replay
+54/kb/14,SH,out,out,intended,retain exact integer digits instead of rounding when calculating a result
+54/kb/15,SH,out,out,intended,retain exact integer digits instead of rounding when calculating a result
+54/kb/16,SH,out,match,fixed,matches on replay
+54/kb/17,SH,out,match,fixed,matches on replay
+54/kc/1,SH,out,match,fixed,matches on replay
+54/kc/2,SH,out,match,fixed,matches on replay
+54/kc/3,SH,out,match,fixed,matches on replay
+54/kc/4,SH,out,match,fixed,matches on replay
+54/kc/5,SH,out,match,fixed,matches on replay
+54/kc/6,SH,out,match,fixed,matches on replay
+54/kc/9,SH,out,match,fixed,matches on replay
+54/kc/13,SH,out,match,fixed,matches on replay
+54/kc/14,SH,out,match,fixed,matches on replay
+54/kd/1,SH,out+rc+err,out+rc+err,intended,reject malformed UTF-8 instead of passing invalid bytes
+54/kd/2,SH,out+err,out+err,intended,reject malformed UTF-8 instead of passing invalid bytes
+54/kd/3,SH,out+rc+err,out+rc+err,intended,reject malformed UTF-8 instead of passing invalid bytes
+54/kd/4,SH,out+err,out+err,intended,valid UTF-8 output or Unicode character semantics
+54/kd/5,SH,out,match,fixed,matches on replay
+54/kd/9,SH,out,out,open bug,whole number or signed zero spelling changes after numeric or string coercion
+54/kd/12,SH,out,match,fixed,matches on replay
+54/kd/14,SH,out,match,fixed,matches on replay
+54/kd/15,SH,out,match,fixed,matches on replay
+54/s/6,multiplex,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
