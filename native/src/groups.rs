@@ -284,14 +284,14 @@ pub fn container_exists(row: &Row, spec: &str) -> io::Result<bool> {
             None | Some(Value::Null) => return Ok(false),
             // KeySpec's compiled lookup treats a numeric # component as
             // an array subscript even when a hash has that literal key.
-            Some(Value::Object(_))
+            Some(Value::Object(_) | Value::Record(_))
                 if part
                     .strip_prefix('#')
                     .is_some_and(|i| !i.is_empty() && i.bytes().all(|b| b.is_ascii_digit())) =>
             {
                 return Err(io::Error::other("Not an ARRAY reference"))
             }
-            Some(Value::Object(map)) => map.get(part.as_ref()),
+            Some(Value::Object(map) | Value::Record(map)) => map.get(part.as_ref()),
             Some(Value::Array(arr)) => {
                 let Some(i) = part.strip_prefix('#').and_then(|i| i.parse::<usize>().ok()) else {
                     return Err(io::Error::other(format!(

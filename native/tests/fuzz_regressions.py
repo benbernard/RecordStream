@@ -1333,6 +1333,11 @@ def cases(Case, tmp):
     ]):
         yield case(["chain", *steps], '{"g":"u","n":3}\n{"g":"v","n":8}\n{"g":"u","n":5}\n',
                    f"review thirty two shared interpreter {i}")
+    for key in ("u/n=-n", "u/n=n,u/a"):
+        yield case(["chain", "recs-stream2table", "--field", "g", "|", "recs-sort", "-k", key,
+                    "|", "recs-eval", 'ref({{u}})." ".{{u}}->get("n")'],
+                   '{"g":"u","n":3,"a":2}\n{"g":"v","n":9}\n{"g":"u","n":5,"a":1}\n',
+                   "review thirty two sorted record types "+key)
     for agg, path in (("recs", "recs/#0"), ("lastrec", "lastrec"), ("firstrec", "firstrec")):
         yield case(["chain", "recs-collate", "-a", agg, "|", "recs-xform",
                     '{{f}}={{'+path+'}}->get("a")'], pair, f"review thirty one chain record {agg}")

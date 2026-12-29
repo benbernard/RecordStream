@@ -359,8 +359,11 @@ impl Sort {
             };
             let mut previous: Option<Row> = None;
             let mut visit = |entry: &Entry| -> io::Result<()> {
-                let mut row = crate::json::decode(&entry.2, false)
-                    .ok_or_else(|| io::Error::other("invalid sorted record"))?;
+                // Runs contain our own encoded rows. Restore nested record
+                // methods and comparison flags before the final key walk.
+                let mut row =
+                    crate::json::internal_input(true, || crate::json::decode(&entry.2, false))
+                        .ok_or_else(|| io::Error::other("invalid sorted record"))?;
                 if let Some(mut last) = previous.take() {
                     for (i, field) in fields.iter().enumerate() {
                         let get = |row: &mut Row| -> io::Result<crate::value::Value> {
