@@ -326,13 +326,20 @@ fn delta(args: &[String]) -> Option<Operation> {
     if fields.is_empty() {
         return None;
     }
-    let mut previous: Option<Row> = None;
-    Some(records(move |mut row, out| {
+    let mut previous: Option<(Row, Option<u64>)> = None;
+    Some(Box::new(move |line, out| {
+        let Some(data) = line else {
+            return Some(Flow::Next);
+        };
+        let mut row = decode(data, false)?;
         if previous.is_none() {
             fields = crate::groups::select(&fields.join(","), &mut row).ok()?;
             bind_group_names(&mut fields, &mut row)?;
         }
-        if let Some(mut last) = previous.take() {
+        if let Some((mut last, id)) = previous.take() {
+            if id.is_some() {
+                crate::snippets::consume_revision(&mut last, id);
+            }
             for k in &fields {
                 let next = crate::expr::path_mut(&mut row, k)?;
                 let old = crate::expr::path_mut(&mut last, k)?;
@@ -348,7 +355,7 @@ fn delta(args: &[String]) -> Option<Operation> {
             }
             json(out, &last)?;
         }
-        previous = Some(row);
+        previous = Some((row, crate::json::row_id(data)));
         Some(Flow::Next)
     }))
 }
@@ -662,10 +669,23 @@ fn pivot(args: &[String]) -> Option<Operation> {
             } else {
                 Value::Record(row)
             };
+            let cell = if let Some(id) = crate::json::row_id(data) {
+                Value::Shared(id, Box::new(cell))
+            } else {
+                cell
+            };
             rows[*n].insert(name, cell);
             *n += 1;
         } else {
-            for row in rows.drain(..) {
+            for mut row in rows.drain(..) {
+                if crate::snippets::has_revisions() {
+                    crate::snippets::refresh_row(&mut row, None);
+                    if !is_spec {
+                        for value in row.values_mut() {
+                            value.as_object_mut()?.remove(&k);
+                        }
+                    }
+                }
                 json(out, &row)?;
             }
         }
@@ -1020,7 +1040,7 @@ fn join(args: &[String]) -> Option<Operation> {
         if js && !lookup.contains_key(&k) {
             insertion_order.push(k.clone());
         }
-        if !ts && crate::snippets::ChainPerl::current().is_some() {
+        if !ts && (program.is_some() || crate::snippets::ChainPerl::current().is_some()) {
             Value::share_fields(&mut row, true);
         }
         lookup.entry(k).or_default().push(row);
@@ -1031,7 +1051,13 @@ fn join(args: &[String]) -> Option<Operation> {
             let mut row = decode(line, false)?;
             let k = group(&mut row, &input)?;
             if let Some(matches) = lookup.get_mut(&k) {
-                if matches.len() > 1 && !ts && crate::value::is_intermediate() {
+                if matches.len() > 1
+                    && !ts
+                    && (program.is_some() || crate::value::is_intermediate())
+                {
+                    if program.is_some() {
+                        crate::snippets::ChainPerl::next_record();
+                    }
                     Value::share_fields(&mut row, false);
                 }
                 for item in matches {

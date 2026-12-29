@@ -214,6 +214,12 @@ pub struct Bulk {
     file: Option<String>,
 }
 impl Bulk {
+    pub fn retains_values(&self) -> bool {
+        match &self.kind {
+            Kind::Group(a) => a.retains_values(),
+            _ => true,
+        }
+    }
     pub fn flat_sort(&self) -> bool {
         matches!(&self.kind,Kind::Sort(s) if s.flat_keys())
     }

@@ -987,7 +987,7 @@ impl Worker {
     // between replies without consuming a queued request as an RPC reply.
     fn prime(
         &mut self,
-        rows: &VecDeque<(Row, String)>,
+        rows: &VecDeque<(Row, String, Option<u64>)>,
         line: u64,
         transform: bool,
     ) -> io::Result<()> {
@@ -1000,7 +1000,7 @@ impl Worker {
             buf.push(b'[');
         }
         let mut count = 0;
-        for (i, (record, name)) in rows.iter().enumerate() {
+        for (i, (record, name, _)) in rows.iter().enumerate() {
             let mut q = Row::from([
                 ("phase".into(), "code".into()),
                 ("line".into(), (line + i as u64 + 1).into()),
@@ -1366,6 +1366,33 @@ pub(crate) fn refresh_row(row: &mut Row, id: Option<u64>) {
         }
     });
 }
+// A delta stage owns its previous row only until the next input.
+pub(crate) fn consume_revision(row: &mut Row, id: Option<u64>) {
+    refresh_row(row, id);
+    fn discard(v: &Value, map: &mut Revisions) {
+        if let Value::Shared(id, _) = v {
+            map.remove(id);
+        }
+        if let Some(fields) = v.as_object() {
+            for field in fields.values() {
+                discard(field, map)
+            }
+        }
+        if let Some(values) = v.as_array() {
+            for value in values {
+                discard(value, map)
+            }
+        }
+    }
+    REVISIONS.with_borrow_mut(|map| {
+        if let Some(id) = id {
+            map.remove(&id);
+        }
+        for field in row.values() {
+            discard(field, map)
+        }
+    });
+}
 pub(crate) fn has_revisions() -> bool {
     REVISIONS.with_borrow(|m| !m.is_empty())
 }
@@ -1476,7 +1503,7 @@ pub struct Runner {
     input_id: Option<u64>,
     pub(crate) rejected: Option<Row>,
     before: VecDeque<Row>,
-    pending: VecDeque<(Row, String)>,
+    pending: VecDeque<(Row, String, Option<u64>)>,
     line: u64,
     cache: HashMap<Vec<String>, Row>,
     group_keys: crate::groups::RecordKeys,
@@ -1587,7 +1614,7 @@ impl Runner {
         result
     }
     pub fn push_frame(&mut self, row: Row, id: Option<u64>, out: &mut Vec<u8>) -> io::Result<()> {
-        if self.options.language == Language::Perl && self.options.after == 0 {
+        if self.options.language == Language::Perl {
             self.input_id = id;
         }
         self.push(row, out)
@@ -1603,7 +1630,7 @@ impl Runner {
             .source
             .as_ref()
             .map_or_else(|| "-".into(), |s| s.borrow().clone());
-        self.pending.push_back((row, name));
+        self.pending.push_back((row, name, self.input_id.take()));
         self.drain(false, out)?;
         Ok(())
     }
@@ -1612,6 +1639,11 @@ impl Runner {
         if !self.options.post.is_empty() {
             self.evaluate(&Row::new(), "-", "post", out)?;
             self.drain(true, out)?;
+        }
+        if self.buffered {
+            self.vm
+                .borrow_mut()
+                .exchange(&Row::from([("snapshot".into(), true.into())]))?;
         }
         if self.scope > 0 && matches!(self.options.language, Language::Perl | Language::Javascript)
         {
@@ -1703,6 +1735,11 @@ impl Runner {
                 context.insert("buffered".into(), true.into());
             }
         }
+        if o.mode == "xform" && o.language == Language::Perl && phase == "code" {
+            if let Some(key) = &o.filename {
+                context.insert("window_filename".into(), key.clone().into());
+            }
+        }
         if self.linked {
             context.insert("linked".into(), true.into());
         }
@@ -1710,9 +1747,6 @@ impl Runner {
         if o.mode == "xform" && (o.language != Language::Perl || o.before > 0 || o.after > 0) {
             if o.language == Language::Perl && !o.typescript && phase == "code" {
                 context.insert("window_before".into(), o.before.into());
-                if let Some(key) = &o.filename {
-                    context.insert("window_filename".into(), key.clone().into());
-                }
             } else {
                 context.insert(
                     "before".into(),
@@ -1725,7 +1759,14 @@ impl Runner {
                     self.pending
                         .iter()
                         .take(o.after)
-                        .map(|(r, _)| Value::Object(r.clone()))
+                        .map(|(r, _, id)| {
+                            let v = Value::Object(r.clone());
+                            if let Some(id) = id {
+                                Value::Shared(*id, Box::new(v))
+                            } else {
+                                v
+                            }
+                        })
                         .collect(),
                 ),
             );
@@ -1967,10 +2008,10 @@ impl Runner {
         let inserted = objects(result.remove("input"));
         if o.mode == "xform" && o.language == Language::Perl && o.after > 0 && phase == "code" {
             self.pending
-                .extend(inserted.into_iter().map(|r| (r, filename.into())));
+                .extend(inserted.into_iter().map(|r| (r, filename.into(), None)));
         } else {
             for r in inserted.into_iter().rev() {
-                self.pending.push_front((r, filename.into()));
+                self.pending.push_front((r, filename.into(), None));
             }
         }
         Ok(())
@@ -1982,7 +2023,8 @@ impl Runner {
             0
         };
         while self.pending.len() > after {
-            let (row, file) = self.pending.pop_front().unwrap();
+            let (row, file, id) = self.pending.pop_front().unwrap();
+            self.input_id = id;
             // With Perl lookahead the implicit filename belongs to the
             // most recent read, including while draining the last window.
             let file = if self.options.mode == "xform"
@@ -1991,7 +2033,7 @@ impl Runner {
             {
                 self.pending
                     .back()
-                    .map(|(_, name)| name.clone())
+                    .map(|(_, name, _)| name.clone())
                     .unwrap_or(file)
             } else {
                 file
@@ -2019,6 +2061,7 @@ impl Runner {
         let child_input =
             o.language == Language::Perl && (o.mode == "generate" || SharedInput::needed(&o.code));
         let batch = !child_input
+            && o.filename.is_none()
             && matches!(o.mode.as_str(), "grep" | "xform" | "eval")
             && o.before == 0
             && o.after == 0
@@ -2118,7 +2161,7 @@ impl Runner {
                 let Some(row) = crate::json::decode(&line, false) else {
                     return Ok(crate::json::invalid(&line, false));
                 };
-                self.pending.push_back((row, name.clone()));
+                self.pending.push_back((row, name.clone(), None));
                 if batch && self.line > 0 {
                     let mut used = 0;
                     for next in input.buffer().split_inclusive(|&c| c == 10).take(31) {
@@ -2128,7 +2171,7 @@ impl Runner {
                         let Some(row) = crate::json::decode(next, false) else {
                             break;
                         };
-                        self.pending.push_back((row, name.clone()));
+                        self.pending.push_back((row, name.clone(), None));
                         used += next.len();
                     }
                     input.consume(used);

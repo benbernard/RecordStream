@@ -489,6 +489,7 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
         return Ok(1);
     }
     let mut stages = vec![];
+    let mut delayed = Vec::new();
     // Every directly connected Perl operation observes the same input
     // reader. A shell stage starts a new segment whose input is stdin.
     let source = Rc::new(RefCell::new(if ts { "-" } else { "NONE" }.to_owned()));
@@ -691,6 +692,15 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
                     match Stage::try_parse(cmd) {
                         Err(error)
                             if !ts
+                                && cmd[0] == "generate"
+                                && error.to_string().starts_with("Compilation error:") =>
+                        {
+                            eprintln!("{error}");
+                            crate::help::show(&["generate".into(), "--help".into()])?;
+                            Err(crate::status_error(1))
+                        }
+                        Err(error)
+                            if !ts
                                 && cmd[0] == "xform"
                                 && error.to_string().starts_with("Compilation error:") =>
                         {
@@ -750,6 +760,9 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
             Stage::Bulk(op) if defer => Stage::Deferred(op, spooled_tempfile(SPOOL)),
             stage => stage,
         };
+        if !ts && matches!(cmd[0].as_str(), "stream2table" | "delta") {
+            delayed.push(stages.len());
+        }
         stages.push(match key {
             Some(field) => Stage::Annotated(Box::new(stage), current.clone(), field),
             None => stage,
@@ -759,13 +772,17 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
     // A flat sort can rearrange these records without opening a container.
     let mut linked = false;
     let mut buffered = false;
-    for stage in stages.iter_mut().rev() {
+    for (index, stage) in stages.iter_mut().enumerate().rev() {
         linked = match stage {
             Stage::Script(r) => r.link(linked, buffered),
             Stage::Deferred(b, _) if b.flat_sort() => linked,
             _ => false,
         };
-        buffered = matches!(stage, Stage::Deferred(..) | Stage::Bulk(_));
+        buffered = match stage {
+            Stage::Deferred(..) => true,
+            Stage::Bulk(op) => op.retains_values(),
+            _ => delayed.contains(&index),
+        };
     }
     // In a row-at-a-time chain the last consumer has returned before
     // the next input row. Other operators can retain handles past EOF

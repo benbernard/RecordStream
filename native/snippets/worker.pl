@@ -59,6 +59,18 @@ fieldhash my %published;
 our ($buffered,%revisions);
 my $message_number;
 my ($next_id,%retained,%batch,$batch_id);
+# Keep lookup by wire ID weak. A user variable or a context window can
+# hold a row past its original epoch, but the registry must not do so.
+my (%live,$sweep);
+sub remember_ref {
+    my ($tag,$v)=@_;
+    $live{$tag}=$v;
+    Scalar::Util::weaken($live{$tag});
+    if (++$sweep > 256 && $sweep*2 > keys %live) {
+        delete @live{grep { !defined $live{$_} } keys %live};
+        $sweep=0;
+    }
+}
 sub record_paths {
     my ($v,$path,$paths,$active,$aliases) = @_;
     return unless ref $v;
@@ -70,6 +82,7 @@ sub record_paths {
     if ($aliases) {
         my $tag=$identity{$v} //= 2 * ++$next_id + 1;
         push @$aliases,[$tag,@$path];
+        remember_ref($tag,$v) if $tag % 2 && !defined $live{$tag};
         if ($buffered) {
             # Only a value emitted in a previous reply can require a
             # correction to a buffered record. Repeated paths in one
@@ -686,6 +699,20 @@ while(1){
         send_result({printed=>take_output()});
         next;
     }
+    if (exists $q->{snapshot}) {
+        # Send surviving references once more after the user's last
+        # snippet. It may have modified a globally stored row without
+        # explicitly returning it a second time.
+        my @live=map { Hash::Util::FieldHash::id_2obj($_) } keys %published;
+        my (@records,@aliases);
+        for my $i (0..$#live) {
+            record_paths($live[$i],['history',$i],\@records,{},\@aliases);
+        }
+        local $RecsStageJSON::carry=1;
+        send_result({history=>\@live,revisions=>[map {$_->[0]} @aliases],
+                     record_paths=>\@records,shared_paths=>\@aliases});
+        next;
+    }
     if(my $id=$q->{release}){
         delete $windows{$id};
         delete $scopes{$id};
@@ -782,7 +809,9 @@ while(1){
                 $slot=ref($$slot) eq 'ARRAY' ? \($$slot->[$k]) : \($$slot->{$k});
             }
             next unless ref $$slot;
-            if (exists $retained{$id} || $id % 4 == 0) {
+            if (defined $live{$id}) {
+                $$slot=$live{$id};
+            } elsif (exists $retained{$id} || $id % 4 == 0) {
                 $$slot=$retained{$id} //= $$slot;
             } else {
                 $$slot=$batch{$id} //= $$slot;
@@ -804,7 +833,7 @@ while(1){
         }
         $q->{before}=[@{$window->{before}}];
         $history=[@{$window->{before}}] if $q->{buffered};
-        $q->{after}=[@$next];
+        $q->{after}=[@$next[0..$#{$q->{after}}]];
     }
     if (!$sdk && $mode eq 'xform') {
         for my $neighbor (@{$q->{before} || []}, @{$q->{after} || []}) {
@@ -854,11 +883,13 @@ while(1){
         pop @{$window->{before}} if @{$window->{before}} > $q->{window_before};
         # The records already read for lookahead precede push_input.
         push @{$window->{after}},@inputs if @inputs;
-        if (defined $q->{window_filename}) {
-            for my $v ($suppress ? () : ref($result) eq 'ARRAY' ? @$result : ($result), @outputs) {
-                next unless ref($v) eq 'HASH' || ref($v) eq 'App::RecordStream::Record';
-                ${App::RecordStream::KeySpec::find_key($v,$q->{window_filename})}=$q->{filename};
-            }
+    }
+    # A filename is attached when a row is pushed. A user variable
+    # can still point to the very same row on subsequent calls.
+    if (defined $q->{window_filename}) {
+        for my $v ($suppress ? () : ref($result) eq 'ARRAY' ? @$result : ($result), @outputs) {
+            next unless ref($v) eq 'HASH' || ref($v) eq 'App::RecordStream::Record';
+            ${App::RecordStream::KeySpec::find_key($v,$q->{window_filename})}=$q->{filename};
         }
     }
     $printed=take_output();

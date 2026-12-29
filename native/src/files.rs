@@ -141,10 +141,17 @@ pub fn delimited(args: &[String], out: &mut impl Write) -> io::Result<Option<i32
             "--header" | "--strict" => options.push(s.clone()),
             "-f" | "--field" | "--keys" | "--key" | "-k" | "-d" | "--delim" | "--quote"
             | "--escape" => {
-                options.push(s.clone());
                 let Some(arg) = it.next() else {
+                    // Getopt::Long leaves a valueless option in ARGV.
+                    if args[0] == "fromcsv"
+                        && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default()
+                    {
+                        files.push(s.clone());
+                        break;
+                    }
                     return Ok(None);
                 };
+                options.push(s.clone());
                 options.push(arg.clone());
             }
             _ if s == "-"

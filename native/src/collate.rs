@@ -1291,6 +1291,7 @@ impl Cell {
         n: u64,
         id: u64,
         fields: [Option<&str>; 2],
+        evaluated: Option<Value>,
     ) -> io::Result<()> {
         use Op::*;
         if let Some(inner) = &f.inner {
@@ -1361,6 +1362,7 @@ impl Cell {
                                 state.count,
                                 id,
                                 [Some(key), name],
+                                None,
                             )
                         };
                         if let Some(re) = second {
@@ -1382,6 +1384,7 @@ impl Cell {
                 self.observations,
                 id,
                 fields,
+                None,
             );
         }
         if f.op == Count {
@@ -1429,7 +1432,9 @@ impl Cell {
                 Value::Shared(id, Box::new(value))
             }
         };
-        let x = if matches!(f.x, Input::Record) {
+        let x = if let Some(value) = evaluated {
+            std::borrow::Cow::Owned(value)
+        } else if matches!(f.x, Input::Record) {
             std::borrow::Cow::Owned(snapshot())
         } else if f.op == Inject {
             std::borrow::Cow::Borrowed(&Value::Null)
@@ -2047,8 +2052,61 @@ impl Bucket {
             if self.count == 1 {
                 self.state.resize_with(plan.functions.len(), Cell::default)
             }
+            // A Perl valuation can change the record seen by later
+            // aggregators. A record already selected by an earlier
+            // aggregate is a reference to that same row.
+            let mut current = std::borrow::Cow::Borrowed(row);
+            let mut selected = false;
+            let mut assigned = false;
             for (f, state) in plan.functions.iter().zip(&mut self.state) {
-                state.update(f, row, self.count, id, [None; 2])?
+                let evaluated = match &f.x {
+                    Input::Snippet(vm)
+                        if f.inner.is_none()
+                            && f.script.is_none()
+                            && !matches!(f.op, Op::Constant | Op::Count | Op::Inject)
+                            && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() =>
+                    {
+                        let (value, changed) = vm.borrow_mut().apply_with_record(
+                            "code",
+                            &current,
+                            &Value::Null,
+                            &Value::Null,
+                        )?;
+                        if let Some(changed) = changed {
+                            current = std::borrow::Cow::Owned(changed);
+                            assigned = true;
+                        }
+                        Some(value)
+                    }
+                    _ => None,
+                };
+                state.update(f, &current, self.count, id, [None; 2], evaluated)?;
+                if matches!(f.x, Input::Record) || matches!(f.op, Op::MinRow | Op::MaxRow) {
+                    selected = true;
+                }
+            }
+            if assigned {
+                if let Some((_, last)) = self.history.back_mut() {
+                    last.clone_from(&current);
+                }
+                if selected {
+                    for cell in &mut self.state {
+                        for value in [
+                            Some(&mut cell.value),
+                            Some(&mut cell.chosen),
+                            cell.values.last_mut(),
+                        ]
+                        .into_iter()
+                        .flatten()
+                        {
+                            if let Value::Shared(source, record) = value {
+                                if id == *source {
+                                    **record = Value::Record(current.clone().into_owned());
+                                }
+                            }
+                        }
+                    }
+                }
             }
             if plan.incremental {
                 self.emit(plan, out)?
@@ -2181,8 +2239,28 @@ pub struct Aggregate {
     cube: bool,
     bound: bool,
     record_keys: Vec<String>,
+    mutable_valuations: bool,
 }
 impl Aggregate {
+    pub fn retains_values(&self) -> bool {
+        self.plan.originals
+            || !self.levels.is_empty()
+            || self.plan.functions.iter().any(|f| {
+                matches!(
+                    f.op,
+                    Op::MinRow
+                        | Op::MaxRow
+                        | Op::Min
+                        | Op::Max
+                        | Op::First
+                        | Op::Last
+                        | Op::Array
+                        | Op::Unique
+                        | Op::Nested
+                        | Op::ToKeys
+                )
+            })
+    }
     pub fn multiplex(opts: &[String]) -> Option<Self> {
         let mut i = 0;
         let mut clump = vec![];
@@ -2430,6 +2508,12 @@ impl Aggregate {
                     }
                 }
             }
+            self.mutable_valuations = retain
+                && self
+                    .plan
+                    .functions
+                    .iter()
+                    .any(|f| matches!(f.x, Input::Snippet(_)));
             self.bound = true;
         }
         for key in &self.record_keys {
@@ -2445,7 +2529,7 @@ impl Aggregate {
         // through multiple cube levels. Retain its identity in a chain.
         let id = if let Some(source) = source {
             source
-        } else if crate::value::is_intermediate() {
+        } else if self.mutable_valuations || crate::value::is_intermediate() {
             Value::new_id(self.plan.originals || self.cube)
         } else {
             0
@@ -2477,7 +2561,8 @@ mod tests {
                         ("ta".into(), Value::from(n)),
                         ("tb".into(), Value::from(4 - n)),
                     ]);
-                    cell.update(&plan, &row, n, 0, [Some(key), None]).unwrap();
+                    cell.update(&plan, &row, n, 0, [Some(key), None], None)
+                        .unwrap();
                 }
                 let wanted = Row::from([
                     ("ta".into(), Value::from(expected)),

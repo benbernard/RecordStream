@@ -1416,6 +1416,29 @@ def cases(Case, tmp):
          "$_->{t}++ for @{{recs}}", "|", "recs-sort", "-k", "g,h/v"],
     ]):
         yield case(["chain", *steps], shared, f"review thirty eight aggregate aliases {i}")
+    yield case(["xform", "-A", "2", 'push_input({n=>20},{n=>21}) if {{n}}==1; {{nx}}=[map {$_->{n}} @$A]'],
+               history, "review thirty eight cap extra inserted lookahead")
+    yield case(["xform", "--fk", "file", 'our $prev; {{p}}=$prev->{file} if $prev; $prev=$r', str(fk_data)],
+               history, "review thirty eight annotation outside window")
+    yield case(["fromcsv", "--delim"], history, "review thirty eight incomplete CSV option")
+    yield case(["collate", "-a", "recs", "-A", 'x=uconcat(",",<<$r->{n}++>>)'], history,
+               "review thirty eight aggregate mutation")
+    yield case(["chain", "recs-generate", "--passthrough", 'echo "oops"', "|", "recs-collate", "-a", "recs"],
+               history, "review thirty eight generate compile failure")
+    for i, steps in enumerate([
+        [*edit, "|", "recs-xform", "-A", "1", "{{s}}=1"],
+        [*edit, "|", "recs-stream2table", "--field", "n"],
+        ["recs-xform", "-B", "1", "$B->[0]{n}=0 if @$B", "|", "recs-delta", "-k", "n"],
+        ["recs-xform", 'our @h; $_->{later}++ for @h; push @h,$r; {{later}}=0', "|", "recs-sort", "-k", "n=n"],
+    ]):
+        yield case(["chain", *steps], history, f"review thirty eight held rows {i}")
+    for i, code in enumerate(["push @{$d->{m}{items}},$i->{a}[0]", "$d->{m}{hits}++; $d->{p}=$i->{a}[0]"]):
+        yield case(["join", "--operation", code, "g", "g", str(reference_db)], shared,
+                   f"review thirty eight join accumulates edits {i}")
+    double_db = tmp / "double-db.jsonl"
+    double_db.write_text('{"g":"a","z":1}\n{"g":"a","z":2}\n')
+    yield case(["join", "--operation", "$i->{h}{v}++; $d->{n}=$i->{h}{v}", "g", "g", str(double_db)], shared,
+               "review thirty eight shared input in join")
     for i, tail in enumerate([
         ["recs-collate", "-k", "lastrec", "-a", "ct"],
         ["recs-topn", "-k", "lastrec", "-n", "1"],
