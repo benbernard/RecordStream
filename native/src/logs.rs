@@ -103,6 +103,7 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
         _ => return None,
     };
     let re = Regex::new(re).ok()?;
+    let whitespace = strict.then(|| Regex::new(r"[ \t\r\n\x0B\x0C]+").unwrap());
     let parser = woothee.then(woothee::parser::Parser::new);
     Some(Box::new(move |data, out| {
         let Some(line) = data else {
@@ -114,6 +115,18 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
             return Some(Flow::Exit(255));
         }
         let mut row = Row::new();
+        // The strict parser splits on whitespace and joins quoted or
+        // bracketed components with exactly one space.
+        let normalized;
+        let text = if let Some(whitespace) = &whitespace {
+            normalized = whitespace.replace_all(
+                text.trim_start_matches(|c: char| c.is_ascii_whitespace()),
+                " ",
+            );
+            normalized.as_ref()
+        } else {
+            text
+        };
         let Some(caps) = re.captures(text) else {
             if ftp {
                 let mut parts = text.split_ascii_whitespace();
@@ -136,7 +149,7 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
             if let Some(m) = caps.name(k) {
                 let text = m.as_str();
                 let value = if strict {
-                    text.replace("\\\"", "\"").replace("\\\\", "\\")
+                    text.replace("\\\"", "\"")
                 } else {
                     text.to_string()
                 };
