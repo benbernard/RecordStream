@@ -147,13 +147,17 @@ pub fn sessions(base: &Path) -> Vec<V> {
             if !e.file_type().ok()?.is_dir() {
                 return None;
             }
-            let mut meta = read(&safe(&e.path(), "meta.json").ok()?)
-                .ok()
+            let summary = safe(&e.path(), "meta.json").ok()?;
+            let session = safe(&e.path(), "session.json").ok()?;
+            let modified = |p: &Path| p.metadata().and_then(|m| m.modified()).ok();
+            let mut meta = (modified(&summary) >= modified(&session))
+                .then(|| read(&summary).ok())
+                .flatten()
                 .filter(V::is_object)
                 .or_else(|| {
                     // The process may have stopped after the atomic session
                     // rename but before replacing its picker summary.
-                    let data = read(&safe(&e.path(), "session.json").ok()?).ok()?;
+                    let data = read(&session).ok()?;
                     if data["version"] != 1
                         || data["sessionId"] != e.file_name().to_str()?
                         || !data["pipeline"].is_object()
@@ -348,13 +352,23 @@ pub fn save(base: &Path, s: &V) -> io::Result<()> {
     write(&dir.join("session.json"), &session)?;
     write(&dir.join("meta.json"), &meta)
 }
-pub fn load(base: &Path, key: &str) -> io::Result<V> {
+fn read_session(base: &Path, key: &str) -> io::Result<V> {
     let dir = safe(base, key)?;
     let file = safe(&dir, "session.json")?;
-    let mut data = read(&file)?;
+    let data = read(&file)?;
     if data["version"] != 1 || data["sessionId"] != key || !data["pipeline"].is_object() {
         return Err(io::Error::other("invalid Explorer session"));
     }
+    Ok(data)
+}
+// The standalone v1 session API updates the access timestamp on load. The
+// interactive UI saves both files together after validating the recovered
+// state, so an invalid or half-updated session is never touched on open.
+#[cfg(test)]
+fn load(base: &Path, key: &str) -> io::Result<V> {
+    let dir = safe(base, key)?;
+    let file = safe(&dir, "session.json")?;
+    let mut data = read_session(base, key)?;
     data["lastAccessedAt"] = now().into();
     write(&file, &data)?;
     let meta = safe(&dir, "meta.json")?;
@@ -452,7 +466,7 @@ fn upgrade_branches(s: &mut V) {
 
 pub fn restore(base: &Path, query: &str) -> io::Result<V> {
     let key = resolve(base, query)?;
-    let data = load(base, &key)?;
+    let data = read_session(base, &key)?;
     let mut s = hydrate(base, &data)?;
     validate(&s)?;
     let dir = directory(base, &s)?;

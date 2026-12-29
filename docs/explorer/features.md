@@ -7,7 +7,7 @@ Run `recs explorer` to pick earlier work, open a file with `o` or start empty wi
 | File | Starting view |
 |---|---|
 | `.csv` | `fromcsv --header` |
-| `.tsv` | `fromcsv --header` with a tab delimiter |
+| `.tsv` | `fromcsv --header` with a tab delimiter, displayed as `⇥` |
 | `.xml` | `fromxml` with the first direct child as the suggested `--element` when detectable. Press `e` to choose a different element |
 | `.json`, `.jsonl`, `.ndjson` | One JSON object per nonblank line, visible without adding a stage |
 | `.log` and plain text | Raw lines. Add a reader such as `fromre`, `fromapache` or `fromsplit` |

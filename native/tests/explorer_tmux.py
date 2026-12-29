@@ -1562,6 +1562,61 @@ class Explorer(unittest.TestCase):
         self.see("run", "5 lines", "東京")
         self.assertEqual((self.d / "calls").read_text(), "ran\nran\n")
 
+    def test_stale_session_summary(self):
+        self.pipeline()
+        self.keys("S", "monthly report", "Enter")
+        self.see("save", "Saved session monthly report")
+        self.quit()
+        files = self.sessions / self.active()["sessionId"]
+        summary = files / "meta.json"
+        previous = json.loads(summary.read_text())
+        previous.update(name="previous month", stageCount=1, pipelineSummary="fromcsv", lastAccessedAt=1)
+        summary.write_text(json.dumps(previous))
+        # Simulate death after the new session.json was published, but before
+        # replacing the previous session summary.
+        os.utime(summary, (1, 1))
+        listed = subprocess.check_output(["./recs", "explorer", "--list"], cwd=self.d, env=self.env, text=True)
+        self.capture("list", listed)
+        self.assertIn("monthly report", listed)
+        self.assertNotIn("previous month", listed)
+        cleaned = subprocess.check_output(["./recs", "explorer", "--clean"], cwd=self.d, env=self.env, text=True)
+        self.assertIn("No sessions", cleaned)
+        self.start("-s", "monthly report")
+        self.see("resume", "totable.*5L cached", "Paris", "東京")
+
+    def test_visible_tsv_and_errors(self):
+        (self.d / "stores.tsv").write_text(ORDERS.replace(",", "\t"))
+        self.start("stores.tsv")
+        self.see("tsv", "東京", "--delim '⇥'")
+        self.keys("e")
+        self.see("edit", "Edit: fromcsv", "--delim '⇥'")
+        self.keys("Enter")
+        self.see("retained", "3 records", "東京")
+        self.assertEqual(self.active_stages()[0]["config"]["args"][-1], "\t")
+        self.compare_exports()
+        (self.d / "invalid.jsonl").write_text("{not a record}\n")
+        self.start("invalid.jsonl")
+        self.see("input-hint", "ERROR at input", "i  Choose input", absent=("Edit stage",))
+        self.start("-p", "badstage | totable", "events.jsonl")
+        self.see("blocked-hint", "ERROR at stage 1", "Select stage 1", absent=("Edit stage",))
+
+    def test_history_limit_and_resume(self):
+        self.csv()
+        self.keys(*(["Space"] * 203))
+        self.see("bounded", "undo 200  redo 0", "fromcsv.*disabled", "4 lines", timeout=25)
+        self.assertEqual(len(self.active()["undoStack"]), 200)
+        self.quit()
+        self.start("-s", self.active()["sessionId"])
+        self.see("same", "undo 200  redo 0", "fromcsv.*disabled", "4 lines")
+        self.keys(*(["u"] * 200))
+        self.see("oldest", "undo 0  redo 200", "fromcsv.*disabled", "4 lines", timeout=25)
+        self.keys("u")
+        self.see("limit", "Nothing to undo")
+        self.keys("C-r")
+        self.see("redo", "undo 1  redo 199", "fromcsv.*3 cached", "東京")
+        self.keys("Space")
+        self.see("changed", "undo 2  redo 0", "fromcsv.*disabled")
+
 
 if __name__ == "__main__":
     tests = unittest.TestSuite(Explorer(n) for n in unittest.defaultTestLoader.getTestCaseNames(Explorer)

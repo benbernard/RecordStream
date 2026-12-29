@@ -14,6 +14,15 @@ fn pointer(active: bool) -> &'static str {
 fn window(i: usize, n: usize, h: usize) -> usize {
     i.saturating_sub(h / 2).min(n.saturating_sub(h))
 }
+// Show actual delimiters in commands without changing the editable argv.
+fn command_text(value: &str) -> String {
+    clean(
+        &value
+            .replace('\t', "⇥")
+            .replace('\r', "␍")
+            .replace('\n', "↵"),
+    )
+}
 fn join(row: &V) -> String {
     if let Some(obj) = row.as_object() {
         obj.iter()
@@ -155,7 +164,7 @@ impl View {
                 command::name(config)
             );
             lines.push(bar(&label, &format!(" {} ", self.status(id)), w));
-            let args = command::arguments(config);
+            let args = command_text(&command::arguments(config));
             lines.push(if args.is_empty() {
                 String::new()
             } else {
@@ -195,13 +204,12 @@ impl View {
         } else if let Some((diagnostic, available)) = self.error_lines() {
             let error_id = text(&error["stageId"]);
             let name = text(&self.s["stages"][error_id]["config"]["operationName"]);
-            let stage = path(&self.s)
+            let number = path(&self.s)
                 .iter()
                 .position(|s| s == error_id)
-                .map_or_else(
-                    || "input".to_owned(),
-                    |n| format!("stage {} · {name}", n + 1),
-                );
+                .map(|n| n + 1);
+            let stage =
+                number.map_or_else(|| "input".to_owned(), |n| format!("stage {n} · {name}"));
             lines.push(format!(" ERROR at {stage}"));
             let last = diagnostic.len().saturating_sub(available);
             let start = self.line().min(last);
@@ -212,14 +220,15 @@ impl View {
                     .take(available)
                     .map(|s| format!(" {s}")),
             );
+            let help = match number {
+                None => "i  Choose input   r  Retry".into(),
+                Some(n) if status == "blocked" => format!("Select stage {n} to edit the error"),
+                _ => "e  Edit stage   r  Retry   u  Undo".into(),
+            };
             lines.push(if last > 0 {
-                format!(
-                    " ↑↓ {}/{}  ·  e edit   r retry   u undo",
-                    start + available,
-                    diagnostic.len()
-                )
+                format!(" ↑↓ {}/{} · {help}", start + available, diagnostic.len())
             } else {
-                " e  Edit stage   r  Retry   u  Undo".into()
+                format!(" {help}")
             });
         } else if meta.is_null() || meta["legacy"] == true {
             lines.push(if self.worker.is_some() {
@@ -431,7 +440,11 @@ impl View {
                 "input".into()
             } else {
                 let cfg = &self.s["stages"][self.current()]["config"];
-                format!("{} {}", command::name(cfg), command::arguments(cfg))
+                format!(
+                    "{} {}",
+                    command::name(cfg),
+                    command_text(&command::arguments(cfg))
+                )
             };
             let suffix = if let Some(id) = &self.running {
                 let name = text(&self.s["stages"][id]["config"]["operationName"]);
@@ -499,8 +512,8 @@ impl View {
         let prompt = format!(" {label} [{mode}] ");
         let room = w.saturating_sub(width(&prompt) + 1);
         let cursor = num(&form.vim["cursorOffset"]);
-        let before = clean(&form.query.chars().take(cursor).collect::<String>());
-        let after = clean(&form.query.chars().skip(cursor).collect::<String>());
+        let before = command_text(&form.query.chars().take(cursor).collect::<String>());
+        let after = command_text(&form.query.chars().skip(cursor).collect::<String>());
         let marker = if form.tab == 0 { "▏" } else { "" };
         let contents = format!("{before}{marker}{after}");
         let start = if width(&contents) <= room {

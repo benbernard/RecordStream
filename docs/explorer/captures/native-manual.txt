@@ -1,0 +1,596 @@
+Native Explorer · two free-form tmux sessions during development at 80×24
+
+The input files are examples. The lines between headings are capture-pane text.
+
+The status row and tab delimiter display changed later. See the walkthrough for the release build.
+
+------- access.log
+
+2026-12-25T12:02:10Z GET /browse 200 187
+2026-12-25T12:02:12Z POST /cart 500 380
+2026-12-25T12:02:20Z GET /pay 503 900
+2026-12-25T12:02:23Z GET /browse 200 110
+2026-12-25T12:03:45Z POST /cart 500 587
+2026-12-25T12:05:08Z POST /cart 200 301
+2026-12-25T12:08:09Z GET /pay 429 221
+2026-12-25T12:09:02Z GET /pay 503 999
+2026-12-25T12:09:22Z GET /browse 404 19
+2026-12-25T12:11:33Z GET /pay 500 431
+
+------- recs explorer access.log
+
+ recs explorer  /  access.log                                   undo 0  redo 0
+ ▸ Pipeline             0/0 │ Inspector · input · 10 lines · text
+────────────────────────────┼───────────────────────────────────────────────────
+ (empty pipeline)           │ 2026-12-25T12:02:10Z GET /browse 200 187
+ a  Add a stage             │ 2026-12-25T12:02:12Z POST /cart 500 380
+ i  Choose input            │ 2026-12-25T12:02:20Z GET /pay 503 900
+                            │ 2026-12-25T12:02:23Z GET /browse 200 110
+                            │ 2026-12-25T12:03:45Z POST /cart 500 587
+                            │ 2026-12-25T12:05:08Z POST /cart 200 301
+                            │ 2026-12-25T12:08:09Z GET /pay 429 221
+                            │ 2026-12-25T12:09:02Z GET /pay 503 999
+                            │ 2026-12-25T12:09:22Z GET /browse 404 19
+                            │ 2026-12-25T12:11:33Z GET /pay 500 431
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+ input                                                       10L cached · 0 ms
+ a add  A before  e edit  d del  Tab inspect  u undo  X export  ? help  q quit
+
+------- a  fromre  Enter  -k method,route,status,ms '(GET|POST) (\S+) (\d+) (\d+)$'
+
+ recs explorer  /  access.log                                   undo 0  redo 0
+ Edit: fromre · stage 1    Ctrl+O change operation
+────────────────────────────────────────────────────────────────────────────────
+ Args [insert] -k method,route,status,ms '(GET|POST) (\S+) (\d+) (\d+)$'▏
+  recs fromre [options] <re> [<files>]
+  The regex <re> is matched against each line of input (or lines of <files>).
+  Each successful match results in one output record whose field values are
+  the capture groups from the match. Lines that do not match are ignored. Keys
+  are named numerically (0, 1, etc.) or as given by --key.
+  $ recs fromre --key name,age '^Hello, my name is (.*) and I am (\d*) years?
+  old$'
+  $ recs fromre --key time '^(\d+)'
+  --key, -k Comma separated list of key names. May be specified multiple
+────────────────────────────────────────────────────── docs 1–9 / 12  PgUp/PgDn
+   Input · 10 rows                      │   Output preview · 10 rows
+   2026-12-25T12:02:10Z GET /browse 200…│   method=GET  ms=187  route=/browse  …
+   2026-12-25T12:02:12Z POST /cart 500 …│   method=POST  ms=380  route=/cart  s…
+   2026-12-25T12:02:20Z GET /pay 503 900│   method=GET  ms=900  route=/pay  sta…
+   2026-12-25T12:02:23Z GET /browse 200…│   method=GET  ms=110  route=/browse  …
+   2026-12-25T12:03:45Z POST /cart 500 …│   method=POST  ms=587  route=/cart  s…
+   2026-12-25T12:05:08Z POST /cart 200 …│   method=POST  ms=301  route=/cart  s…
+   2026-12-25T12:08:09Z GET /pay 429 221│   method=GET  ms=221  route=/pay  sta…
+
+ Enter apply   | next stage   Tab preview   Esc normal   Esc twice cancel
+
+------- Tab  Tab  Enter
+
+ recs explorer  /  access.log                                   undo 0  redo 0
+ Record #1 of 10     ←/→ previous/next    Space fold   y copy
+────────────────────────────────────────────────────────────────────────────────
+ ›   method  "GET"
+     ms  "187"
+     route  "/browse"
+     status  "200"
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ j/k field   h/l record   [ ] pan   Space fold   y copy   q/Esc back
+
+------- Esc  Esc  Enter  Tab  h  F
+
+ recs explorer  /  access.log                                   undo 1  redo 0
+ Field Spotlight · status   10 records · 5 unique
+ Min 200.0    Mean 393.900    Max 503.0
+    Value                                     Count        %
+ ›  "200"                                         3    30.0%  █████
+    "500"                                         3    30.0%  █████
+    "503"                                         2    20.0%  ███
+    "404"                                         1    10.0%  ██
+    "429"                                         1    10.0%  ██
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ j/k value   Enter filter   s sort   c collate   Esc back
+
+------- Enter  Ctrl+U  --lang fast '{{status}} >= 400'  Enter
+
+ recs explorer  /  access.log                                   undo 2  redo 0
+ ▸ Pipeline             2/2 │ Inspector · grep · 7 records · table
+────────────────────────────┼───────────────────────────────────────────────────
+  1 fromre        10 cached │   #  method   ms     route     status
+    -k 'method,route,status…│ › 1  POST     380    /cart     500
+ ›2 grep           7 cached │   2  GET      900    /pay      503
+    --lang fast '{{status}}…│   3  POST     587    /cart     500
+                            │   4  GET      221    /pay      429
+                            │   5  GET      999    /pay      503
+                            │   6  GET      19     /browse   404
+                            │   7  GET      431    /pay      500
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+ grep --lang fast '{{status}} >= 400'                         7 cached · 63 ms
+ a add  A before  e edit  d del  Tab inspect  u undo  X export  ? help  q quit
+
+------- Tab  l  l  l  c  append -a worst=max,ms  Enter
+
+ recs explorer  /  access.log                                   undo 3  redo 0
+ ▸ Pipeline             3/3 │ Inspector · collate · 3 records · table
+────────────────────────────┼───────────────────────────────────────────────────
+  1 fromre        10 cached │   #  count   route     worst
+    -k 'method,route,status…│ › 1  2       /cart     587
+  2 grep           7 cached │   2  4       /pay      999
+    --lang fast '{{status}}…│   3  1       /browse   19
+ ›3 collate        3 cached │
+    -k route -a count -a 'w…│
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+ collate -k route -a count -a 'worst=max,ms'                  3 cached · 19 ms
+ a add  A before  e edit  d del  Tab inspect  u undo  X export  ? help  q quit
+
+------- a  sort -k count=-n|tochart -k count --label-key route --title Failures --width 40 --no-color  Enter
+
+ recs explorer  /  access.log                                   undo 5  redo 0
+ ▸ Pipeline             5/5 │ Inspector · tochart · 5 lines · text
+────────────────────────────┼───────────────────────────────────────────────────
+  1 fromre        10 cached │                 Failures
+    -k 'method,route,status…│
+  2 grep           7 cached │    /pay  █████████████████████████████ 4
+    --lang fast '{{status}}…│   /cart  ██████████████▌ 2
+  3 collate        3 cached │ /browse  ███████▎ 1
+    -k route -a count -a 'w…│
+  4 sort           3 cached │
+    -k 'count=-n'           │
+ ›5 tochart       5L cached │
+    -k count --label-key ro…│
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+ tochart -k count --label-key route --title Failures --wid…  5L cached · 39 ms
+ a add  A before  e edit  d del  Tab inspect  u undo  X export  ? help  q quit
+
+------- k  k  k  e  Esc  F  4  r  5
+
+ recs explorer  /  access.log                                   undo 5  redo 0
+ Edit: grep · stage 2    Ctrl+O change operation
+────────────────────────────────────────────────────────────────────────────────
+ Args [normal] --lang fast '{{status}} >= ▏500'
+  recs grep [options] <expression> [files...]
+  Filter records where an expression evaluates to true. The expression is
+  evaluated on each record with r set to the current Record object and line
+  set to the current line number (starting at 1). Records for which the
+  expression is truthy are passed through.
+  --lang fast for native expressions, js (default) or python for snippets
+  $ recs grep 'r.name === "John"'
+  $ recs grep -v 'r.ppid === 3456'
+  --invert-match, -v Anti-match: records NOT matching the expression will be
+────────────────────────────────────────────────────── docs 1–9 / 18  PgUp/PgDn
+   Input · 10 rows                      │   Output preview · 5 rows
+   method=GET  ms=187  route=/browse  s…│   method=POST  ms=380  route=/cart  s…
+   method=POST  ms=380  route=/cart  st…│   method=GET  ms=900  route=/pay  sta…
+   method=GET  ms=900  route=/pay  stat…│   method=POST  ms=587  route=/cart  s…
+   method=GET  ms=110  route=/browse  s…│   method=GET  ms=999  route=/pay  sta…
+   method=POST  ms=587  route=/cart  st…│   method=GET  ms=431  route=/pay  sta…
+   method=POST  ms=301  route=/cart  st…│
+   method=GET  ms=221  route=/pay  stat…│
+
+ Enter apply   | next stage   Tab preview   Esc normal   Esc twice cancel
+
+------- Enter  End
+
+ recs explorer  /  access.log                                   undo 6  redo 0
+ ▸ Pipeline             5/5 │ Inspector · tochart · 4 lines · text
+────────────────────────────┼───────────────────────────────────────────────────
+  1 fromre        10 cached │                 Failures
+    -k 'method,route,status…│
+  2 grep           5 cached │  /pay  ███████████████████████████████ 3
+    --lang fast '{{status}}…│ /cart  ████████████████████▋ 2
+  3 collate        2 cached │
+    -k route -a count -a 'w…│
+  4 sort           2 cached │
+    -k 'count=-n'           │
+ ›5 tochart       4L cached │
+    -k count --label-key ro…│
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+ tochart -k count --label-key route --title Failures --wid…  4L cached · 69 ms
+ a add  A before  e edit  d del  Tab inspect  u undo  X export  ? help  q quit
+
+------- X  Esc  S  Incidents by route  Enter  k  k  f  a  toprettyprint  Enter  Enter
+
+ recs explorer  /  access.log  ·  Incidents by route            undo 8  redo 0
+   main   [fork-1]
+ ▸ Pipeline             4/4 │ Inspector · toprettyprint · 8 lines · text
+────────────────────────────┼───────────────────────────────────────────────────
+  1 fromre        10 cached │ --------------------------------------------------
+    -k 'method,route,status…│ count = 2
+  2 grep           5 cached │ route = "/cart"
+    --lang fast '{{status}}…│ worst = 587
+  3 collate        2 cached │ --------------------------------------------------
+    -k route -a count -a 'w…│ count = 3
+ ›4 toprettyprint 8L cached │ route = "/pay"
+                            │ worst = 999
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+ toprettyprint                                               8L cached · 31 ms
+ a add  A before  e edit  d del  Tab inspect  u undo  X export  ? help  q quit
+
+------- b  k  Enter  Tab  t  t  t
+
+ recs explorer  /  access.log  ·  Incidents by route            undo 8  redo 0
+  [main]   fork-1
+ Pipeline               3/5 │ ▸ Inspector · collate · 2 records · schema
+────────────────────────────┼───────────────────────────────────────────────────
+  1 fromre        10 cached │ Field             Filled  Types · Sample
+    -k 'method,route,status…│ count             100%    number · 2, 3
+  2 grep           5 cached │ route             100%    string · /cart, /pay
+    --lang fast '{{status}}…│ worst             100%    number · 587, 999
+ ›3 collate        2 cached │
+    -k route -a count -a 'w…│
+  4 sort           2 cached │
+    -k 'count=-n'           │
+  5 tochart       4L cached │
+    -k count --label-key ro…│
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+ field 1/3   x+0                                              2 cached · 61 ms
+ j/k scroll  h/l column or pan  [ ] pan  t view  Enter detail  Esc back  ? help
+
+------- locations.tsv
+
+store	item	qty	sold	shipping_cost
+東京	paper	22	20	15.90
+Paris	ruler	120	117	5.50
+London	binder	100	58	10.50
+東京	polybag	90	43	12.00
+Montréal	paper	20	2	8.00
+Paris	binder	7	6	1.80
+Dublin	ruler	70	12	12.10
+
+------- Open locations.tsv from Welcome, then Tab  h  F
+
+ recs explorer  /  locations.tsv                                undo 0  redo 0
+ Field Spotlight · store   7 records · 5 unique
+    Value                                     Count        %
+ ›  "Paris"                                       2    28.6%  █████
+    "東京"                                        2    28.6%  █████
+    "Dublin"                                      1    14.3%  ██
+    "London"                                      1    14.3%  ██
+    "Montréal"                                    1    14.3%  ██
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ j/k value   Enter filter   s sort   c collate   Esc back
+
+------- c  append -a inventory=sum,qty -a shipped=sum,sold
+
+ recs explorer  /  locations.tsv                                undo 0  redo 0
+ Edit: collate · stage 2    Ctrl+O change operation
+────────────────────────────────────────────────────────────────────────────────
+ Args [insert] -k store -a count -a inventory=sum,qty -a shipped=sum,sold▏
+  recs collate [options] [files...]
+  Take records, grouped together by --keys, and compute statistics (like
+  average, count, sum, concat, etc.) within those groups.
+  $ recs collate --key x --aggregator count
+  $ recs collate --key date,hour --aggregator worst_latency=max,latency
+  --key, -k Comma-separated list of key fields for grouping. May be a key spec
+  or key group.
+  --aggregator, -a Colon-separated aggregator specification in the form
+  [<fieldname>=]<aggregator>[,<arguments>].
+────────────────────────────────────────────────────── docs 1–9 / 33  PgUp/PgDn
+   Input · 7 rows                       │   Output preview · 5 rows
+   item=paper  qty=22  shipping_cost=15…│   count=2  inventory=112  shipped=63 …
+   item=ruler  qty=120  shipping_cost=5…│   count=2  inventory=127  shipped=123…
+   item=binder  qty=100  shipping_cost=…│   count=1  inventory=100  shipped=58 …
+   item=polybag  qty=90  shipping_cost=…│   count=1  inventory=20  shipped=2  s…
+   item=paper  qty=20  shipping_cost=8.…│   count=1  inventory=70  shipped=12  …
+   item=binder  qty=7  shipping_cost=1.…│
+   item=ruler  qty=70  shipping_cost=12…│
+
+ Enter apply   | next stage   Tab preview   Esc normal   Esc twice cancel
+
+------- Tab  Tab  Enter
+
+ recs explorer  /  locations.tsv                                undo 0  redo 0
+ Record #1 of 5     ←/→ previous/next    Space fold   y copy
+────────────────────────────────────────────────────────────────────────────────
+ ›   count  2
+     inventory  112
+     shipped  63
+     store  "東京"
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ j/k field   h/l record   [ ] pan   Space fold   y copy   q/Esc back
+
+------- Esc  Esc  |xform --lang fast '.available = .inventory - .shipped'  Enter
+
+ recs explorer  /  locations.tsv                                undo 2  redo 0
+ ▸ Pipeline             3/3 │ Inspector · xform · 5 records · table
+────────────────────────────┼───────────────────────────────────────────────────
+  1 fromcsv        7 cached │   #  available   count   inventory   shipped   st
+    --header --delim '  '   │ › 1  49          2       112         63        東
+  2 collate        5 cached │   2  4           2       127         123       Pa
+    -k store -a count -a 'i…│   3  42          1       100         58        Lo
+ ›3 xform          5 cached │   4  18          1       20          2         Mo
+    --lang fast '.available…│   5  58          1       70          12        Du
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+ xform --lang fast '.available = .inv…  5/7 (71%) · 5 cached just now · 304 ms
+ a add  A before  e edit  d del  Tab inspect  u undo  X export  ? help  q quit
+
+------- a  sort -k available=-n|tochart -k available --label-key store --title 'Available by store' --width 45 --no-color  Enter
+
+ recs explorer  /  locations.tsv                                undo 4  redo 0
+ ▸ Pipeline             5/5 │ Inspector · tochart · 7 lines · text
+────────────────────────────┼───────────────────────────────────────────────────
+  1 fromcsv        7 cached │              Available by store
+    --header --delim '  '   │
+  2 collate        5 cached │   Dublin  ████████████████████████████████ 58
+    -k store -a count -a 'i…│       東京  ███████████████████████████ 49
+  3 xform          5 cached │   London  ███████████████████████▏ 42
+    --lang fast '.available…│ Montréal  █████████▉ 18
+  4 sort           5 cached │    Paris  ██▎  4
+    -k 'available=-n'       │
+ ›5 tochart       7L cached │
+    -k available --label-ke…│
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+ tochart -k available --label-key store --title '…  7L cached just now · 27 ms
+ a add  A before  e edit  d del  Tab inspect  u undo  X export  ? help  q quit
+
+------- k  k  Tab  h
+
+ recs explorer  /  locations.tsv                                undo 4  redo 0
+ Pipeline               3/5 │ ▸ Inspector · xform · 5 records · table
+────────────────────────────┼───────────────────────────────────────────────────
+  1 fromcsv        7 cached │   #  count   inventory   shipped  ▸store
+    --header --delim '  '   │ › 1  2       112         63       ▸東京
+  2 collate        5 cached │   2  2       127         123      ▸Paris
+    -k store -a count -a 'i…│   3  1       100         58       ▸London
+ ›3 xform          5 cached │   4  1       20          2        ▸Montréal
+    --lang fast '.available…│   5  1       70          12       ▸Dublin
+  4 sort           5 cached │
+    -k 'available=-n'       │
+  5 tochart       7L cached │
+    -k available --label-ke…│
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+ Column store · g grep  s sort  c collate  F spotlight  Esc clear
+ j/k scroll  h/l column or pan  [ ] pan  t view  Enter detail  Esc back  ? help
+
+------- Esc  Esc  a  grep --lang fast '.available >= 40'  Enter
+
+ recs explorer  /  locations.tsv                                undo 5  redo 0
+ ▸ Pipeline             4/6 │ Inspector · grep · 3 records · table
+────────────────────────────┼───────────────────────────────────────────────────
+  1 fromcsv        7 cached │   #  available   count   inventory   shipped   st
+    --header --delim '  '   │ › 1  49          2       112         63        東
+  2 collate        5 cached │   2  42          1       100         58        Lo
+    -k store -a count -a 'i…│   3  58          1       70          12        Du
+  3 xform          5 cached │
+    --lang fast '.available…│
+ ›4 grep           3 cached │
+    --lang fast '.available…│
+  5 sort           3 cached │
+    -k 'available=-n'       │
+  6 tochart       5L cached │
+    -k available --label-ke…│
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+ grep --lang fast '.available >= 40'     3/7 (43%) · 3 cached just now · 22 ms
+ a add  A before  e edit  d del  Tab inspect  u undo  X export  ? help  q quit
+
+------- End
+
+ recs explorer  /  locations.tsv                                undo 5  redo 0
+ ▸ Pipeline             6/6 │ Inspector · tochart · 5 lines · text
+────────────────────────────┼───────────────────────────────────────────────────
+  1 fromcsv        7 cached │              Available by store
+    --header --delim '  '   │
+  2 collate        5 cached │ Dublin  ██████████████████████████████████ 58
+    -k store -a count -a 'i…│     東京  ████████████████████████████▊ 49
+  3 xform          5 cached │ London  ████████████████████████▋ 42
+    --lang fast '.available…│
+  4 grep           3 cached │
+    --lang fast '.available…│
+  5 sort           3 cached │
+    -k 'available=-n'       │
+ ›6 tochart       5L cached │
+    -k available --label-ke…│
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+ tochart -k available --label-key store --title '…  5L cached just now · 18 ms
+ a add  A before  e edit  d del  Tab inspect  u undo  X export  ? help  q quit
+
+------- k  k  f  S  Stock available  Enter  a  tocsv -k store,inventory,shipped,available  Enter
+
+ recs explorer  /  locations.tsv  ·  Stock available            undo 7  redo 0
+   main   [fork-1]
+ ▸ Pipeline             5/5 │ Inspector · tocsv · 4 lines · text
+────────────────────────────┼───────────────────────────────────────────────────
+  1 fromcsv        7 cached │ store,inventory,shipped,available
+    --header --delim '  '   │ "東京",112,63,49
+  2 collate        5 cached │ London,100,58,42
+    -k store -a count -a 'i…│ Dublin,70,12,58
+  3 xform          5 cached │
+    --lang fast '.available…│
+  4 grep           3 cached │
+    --lang fast '.available…│
+ ›5 tocsv         4L cached │
+    -k 'store,inventory,shi…│
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+ tocsv -k 'store,inventory,shipped,available'       4L cached just now · 29 ms
+ a add  A before  e edit  d del  Tab inspect  u undo  X export  ? help  q quit
+
+------- X  Esc  b  Up  Enter  End  q  then recs explorer -s 'Stock available'
+
+ recs explorer  /  locations.tsv  ·  Stock available            undo 7  redo 0
+  [main]   fork-1
+ ▸ Pipeline             6/6 │ Inspector · tochart · 5 lines · text
+────────────────────────────┼───────────────────────────────────────────────────
+  1 fromcsv        7 cached │              Available by store
+    --header --delim '  '   │
+  2 collate        5 cached │ Dublin  ██████████████████████████████████ 58
+    -k store -a count -a 'i…│     東京  ████████████████████████████▊ 49
+  3 xform          5 cached │ London  ████████████████████████▋ 42
+    --lang fast '.available…│
+  4 grep           3 cached │
+    --lang fast '.available…│
+  5 sort           3 cached │
+    -k 'available=-n'       │
+ ›6 tochart       5L cached │
+    -k available --label-ke…│
+                            │
+                            │
+                            │
+                            │
+                            │
+                            │
+ tochart -k available --label-key store --title 'A…  5L cached 26s ago · 18 ms
+ a add  A before  e edit  d del  Tab inspect  u undo  X export  ? help  q quit

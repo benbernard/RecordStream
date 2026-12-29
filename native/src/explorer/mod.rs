@@ -64,9 +64,10 @@ fn list_sessions(base: &std::path::Path) -> io::Result<()> {
         } else {
             name
         };
+        let plural = if m["stageCount"] == 1 { "" } else { "s" };
         writeln!(
             out,
-            "  {}  {label}\n    {} stages, last used {}   {}\n",
+            "  {}  {label}\n    {} stage{plural}, last used {}   {}\n",
             safe(&m["sessionId"]),
             m["stageCount"],
             age(&m),

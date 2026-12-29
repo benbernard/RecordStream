@@ -26,6 +26,10 @@ Each test has its own directory of `capture-pane` text files and a `keys.txt` tr
 
 The existing compatibility checks also run with Bun as a test harness. `native/tests/explorer.py` replays the original model, session, Vim and executor assertions through the Rust test executable. `native/tests/wiring.py` checks the native source connections. `native/tests/terminal.py` runs the original ten terminal smoke cases. The new tmux driver exercises the shipped executable, including the paged execution path and its subprocesses.
 
+## Free-form sessions
+
+The [native session captures](captures/native-manual.txt) include example inputs and keystrokes from two manual sessions during development. One parses a log, uses a Vim edit to change the status threshold from 400 to 500, compares the charts and forks a pretty-printed report. The other aggregates inventory from a TSV file, computes available units, inserts a threshold before the sort, forks to CSV and resumes the chart. The chart and table let you check the counts and totals by hand.
+
 ## From baseline to regression tests
 
 The [inventory](inventory.md) contains reproduction steps and the [TypeScript](captures/typescript.txt), [additional TypeScript](captures/typescript-audit.txt) and [native baseline](captures/native-baseline.txt) terminal captures. The table lists search terms for `--filter`. Tests check actual data, saved state or command output in addition to the UI where possible. A changed prompt can also make a test fail on an older binary. The recorded reproduction, rather than a timeout alone, identifies the original behavior.
