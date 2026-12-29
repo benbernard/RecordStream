@@ -1232,6 +1232,7 @@ struct Cell {
     chosen: Value,
     values: Vec<Value>,
     incremental_array: Option<u64>,
+    shared_array: Option<u64>,
     counts: Row,
     sums: [f64; 5],
     integer_sum: Option<i128>,
@@ -2024,6 +2025,13 @@ impl Bucket {
             let mut result = Vec::with_capacity(plan.functions.len());
             for (f, cell) in plan.functions.iter().zip(&mut self.state) {
                 cell.resume_array();
+                // A callback can return its accumulator directly. Keep
+                // the live value across updates to intervening groups.
+                if plan.incremental && crate::value::is_intermediate() && f.op == Op::Inject {
+                    if let Value::Shared(id, _) = &mut cell.value {
+                        *id |= 1 << 50;
+                    }
+                }
                 let mut value = cell.result(f, self.count)?;
                 if plan.incremental
                     && crate::value::is_intermediate()
@@ -2032,6 +2040,15 @@ impl Bucket {
                 {
                     let id = Value::new_id(false) | (1 << 48);
                     cell.incremental_array = Some(id);
+                    value = Value::Shared(id, Box::new(value));
+                } else if plan.originals
+                    && crate::value::is_intermediate()
+                    && f.op == Op::Array
+                    && matches!(value, Value::Array(_))
+                {
+                    // All original records in a bucket see the same
+                    // array. A downstream pop must affect the next copy.
+                    let id = *cell.shared_array.get_or_insert_with(|| Value::new_id(true));
                     value = Value::Shared(id, Box::new(value));
                 }
                 result.push((&f.name, value));
@@ -2185,7 +2202,7 @@ impl Bucket {
                 if crate::value::is_intermediate() {
                     // A field aggregate can expose a nested hash or array
                     // without ever exporting the containing record.
-                    Value::share_fields(&mut member, false);
+                    Value::share_fields(&mut member, !plan.release_window);
                 }
                 self.history.push_back((id, member));
                 if self.history.len() > *n {
@@ -2634,20 +2651,31 @@ impl Aggregate {
         }
         // One record can be selected by several aggregates or visited
         // through multiple cube levels. Retain its identity in a chain.
+        let reordered_window = !self.plan.release_window
+            && self
+                .levels
+                .iter()
+                .any(|level| matches!(level, Level::Window(_)));
+        if self.plan.originals && crate::value::is_intermediate() {
+            Value::share_fields(record.to_mut(), true);
+        }
         let id = if let Some(source) = source {
-            if self.plan.incremental
-                && self
-                    .plan
-                    .functions
-                    .iter()
-                    .any(|f| matches!(f.op, Op::Array))
+            if reordered_window
+                || self.plan.incremental
+                    && self
+                        .plan
+                        .functions
+                        .iter()
+                        .any(|f| matches!(f.op, Op::Array))
             {
                 source | (1 << 50)
             } else {
                 source
             }
         } else if self.mutable_valuations || crate::value::is_intermediate() {
-            Value::new_id(self.plan.originals || self.cube || self.plan.incremental)
+            Value::new_id(
+                self.plan.originals || self.cube || self.plan.incremental || reordered_window,
+            )
         } else {
             0
         };

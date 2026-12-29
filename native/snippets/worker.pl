@@ -784,6 +784,9 @@ while(1){
             $slot=ref($$slot) eq 'ARRAY' ? \($$slot->[$k]) : \($$slot->{$k});
         }
         $$slot=RecsStageJSON::restore($$slot);
+        # Linked stages send nested arrays as handles. An incremental
+        # aggregate still needs the last consumer's updated value.
+        $q->{preserve_refs}=1 if ($identity{$$slot} // 0) & (1<<48);
     }
     if (my $op=$q->{operand}) {
         local $!=0;
@@ -835,11 +838,20 @@ while(1){
         if (!defined($batch_id) || $batch_id != $q->{batch}) {
             %previous=%batch; %batch=(); $batch_id=$q->{batch};
         }
-        for my $path (@$paths) {
+        ALIAS: for my $path (@$paths) {
             my $id=shift @$path;
             my $slot=\$q;
             for my $k (@$path) {
-                $slot=ref($$slot) eq 'ARRAY' ? \($$slot->[$k]) : \($$slot->{$k});
+                # A restored parent may have been shortened or edited
+                # since the original frame was queued. Probing a removed
+                # child by reference would silently create it again.
+                if (ref($$slot) eq 'ARRAY') {
+                    next ALIAS unless exists $$slot->[$k];
+                    $slot=\($$slot->[$k]);
+                } else {
+                    next ALIAS unless (reftype($$slot)//'') eq 'HASH' && exists $$slot->{$k};
+                    $slot=\($$slot->{$k});
+                }
             }
             next unless ref $$slot;
             # A no-bucket copy can be materialized before the prior row
@@ -966,7 +978,9 @@ while(1){
     if (defined $q->{window_filename}) {
         for my $v ($suppress ? () : ref($result) eq 'ARRAY' ? @$result : ($result), @outputs) {
             next unless ref($v) eq 'HASH' || ref($v) eq 'App::RecordStream::Record';
-            ${App::RecordStream::KeySpec::find_key($v,$q->{window_filename})}=$q->{filename};
+            my $spec=$q->{window_filename};
+            my $slot=ref($spec) ? slot($v,$spec,1,0) : App::RecordStream::KeySpec::find_key($v,$spec);
+            $$slot=$q->{filename};
         }
     }
     if (my $ahead=$q->{downstream_after}) {

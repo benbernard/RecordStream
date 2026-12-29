@@ -895,16 +895,19 @@ impl Expr {
         self.run_at(row, 0)
     }
     pub fn run_at(&self, row: &mut Row, line: u64) -> Option<Value> {
-        self.run_in(row, line, false)
+        self.run_in(row, line, false, false)
+    }
+    pub(crate) fn run_tied(&self, row: &mut Row, line: u64) -> Option<Value> {
+        self.run_in(row, line, false, true)
     }
 
     /// Values emitted as aggregate fields keep the comparison's JSON
     /// type. Filters and eval use its scalar truth or text instead.
     pub fn json_result(&self, row: &mut Row) -> Option<Value> {
-        self.run_in(row, 0, true)
+        self.run_in(row, 0, true, false)
     }
 
-    fn run_in(&self, row: &mut Row, line: u64, json: bool) -> Option<Value> {
+    fn run_in(&self, row: &mut Row, line: u64, json: bool, tied: bool) -> Option<Value> {
         let mut read = |k: &str, create: bool, context: Context| {
             let k = if create { self.resolve_at(row, k) } else { k };
             if k == "$line" {
@@ -920,6 +923,11 @@ impl Expr {
                 return Some(Value::Null);
             }
             let v = path_mut(row, k)?;
+            // FETCH on an annotation's first tied record returns a
+            // copy. Numeric and string conversions cannot change it.
+            if tied {
+                return Some(v.clone());
+            }
             if context == Context::Text && *PURE && matches!(v, Value::Number(Number::Int(_))) {
                 *v = v.text().into();
             }
@@ -1119,6 +1127,7 @@ pub fn fuzzy_name(row: &Row, k: &str) -> String {
 // another field. Keep only command-specified keys in this cache.
 #[derive(Default)]
 struct ChainKeys {
+    probes: std::collections::HashSet<String>,
     readers: std::collections::HashMap<String, String>,
     nested: std::collections::HashMap<String, Vec<String>>,
     guesses: std::collections::HashMap<String, String>,
@@ -1138,6 +1147,7 @@ pub fn reset_chain_keys() {
     CHAIN_KEYS.with_borrow_mut(|keys| {
         if let Some(keys) = keys {
             keys.readers.clear();
+            keys.probes.clear();
             keys.guesses.clear();
         }
     });
@@ -1203,6 +1213,21 @@ pub fn chain_bindings(previous_size: &mut Option<usize>) -> Option<Row> {
                 .collect(),
         )
     })
+}
+
+// has_key_spec caches its own accessor with throw_error enabled.
+// It may vivify a literal on a later @ lookup even though the actual
+// group name is still resolved against the new shape.
+pub fn probe_literal(key: &str) {
+    CHAIN_KEYS.with_borrow_mut(|keys| {
+        if let Some(keys) = keys {
+            keys.probes.insert(key.to_owned());
+        }
+    });
+}
+
+pub fn literal_probed(key: &str) -> bool {
+    CHAIN_KEYS.with_borrow(|keys| keys.as_ref().is_some_and(|keys| keys.probes.contains(key)))
 }
 
 pub fn chain_alias(k: &str) -> Option<String> {

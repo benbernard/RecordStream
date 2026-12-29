@@ -545,6 +545,7 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
     }
     let mut stages = vec![];
     let mut delayed = Vec::new();
+    let mut substreams = std::collections::HashMap::new();
     let mut forward = Vec::new();
     // Every directly connected Perl operation observes the same input
     // reader. A shell stage starts a new segment whose input is stdin.
@@ -779,10 +780,14 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
         if i == 0 && !ts && cmd[0] == "fromcsv" {
             csv_source = Some(cmd.clone());
         }
+        let substream = Rc::new(std::cell::Cell::new(false));
         let parse = |cmd: &[String]| {
             ChainPerl::within((!ts).then(|| perl.clone()), || {
                 if !ts && cmd[0] == "substream" {
-                    Ok(ordered::substream(&cmd[1..], current.clone()).map(Stage::Ordered))
+                    Ok(
+                        ordered::substream_stage(&cmd[1..], current.clone(), substream.clone())
+                            .map(Stage::Ordered),
+                    )
                 } else {
                     match Stage::try_parse(cmd, !segment_start) {
                         Err(error)
@@ -870,6 +875,9 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
             Stage::Bulk(op) if defer => Stage::Deferred(op, spooled_tempfile(SPOOL)),
             stage => stage,
         };
+        if !ts && cmd[0] == "substream" {
+            substreams.insert(stages.len(), substream);
+        }
         if !ts && cmd[0] == "annotate" && key.is_none() && matches!(stage, Stage::Ordered(_)) {
             annotations.push((stages.len(), perl.clone(), current.clone(), cmd.clone()));
         }
@@ -921,6 +929,9 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
             _ if forward.contains(&index) => after,
             _ => 0,
         };
+        if let Some(saves_edits) = substreams.get(&index) {
+            saves_edits.set(buffered);
+        }
         buffered = match stage {
             Stage::Deferred(..) => true,
             Stage::Bulk(op) => {

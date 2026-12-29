@@ -485,6 +485,9 @@ fn pretty(args: &[String]) -> Option<Operation> {
                 }
             }
         };
+        if fields.is_empty() && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+            names.retain(|key| !key.is_empty());
+        }
         crate::groups::annotation_keys(&row, &mut names, crate::json::row_id(data));
         names.sort();
         // KeyGroups takes a reference for each selected leaf before

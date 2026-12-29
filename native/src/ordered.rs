@@ -181,9 +181,6 @@ fn flatten(row: &mut Row, name: String, value: Value, depth: i32, sep: &str) -> 
         }
     }
     let name = crate::expr::flattened_name(name);
-    // The Perl setter compiles a key for each leaf, including a
-    // missing or null field, but never for a removed parent.
-    crate::expr::bind_chain_key(&name, &name);
     *crate::expr::path_mut(row, &name)? = value;
     Some(())
 }
@@ -230,8 +227,12 @@ fn transform(args: &[String]) -> Option<Operation> {
                 } else {
                     // Flatten deletes a direct key without compiling a
                     // reader. A later fuzzy lookup still resolves anew.
+                    for key in spec.split(',').filter(|key| !key.starts_with('!')) {
+                        crate::expr::probe_literal(key);
+                    }
                     crate::groups::available(spec, &row).ok()?
                 });
+                crate::groups::annotation_keys(&row, bound.as_mut()?, id);
             }
             for k in bound.as_ref()? {
                 let val = if let Some((parent, leaf)) = k.rsplit_once('/') {
@@ -253,7 +254,13 @@ fn transform(args: &[String]) -> Option<Operation> {
                 } else {
                     row.remove(k)
                 };
-                flatten(&mut row, k.clone(), val.unwrap_or(Value::Null), *d, &sep)?;
+                let value = val.unwrap_or(Value::Null);
+                // Only a scalar or null writes the selected key back.
+                // Never cache every child name from an arbitrary schema.
+                if *d == 0 || !matches!(value.inner(), Value::Object(_) | Value::Array(_)) {
+                    crate::expr::bind_chain_key(k, k);
+                }
+                flatten(&mut row, k.clone(), value, *d, &sep)?;
             }
         }
         // A later write through a lookbehind reference must see the
@@ -526,6 +533,14 @@ pub(crate) fn substream(
     args: &[String],
     filename: std::rc::Rc<std::cell::RefCell<String>>,
 ) -> Option<Operation> {
+    substream_stage(args, filename, Default::default())
+}
+
+pub(crate) fn substream_stage(
+    args: &[String],
+    filename: std::rc::Rc<std::cell::RefCell<String>>,
+    buffered: std::rc::Rc<std::cell::Cell<bool>>,
+) -> Option<Operation> {
     enum Predicate {
         Native(Box<Expr>),
         Script(Box<crate::snippets::Evaluator>),
@@ -583,6 +598,9 @@ pub(crate) fn substream(
             _ => decode(line, false)?,
         };
         line_no += 1;
+        let prior = id
+            .filter(|_| !active && begin.is_some())
+            .map(|_| row.clone());
         if !active {
             active = match &mut begin {
                 None => true,
@@ -590,10 +608,21 @@ pub(crate) fn substream(
             };
         }
         if let Some(tag) = id {
+            if let Some(original) = prior {
+                let fields = original
+                    .keys()
+                    .filter(|k| !row.contains_key(*k))
+                    .chain(row.keys().filter(|k| row.get(*k) != original.get(*k)))
+                    .map(|k| k.replace('/', r"\/"))
+                    .collect::<Vec<_>>();
+                crate::snippets::ChainPerl::patch(tag, &row, fields.iter()).ok()?;
+            }
             previous = Some((tag, row.clone()));
         }
         if active {
             seen = true;
+            let track = buffered.get() && end.is_some();
+            let id = id.or_else(|| track.then(|| Value::new_id(false)));
             if id.is_some() && crate::value::is_intermediate() {
                 forward(out, row.clone(), id)?;
             } else {
@@ -603,7 +632,16 @@ pub(crate) fn substream(
                 end_line += 1;
                 // Perl pushes the record before testing the end predicate.
                 // Keep that output even if the predicate then dies.
-                match expr.test(&mut row, end_line, &filename.borrow(), out) {
+                let before = track.then(|| row.clone());
+                let result = expr.test(&mut row, end_line, &filename.borrow(), out);
+                // A collector still owns the just-pushed record when
+                // the end predicate edits it. Immediate consumers saw
+                // its previous contents and need no saved revision.
+                if let Some(id) = id.filter(|_| before.as_ref().is_some_and(|prior| prior != &row))
+                {
+                    crate::snippets::revise(id, &row);
+                }
+                match result {
                     Some(true) => {
                         // A downstream stage may receive more records even
                         // after requesting its caller stop reading input.
@@ -699,8 +737,9 @@ fn annotate(args: &[String]) -> Option<Operation> {
                         .unwrap_or(dest)
                         .to_owned(),
                 );
+                // Perl ties each field of the first record separately.
+                // Subsequent records receive the saved edits in place.
                 *crate::expr::path_mut(&mut row, dest)? = value;
-                crate::snippets::sync_assignment(&mut row, dest);
                 let mut changes = Vec::with_capacity(stores.len());
                 for key in stores {
                     // The tied recorder descends into ordinary hashes
@@ -712,6 +751,7 @@ fn annotate(args: &[String]) -> Option<Operation> {
                             Some(Value::Record(_))
                         )
                     }) {
+                        crate::snippets::sync_assignment(&mut row, &key);
                         continue;
                     }
                     let change = crate::expr::lookup(&row, &key)?.clone();
@@ -1312,7 +1352,14 @@ fn ordered_snippet(cmd: &str, opts: &[String]) -> Option<Operation> {
         };
         number += 1;
         let mut row = decode(data, fast)?;
-        let result = expr.run_at(&mut row, number)?;
+        if crate::json::is_internal() && crate::snippets::has_revisions() {
+            crate::snippets::refresh_row(&mut row, None);
+        }
+        let result = if crate::json::row_id(data).is_some_and(Value::is_annotation) {
+            expr.run_tied(&mut row, number)?
+        } else {
+            expr.run_at(&mut row, number)?
+        };
         if (crate::json::is_internal() && data.contains(&b'\t')) || crate::value::is_intermediate()
         {
             if let Some(dest) = expr.dest() {

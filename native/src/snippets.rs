@@ -1851,6 +1851,18 @@ impl Runner {
                 };
                 group.push(value);
             }
+            // Taking a reference to an absent grouping key creates it.
+            // Preserve that edit when Perl restores the original record.
+            if let Some(id) = self.input_id {
+                let created = annotated
+                    .keys()
+                    .filter(|k| !row.contains_key(*k))
+                    .map(|key| key.replace('/', r"\/"))
+                    .collect::<Vec<_>>();
+                if !created.is_empty() {
+                    ChainPerl::patch(id, &annotated, created.iter())?;
+                }
+            }
             // Perl joins the sorted values with ASCII RS. In particular a
             // missing parent (zero selected fields) and one undef or empty
             // leaf must replay the same annotation. TS uses a tuple.
@@ -1918,7 +1930,14 @@ impl Runner {
         }
         if o.mode == "xform" && o.language == Language::Perl && phase == "code" {
             if let Some(key) = &o.filename {
-                context.insert("window_filename".into(), key.clone().into());
+                // A filename key is literal unless explicitly prefixed
+                // with @. An ordinary snippet lookup is fuzzy by default.
+                let path = if key.starts_with('@') {
+                    key.clone().into()
+                } else {
+                    wire_path(key)
+                };
+                context.insert("window_filename".into(), path);
             }
         }
         let annotation = (o.mode == "annotate"

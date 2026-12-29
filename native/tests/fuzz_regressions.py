@@ -1570,6 +1570,38 @@ def cases(Case, tmp):
         ["recs-xform", "1", "|", "recs-collate", "-a", "sum,v:ct,x"],
     ]):
         yield case(["chain", *steps], alternated, f"review forty two chain {i}")
+    grouped = "".join(json.dumps(dict(k=k, n=str(n), id=i, host={"ip": n}, o={"t": "red"})) + "\n"
+                      for i, (k, n) in enumerate(zip("xxxyxx", [16, 16, 18, 7, 21, 8])))
+    original = ["recs-collate", "-k", "k", "--no-bucket"]
+    annotation = ["recs-annotate", "-k", "k", "{{an}}=$line"]
+    begin = ["recs-substream", "-b", "{{start}}=$line; {{id}}>=1"]
+    end = ["recs-substream", "-e", "{{v}}=5; {{id}}==2"]
+    for i, steps in enumerate([
+        [*original, "-a", "r=recs", "|", "recs-xform", "pop @{ {{r}} }; {{left}}=@{ {{r}} }"],
+        [*original, "-a", "arr=array,o", "|", "recs-xform", '{{arr/#0/t}}.="!"'],
+        [*original, "-a", "o1=first,o", "|", "recs-xform", "{{o1/n}}++", "|", "recs-totable", "-k", "o1/n,k"],
+        [*win, "|", "recs-sort", "-k", "recs/#0/n=n", "|", "recs-xform", "{{recs/#0/m}}=$line"],
+        [*inc, "|", "recs-grep", "@{ {{recs}} } > 1", "|", "recs-xform", "shift @{ {{recs}} }"],
+        ["recs-collate", "-k", "k", "--incremental", "--dla", "u=ii_agg(<<[]>>,<<push @$a,{{n}}; $a>>)",
+         "|", "recs-xform", 'push @{ {{u}} },"m"'],
+        [*alias, "|", "recs-annotate", "-k", "k", "{{copy/w}}=$line"],
+        [*annotation, "|", *begin, "|", "recs-sort", "-k", "id=-n"],
+        [*annotation, "|", *begin, "|", "recs-xform", "{{q}}={{start}}"],
+        [*annotation, "|", "recs-xform", "{{t}}={{n}}+1", "|", "recs-topn", "-n", "4", "-k", "k"],
+        [*end, "|", "recs-sort", "-k", "id=-n"],
+        [*end, "|", "recs-collate", "-a", "recs"],
+        [*end, "|", "recs-xform", "1"],
+        [*flat, "|", "recs-topn", "-k", "@host", "-n", "1"],
+    ]):
+        yield case(["chain", *steps], grouped, f"review forty three connected edits {i}")
+    for tail in (["recs-sort", "-k", "id"], ["recs-totable"]):
+        yield case(["chain", "recs-annotate", "-k", "k", "{{al/an}}=$line", "|", "recs-flatten",
+                    "--separator", "/", "-2", "h", "|", *tail],
+                   '{"k":"x","id":0}\n{"k":"x","id":1,"h":{"v":3}}\n',
+                   "review forty three absent tied key " + tail[0])
+    yield case(["toprettyprint"], '{"":1,"a":{"":2}}\n', "review forty three empty root key")
+    yield case(["xform", "--fk", "f/n", "{{l}}=$line; {{fn}}=$filename"], pair,
+               "review forty three filename key prefix")
     yield case(["tocsv", "--nope"], pair, "review forty two csv unknown operand")
     yield case(["chain", "recs-stream2table", "--field", "kind", "|", "recs-xform", "{{x}}=$r->{a}; {{y}}={{kind}}"],
                '{"kind":"a","q":1}\n{"kind":"kinder","q":2}\n', "review forty two pivot key")

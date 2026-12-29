@@ -87,7 +87,13 @@ pub fn select(spec: &str, row: &mut Row) -> io::Result<Vec<String>> {
             if !key.starts_with('@') {
                 crate::expr::bind_chain_key(key, key);
             }
-            let resolved = key.strip_prefix('@').map(|s| fuzzy(row, s));
+            let resolved = key.strip_prefix('@').map(|s| {
+                let name = fuzzy(row, s);
+                if !s.contains('/') && crate::expr::literal_probed(s) && name != s {
+                    crate::expr::path_mut(row, s);
+                }
+                name
+            });
             let name = resolved.as_deref().unwrap_or(key);
             // has_key_spec first probes the escaped literal. The
             // resulting group name is then joined without escaping.
