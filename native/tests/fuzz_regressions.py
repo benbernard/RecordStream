@@ -297,6 +297,20 @@ def cases(Case, tmp):
                "".join(json.dumps({"g": i, "n": {"v": v}}) + "\n"
                        for i, v in enumerate(["94", "0", "6.5", "1.0", "0007", "7up"])),
                "review six singleton percentile numeric flags")
+    for pre, data, label in [
+        ("push_output({l=>$line,f=>$filename})", pair, "undefined before input"),
+        ("$line=5", pair, "pre hook assignment"),
+        ("push_output({l=>$line})", "", "empty stream"),
+    ]:
+        yield case(["xform", "--pre-snippet", pre, "--post-snippet",
+                    "push_output({l=>$line,f=>$filename})", "{{n}}=$line"],
+                   data, "review six interpreter counter " + label)
+    yield case(["eval", "my $v=$line; $line+=2; $v"], pair,
+               "review six interpreter counter mutation")
+    yield case(["multiplex", "-k", "g", "recs-annotate", "-k", "s",
+                '{{l}}=sprintf("%d",$line)'],
+               '{"g":"a","s":1}\n{"g":"b","s":1}\n{"g":"a","s":1}\n{"g":"a","s":2}\n',
+               "review six interpreter counter per group")
     segments = '{"i":1,"b":1,"e":1}\n{"i":2,"b":0,"e":0}\n{"i":3,"b":1,"e":1}\n'
     segment = ["recs-substream", "-b", "{{b}}", "-e", "{{e}}"]
     yield case(["multiplex", "-k", "g", *segment],

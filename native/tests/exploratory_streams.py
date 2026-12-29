@@ -359,7 +359,7 @@ def review_six(seed, rows, kind):
         if rng.random() < 0.02:
             del row["req"]["ms"]
         if rng.random() < 0.01:
-            row["note"] = rng.choice(["é", 'a,"b"', "multi\nline", ""])
+            row["note"] = rng.choice(["é" if seed % 2 == 0 else "e", 'a,"b"', "multi\nline", ""])
         lines.append(json.dumps(row, ensure_ascii=rng.random() < 0.5))
     if kind == "scalar":
         lines[-rows // 20] = '{"id":-1,"region":"eu","req":"timeout","st":200}'

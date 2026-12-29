@@ -225,12 +225,18 @@ sub compile_snippet {
     # final statement before a plain expression is a post-increment,
     # whose return value is observable for an empty statement.
     my $args='';
+    my $bindings='my ($r,$filename,$B,$A,$line)=@_;';
+    # Executor keeps $line in the snippet package. Pre and post hooks see
+    # the same variable, initially undef. Each multiplex group gets its
+    # own package and a user assignment survives the next invocation.
     if (!$sdk && $mode =~ /^(?:grep|eval|assert|annotate|generate)$/) {
-        $args='$#_=0; $line--; $line++;';
+        $bindings='my ($r,$filename,$B,$A)=@_;';
+        $args='$#_=0; $line++;';
     } elsif (!$sdk && $mode eq 'xform') {
-        $args=$suffix ? '$#_=3;' : '@_=();';
+        $bindings='my ($r,$filename,$B,$A)=@_;';
+        $args=$suffix ? '$#_=3; $line++;' : '@_=(); undef $filename;';
     }
-    my $src='sub { my ($r,$filename,$B,$A,$line)=@_; my $d=$r; '.
+    my $src='sub { '.$bindings.' my $d=$r; '.
             ($mode eq "join" ? 'my $i=$_[5]; $r=undef;' : "").
             ($mode eq "aggregate" ? 'local ($a,$b)=@_[6,7];' : "").
             $init->{imports}."\n".$args."\n".$code."\n;".$suffix."\n}";
