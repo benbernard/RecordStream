@@ -689,6 +689,10 @@ impl Evaluator {
         loop {
             buffer.clear();
             if self.output.read_until(10, &mut buffer)? == 0 {
+                // The caller interprets a failure during execution (for
+                // example a shell pipeline maps it to ESPIPE). Do not
+                // report that status again as a normal END block on drop.
+                self.input.take();
                 return Err(crate::status_error(
                     self.child.wait()?.code().unwrap_or(255),
                 ));
