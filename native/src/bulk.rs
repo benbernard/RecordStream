@@ -236,6 +236,7 @@ impl Bulk {
         loop {
             // A pipe can have complete rows available without reaching EOF
             // or filling an entire batch. Only wait for a partial record.
+            crate::stream::before_line(&r, out)?;
             let buf = r.fill_buf()?;
             if buf.is_empty() {
                 break;

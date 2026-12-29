@@ -1230,6 +1230,7 @@ impl Runner {
             }
             loop {
                 line.clear();
+                crate::stream::before_line(&input, out)?;
                 if input.read_until(10, &mut line)? == 0 {
                     break;
                 }

@@ -293,7 +293,11 @@ fn pump(
     if reader.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
         reader.consume(3)
     }
-    while reader.read_until(10, &mut line)? != 0 {
+    loop {
+        crate::stream::before_line(&reader, out)?;
+        if reader.read_until(10, &mut line)? == 0 {
+            break;
+        }
         feed(
             stages,
             line.strip_suffix(b"\n").unwrap_or(&line),

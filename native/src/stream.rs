@@ -7,6 +7,16 @@ use std::{
     io::{self, BufRead, BufReader, Read, Write},
 };
 
+/// Do not keep a complete record in the output buffer while the next
+/// input line may block. Flush once per input chunk, not per record.
+pub fn before_line(reader: &BufReader<impl Read>, out: &mut impl Write) -> io::Result<()> {
+    let pending = reader.buffer();
+    if !pending.ends_with(b"\n") && memchr::memchr(10, pending).is_none() {
+        out.flush()?;
+    }
+    Ok(())
+}
+
 enum Action {
     Grep(Expr, bool),
     Eval(Expr),
@@ -565,6 +575,7 @@ impl Plan {
         let mut extra = vec![];
 
         loop {
+            before_line(&reader, out)?;
             let buf = reader.fill_buf()?;
             if buf.is_empty() {
                 break;

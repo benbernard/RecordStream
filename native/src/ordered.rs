@@ -40,6 +40,7 @@ pub fn resume(
     loop {
         line_no += 1;
         line.clear();
+        crate::stream::before_line(&input, out)?;
         let eof = input.read_until(10, &mut line)? == 0;
         if simdutf8::basic::from_utf8(&line).is_err() {
             eprintln!("recs: input is not valid UTF-8");

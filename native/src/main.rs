@@ -393,7 +393,18 @@ fn main() {
     let status = match args.and_then(run) {
         Ok(n) => n,
         Err(e) if exit_code(&e).is_some() => exit_code(&e).unwrap(),
-        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => 141,
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => {
+            // Restore shell *and* waitpid semantics after unwinding the
+            // pipeline and reaping any interpreter children.
+            #[cfg(unix)]
+            unsafe {
+                // SAFETY: SIG_DFL is a valid disposition for SIGPIPE. The
+                // process is exiting and no handler references Rust state.
+                libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+                libc::raise(libc::SIGPIPE);
+            }
+            141
+        }
         Err(e)
             if e.to_string()
                 .starts_with("Can't use an undefined value as an ARRAY reference")

@@ -310,6 +310,7 @@ pub fn operations(args: &[String], out: &mut impl Write) -> io::Result<Option<i3
         }
         loop {
             line.clear();
+            crate::stream::before_line(&input, &mut sink)?;
             if input.read_until(10, &mut line)? == 0 {
                 break;
             }

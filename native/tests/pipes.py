@@ -3,6 +3,7 @@
 import errno
 import os
 from pathlib import Path
+import select
 import shutil
 import signal
 import subprocess as sp
@@ -65,6 +66,46 @@ def main():
         perl = ["perl", ROOT / "perl/recs"]
         ts = [ROOT / "bin/recs"]
         path = d / "pipe"
+        # A consumer must get complete output before the producer closes
+        # stdin, even when a fragment of the next record is already buffered.
+        stream_env = dict(env, RECS_SNIPPET_PERL=shutil.which("perl"))
+        live = [
+            ["xform", "{{z}}=1"],
+            ["xform", "my $x=1; {{z}}=$x"],
+            ["grep", "{{a}}"],
+            ["tocsv", "-k", "a"],
+            ["chain", "recs-xform", "{{z}}=1", "|", "recs-grep", "1"],
+            ["fromcsv"],
+            ["delta", "-k", "a"],
+            ["eval", "{{a}}"],
+            ["fromsplit", "-d", ","],
+        ]
+        for args in live:
+            sample = b'{"a":1}\n{"a":2}\n'
+            if args[0] in ("fromcsv", "fromsplit"):
+                sample = b"a,b\nc,d\n"
+            with sp.Popen(
+                [binary, *args],
+                stdin=sp.PIPE,
+                stdout=sp.PIPE,
+                stderr=sp.PIPE,
+                cwd=d,
+                env=stream_env,
+            ) as child:
+                try:
+                    partial = b"e" if args[0].startswith("from") else b"{"
+                    child.stdin.write(sample + partial)
+                    child.stdin.flush()
+                    assert select.select([child.stdout], [], [], 15)[0], args
+                    prefix = os.read(child.stdout.fileno(), 4096)
+                    assert b"\n" in prefix and child.poll() is None, (args, prefix)
+                    child.stdin.write(b",f\n" if partial == b"e" else b'"a":3}\n')
+                    child.stdin.close()
+                    assert child.wait(timeout=15) == 0, args
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+                        child.wait()
         commands = [
             ["grep", "{{v}} > 1"],
             ["xform", "{{x}} = {{v}} + 1"],
@@ -121,7 +162,10 @@ def main():
                     result.stderr[:120],
                 )
                 statuses.append(result.returncode)
-            assert statuses in ([141], [-signal.SIGPIPE, 0, 141]), (args, statuses)
+            assert statuses in (
+                [-signal.SIGPIPE],
+                [-signal.SIGPIPE, 0, -signal.SIGPIPE],
+            ), (args, statuses)
         # Place invalid UTF-8 late in a full, multiworker block. The exact
         # prefix is independent of how the OS splits reads and file cuts.
         valid = b'{"v":1.5}\n' * 600_000
@@ -143,7 +187,9 @@ def main():
                 and r.stdout == valid
                 and r.stderr == TRACE + b"recs: input is not valid UTF-8\n"
             ), (method, r.returncode, len(r.stdout), r.stderr[:100])
-    print("9 FIFO comparisons, 10 closed pipes and 3 late UTF-8 checks passed")
+    print(
+        "9 open writers, 9 FIFO comparisons, 10 closed pipes and 3 late UTF-8 checks passed"
+    )
 
 
 if __name__ == "__main__":
