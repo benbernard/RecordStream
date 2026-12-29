@@ -11525,3 +11525,141 @@ id,command,at_review,replay,classification,reason
 15/t/29,fromsplit,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
 15/t/30,xform,out,out,intended,Unicode correction
 15/t/32,xform,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+16/a/16,collate,out+rc+err,match,fixed,matches on replay
+16/a/25,collate,out+rc+err,match,fixed,matches on replay
+16/a/26,collate,out,match,fixed,matches on replay
+16/a/36,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/a/37,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/a/42,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/a/51,collate,out+rc+err,match,fixed,matches on replay
+16/a/52,collate,out,match,fixed,matches on replay
+16/a/54,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/a/56,decollate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/a/57,decollate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/a/58,decollate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/a/59,decollate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/a/60,decollate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/a/66,collate,out+rc+err,match,fixed,matches on replay
+16/a/67,multiplex,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/a/70,SH,err,err,open bug,"Perl warns about non-numeric sort values, native is silent"
+16/a/80,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/a/81,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/a/82,totable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/a/83,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/a/84,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/a/86,normalizetime,out+rc+err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/b/43,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/b/49,xform,out+err,out+err,intended,Unicode correction
+16/b/53,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/b/57,xform,out,out,intended,first-record Perl exception state differs from subsequent records
+16/b/60,xform,out,out,intended,Unicode correction
+16/b/70,xform,out,out,intended,"memory addresses, or an order that depends on them"
+16/b/71,xform,out,out,intended,"memory addresses, or an order that depends on them"
+16/b/74,xform,out,out,intended,"memory addresses, or an order that depends on them"
+16/b/77,xform,out,out,intended,"memory addresses, or an order that depends on them"
+16/b/83,xform,out,out,intended,"memory addresses, or an order that depends on them"
+16/b/85,xform,out,out,intended,"memory addresses, or an order that depends on them"
+16/b/86,xform,out,out,intended,"memory addresses, or an order that depends on them"
+16/b/97,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/b/99,SH,out,out,intended,"memory addresses, or an order that depends on them"
+16/b/101,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/b/103,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/b/105,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/b/107,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/b/111,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/b/117,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/c/11,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/c/13,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/c/15,fromcsv,out,out,intended,Unicode correction
+16/c/16,fromcsv,out+rc+err,out+rc+err,intended,Unicode correction
+16/c/37,fromjsonarray,out,out,intended,Unicode correction
+16/c/40,fromjsonarray,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/c/41,fromjsonarray,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/c/43,fromxml,out,out,intended,Unicode correction
+16/c/45,fromxml,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/c/48,fromapache,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/c/50,tocsv,out,out,intended,"memory addresses, or an order that depends on them"
+16/c/51,tocsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/c/52,tocsv,out,out,intended,"memory addresses, or an order that depends on them"
+16/c/53,tocsv,out,out,intended,"memory addresses, or an order that depends on them"
+16/c/54,totable,out,out,intended,Unicode correction
+16/c/55,totable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/c/56,totable,out,out,intended,Unicode correction
+16/c/58,tohtml,out,out,intended,"memory addresses, or an order that depends on them"
+16/c/63,toprettyprint,out+err,match,fixed,matches on replay
+16/c/80,collate,out+errtext,out,intended,"memory addresses, or an order that depends on them"
+16/c/82,topn,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/c/83,sort,out+errtext,out,intended,"memory addresses, or an order that depends on them"
+16/c/84,sort,out+errtext,out,intended,"memory addresses, or an order that depends on them"
+16/c/88,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/c/90,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/c/91,collate,out+errtext,out,intended,"memory addresses, or an order that depends on them"
+16/c/99,xform,rc+errtext,rc,open bug,error on a blank or malformed record has a different exit status
+16/c/100,grep,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/c/101,sort,rc+errtext,rc,open bug,error on a blank or malformed record has a different exit status
+16/c/109,multiplex,rc+errtext,rc,open bug,error on a blank or malformed record has a different exit status
+16/c/111,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/c/112,generate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/c/115,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/c/116,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/c/117,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/c/118,SH,out+files+errtext,out+files,open bug,"trailing fromdb options are invalid, Perl also creates an extra empty database file"
+16/d/6,totable,out+rc+errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/d/10,topn,out+rc+errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/d/13,sort,out+rc+errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/d/14,grep,out+rc+err,match,fixed,matches on replay
+16/d/17,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/d/23,tocsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/d/27,toptable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/d/33,assert,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/d/39,collate,out+rc+err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/d/40,collate,out+rc+err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/d/41,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/d/43,collate,out,out,intended,"memory addresses, or an order that depends on them"
+16/e/1,toprettyprint,out+err,match,fixed,matches on replay
+16/e/2,toprettyprint,out+err,match,fixed,matches on replay
+16/e/17,collate,out+rc+err,match,fixed,matches on replay
+16/e/18,collate,out+rc+err,match,fixed,matches on replay
+16/e/20,collate,out,match,fixed,matches on replay
+16/e/31,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/e/34,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/e/36,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/e/40,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/e/41,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/e/42,SH,out,out,intended,Unicode correction
+16/e/49,xform,out+rc+err,match,fixed,matches on replay
+16/e/50,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/e/58,collate,out,out,intended,exact integers where Perl prints 15 digits
+16/e/59,collate,out,out,intended,exact integers where Perl prints 15 digits
+16/e/62,SH,out+files+err,out+files+err,intended,malformed UTF-8 refused
+16/e/63,SH,out+rc+files+err,out+rc+files+err,intended,malformed UTF-8 refused
+16/e/64,collate,out+rc+err,out+rc+err,intended,malformed UTF-8 refused
+16/f/1,collate,out+rc+err,match,fixed,matches on replay
+16/f/2,collate,out,match,fixed,matches on replay
+16/f/3,collate,out+rc+err,match,fixed,matches on replay
+16/f/6,grep,out+rc+err,match,fixed,matches on replay
+16/f/7,xform,out,match,fixed,matches on replay
+16/f/8,xform,out+rc+err,match,fixed,matches on replay
+16/f/9,eval,out,match,fixed,matches on replay
+16/g/8,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/g/10,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/g/16,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+16/g/28,SH,out,out,intended,Unicode correction
+16/g/29,SH,out,out,intended,Unicode correction
+16/g/30,SH,out,out,intended,Unicode correction
+16/g/31,SH,out,out,intended,Unicode correction
+16/g/37,chain,out+rc+err,out+rc+err,intended,malformed UTF-8 refused
+16/g/38,chain,out+rc+err,match,fixed,matches on replay
+16/g/42,SH,out,out,intended,Unicode correction
+16/t/13,xform,out+rc+err,out+rc+err,intended,malformed UTF-8 refused
+16/t/14,collate,out+rc+err,out+rc+err,intended,malformed UTF-8 refused
+16/t/15,totable,out+rc+err,out+rc+err,intended,malformed UTF-8 refused
+16/t/16,tocsv,out+rc+err,out+rc+err,intended,malformed UTF-8 refused
+16/t/17,tojsonarray,out+rc+err,out+rc+err,intended,malformed UTF-8 refused
+16/t/18,eval,out+rc+err,out+rc+err,intended,malformed UTF-8 refused
+16/t/19,xform,out+rc+err,out+rc+err,intended,malformed UTF-8 refused
+16/t/20,xform,out+rc+err,out+rc+err,intended,malformed UTF-8 refused
+16/t/21,xform,out+rc+err,out+rc+err,intended,malformed UTF-8 refused
+16/t/22,xform,out+rc+err,out+rc+err,intended,malformed UTF-8 refused
+16/t/23,fromcsv,out+rc+err,out+rc+err,intended,malformed UTF-8 refused
+16/t/24,xform,out+rc+err,out+rc+err,intended,malformed UTF-8 refused

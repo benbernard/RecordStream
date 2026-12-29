@@ -787,6 +787,47 @@ multiplex invocations and SQLite argument orders. Native commands rejected all t
 lacks a file and line number. Database servers, packet capture, other
 platforms and performance were outside this review.
 
+### Sixteenth independent review
+
+A new read-only reviewer tested
+[33aa15a](https://github.com/benbernard/RecordStream/tree/33aa15aa264b2566af2f1d3af66a42b18a4b0430)
+(SHA-256 `e39b343825e673c7ec785d0b11569eaff7e92a09b8157382b680958f08185a91`).
+Of 520 comparisons, 83 differed in output, status, files or diagnostic
+presence, and another 55 differed in stderr wording. The reviewer found
+**two high and three medium issues** across 19 cases, 15 low-severity
+differences and 49 intentional differences. The TypeScript comparison
+found 457 differences after excluding diagnostic wording and JSON key
+order alone.
+
+| Severity | Finding | Cases | Change |
+|---|---|---:|---|
+| High | Quoted percentiles in `percmap` changed both keys and values. | 2 | Parse strings inside argument lists before constructing the aggregate. |
+| High | A child process printing JSON could silently replace a response and lose records. | 1 | Keep Perl worker replies on a separate handle and capture file descriptor 1. |
+| Medium | Other direct writes and child process output disappeared or stopped processing. | 4 | Capture `syswrite` and subprocess output alongside Perl prints. |
+| Medium | The documented `toprettyprint --n 2` treated the limit as a filename. | 3 | Accept the separate limit argument and retain filename handling for unrecognized switches. |
+| Medium | Valid computed percentiles and Perl expressions in aggregators and key generators were rejected. | 9 | Evaluate computed arguments during plan setup and retain the native parser for literal plans. |
+
+The 400 initial cases and 78 follow-ups included 39 chain invocations with
+bare command names and three SQLite examples with misplaced options.
+The reviewer ran 42 authorized replacements, changing some input data
+too. Both sets remain in the counts. Three replacements were inconclusive.
+The stream tests covered redirects, pipes, file arguments and paused
+writers up to 1,100 records. They found four Unicode width differences.
+The review excluded server databases, packet capture, other platforms,
+very large inputs and performance.
+
+All 19 high- and medium-severity cases matched on replay at `c30d2a6`.
+A separate test reproduced JSON-looking writes from JavaScript and
+Python. These workers now prefix their replies, and a three-record test
+checks raw writes both with and without a final newline. The prefix supplies
+framing only. Snippets remain trusted programs. Malformed UTF-8 now
+aborts both SQLite input paths with status 2 and rolls back the transaction.
+The ledger retains 61 diagnostic wording differences, a missing pivot
+warning, three malformed-input statuses and a file side effect after
+invalid database options. The first-row-only Perl exception state is
+classified as a history-dependent exception. The TypeScript index has
+458 rows under its byte comparison rules.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -803,8 +844,8 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Reviews ten through fifteen were replayed on `a4bb344`, `101edf1`,
-`72326c7`, `a592fda`, `78bd2a7` and `33aa15a` respectively.
+Reviews ten through sixteen were replayed on `a4bb344`, `101edf1`,
+`72326c7`, `a592fda`, `78bd2a7`, `33aa15a` and `c30d2a6` respectively.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -826,6 +867,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 13 | 54 | 20 | 86 |
 | 14 | 55 | 38 | 99 |
 | 15 | 39 | 34 | 91 |
+| 16 | 22 | 50 | 66 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes
