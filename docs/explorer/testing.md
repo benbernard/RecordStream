@@ -102,6 +102,11 @@ The fifth review and a manual pass over 1,409,024 generated HTTP requests uncove
 - `progress_narrow_path` checks that a long executable path leaves space for progress at 40 columns and a record count at 80 columns.
 - `spotlight_early_keys`, `preview_early_keys` and `preview_early_input_wait` send gestures before records arrive. `preview_waiting_then_paused` checks how to recover if the next command needs an explicit start.
 - `long_branch_tab` and `compact_session_heading` resize the window with long, multilingual names. The active fork keeps both brackets and a long filename leaves room for the session name.
+- `export_offline_source` and `export_newer_source` check the warnings for missing and changed inputs, then verify the script against the restored or refreshed file.
+
+The sixth review found that a space inside a quoted program name could advance the picker. `external_quoted_name`, `external_escaped_name` and `external_quoted_paste` exercise program names containing spaces, Japanese text and a literal pipe. The checks cover editing, explicit execution, multi-stage paste and exported scripts.
+
+`real_10k_js_group` runs the original 10,000-record JavaScript transform and count exercise through the shipped UI. Its key log records elapsed time from process start to the saved, visible result. It checks the last transformed value and all five groups. The original timing limits remain in the compatibility suite.
 
 ## Compatibility choices
 

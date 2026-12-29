@@ -2717,6 +2717,97 @@ class Explorer(unittest.TestCase):
         self.see("main", r"\[main\]", "Server errors", "3 records")
 
 
+    def test_export_offline_source(self):
+        self.csv()
+        source = self.d / "orders.csv"
+        source.rename(self.d / "moved")
+        self.keys("X")
+        self.see("offline", "Export pipeline", "Input unavailable", "restore", "recs fromcsv")
+        self.keys("End", "Enter")
+        self.see("saved", "Input unavailable", "Saved to", r"recs-pipeline-.*\.sh")
+        script, = self.d.glob("recs-pipeline-*.sh")
+        (self.d / "moved").rename(source)
+        self.assertEqual(len(self.run_export(script.read_text()).splitlines()), 3)
+        self.keys("X")
+        self.see("restored", "Export pipeline", "recs fromcsv", absent=("Input unavailable", "Input changed"))
+
+    def test_export_newer_source(self):
+        self.csv()
+        with (self.d / "orders.csv").open("a") as f:
+            f.write("Bergen,99\n")
+        script = self.copied("script", "x")
+        self.see("warning", "Input changed", "press r", "3 cached")
+        self.assertEqual(len(self.run_export(script).splitlines()), 4)
+        self.keys("r")
+        self.see("refresh", "4 cached", "Bergen")
+        self.keys("X")
+        self.see("new", "Export pipeline", "orders.csv", absent=("Input changed", "Input unavailable"))
+
+
+    def external_path(self):
+        folder = self.d / "bin 東京"
+        folder.mkdir()
+        path = folder / "read | orders"
+        path.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> calls\ncat\n')
+        path.chmod(0o700)
+        return path
+
+    def test_external_quoted_name(self):
+        path = self.external_path()
+        self.csv()
+        self.keys("a")
+        self.type("!" + shlex.quote(str(path)))
+        self.see("word", "Search", "read \\| orders", absent=("Edit:", "Unclosed quote", "No match"))
+        self.keys("Enter")
+        self.see("draft", re.escape("Edit: !" + str(path)), r"Ctrl\+E to run", absent=("Unclosed quote",))
+        self.assertFalse((self.d / "calls").exists())
+        self.keys("Enter")
+        self.see("result", r"!read \| orders.*3 cached", "3 records", "Paris")
+        self.assertEqual((self.d / "calls").read_text(), "\n")
+        script = self.compare_exports(chain=False)
+        self.assertIn("read | orders", script)
+        self.keys("e", "'hello world'", "Enter")
+        self.see("arguments", "3 records", "hello world", "3 cached")
+        self.assertEqual((self.d / "calls").read_text().splitlines()[-1], "hello world")
+
+    def test_external_quoted_paste(self):
+        path = self.external_path()
+        self.csv()
+        self.keys("a")
+        self.paste("recs !" + shlex.quote(str(path)) + " 'two words'|recs topn -n 1")
+        self.see("draft", "read \\| orders", "Enter applies 2 stages", "Args.*two words")
+        self.assertFalse((self.d / "calls").exists())
+        self.keys("Enter")
+        self.see("result", "topn.*1 cached", "東京", "3/3", "undo 1")
+        self.assertEqual((self.d / "calls").read_text(), "two words\n")
+        self.compare_exports(chain=False)
+
+    def test_external_escaped_name(self):
+        path = self.external_path()
+        self.csv()
+        self.keys("a")
+        self.type(r"!./bin\ 東京/read\ \|\ orders --verbose 'a b'")
+        self.see("args", re.escape("Edit: !./bin 東京/read | orders"), "Args.*--verbose 'a b'")
+        self.keys("Enter")
+        self.see("result", "2/2", "3 records", "read \\| orders.*cached")
+        self.assertEqual((self.d / "calls").read_text(), "--verbose a b\n")
+        self.assertEqual(self.active_stages()[-1]["config"]["args"], ["--verbose", "a b"])
+
+
+    def test_real_10k_js_group(self):
+        path = self.d / "ten-thousand.jsonl"
+        path.write_text(jsonlines([dict(group="g" + str(i % 5), value=i) for i in range(10000)]))
+        start = time.monotonic()
+        self.start("-p", "xform --lang js '{{doubled}} = {{value}} * 2' | collate --key group -a count", path.name)
+        self.see("grouped", "xform.*10000 cached", "collate.*5 cached", "5 records", "2000", timeout=30)
+        self.log("seconds including cold process launch and autosave", round(time.monotonic() - start, 3))
+        self.keys("k", "Tab", "End", "Enter")
+        self.see("transformed", "Record #10000 of 10000", "value.*9999", "doubled.*19998")
+        self.keys("Escape", "Tab", "j")
+        self.see("totals", *(rf"2000\s+g{i}\b" for i in range(5)))
+
+
+
 if __name__ == "__main__":
     tests = unittest.TestSuite(Explorer(n) for n in unittest.defaultTestLoader.getTestCaseNames(Explorer)
                                if re.search(ARGS.filter, n))

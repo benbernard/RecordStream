@@ -188,16 +188,30 @@ impl View {
         self.message = "Sent copy request (OSC 52) · use X to save a file".into();
         Ok(())
     }
-    fn export(&mut self) -> io::Result<()> {
-        let script = command::export(
-            &self.s,
-            if self.selected == 1 {
-                "chain"
-            } else {
-                "script"
-            },
-        )?;
-        if self.selected == 2 {
+    pub(super) fn export_notice(&self) -> Option<&'static str> {
+        // Export the real source path, never a private, temporary cache.
+        // Compare it at export time: it can change while a session is open.
+        let input = self.input();
+        let source = input["source"]["path"].as_str()?;
+        let first = path(&self.s)
+            .iter()
+            .map(|id| &self.s["stages"][text(id)]["config"])
+            .find(|cfg| cfg["enabled"] == true);
+        if first.is_some_and(command::independent) {
+            return None;
+        }
+        match data::stamp(Path::new(source)) {
+            Err(_) => Some("Input unavailable · restore it before running"),
+            Ok(stamp) if !input["stamp"].is_null() && input["stamp"] != stamp => {
+                Some("Input changed · press r to refresh results")
+            }
+            _ => None,
+        }
+    }
+
+    fn export(&mut self, mode: &str, save: bool) -> io::Result<()> {
+        let script = command::export(&self.s, mode)?;
+        if save {
             let mut file = tempfile::Builder::new()
                 .prefix("recs-pipeline-")
                 .suffix(".sh")
@@ -208,7 +222,12 @@ impl View {
         } else {
             self.copy(&script)?;
         }
-        self.open(Main);
+        if let Some(note) = self.export_notice() {
+            self.message = format!("{note} · {}", self.message);
+        }
+        if self.modal == Export {
+            self.open(Main);
+        }
         Ok(())
     }
     fn editor(&mut self, screen: &mut screen::Screen) -> io::Result<()> {
@@ -391,9 +410,19 @@ impl View {
                 }
             }
             Save => self.navigate(code, 2),
-            Export if code == K::Enter => self.export()?,
+            Export if code == K::Enter => self.export(
+                if self.selected == 1 {
+                    "chain"
+                } else {
+                    "script"
+                },
+                self.selected == 2,
+            )?,
             Export if matches!(code, K::PageUp | K::PageDown) => {
-                let page = self.height.saturating_sub(8).max(1);
+                let page = self
+                    .height
+                    .saturating_sub(8 + self.export_notice_rows().len())
+                    .max(1);
                 let n = command::export(
                     &self.s,
                     if self.selected == 1 {
@@ -675,7 +704,12 @@ impl View {
         };
         if self.navigation.len() < 256 {
             self.navigation.push(code);
-            self.message = format!("Waiting for {target} · Esc cancels navigation");
+            let escape = match self.modal {
+                Spotlight => "closes Spotlight",
+                Add | Edit => "returns to the form",
+                _ => "cancels navigation",
+            };
+            self.message = format!("Waiting for {target} · Esc {escape}");
         } else {
             self.message = "Navigation buffer full · Esc cancels navigation".into();
         }
@@ -781,10 +815,8 @@ impl View {
                 };
             }
             K::Char('X') => self.open(Export),
-            K::Char('x') => self.copy(&command::export(&self.s, "script")?)?,
-            K::Char('c') if self.field().is_none() => {
-                self.copy(&command::export(&self.s, "one")?)?
-            }
+            K::Char('x') => self.export("script", false)?,
+            K::Char('c') if self.field().is_none() => self.export("one", false)?,
             K::Char('v') => self.editor(screen)?,
             K::Char('r') => self.rerun()?,
             K::Tab | K::BackTab | K::Enter if !inspecting || code != K::Enter => {

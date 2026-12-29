@@ -29,7 +29,7 @@ def main():
         "useExecution":"jobs::pipeline(","useAutoSave":"session::save(","useUndoRedo":"reduce(",
         "useVimIntegration":"vim::process(","WelcomeScreen":"Welcome to recs explorer",
         "TitleBar":"recs explorer","PipelineBar":"self.pipeline(","ForkTabs":"self.branches(",
-        "InspectorPanel":"self.inspector(","StatusBar":"self.footer(","InspectorHeader":"Inspector · {op}",
+        "InspectorPanel":"self.inspector(","StatusBar":"self.footer(","InspectorHeader":"{badge}Inspector · ",
         "RecordView":"serde_json::to_string_pretty(","RecordTable":"inspect::widths(",
         "SchemaView":'self.meta()["schema"]',"AddStageModal":"self.open(Add)",
         "EditStageModal":"self.open(Edit)","ConfirmDialog":"self.open(Delete)",
@@ -56,6 +56,10 @@ def main():
     for label in cases:
         name=label.split(" > ")[-1].split()[0]
         src=files["ui"]
+        if name=="InspectorHeader":
+            # Full and narrow titles both have to include the stage status or count.
+            src=ui["render"]
+            assert "{heading}{} · {description}" in src and "{heading}{description}" in src
         if name in ("executor.ts","intercept-receiver.ts"):src=files["jobs"]
         if name=="session-cache-store.ts":src=files["session"]
         if name in ("getDownstreamStages","getEnabledStages"):src=files["model"]

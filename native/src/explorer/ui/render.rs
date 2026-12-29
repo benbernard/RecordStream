@@ -606,6 +606,14 @@ impl View {
             None => wrap("External program. Pass arguments as words, with quotes for whitespace. No shell expansion. Ctrl+E explicitly runs a sample.",w),
         }
     }
+    pub(super) fn export_notice_rows(&self) -> Vec<String> {
+        self.export_notice().map_or_else(Vec::new, |message| {
+            wrap(message, self.width.saturating_sub(1))
+                .into_iter()
+                .map(|s| format!(" {s}"))
+                .collect()
+        })
+    }
     fn field_line(&self, label: &str, w: usize) -> String {
         let form = &self.form;
         let mode = if form.vim["mode"] == "normal" {
@@ -766,6 +774,14 @@ impl View {
                         kind,
                         op.name
                     )
+                } else if i == 0
+                    && self
+                        .form
+                        .query
+                        .strip_prefix("recs ")
+                        .is_none_or(|q| q.trim_start().starts_with('!'))
+                {
+                    " External program".into()
                 } else if i == 0 {
                     " No match · !program".into()
                 } else {
@@ -956,6 +972,7 @@ impl View {
                 }
                 Export => {
                     lines.push(" Export pipeline".into());
+                    lines.extend(self.export_notice_rows());
                     for (i, choice) in [
                         "Copy pipe script",
                         "Copy chain command",

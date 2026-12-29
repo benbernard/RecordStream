@@ -29,13 +29,7 @@ impl View {
     }
     pub(super) fn choices(&self) -> Vec<&'static search::Operation> {
         match self.form.query.strip_prefix("recs ") {
-            Some(query) => search::matches(
-                query
-                    .trim_start()
-                    .split([' ', '\t', '|'])
-                    .next()
-                    .unwrap_or_default(),
-            ),
+            Some(query) => search::matches(command::split_operation(query).0),
             None => vec![],
         }
     }
@@ -153,39 +147,31 @@ impl View {
         Ok(())
     }
     fn choose_operation(&mut self) -> io::Result<()> {
-        let (name, args) = if let Some(query) = self.form.query.strip_prefix("recs ") {
-            let query = query.trim_start();
-            let first = query.split([' ', '\t', '|']).next().unwrap_or_default();
-            let name = if first.starts_with('!') {
-                first.to_owned()
-            } else {
-                let Some(op) = self.choices().get(self.selected).copied() else {
-                    return Err(command::invalid(
-                        "No matching operation. Type !program for an external command.",
-                    ));
-                };
-                op.name.clone()
+        let query = self.form.query.strip_prefix("recs ");
+        let (first, rest) = command::split_operation(query.unwrap_or(&self.form.query));
+        let name = if query.is_some() && !first.starts_with('!') {
+            let Some(op) = self.choices().get(self.selected).copied() else {
+                return Err(command::invalid(
+                    "No matching operation. Type !program for an external command.",
+                ));
             };
-            (name, query[first.len()..].trim_start().to_owned())
+            op.name.clone()
         } else {
-            let words = command::words(&self.form.query)?;
-            let Some((name, args)) = words.split_first() else {
-                return Err(command::invalid("Type a command"));
+            let words = command::words(first)?;
+            let Some(name) = words.first().filter(|s| !s.is_empty() && *s != "!") else {
+                return Err(command::invalid("Type a program name after !"));
             };
-            let name = if known(name) || name.starts_with('!') {
+            if known(name) || name.starts_with('!') {
                 name.clone()
             } else {
                 format!("!{name}")
-            };
-            (
-                name,
-                shlex::try_join(args.iter().map(String::as_str)).unwrap_or_default(),
-            )
+            }
         };
+        let args = rest.trim_start();
         let value = if args.is_empty() {
             self.form.args.clone()
         } else {
-            args
+            args.to_owned()
         };
         self.draft(self.form.place, name, value);
         Ok(())
@@ -263,14 +249,12 @@ impl View {
                 .query
                 .strip_prefix("recs ")
                 .unwrap_or(&self.form.query);
-            if let Some((first, _)) = query.split_once([' ', '\t', '|']) {
-                if !first.is_empty()
-                    && (known(first)
-                        || first.starts_with('!')
-                        || !self.form.query.starts_with("recs "))
-                {
-                    self.choose_operation()?;
-                }
+            let (first, rest) = command::split_operation(query);
+            if !rest.is_empty()
+                && !first.is_empty()
+                && (known(first) || first.starts_with('!') || !self.form.query.starts_with("recs "))
+            {
+                self.choose_operation()?;
             }
         }
         if self.modal == Edit {

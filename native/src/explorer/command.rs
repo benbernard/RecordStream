@@ -10,7 +10,7 @@ pub fn invalid(s: impl Into<String>) -> io::Error {
 
 // Split while quotes are still present. Splitting the result of shlex::split
 // would confuse grep 'a|b', a literal "|" argument, and adjacent commands.
-fn unquoted(line: &str, separator: char) -> impl Iterator<Item = usize> + '_ {
+fn unquoted<'a>(line: &'a str, separators: &'static str) -> impl Iterator<Item = usize> + 'a {
     let (mut quote, mut escaped) = (None, false);
     line.char_indices().filter_map(move |(i, c)| {
         if escaped {
@@ -22,7 +22,7 @@ fn unquoted(line: &str, separator: char) -> impl Iterator<Item = usize> + '_ {
         } else if quote.is_none() {
             if matches!(c, '\'' | '"') {
                 quote = Some(c);
-            } else if c == separator {
+            } else if separators.contains(c) {
                 return Some(i);
             }
         }
@@ -30,10 +30,18 @@ fn unquoted(line: &str, separator: char) -> impl Iterator<Item = usize> + '_ {
     })
 }
 
+/// Only advance the picker on a delimiter outside the program name.
+/// Keep the raw suffix for the argument editor, including a pasted pipe.
+pub fn split_operation(query: &str) -> (&str, &str) {
+    let line = query.trim_start();
+    let end = unquoted(line, " \t|").next().unwrap_or(line.len());
+    line.split_at(end)
+}
+
 pub fn segments(line: &str) -> Vec<&str> {
     let mut parts = Vec::new();
     let mut start = 0;
-    for i in unquoted(line, '|') {
+    for i in unquoted(line, "|") {
         parts.push(line[start..i].trim());
         start = i + 1;
     }
@@ -49,7 +57,7 @@ pub fn words(line: &str) -> io::Result<Vec<String>> {
     if line.contains('\0') {
         return Err(invalid("NUL in command"));
     }
-    if unquoted(line, '<').any(|i| {
+    if unquoted(line, "<").any(|i| {
         (i == 0 || line[..i].ends_with(char::is_whitespace)) && !line[i + 1..].starts_with('=')
     }) {
         return Err(invalid(
@@ -358,6 +366,21 @@ pub fn export(s: &V, mode: &str) -> io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn program_names_keep_quoted_and_escaped_delimiters() {
+        for name in [r#"!"a b|c""#, "!'a b|c'", r"!a\ b\|c"] {
+            for suffix in ["", " arg", "\targ", "|recs sort"] {
+                let command = format!("{name}{suffix}");
+                assert_eq!(split_operation(&command), (name, suffix));
+            }
+            assert_eq!(words(name).unwrap(), ["!a b|c"]);
+        }
+        // While typing, an open quote should leave the picker active.
+        let unfinished = "!'unfinished arguments |";
+        assert_eq!(split_operation(unfinished), (unfinished, ""));
+        assert!(words(unfinished).is_err());
+    }
 
     #[test]
     fn quoted_pipe_is_data() {
