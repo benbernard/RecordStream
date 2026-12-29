@@ -464,11 +464,18 @@ impl Number {
             "-" => a - b,
             "*" => a * b,
             "/" if b != 0. => a / b,
-            "%" if b.trunc() != 0. => {
-                // Perl uses floating remainder when either magnitude
-                // exceeds the unsigned integer range. Saturating to i128
-                // would produce a different result or a spurious error.
-                if a.abs() >= 18446744073709551616. || b.abs() >= 18446744073709551616. {
+            "%" => {
+                // Perl examines the divisor first. If only the dividend
+                // forces a floating remainder, Perl rounds the divisor
+                // instead of truncating it. An exact u64::MAX still fits
+                // even though casting it to f64 rounds it up to 2^64.
+                let outside =
+                    |n: Self| matches!(n, Self::Float(f) if f.abs() >= 18446744073709551616.);
+                if outside(self) || outside(other) {
+                    let b = if outside(other) { b } else { b.round() };
+                    if b == 0. {
+                        return None;
+                    }
                     let r = a % b;
                     return Some(Self::Float(
                         if r != 0. && r.is_sign_negative() != b.is_sign_negative() {

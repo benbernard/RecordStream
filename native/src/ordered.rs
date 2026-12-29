@@ -1124,6 +1124,9 @@ fn ordered_snippet(cmd: &str, opts: &[String]) -> Option<Operation> {
                 json(out, &row)
             }
             "eval" => {
+                if chomp && !fast && result.is_null() {
+                    eprintln!("Use of uninitialized value $value in scalar chomp");
+                }
                 let value = scalar(&result)?;
                 out.extend_from_slice(
                     if chomp {

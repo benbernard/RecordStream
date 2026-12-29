@@ -1142,6 +1142,9 @@ impl Runner {
                     }
                 }
                 "eval" => {
+                    if o.chomp && o.language == Language::Perl && value.is_none() {
+                        eprintln!("Use of uninitialized value $value in scalar chomp");
+                    }
                     let text = if matches!(o.language, Language::Python | Language::PerlSdk) {
                         Value::Object(mutated).to_string()
                     } else {

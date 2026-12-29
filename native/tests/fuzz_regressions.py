@@ -430,6 +430,15 @@ def cases(Case, tmp):
     plot2.write_text('{"id":2,"m":{"x":4}}\n')
     yield case(["tognuplot", "--dump-to-screen", "--lines", "-k", "id,m/x",
                 str(plot1), str(plot2)], "", "review eleven plot files")
+    for n, expr in enumerate(["{{note}}", "my $v={{note}}; $v"]):
+        yield case(["eval", "--chomp", expr], '{}\n{"note":null}\n{"note":""}\n',
+                   f"review twelve chomp undef {n}")
+    for n, (a, b) in enumerate([
+        ("1e20", "0.5"), ("1e20", "0.49"), ("-1e20", "2.8"), ("1e20", "-2.5"),
+        ("7.8", "1e20"), ("10", "0.5"), ("10", "0"), ("1e20", "0"),
+    ]):
+        yield case(["xform", "{{r}}={{a}}%{{b}}"], '{"a":'+a+',"b":'+b+'}\n',
+                   f"review twelve modulus {n}")
     skipped = ('{"id":1,"error_count":7}\n{"id":2,"error_count":0,"error":9}\n'
                '{"id":3,"error_count":0}\n{"id":4,"error_count":1,"error":8}\n')
     for n, args in enumerate([

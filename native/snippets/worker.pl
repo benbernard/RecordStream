@@ -376,7 +376,7 @@ while(1){
         next
     }
     my $truth=$result ? 1 : 0;
-    if($mode eq 'eval' && !$sdk){$result=defined($result)?"$result":""}
+    if($mode eq 'eval' && !$sdk && defined $result){$result="$result"}
     if($mode eq 'grep'||$mode eq 'assert'){$result=undef}
     # For xform the return value is the same record. Send it just once.
     my $reply={truth=>$truth};

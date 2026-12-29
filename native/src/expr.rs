@@ -647,15 +647,6 @@ impl Atom {
                 }
                 if matches!(op.as_str(), "+" | "-" | "*" | "/" | "%") {
                     let rhs = numeric(&y);
-                    if (op == "/" && rhs.float() == 0.) || (op == "%" && rhs.float().trunc() == 0.)
-                    {
-                        crate::json::operand_error(if op == "/" {
-                            "Illegal division by zero"
-                        } else {
-                            "Illegal modulus zero"
-                        });
-                        return None;
-                    }
                     // Division is floating point for zero. Integer
                     // normalization would erase the sign of -0.0.
                     let lhs = if op == "/" && x.num().float() == 0. {
@@ -663,7 +654,15 @@ impl Atom {
                     } else {
                         numeric(&x)
                     };
-                    return Some(lhs.math(rhs, op)?.into());
+                    let result = lhs.math(rhs, op);
+                    if result.is_none() {
+                        match op.as_str() {
+                            "/" => crate::json::operand_error("Illegal division by zero"),
+                            "%" => crate::json::operand_error("Illegal modulus zero"),
+                            _ => {}
+                        }
+                    }
+                    return Some(result?.into());
                 }
                 // Cpanel::JSON::XS overloads eq/ne for booleans. An
                 // empty string or "false" can compare equal to false.
