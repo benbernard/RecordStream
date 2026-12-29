@@ -1149,10 +1149,7 @@ impl Evaluator {
             }
             return Err(io::Error::other(err.to_owned()));
         }
-        let record = match msg.remove("r") {
-            Some(Value::Object(row)) => Some(row),
-            _ => None,
-        };
+        let record = msg.remove("r").and_then(Value::into_row);
         Ok((v, record))
     }
     pub fn predicate(code: String, js: bool) -> io::Result<Self> {
@@ -1190,7 +1187,7 @@ impl Evaluator {
         // A substream begin predicate can mutate the row, including by
         // taking a reference to a missing field. End runs after output.
         if self.language == Language::Perl {
-            if let Some(Value::Object(changed)) = msg.remove("r") {
+            if let Some(changed) = msg.remove("r").and_then(Value::into_row) {
                 *row = changed;
             }
         }
@@ -1401,6 +1398,14 @@ pub(crate) fn has_revisions() -> bool {
     REVISIONS.with_borrow(|m| !m.is_empty())
 }
 pub(crate) fn sync_assignment(row: &mut Row, dest: &str) {
+    let updates = sync_aliases(row, dest);
+    if !updates.is_empty() {
+        REVISIONS.with_borrow_mut(|map| map.extend(updates));
+    }
+}
+// Fused stages share a row but never buffer it. Apply their edits
+// locally without saving a history of every row in the stream.
+pub(crate) fn sync_aliases(row: &mut Row, dest: &str) -> Revisions {
     let mut updates = HashMap::new();
     for (end, _) in dest.match_indices('/') {
         if let Some(Value::Shared(id, inner)) = crate::expr::lookup(row, &dest[..end]) {
@@ -1412,8 +1417,8 @@ pub(crate) fn sync_assignment(row: &mut Row, dest: &str) {
         for value in row.values_mut() {
             refresh(value, &updates, &mut active)
         }
-        REVISIONS.with_borrow_mut(|map| map.extend(updates));
     }
+    updates
 }
 pub(crate) fn take_array(id: u64) -> Option<Vec<Value>> {
     REVISIONS.with_borrow_mut(|map| {

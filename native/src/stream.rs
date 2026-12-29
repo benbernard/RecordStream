@@ -326,6 +326,16 @@ impl Plan {
             crate::json::operand_error(error);
         }
     }
+    fn run_expr(&self, expr: &Expr, row: &mut Row) -> Option<Value> {
+        if self.actions.len() == 1 {
+            return expr.run(row);
+        }
+        let value = crate::value::intermediate(true, || expr.run(row))?;
+        if let Some(dest) = expr.dest().filter(|key| key.contains('/')) {
+            crate::snippets::sync_aliases(row, dest);
+        }
+        Some(value)
+    }
     fn bind_row(&self, line: &[u8]) {
         let Some(mut row) = decode(line, self.fast) else {
             return;
@@ -334,7 +344,7 @@ impl Plan {
             let (Action::Grep(expr, _) | Action::Eval(expr) | Action::Xform(expr)) = step else {
                 return;
             };
-            let Some(value) = expr.run(&mut row) else {
+            let Some(value) = self.run_expr(expr, &mut row) else {
                 return;
             };
             if matches!(step,Action::Grep(_,invert) if truth(&value)==*invert) {
@@ -383,12 +393,12 @@ impl Plan {
         for step in &self.actions {
             match step {
                 Action::Grep(e, invert) => {
-                    if truth(&e.run(&mut row)?) == *invert {
+                    if truth(&self.run_expr(e, &mut row)?) == *invert {
                         return Some(());
                     }
                 }
                 Action::Xform(e) => {
-                    e.run(&mut row)?;
+                    self.run_expr(e, &mut row)?;
                 }
                 Action::Eval(e) => {
                     out.extend_from_slice(scalar(&e.run(&mut row)?)?.as_bytes());

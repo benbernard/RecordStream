@@ -168,6 +168,13 @@ impl Value {
             None
         }
     }
+    pub(crate) fn into_row(self) -> Option<Row> {
+        match self {
+            Self::Object(row) | Self::Record(row) => Some(row),
+            Self::Shared(_, inner) => inner.into_row(),
+            _ => None,
+        }
+    }
     pub fn as_object(&self) -> Option<&Row> {
         if let Self::Object(a) | Self::Record(a) = self.inner() {
             Some(a)
