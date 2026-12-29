@@ -1353,6 +1353,13 @@ def cases(Case, tmp):
     ]):
         yield case(["chain", *steps], '{"s":"aa","n":8,"g":"x"}\n{"s":"bb","n":2,"g":"y"}\n{"s":"cc","n":6,"g":"x"}\n',
                    f"review thirty three live references {i}")
+    for i, tail in enumerate([
+        ["recs-collate", "-k", "lastrec", "-a", "ct"],
+        ["recs-topn", "-k", "lastrec", "-n", "1"],
+        ["recs-totable", "-k", "lastrec/a,lastrec"],
+    ]):
+        yield case(["chain", "recs-collate", "-k", "s", "-a", "lastrec", "|", *tail], pair,
+                   f"review thirty six nested record as group {i}")
     for i, args in enumerate([
         ["generate", "--fk", "source/file", '"echo {}"', str(fk_data)],
         ["generate", "--filename-key", "fn", "--passthrough", '{{n}}=$filename; "echo {}"', str(fk_data)],

@@ -140,6 +140,11 @@ impl Value {
     pub fn reference_truth(&self) -> bool {
         operand("truth", self, &Self::Null).is_ok_and(|v| v.num().float() != 0.)
     }
+    // Each container is a distinct Perl reference. A nested recs record
+    // has a class name, but shares the same identity rules as a plain hash.
+    pub fn is_container(&self) -> bool {
+        matches!(self, Self::Array(_) | Self::Object(_) | Self::Record(_))
+    }
     pub fn is_null(&self) -> bool {
         matches!(self, Self::Null)
     }
@@ -185,10 +190,10 @@ impl Value {
     pub fn group_label(&self, ordinal: u64) -> String {
         match self {
             Self::Object(_) | Self::Record(_) | Self::Array(_) => {
-                let kind = if matches!(self, Self::Array(_)) {
-                    "ARRAY"
-                } else {
-                    "HASH"
+                let kind = match self {
+                    Self::Array(_) => "ARRAY",
+                    Self::Record(_) => "App::RecordStream::Record=HASH",
+                    _ => "HASH",
                 };
                 use std::hash::{BuildHasher, RandomState};
                 static BASE: LazyLock<u64> =

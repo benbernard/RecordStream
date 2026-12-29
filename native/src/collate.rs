@@ -2069,7 +2069,7 @@ impl Bucket {
                     // Each decoded object or array is a distinct Perl
                     // reference. The parser can reuse the same allocation
                     // for the next record, so its address is not a group ID.
-                    let k = if matches!(value, Value::Object(_) | Value::Array(_)) {
+                    let k = if value.is_container() {
                         self.count += 1;
                         GroupKey::Reference(self.count)
                     } else {
@@ -2092,7 +2092,7 @@ impl Bucket {
                         };
                         if let Some(slot) = slot {
                             if *cube
-                                && matches!(slot, Value::Object(_) | Value::Array(_))
+                                && slot.is_container()
                                 && matches!(value, Value::String(s) if s=="ALL")
                             {
                                 conflicting_key = true;

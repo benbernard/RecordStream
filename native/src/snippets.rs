@@ -1513,7 +1513,7 @@ impl Runner {
                     let v = crate::expr::path_mut(&mut annotated, &k).ok_or_else(|| {
                         io::Error::other(format!("Cannot look for {k} in annotation key"))
                     })?;
-                    reference |= matches!(v, Value::Object(_) | Value::Array(_));
+                    reference |= v.is_container();
                     v.text()
                 };
                 group.push(value);

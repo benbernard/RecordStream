@@ -254,7 +254,7 @@ fn top(args: &[String]) -> Option<Operation> {
             if value.is_null() {
                 eprintln!("Use of uninitialized value in concatenation (.) or string");
             }
-            reference |= matches!(value, Value::Object(_) | Value::Array(_));
+            reference |= value.is_container();
             let str_value = value.text();
             group.push_str(&str_value);
             if *crate::value::PURE && matches!(value, Value::Number(crate::value::Number::Int(_))) {
@@ -540,7 +540,7 @@ fn annotate(args: &[String]) -> Option<Operation> {
             .map(|k| {
                 crate::groups::check_index(k, &row).ok()?;
                 let v = crate::expr::path_mut(&mut row, k)?;
-                reference |= matches!(v, Value::Object(_) | Value::Array(_));
+                reference |= v.is_container();
                 scalar(v)
             })
             .collect::<Option<Vec<_>>>()?
@@ -787,10 +787,7 @@ fn decollate(args: &[String]) -> Option<Operation> {
             if only {
                 // TS compares cloned JSON by strict identity, so arrays and
                 // objects count as changed even if their contents are equal.
-                child.retain(|key, value| {
-                    matches!(value, Value::Array(_) | Value::Object(_))
-                        || row.get(key) != Some(value)
-                });
+                child.retain(|key, value| value.is_container() || row.get(key) != Some(value));
             }
             apply(rest, &child, out, only)
         };

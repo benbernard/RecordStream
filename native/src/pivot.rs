@@ -39,7 +39,7 @@ impl Axis {
             }
             // The cloned value lives in the same stack slot on each call.
             // Take a reference's identity from the original retained row.
-            let key = if matches!(v, Value::Object(_) | Value::Array(_)) {
+            let key = if v.is_container() {
                 lookup(row, k).unwrap().text()
             } else {
                 v.text()

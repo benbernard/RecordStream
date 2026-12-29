@@ -684,7 +684,7 @@ impl Atom {
                     }
                 }
                 let same_reference = matches!((&**a,&**b),(Self::Field(k,_),Self::Field(j,_)) if k==j)
-                    && matches!(x, Value::Array(_) | Value::Object(_));
+                    && x.is_container();
                 let cmp = if same_reference {
                     Some(Ordering::Equal)
                 } else if num {
@@ -964,7 +964,7 @@ impl Expr {
             if !self.fast {
                 if let Atom::Field(k, fuzzy) = &self.root {
                     let source = if *fuzzy { self.resolution(k) } else { k };
-                    if (matches!(v, Value::Array(_) | Value::Object(_)) || (*fuzzy && v.is_null()))
+                    if (v.is_container() || (*fuzzy && v.is_null()))
                         && name
                             .strip_prefix(source)
                             .is_some_and(|rest| rest.starts_with('/'))

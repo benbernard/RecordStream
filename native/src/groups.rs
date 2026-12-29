@@ -169,7 +169,9 @@ pub fn expand(spec: &str, row: &Row) -> io::Result<Vec<String>> {
         let mut stack: Vec<_> = row.iter().rev().map(|(k, v)| (k.clone(), 1, v)).collect();
         while let Some((name, level, value)) = stack.pop() {
             if (full || level + 1 >= depth)
-                && (refs || !matches!(value, Value::Object(_) | Value::Array(_) | Value::Bool(_)))
+                && (refs
+                    || (!value.is_container()
+                        && !matches!(value, Value::Bool(_) | Value::PerlRef(_))))
                 && matches(&name)?
             {
                 result.push(name.clone());
