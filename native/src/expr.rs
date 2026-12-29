@@ -102,6 +102,7 @@ impl<'a> Parser<'a> {
         }
         if !self.fast && self.s.starts_with("not") && !self.s[3..].starts_with(key_char) {
             self.s = &self.s[3..];
+            self.trim();
             if self.s.starts_with('(') {
                 return Some(Atom::Not(Box::new(self.atom(depth + 1)?)));
             }

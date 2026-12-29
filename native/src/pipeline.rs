@@ -125,7 +125,7 @@ impl Factory {
         let stage = Stage::parse(&args)?;
         let record_output = !matches!(
             args[0].as_str(),
-            "eval" | "totable" | "tocsv" | "tohtml" | "toprettyprint"
+            "eval" | "totable" | "tocsv" | "tohtml" | "toprettyprint" | "tojsonarray"
         ) && (args[0] != "toptable"
             || args.iter().any(|s| s == "--records" || s == "--recs"));
         Some(Self {

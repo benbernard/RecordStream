@@ -14,6 +14,7 @@ def cases(Case):
         ("negative condition", ["grep", "-{{a}} < 0"]),
         ("read input line", ["eval", "$."]),
         ("function not", ["grep", "not({{a}} > 1) && {{a}} < 3"]),
+        ("spaced not with match", ["grep", "not ({{s}} . $r->{'b'}) =~ /(.)(.)/"]),
         ("parenthesized not", ["grep", "not({{a}} == 1) || 1"]),
         ("scalar range", ["eval", "1..2"]),
         ("negative expression", ["eval", "-{{a}}"]),
@@ -86,6 +87,11 @@ def cases(Case):
     yield case(["eval", "{{a.c}}"], '{"abc":5,"b":7}\n', "snippet pattern")
     yield case(["tocsv", "-k", "@^a"], '{"abc":5,"b":7}\n', "CSV pattern")
     yield case(["collate", "-k", "a/#-1", "-a", "count"], '{"a":[5]}\n', "invalid array index")
+    for key in ("h/q", "l/#0"):
+        yield case(["multiplex", "-k", key, "recs-xform", "{{z}}=1"], grouped, "multiplex nested " + key)
+    yield case(["multiplex", "-k", "x", "recs-tojsonarray"], grouped, "multiplex arrays")
+    yield case(["decollate", "--dldeaggregator", "unarray(<<$r->{l}>>,'x')"], grouped, "deaggregation snippet")
+    yield case(["flatten", "-1", "h", "-k", "!.!rr"], '{"a":1,"h":{"x":{"y":{"z":3}}}}\n', "sequential flatten groups")
     yield case(["fromjsonarray"], '[1,"k",null,{"x":1}]', "mixed array entries")
     yield case(["decollate", "-d", "unarray,l,x:unhash,x,k"], '{"l":[1]}\n', "nested error")
     yield case(["sort", "-k", "a=n,b=n"], '{"a":2}\n{"a":1}\n{"a":1,"b":3}\n', "lazy comparator")

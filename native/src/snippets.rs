@@ -877,7 +877,7 @@ impl Runner {
             annotated = row.clone();
             let mut fields = Vec::new();
             for spec in &o.group {
-                fields.extend(crate::groups::expand(spec, &annotated)?);
+                fields.extend(crate::groups::select(spec, &mut annotated)?);
             }
             fields.sort();
             for k in fields {

@@ -2,7 +2,7 @@
 use crate::value::Value;
 use crate::{
     expr::{scalar, truth, Expr, Row},
-    stream::{decode, keys},
+    stream::decode,
 };
 use std::{
     collections::HashMap,
@@ -164,34 +164,29 @@ fn transform(args: &[String]) -> Option<Operation> {
                         n
                     }
                 };
-                for k in keys(arg)? {
-                    fields.push((k, depth));
-                }
+                fields.push((arg.clone(), depth, None));
             }
         }
     }
-    let mut bound = None;
     Some(records(move |mut row, out| {
-        if bound.is_none() {
-            let mut specs = Vec::new();
-            for (k, depth) in &fields {
-                for field in crate::groups::select(k, &mut row).ok()? {
-                    specs.push((field, *depth));
-                }
+        // Each option owns a key group. Bind it to the first record as
+        // modified by the options before it, then reuse that binding.
+        for (spec, d, bound) in &mut fields {
+            if bound.is_none() {
+                *bound = Some(crate::groups::select(spec, &mut row).ok()?);
             }
-            bound = Some(specs);
-        }
-        for (k, d) in bound.as_ref()? {
-            let val = if let Some((parent, leaf)) = k.rsplit_once('/') {
-                let Some(obj) = crate::expr::path_mut(&mut row, parent)?.as_object_mut() else {
-                    eprintln!("Cannot flatten into non-hash reference, skipping spec {k}");
-                    continue;
+            for k in bound.as_ref()? {
+                let val = if let Some((parent, leaf)) = k.rsplit_once('/') {
+                    let Some(obj) = crate::expr::path_mut(&mut row, parent)?.as_object_mut() else {
+                        eprintln!("Cannot flatten into non-hash reference, skipping spec {k}");
+                        continue;
+                    };
+                    obj.remove(leaf)
+                } else {
+                    row.remove(k)
                 };
-                obj.remove(leaf)
-            } else {
-                row.remove(k)
-            };
-            flatten(&mut row, k.clone(), val.unwrap_or(Value::Null), *d, &sep)?;
+                flatten(&mut row, k.clone(), val.unwrap_or(Value::Null), *d, &sep)?;
+            }
         }
         json(out, &row)
     }))
@@ -495,7 +490,7 @@ fn annotate(args: &[String]) -> Option<Operation> {
             if let Some(abbreviation) = field.strip_prefix('@') {
                 *field = crate::expr::fuzzy(&row, abbreviation);
             }
-            keys.extend(crate::groups::expand(field, &row).ok()?);
+            keys.extend(crate::groups::select(field, &mut row).ok()?);
         }
         keys.sort();
         let group = keys
@@ -557,8 +552,8 @@ fn pivot(args: &[String]) -> Option<Operation> {
 fn decollate(args: &[String]) -> Option<Operation> {
     enum Step {
         Split(String, regex::Regex, String),
-        Array(String, String),
-        Hash(String, String, Option<String>),
+        Array(crate::collate::Input, String),
+        Hash(crate::collate::Input, String, Option<String>),
     }
     let mut steps = vec![];
     let mut only = false;
@@ -582,10 +577,11 @@ fn decollate(args: &[String]) -> Option<Operation> {
                 .iter()
                 .map(|x| x.trim_matches(['\'', '"']))
                 .collect::<Vec<_>>();
+            let source = |s: &str| crate::collate::Input::parse(s, dl, false);
             steps.push(match (name, args.as_slice()) {
-                ("unarray", [src, dst]) => Step::Array(src.to_string(), dst.to_string()),
+                ("unarray", [src, dst]) => Step::Array(source(src)?, dst.to_string()),
                 ("unhash", [src, k, ..]) if args.len() <= 3 => Step::Hash(
-                    src.to_string(),
+                    source(src)?,
                     k.to_string(),
                     args.get(2).map(|s| s.to_string()),
                 ),
@@ -633,7 +629,8 @@ fn decollate(args: &[String]) -> Option<Operation> {
         };
         match op {
             Step::Array(src, dst) => {
-                if let Some(value) = crate::expr::lookup(row, src).filter(|v| !v.is_null()) {
+                let value = src.get(row).ok()?;
+                if !value.is_null() {
                     let Some(a) = value.as_array() else {
                         if crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
                             return Some(Flow::Next);
@@ -649,7 +646,8 @@ fn decollate(args: &[String]) -> Option<Operation> {
                 }
             }
             Step::Hash(src, key, val) => {
-                if let Some(value) = crate::expr::lookup(row, src).filter(|v| !v.is_null()) {
+                let value = src.get(row).ok()?;
+                if !value.is_null() {
                     let Some(map) = value.as_object() else {
                         if crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
                             return Some(Flow::Next);

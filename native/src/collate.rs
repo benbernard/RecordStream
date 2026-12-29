@@ -11,7 +11,7 @@ use std::{
     io::{self, Write},
 };
 
-enum Input {
+pub(crate) enum Input {
     Key(String),
     Expression(Box<Expr>),
     Snippet(Box<RefCell<Evaluator>>),
@@ -28,7 +28,7 @@ impl Input {
             Evaluator::aggregate("", s, "", js).ok()?,
         ))))
     }
-    fn parse(s: &str, dl: bool, js: bool) -> Option<Self> {
+    pub(crate) fn parse(s: &str, dl: bool, js: bool) -> Option<Self> {
         if !dl {
             return Some(Self::Key(s.into()));
         }
@@ -94,7 +94,7 @@ impl Input {
         }
         Some(Self::Key(unquote(s).into()))
     }
-    fn get<'a>(&self, row: &'a Row) -> io::Result<std::borrow::Cow<'a, Value>> {
+    pub(crate) fn get<'a>(&self, row: &'a Row) -> io::Result<std::borrow::Cow<'a, Value>> {
         use std::borrow::Cow::*;
         Ok(match self {
             Input::Snippet(vm) => {
@@ -1231,7 +1231,17 @@ impl Bucket {
                         // A cube can put the scalar ALL where another key
                         // expects an object. Perl diagnoses it at emission.
                         let mut conflicting_key = self.conflicting_key;
-                        if let Some(slot) = path_mut(&mut keys, name) {
+                        // multiplex adds a top-level field named by the
+                        // group spec. Interpreting it as a destination path
+                        // here would replace the child's entire parent.
+                        let slot = if plan.subcommand.is_some()
+                            && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default()
+                        {
+                            Some(keys.entry(name.clone()).or_default())
+                        } else {
+                            path_mut(&mut keys, name)
+                        };
+                        if let Some(slot) = slot {
                             if *cube
                                 && matches!(slot, Value::Object(_) | Value::Array(_))
                                 && matches!(value, Value::String(s) if s=="ALL")
@@ -1373,7 +1383,10 @@ impl Aggregate {
                 "-k" | "--key" | "--k" => a.levels.push(Level::Keys(it.next()?.into())),
                 "-K" | "--dlkey" => {
                     let (name, code) = it.next()?.split_once('=')?;
-                    if !js && unquoted_key(code) {
+                    if !js
+                        && (unquoted_key(code)
+                            || (code.trim_start().starts_with('"') && code.contains("{{")))
+                    {
                         return None;
                     }
                     a.levels.push(Level::Key {
