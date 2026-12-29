@@ -70,7 +70,7 @@ pub fn normalize(args: &mut Vec<String>) {
                 || (cmd == "tocsv" && matches!(word.as_str(), "--header" | "--no-header"))
                 || (cmd == "flatten" && matches!(word.as_str(), "--all" | "-0"))
                 || (cmd == "tohtml" && word == "--pretty")
-                || (cmd == "toprettyprint" && matches!(word.as_str(), "--nested" | "--n"))
+                || (cmd == "toprettyprint" && word == "--nested")
                 || (cmd == "delta" && word == "--no-verbose"))
         {
             // These options have no Perl entry. Getopt::Long pass_through leaves
@@ -181,7 +181,7 @@ pub fn normalize(args: &mut Vec<String>) {
                     out.extend([flag, cleaned]);
                     continue;
                 }
-                if cmd == "topn" {
+                if matches!(cmd.as_str(), "topn" | "toprettyprint") {
                     out.extend(["--".into(), word.clone()]);
                     out.extend(it.cloned());
                     break;

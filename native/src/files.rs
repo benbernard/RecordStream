@@ -71,7 +71,8 @@ pub fn run(args: &[String], out: &mut impl Write) -> io::Result<Option<i32>> {
         flags = &flags[2..];
     }
     let invert = cmd == "grep" && flags.first().is_some_and(|f| f == "-v");
-    if invert || flags.first().is_some_and(|f| f == "-e") {
+    let explicit = flags.first().is_some_and(|f| f == "-e");
+    if invert || explicit {
         flags = &flags[1..];
     }
     let Some((code, names)) = flags.split_first() else {
@@ -80,7 +81,7 @@ pub fn run(args: &[String], out: &mut impl Write) -> io::Result<Option<i32>> {
     if (field.is_none() && names.is_empty())
         || code.starts_with('-')
         || Expr::parse(code, false).is_none()
-        || (crate::groups::TYPESCRIPT.get().copied().unwrap_or_default()
+        || ((explicit || crate::groups::TYPESCRIPT.get().copied().unwrap_or_default())
             && names.iter().any(|n| n.starts_with('-') && n != "-"))
     {
         return Ok(None);

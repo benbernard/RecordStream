@@ -14,6 +14,15 @@ fn render(value: &Value, snippets: &[&str]) -> Option<String> {
     match value {
         Value::Array(call) => {
             let (head, args) = call.split_first()?;
+            // Arrays of literal percentile thresholds are ordinary data.
+            // The worker tags calls so a list cannot be mistaken for one.
+            if !matches!(head.as_str(), Some("__call" | "__regexp" | "__snippet")) {
+                let items = call
+                    .iter()
+                    .map(|v| render(v, snippets))
+                    .collect::<Option<Vec<_>>>()?;
+                return Some(format!("[{}]", items.join(",")));
+            }
             let op = head.as_str()?;
             if op == "__regexp" && args.len() == 2 {
                 let pattern = args[0].as_str()?;
@@ -30,6 +39,8 @@ fn render(value: &Value, snippets: &[&str]) -> Option<String> {
                         .to_string(),
                 );
             }
+            let (op, args) = args.split_first()?;
+            let op = op.as_str()?;
             if !CALLS.split_whitespace().any(|name| name == op) {
                 return None;
             }
@@ -45,6 +56,58 @@ fn render(value: &Value, snippets: &[&str]) -> Option<String> {
     }
 }
 
+// Recognize the directly supported literal grammar. Everything else is
+// a Perl expression, including operators between two complete calls.
+// Quoted strings have already been reduced to '' and deferred snippets
+// to ['__snippet', index]. The delimiter parser ignores commas in both.
+fn literal(text: &str, depth: usize) -> bool {
+    let text = text.trim();
+    if depth >= 64 {
+        return false;
+    }
+    if text == "''"
+        || text.is_empty()
+        || text.parse::<f64>().is_ok()
+        || text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    {
+        return true;
+    }
+    if let Some(items) = text.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        return crate::collate::arguments(items)
+            .iter()
+            .all(|x| literal(x, depth + 1));
+    }
+    if text.starts_with("qr") && text.as_bytes().get(2).is_some_and(u8::is_ascii_punctuation) {
+        return true;
+    }
+    let Some((op, args)) = crate::collate::call(text, true) else {
+        return false;
+    };
+    if !(CALLS.split_whitespace().any(|name| name == op)
+        || matches!(
+            op,
+            "type_agg"
+                | "type_scalar"
+                | "type_valuation"
+                | "snip"
+                | "scalar"
+                | "last"
+                | "split"
+                | "mr_agg"
+                | "mr_aggregator"
+                | "map_reduce_agg"
+                | "map_reduce_aggregator"
+                | "ii_agg"
+                | "ii_aggregator"
+                | "inject_into_agg"
+                | "inject_into_aggregator"
+        ))
+    {
+        return false;
+    }
+    args.iter().all(|arg| literal(arg, depth + 1))
+}
+
 pub fn expression(body: &str) -> Option<Cow<'_, str>> {
     let body = body
         .trim_end()
@@ -53,18 +116,6 @@ pub fn expression(body: &str) -> Option<Cow<'_, str>> {
         .trim_end_matches(',')
         .trim_end();
     static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<<.*?>>").unwrap());
-    static DYNAMIC: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
-            r#"(?x)
-          ^\s*(?:my\b|our\b|use\b|if\b|unless\b|sub\b|for(?:each)?\b|return\b|[\$@%])
-          | \?\s*\w | \bq[qw]?[({/\[] | ["']\s*\.
-          | [\s(,]\s*\$\w | "[\@\$]\w | \)\s+(?:if|unless|for)\b
-          | [0-9]\s*(?:[-+*/%]|\*\*)\s*[0-9]
-          | ["']\s*x\s*\d | \b(?:int|chr|sprintf|uc|lc|substr|join|length)\s*\(
-          | \)\s*(?:\|\||&&|//|or\b|and\b) | [(,]\s*\(\s*[-+0-9] "#,
-        )
-        .unwrap()
-    });
     let mut snippets = vec![];
     let program = CODE.replace_all(body, |m: &regex::Captures| {
         let i = snippets.len();
@@ -86,10 +137,18 @@ pub fn expression(body: &str) -> Option<Cow<'_, str>> {
     });
     // Captured lexical variables are bound by the persistent valuation
     // worker. Keep their setup and that snippet in the same interpreter.
-    if program.contains("for_field(")
-        || program.contains("val(sub")
-        || program.contains("valuation(sub")
-        || !DYNAMIC.is_match(&syntax)
+    static DEFERRED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"\b(?:for_field\s*\(|sub\s*\{|(?:mr|map_reduce|ii|inject_into)_agg(?:regator)?\s*\()",
+        )
+        .unwrap()
+    });
+    if DEFERRED.is_match(&syntax)
+        || literal(&syntax, 0)
+        || syntax.starts_with("type_")
+        || syntax.contains(" #")
+        || syntax.starts_with("split(")
+        || syntax.starts_with("last(")
         || snippets.iter().any(|range| {
             body[range.clone()]
                 .trim_start_matches("<<")
@@ -106,7 +165,7 @@ pub fn expression(body: &str) -> Option<Cow<'_, str>> {
     }
     let mut code = String::from("package RecsPlan; use re ();\n");
     for op in CALLS.split_whitespace() {
-        code.push_str(&format!("sub {op} {{ ['{op}', map {{ ref($_) eq 'Regexp' ? ['__regexp', re::regexp_pattern($_)] : $_ }} @_] }}\n"));
+        code.push_str(&format!("sub {op} {{ ['__call','{op}', map {{ ref($_) eq 'Regexp' ? ['__regexp', re::regexp_pattern($_)] : $_ }} @_] }}\n"));
     }
     code.push_str(&program);
     let mut vm = Evaluator::aggregate("", &code, "", false, "code").ok()?;

@@ -236,11 +236,19 @@ pub fn timestamp(text: &str) -> Option<i64> {
     let mut offset = None;
     let (date, h, m, sec) = if let Some(c) = ISO.captures(&iso) {
         if let Some(zone) = c.get(5) {
-            // DM5 parses a compact clock and an hour-only suffix as
-            // wall time. A four-digit offset is honored in either form.
+            // DM5 reads +HH after a compact clock as local time and
+            // accepts +HHMM. A minus sign instead terminates parsing of
+            // a dashed calendar date or invalidates a compact date.
             let compact = !iso[c.get(2)?.start()..zone.start()].contains(':');
             if compact && zone.as_str().contains(':') {
                 return None;
+            }
+            if compact && zone.as_str().starts_with('-') {
+                return if c[1].contains('-') {
+                    wall_time(calendar(&c[1], now.date())?.and_hms_opt(0, 0, 0)?, None)
+                } else {
+                    None
+                };
             }
             let z = zone.as_str().replace(':', "");
             offset = if compact && z.len() == 3 {

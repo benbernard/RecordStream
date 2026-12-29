@@ -895,3 +895,18 @@ def cases(Case, tmp):
                "review fifteen incompatible pivot")
     yield case(["collate", "-A", 'v=min("t") || max("t")'], setup_data,
                "review fifteen alternate constructor")
+
+    for i, code in enumerate([
+        '0 || avg("t")', 'do { min("t") }', 'percmap([10,50+40],"t")',
+        'my @p=(20,50); percmap(\\@p,"t")', 'concat(ucfirst("hi"),"g")',
+        'perc(2 << 4,"t")', 'sum("x" . 1)', 'sum(substr("t1",0,1))',
+    ]):
+        yield case(["collate", "-k", "g", "-A", "v=" + code], setup_data,
+                   f"review sixteen expression {i}")
+    yield case(["collate", "-K", "p=$n=1; snip(<<n|substr({{g}},0,$n)>>)", "-a", "ct"],
+               setup_data, "review sixteen snip key")
+    yield case(["collate", "-a", "v=cov,x,y"], '{"x":7,"y":-12}\n{"x":31,"y":-11}\n',
+               "review sixteen fractional covariance")
+    yield Case("review replay review sixteen negative compact offset",
+               ["normalizetime", "-k", "t", "-n", "60"],
+               b'{"t":"20210709T101112-0530"}\n', reference="date-error")

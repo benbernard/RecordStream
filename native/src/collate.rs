@@ -43,6 +43,11 @@ impl Input {
             return Self::parse(body, true, false);
         }
         let body = body.trim();
+        let body = body
+            .strip_prefix("snip(")
+            .and_then(|s| s.strip_suffix(')'))
+            .map(str::trim)
+            .unwrap_or(body);
         let call = if let Some(text) = body.strip_prefix("<<").and_then(|s| s.strip_suffix(">>")) {
             let expr = text
                 .split_once('|')
@@ -55,7 +60,11 @@ impl Input {
                 .map_or(text, |(_, expr)| expr);
             format!("sub {{ my ($r) = @_; {expr}\n }}")
         } else {
-            let expr = body.strip_prefix("val(")?.strip_suffix(')')?.trim();
+            let expr = body
+                .strip_prefix("val(")
+                .or_else(|| body.strip_prefix("valuation("))?
+                .strip_suffix(')')?
+                .trim();
             if !expr.starts_with("sub") {
                 return None;
             }
@@ -226,7 +235,7 @@ fn unquoted_key(text: &str) -> bool {
     false
 }
 
-fn arguments(s: &str) -> Vec<&str> {
+pub(crate) fn arguments(s: &str) -> Vec<&str> {
     split_terms(s, ',')
 }
 
@@ -1251,7 +1260,17 @@ impl Cell {
                 match f.op {
                     Variance => exact(var),
                     Stddev => var.sqrt().into(),
-                    Covariance => exact(xy / n - (x / n) * (y / n)),
+                    Covariance => {
+                        let mean_product = xy / n;
+                        let covariance = mean_product - (x / n) * (y / n);
+                        // A fractional first term keeps the result in Perl's
+                        // floating representation even when fractions cancel.
+                        if mean_product.fract() != 0.0 {
+                            covariance.into()
+                        } else {
+                            exact(covariance)
+                        }
+                    }
                     Correlation if sx * sy != 0. => (sxy / (sx * sy).sqrt()).into(),
                     Regression if sx != 0. && n != 2. => {
                         let b = sxy / sx;
