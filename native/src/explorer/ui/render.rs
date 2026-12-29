@@ -624,7 +624,7 @@ impl View {
         match doc {
             Some(d) => d.help.iter().flat_map(|line| wrap(line, w)).collect(),
             None if self.form.op == "explorer" && self.modal == Edit =>
-                wrap("--match-json KEY JSON compares a literal field name with a JSON value. Quote arrays, objects and strings as one argument.", w),
+                wrap("--match-json KEY JSON compares a literal field name with a JSON value. Quote arrays, objects and strings as one argument. --match-missing KEY matches records without this field.", w),
             None if self.modal == Edit && !self.form.op.starts_with('!') =>
                 wrap("Unknown operation. Ctrl+O chooses an operation. Use !program for an external command.", w),
             None => wrap("External program. Pass arguments as words, with quotes for whitespace. No shell expansion. Ctrl+E explicitly runs a sample.",w),
@@ -1079,14 +1079,36 @@ impl View {
                         lines.extend(title);
                         lines.push(format!(" {counts}"));
                     }
-                    if num(&stats["numeric"]) > 0 {
+                    if num(&stats["nulls"]) + num(&stats["missing"]) > 0 {
                         lines.push(format!(
-                            " Min {}    Mean {:.3}    Max {}",
-                            stats["min"],
-                            stats["mean"].as_f64().unwrap_or_default(),
-                            stats["max"]
+                            " {} null · {} missing",
+                            stats["nulls"], stats["missing"]
                         ));
                     }
+                    let numbers = &stats["numeric"];
+                    if !numbers.is_null() {
+                        let mut row = String::new();
+                        for item in [
+                            format!("Min {}", numbers["min"]),
+                            format!("Mean {}", text(&numbers["mean"])),
+                            format!("Median {}", text(&numbers["median"])),
+                            format!("Max {}", numbers["max"]),
+                        ] {
+                            if !row.is_empty() && width(&row) + width(&item) + 4 > w {
+                                lines.push(std::mem::take(&mut row));
+                            }
+                            row.push_str(if row.is_empty() { " " } else { "    " });
+                            row.push_str(&item);
+                        }
+                        lines.push(row);
+                    }
+                    let label = |item: &V| {
+                        if item[2] == true {
+                            "<missing>".to_owned()
+                        } else {
+                            item[0].to_string()
+                        }
+                    };
                     let available = h.saturating_sub(lines.len() + 3);
                     let start = window(selected, items.len(), available);
                     let val_width = (w / 2).max(12);
@@ -1095,14 +1117,14 @@ impl View {
                             .iter()
                             .skip(start)
                             .take(available)
-                            .map(|p| width(&p[0].to_string()))
+                            .map(|p| width(&label(p)))
                             .max()
                             .unwrap_or_default();
                         self.modal_pan = self.modal_pan.min(widest.saturating_sub(val_width));
                     }
                     lines.push(format!("    {}  Count        %", pad("Value", val_width)));
                     for (i, pair) in items.iter().enumerate().skip(start).take(available) {
-                        let value = pair[0].to_string();
+                        let value = label(pair);
                         let n = num(&pair[1]);
                         let pct = 100.0 * n as f64 / total.max(1) as f64;
                         let bar = "█".repeat(

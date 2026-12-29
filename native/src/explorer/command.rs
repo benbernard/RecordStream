@@ -365,15 +365,18 @@ pub fn file_operands(cfg: &V) -> io::Result<Vec<String>> {
         .unwrap_or_default())
 }
 
-pub fn match_args(args: &[String]) -> io::Result<(&str, V)> {
-    if let [flag, key, value] = args {
-        if flag == "--match-json" {
+pub fn match_args(args: &[String]) -> io::Result<(&str, Option<V>)> {
+    match args {
+        [flag, key] if flag == "--match-missing" => Ok((key, None)),
+        [flag, key, value] if flag == "--match-json" => {
             let value = serde_json::from_str(value)
                 .map_err(|e| invalid(format!("Expected a JSON value: {e}")))?;
-            return Ok((key, value));
+            Ok((key, Some(value)))
         }
+        _ => Err(invalid(
+            "Expected --match-json KEY JSON or --match-missing KEY",
+        )),
     }
-    Err(invalid("Expected --match-json KEY JSON"))
 }
 
 pub fn valid(cfg: &V) -> io::Result<()> {
@@ -802,6 +805,8 @@ mod tests {
             "explorer -s saved",
             "explorer --match-json foo",
             "explorer --match-json a invalid",
+            "explorer --match-missing",
+            "explorer --match-missing a extra",
         ] {
             let cfg = parse(line).unwrap().remove(0);
             assert!(valid(&cfg).is_err(), "{line}");
@@ -815,10 +820,14 @@ mod tests {
         let (field, value) = match_args(&args[1..]).unwrap();
         let mut filtered = Vec::new();
         let rows = b"{\"a\":{\"b\":[true,2]}}\n{\"a/b\": [true,2]}\n\n{\"a/b\": [true,\"2\"]}\n";
-        crate::explorer::data::match_json(&rows[..], &mut filtered, field, &value).unwrap();
+        crate::explorer::data::match_json(&rows[..], &mut filtered, field, value.as_ref()).unwrap();
         assert_eq!(filtered, b"{\"a/b\": [true,2]}\n");
-        assert!(
-            crate::explorer::data::match_json(&b"bad\n"[..], &mut filtered, field, &value).is_err()
-        );
+        assert!(crate::explorer::data::match_json(
+            &b"bad\n"[..],
+            &mut filtered,
+            field,
+            value.as_ref()
+        )
+        .is_err());
     }
 }

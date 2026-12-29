@@ -27,6 +27,7 @@ Options:
   --list                 List saved sessions
   --clean                Remove sessions older than 7 days
   --match-json KEY JSON  Filter stdin by a literal field and JSON value
+  --match-missing KEY    Filter stdin for records without that field
 
 Supported file types: .csv, .tsv, .xml, .jsonl, .json, .ndjson";
 
@@ -85,13 +86,16 @@ pub fn input_action(path: &str) -> V {
 }
 
 pub fn run(args: &[String]) -> io::Result<i32> {
-    if args.first().is_some_and(|s| s == "--match-json") {
+    if matches!(
+        args.first().map(String::as_str),
+        Some("--match-json" | "--match-missing")
+    ) {
         let (field, value) = command::match_args(args)?;
         data::match_json(
             io::stdin().lock(),
             io::BufWriter::new(io::stdout().lock()),
             field,
-            &value,
+            value.as_ref(),
         )?;
         return Ok(0);
     }

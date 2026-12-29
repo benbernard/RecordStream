@@ -13,6 +13,7 @@ import re
 import shlex
 import shutil
 import signal
+import statistics
 import subprocess
 import tempfile
 import time
@@ -768,7 +769,7 @@ class Explorer(unittest.TestCase):
     def test_spotlight_actions_N11(self):
         self.csv()
         self.keys("Tab", "l", "l", "F")
-        self.see("numeric", "price", "3 unique", "Min 3", r"Mean 6\.667", "Max 10")
+        self.see("numeric", "price", "3 unique", "Min 3", r"Mean 6\.667", "Median 7", "Max 10")
         self.keys("Down", "Up", "j", "k", "s")
         self.see("sort", "Edit: sort", "-k price")
         self.keys("C-c")
@@ -1413,9 +1414,10 @@ class Explorer(unittest.TestCase):
         for n, label in enumerate(("note", "ok", "n"), 1):
             with self.subTest(field=label):
                 self.keys("Tab", *(["l"] * n), "g")
-                self.see("draft-" + label, "Edit: grep")
+                op = "grep" if label == "note" else "explorer"
+                self.see("draft-" + label, f"Edit: {op}")
                 self.keys("Enter")
-                self.see("value-" + label, "grep.*1 cached", "true", absent=("different", "ERROR"))
+                self.see("value-" + label, f"{op}.*1 cached", "true", absent=("different", "ERROR"))
                 self.keys("u")
                 self.see("reset-" + label, "2 records", "different", "▸ Pipeline")
 
@@ -1728,25 +1730,97 @@ class Explorer(unittest.TestCase):
 
     def test_review_filter_float_and_mixed(self):
         rows = [{"price": n, "m": v, "id": i} for i, (n, v) in enumerate(
-            [(10.0, 1), (12.5, "1"), (10.0, 1.0), (3.75, True), (0.05, ""), (0.2, None)])]
+            [(10.0, 1), (12.5, "1"), (10, 1.0), (3.75, True), (0.05, ""), (0.2, None)])]
         rows.append({"price": 1.75, "id": 6})
         (self.d / "mix.jsonl").write_text(jsonlines(rows))
         self.start("mix.jsonl", env=dict(PATH=str(self.d)))
         self.see("input", "7 records", "12.5")
         self.keys("Tab", "l", "F")
-        self.see("price", "10.0.*28.6%")
+        self.see("price", r"\b10\b.*28\.6%", r"Median 3\.75")
         self.keys("Enter", "Enter")
-        self.see("float", "2 records", "10.0", absent=("ERROR", "12.5"))
+        self.see("float", "2 records", absent=("ERROR", "12.5"))
         self.compare_exports(chain=False)
-        for i, value in enumerate([1, "1", 1.0, True, ""]):
+        for i in range(len(rows)):
             self.keys("u")
             self.see("undo", "7 records", "empty pipeline")
             self.keys("Tab", *(["j"] * i), "l", "l", "g", "Enter")
-            self.see(f"exact-{i}", r"1 record\b", "1 cached")
+            ids = [0, 2] if i in (0, 2) else [i]
+            self.see(f"exact-{i}", f"{len(ids)} record", f"{len(ids)} cached")
             saved = self.active()
             token = self.tokens()[self.active_stages()[-1]["id"]]
-            matched = json.loads((self.sessions / saved["sessionId"] / "cache" / token).read_text())
-            self.assertEqual(matched["id"], i, value)
+            matched = (self.sessions / saved["sessionId"] / "cache" / token).read_text()
+            self.assertEqual(matched, jsonlines([rows[n] for n in ids]))
+            if i in (5, 6):
+                self.compare_exports(chain=False)
+
+    def test_spotlight_typed_values_and_median(self):
+        values = [5, 5.0, 9, 11, None, "01", True, ""]
+        rows = [{"v": v, "id": i} for i, v in enumerate(values)] + [{"id": 8}, {"id": 9}]
+        (self.d / "typed.jsonl").write_text(jsonlines(rows))
+        self.start("typed.jsonl", env=dict(PATH=str(self.d)))
+        self.see("input", "10 records", "01")
+        self.keys("Tab", "l", "F")
+        self.see("distribution", "8 unique", "1 null", "2 missing", "Median 7", r"Mean 7\.500",
+                 r"5 +2 +20\.0%", r"<missing> +2 +20\.0%", r'"01" +1', r"true +1")
+        self.keys("Home")
+        screen = self.see("start", r"›.*20\.0%")
+        if not re.search(r"›.*<missing>", screen):
+            self.keys("Down")
+        self.keys("Enter", "Enter")
+        self.see("missing", "2 records", "--match-missing")
+        token = self.tokens()[self.active_stages()[-1]["id"]]
+        matched = (self.sessions / self.active()["sessionId"] / "cache" / token).read_text()
+        self.assertEqual(matched, jsonlines(rows[-2:]))
+        self.compare_exports(chain=False)
+
+    def test_spotlight_wide_integers(self):
+        numbers = [9007199254740992, 9007199254740993, 9007199254740992]
+        (self.d / "ids.jsonl").write_text(jsonlines([{"id": n} for n in numbers]))
+        self.start("ids.jsonl", env=dict(PATH=str(self.d)))
+        self.see("input", "3 records")
+        self.keys("Tab", "l", "F")
+        self.see("stats", "2 unique", "Max 9007199254740993", "Median 9007199254740992")
+        self.keys("End", "Enter", "Enter")
+        self.see("exact", "1 cached", "9007199254740993", absent=("9007199254740992",))
+        self.compare_exports(chain=False)
+
+    def test_quick_filter_types_survive_input_switch(self):
+        for label, value, other in [
+            ("null", None, 0), ("empty", "", "ok"), ("boolean", True, False), ("digits", "1", "2")
+        ]:
+            with self.subTest(label=label):
+                first = label + ".jsonl"
+                (self.d / first).write_text(jsonlines([{"v": value}, {"v": other}]))
+                target = {"v": value, "id": "target"}
+                different = {"null": "", "empty": None, "boolean": "true", "digits": 1}[label]
+                mixed = [target, {"v": different, "id": "wrong"}, {"id": "absent"}]
+                (self.d / "mixed.jsonl").write_text(jsonlines(mixed))
+                self.start(first, env=dict(PATH=str(self.d)))
+                self.see(label + "-input", "2 records")
+                self.keys("Tab", "l", "g", "Enter")
+                self.see(label + "-selected", "1 cached")
+                self.keys("i", "a", "mixed.jsonl", "Enter")
+                self.see(label + "-switched", "mixed.jsonl", "target", "cached")
+                token = self.tokens()[self.active_stages()[-1]["id"]]
+                data = (self.sessions / self.active()["sessionId"] / "cache" / token).read_text()
+                self.assertEqual(data, jsonlines([target]))
+                self.compare_exports(chain=False)
+
+    def test_timestamp_spread_across_inputs(self):
+        offsets = [1, 2, 4]
+        (self.d / "offset.jsonl").write_text(jsonlines([{"t": x} for x in offsets]))
+        for name, base in (("epoch", 1_700_000_000), ("ticks", 10**18)):
+            (self.d / f"{name}.jsonl").write_text(jsonlines([{"t": base + x} for x in reversed(offsets)]))
+        self.start("-p", "collate -a var,t -a stddev,t", "offset.jsonl", env=dict(PATH=str(self.d)))
+        for name in ("offset", "epoch", "ticks"):
+            if name != "offset":
+                self.keys("i", "a", f"{name}.jsonl", "Enter")
+            self.see(name, name + r"\.jsonl", "collate.*1 cached", "var_t", "stddev_t")
+            token = self.tokens()[self.active_stages()[0]["id"]]
+            row = json.loads((self.sessions / self.active()["sessionId"] / "cache" / token).read_text())
+            self.assertAlmostEqual(row["var_t"], statistics.pvariance(offsets))
+            self.assertAlmostEqual(row["stddev_t"], statistics.pstdev(offsets))
+            self.compare_exports()
 
     def test_review_none_navigation(self):
         self.make_counter()
@@ -2340,28 +2414,32 @@ class Explorer(unittest.TestCase):
         self.keys("Tab")
         self.see("back", "row 1/3", absent=("Saved to",))
 
-    def test_third_warning(self):
+    def test_unquoted_field_is_missing_input(self):
         (self.d / "people.jsonl").write_text(jsonlines([{"last name": "Lee"}, {"last name": "Chang"}]))
-        self.start("people.jsonl")
-        self.see("source", "last name", "Lee")
-        self.keys("a", "sort -k last name")
-        self.see("preview", "Output preview · 0 rows", "Warning.*Can't open name", "Lee")
+        self.start("-p", "totable", "people.jsonl")
+        self.see("source", "last name", "Lee", "4 lines")
+        self.keys("A", "sort -k last name")
+        self.see("preview", "Cannot open.*name", "Lee", absent=("Output preview · 0 rows",))
         self.keys("Enter")
-        self.see("warned", "sort.*0 cached.*!", "Warning.*Can't open name", "No records",
-                 absent=("ERROR at stage", "sort.*ERROR"))
-        self.keys("a", "totable", "Enter", "Enter")
-        self.see("continues", "totable.*cached", "sort.*cached.*!", absent=("blocked", "Can't open name"))
-        self.keys("Home")
-        self.see("stage", "Warning.*Can't open name")
+        self.see("error", "sort.*ERROR", "Cannot open.*name", "totable.*blocked")
         self.quit()
         self.start("-s", self.active()["sessionId"])
-        self.see("resume", "sort.*cached.*!", "Warning.*Can't open name")
+        self.see("resume", "sort.*ERROR", "Cannot open.*name", "totable.*blocked")
         self.keys("e", "C-u", "-k 'last name'")
         self.see("repair", "Output preview · 2 rows", "Chang", absent=("Warning",))
         self.keys("Enter", "End")
         s = self.see("fixed", "totable.*4L cached", "Lee", "Chang", absent=("Warning", "cached !"))
         self.assertLess(s.index("Chang"), s.index("Lee"))
         self.compare_exports()
+
+    def test_missing_file_blocks_partial_totals(self):
+        self.start("-p", "sort -k city - overflow.jsonl | collate -a count", "events.jsonl")
+        self.see("blocked", "Cannot open.*overflow.jsonl", "sort.*ERROR", "collate.*blocked",
+                 absent=("sort.*3 cached",))
+        (self.d / "overflow.jsonl").write_text('{"city":"Minsk"}\n')
+        self.keys("Home", "r", "End")
+        self.see("complete", "4 cached", "1 cached", "count", r"› 1 +4")
+        self.compare_exports(chain=False)
 
     def test_third_warning_with_records(self):
         prog = self.d / "annotated"

@@ -56,7 +56,7 @@ See the [verification guide](testing.md) for a regression test index and deliber
 | Text output lines for formatters | Broken T4 | Broken N2, N6, N10 |
 | Table `h l` or ←/→ highlight, Esc clear | Present, clipping T7 | Present |
 | `g s c` quick grep current value, sort, group with count, editable defaults | Broken T8, T13 | Broken N11 |
-| `F` Field Spotlight, frequencies, percentages, numeric statistics, ↑/↓ or `k j`, Enter filter, `s c` sort/group, Esc | Broken T13, first 20 only | Broken N11, list of raw values |
+| `F` Field Spotlight, frequencies, percentages, minimum, mean, median, maximum, null count, ↑/↓ or `k j`, Enter filter, `s c` sort/group, Esc | Broken T13, first 20 only | Broken N11, list of raw values |
 | Enter opens tree, ↑/↓ or `k j` fields, ←/→ or `h l` records, Space expand, `y` copy, `q`/Esc close | Present | Broken N10, Enter folds, missing record keys, Space and `q` |
 | `x` multi-line script, `c` one-liner unless grouping, `X` picker, ↑/↓ or `k j`, Enter copy script/chain or save file, Esc | Broken T14 | Broken N9, N12, also supports cycling `x X` in picker |
 | Clipboard request and fallback | Present for platform helper, missing the commented fallback | Present OSC 52, missing helper fallback, has save-to-file |

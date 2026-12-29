@@ -140,6 +140,12 @@ Run `--filter 'option_as_file|malformed_option_operands|named_input_after_empty_
 
 The script and one-line command must match the cached output when a stage reads its own file, with or without standard input. A filter with no matches must not prevent an independent file reader from running. Native chain mode can ignore file operands on later stages, so the export picker directs these pipelines to the pipe script.
 
+`unquoted_field_is_missing_input` and `missing_file_blocks_partial_totals` check that unreadable files stop a stage before it can cache partial results. The tests repair the field name or restore the missing file and verify the export.
+
+`review_filter_float_and_mixed`, `spotlight_typed_values_and_median` and `spotlight_wide_integers` check [numeric and typed value behavior](intentional-differences.md) using source records and the actual output. They cover repeated values, even and odd sample sizes, large adjacent IDs, decimal and integer spellings, strings, booleans, nulls and absent fields. `quick_filter_types_survive_input_switch` builds filters on a single type, then adds a second file containing values that look alike. Only the selected type should match.
+
+`timestamp_spread_across_inputs` switches the same `collate` stage between elapsed times and timestamps with a large epoch offset. The cached variance and standard deviation must agree with Python’s population statistics at both epoch offsets. The driver runs the exports and compares them with each stage result.
+
 ## Compatibility choices
 
 - **Saving** uses atomic snapshots before an acknowledged change reaches the screen. An additional idle 30-second rewrite would not capture any newer pipeline state. In-progress form text stays private to the dialog.

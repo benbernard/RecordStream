@@ -62,5 +62,6 @@ Explorer uses the native executable for its stages. The UI and standard native t
 - [Getting started](getting-started.md) walks through filtering, inserting a sort, repairing an error, resuming and exporting.
 - [Features](features.md) covers the inspector, forks, preview, storage, compatibility and limits.
 - [Keyboard reference](keyboard-reference.md) lists keys by focus and Vim mode.
+- [Intentional differences from Perl](intentional-differences.md) explains option errors, incomplete input and typed filters.
 - [Baseline inventory](inventory.md) records the older TypeScript and native behavior and how to reproduce the defects.
 - [Verification](testing.md) explains how to run the headless tests and inspect the terminal captures.

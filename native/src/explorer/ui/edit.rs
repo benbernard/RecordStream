@@ -372,7 +372,7 @@ impl View {
         self.input_text(&input, flags)
     }
 
-    pub(super) fn quick(&mut self, key: char, value: V) -> io::Result<()> {
+    pub(super) fn quick(&mut self, key: char, value: Option<V>) -> io::Result<()> {
         let field = self
             .spotlight_field()
             .ok_or_else(|| command::invalid("Highlight a column with h or l first"))?
@@ -398,9 +398,9 @@ impl View {
                 ));
             }
         }
-        let (name, args) = match key {
-            's' => ("sort", vec!["-k".to_owned(), field.replace('/', r"\/")]),
-            'c' => {
+        let (name, args) = match (key, value) {
+            ('s', _) => ("sort", vec!["-k".to_owned(), field.replace('/', r"\/")]),
+            ('c', _) => {
                 // Collate resolves key groups before looking up the path.
                 // Each pass consumes one escape. Sort only parses the path.
                 let grouping = field.replace('/', r"\\/");
@@ -414,28 +414,28 @@ impl View {
                     vec!["-k".to_owned(), grouping, "-a".into(), count.into()],
                 )
             }
-            _ => {
-                // Spotlight counts JSON types separately. A string comparison
-                // alone would merge true with "true", or 42 with "42".
+            (_, None) => ("explorer", vec!["--match-missing".into(), field]),
+            (_, Some(value)) => {
+                // Keep simple text filters editable as grep. A saved filter
+                // may later run against a different input with mixed types.
                 let types = list(&self.meta()["schema"])
                     .iter()
                     .find(|v| v["name"] == field)
                     .map(|v| list(&v["types"]))
                     .unwrap_or_default();
-                let ambiguous = types.len() > 1 && !value.is_null();
-                let expr = if value.is_null() {
-                    format!("!defined({{{{{field}}}}})")
-                } else {
-                    format!("{{{{{field}}}}} eq {}", json!(inspect::display(&value)))
-                };
-                if !field.starts_with('@')
-                    && !field.contains(['/', '{', '}'])
-                    && !ambiguous
-                    && !value.is_number()
-                    && !value.is_object()
-                    && !value.is_array()
-                    && crate::expr::Expr::parse(&expr, true).is_some()
-                {
+                let expr = value
+                    .as_str()
+                    .filter(|s| {
+                        types.len() <= 1
+                            && !field.starts_with('@')
+                            && !field.contains(['/', '{', '}'])
+                            && !matches!(*s, "" | "true" | "false" | "null")
+                            && !s.starts_with(['[', '{'])
+                            && s.parse::<f64>().is_err()
+                    })
+                    .map(|_| format!("{{{{{field}}}}} eq {value}"))
+                    .filter(|e| crate::expr::Expr::parse(e, true).is_some());
+                if let Some(expr) = expr {
                     ("grep", vec!["--lang".into(), "fast".into(), expr])
                 } else {
                     // Arrays, objects and literal keys such as "a/b" are

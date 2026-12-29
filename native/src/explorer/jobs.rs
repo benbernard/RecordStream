@@ -188,7 +188,16 @@ impl Worker {
     ) -> io::Result<Option<String>> {
         command::valid(cfg)?;
         self.check()?;
-        command::file_operands(cfg)?;
+        let files = command::file_operands(cfg)?;
+        // A missing file must not turn a partial stream into a cached total.
+        // Check here, not on session load, so offline results remain usable.
+        for path in files.iter().filter(|f| f.as_str() != "-") {
+            match std::fs::metadata(path) {
+                Ok(meta) if !meta.is_dir() => {}
+                Ok(_) => return Err(command::invalid(format!("Cannot open {path}: directory"))),
+                Err(e) => return Err(command::invalid(format!("Cannot open {path}: {e}"))),
+            }
+        }
         let args = command::argv(cfg);
         let mut cmd = if cfg["external"] == true {
             let mut cmd = Command::new(&args[0]);
@@ -341,9 +350,18 @@ impl Worker {
             return Err(io::Error::other(detail));
         }
         self.check()?;
-        // Some readers and transforms warn about an unreadable file but
-        // still exit successfully. Keep usable data and a bounded diagnostic.
-        Ok(String::from_utf8_lossy(&bytes)
+        let diagnostics = String::from_utf8_lossy(&bytes);
+        // Catch read failures after the preflight too. Some native commands
+        // continue past an unreadable path and return success.
+        if !files.is_empty() {
+            if let Some(error) = diagnostics
+                .lines()
+                .find(|line| line.starts_with("Can't open "))
+            {
+                return Err(io::Error::other(error.to_owned()));
+            }
+        }
+        Ok(diagnostics
             .trim()
             .lines()
             .next()

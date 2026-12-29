@@ -509,12 +509,12 @@ impl View {
             Inputs => self.navigate(code, self.s["inputs"].as_object().unwrap().len()),
             Spotlight if matches!(code, K::Char('s' | 'c')) => {
                 // Sorting and grouping only need the field name.
-                self.quick(if code == K::Char('s') { 's' } else { 'c' }, V::Null)?;
+                self.quick(if code == K::Char('s') { 's' } else { 'c' }, None)?;
             }
             Spotlight if code == K::Enter => {
                 let value = &self.spotlight["items"][self.selected];
                 if value.is_array() {
-                    self.quick('g', value[0].clone())?;
+                    self.quick('g', (value[2] != true).then(|| value[0].clone()))?;
                 } else {
                     self.message = "No values to filter".into();
                 }
@@ -944,7 +944,7 @@ impl View {
                 self.sync_page();
                 let field = self.field().unwrap();
                 if let Some(record) = self.record() {
-                    self.quick(k, record[field].clone())?;
+                    self.quick(k, record.get(field).cloned())?;
                 }
             }
             K::Char('g' | 's' | 'F') if inspecting => {
