@@ -17066,3 +17066,150 @@ id,command,at_review,replay,classification,reason
 47/kc/7,chain,out,match,fixed,matches on replay
 47/kc/10,collate,out,match,fixed,matches on replay
 47/kc/11,SH,out+err,out+err,intended,"reject malformed UTF-8 with status 2, even if a later shell command exits successfully"
+48/a/8,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/a/16,chain,out+rc,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/a/21,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/a/22,chain,out,match,fixed,matches on replay
+48/a/23,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/a/36,chain,out,match,fixed,matches on replay
+48/a/37,chain,out,match,fixed,matches on replay
+48/a/41,chain,out,match,fixed,matches on replay
+48/a/42,chain,out,match,fixed,matches on replay
+48/a/45,chain,out+err,match,fixed,matches on replay
+48/a/54,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/a/55,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/b/6,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/b/10,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/b/12,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/b/13,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/b/15,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/b/19,chain,out,out,intended,pretty-print arrays of references in a stable order instead of sorting by address
+48/b/20,SH,out,out,intended,process-specific stringified reference addresses
+48/b/21,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/b/24,chain,rc,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/b/26,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/b/30,SH,out,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/b/34,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/b/35,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/b/40,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/b/43,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/b/44,chain,out,out,intended,integer spelling after numeric coercion independent of earlier fractional inputs
+48/b/50,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/b/52,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/b/55,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/b/57,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/b/58,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/b/65,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/b/70,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/b/71,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/b/75,SH,out,out,intended,integer spelling after numeric coercion independent of earlier fractional inputs
+48/b/76,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/b/77,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/b/78,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/b/79,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/b/80,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/c/2,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/c/3,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/c/4,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/c/7,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/c/9,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/c/11,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/c/12,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/c/13,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/c/15,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/c/21,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/c/26,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/c/28,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/c/30,collate,out,out,intended,process-specific stringified reference addresses
+48/c/31,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/c/40,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/c/41,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/c/43,collate,out+rc+err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/c/49,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/c/50,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/c/54,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/c/70,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/d/26,fromsplit,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/d/32,fromre,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/d/33,fromre,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/d/41,fromjsonarray,err,err,intended,valid UTF-8 output without a Perl wide character warning
+48/d/43,fromjsonarray,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/d/44,fromjsonarray,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/d/48,fromxml,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/d/56,tocsv,out,out,intended,process-specific stringified reference addresses
+48/d/63,tohtml,out,out,intended,process-specific stringified reference addresses
+48/d/66,toptable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/d/76,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/d/79,totable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/d/81,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/d/82,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/d/83,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/d/84,xform,out,out,intended,process-specific stringified reference addresses
+48/d/85,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/d/87,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/e/1,xform,out,out,intended,preserve the exception object instead of losing it to first-use KeySpec compilation
+48/e/29,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/e/30,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/e/31,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/e/32,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/e/33,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/e/34,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/e/48,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/e/49,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/e/59,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/e/65,assert,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/e/74,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/e/78,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/f/1,xform,out+rc+err,out+rc+err,intended,"reject malformed UTF-8 with status 2, even if a later shell command exits successfully"
+48/f/2,collate,out+rc+err,out+rc+err,intended,"reject malformed UTF-8 with status 2, even if a later shell command exits successfully"
+48/f/3,tocsv,out+rc+err,out+rc+err,intended,"reject malformed UTF-8 with status 2, even if a later shell command exits successfully"
+48/f/4,chain,out+rc+err,out+rc+err,intended,"reject malformed UTF-8 with status 2, even if a later shell command exits successfully"
+48/f/5,fromcsv,out+rc+err,out+rc+err,intended,"reject malformed UTF-8 with status 2, even if a later shell command exits successfully"
+48/f/6,fromsplit,out+rc+err,out+rc+err,intended,"reject malformed UTF-8 with status 2, even if a later shell command exits successfully"
+48/f/7,xform,out,out,intended,valid UTF-8 characters and BOM handling
+48/f/8,grep,rc+err,rc+err,intended,"reject malformed UTF-8 with status 2, even if a later shell command exits successfully"
+48/f/9,SH,out+files,out+files,intended,valid UTF-8 characters and BOM handling
+48/f/11,fromdb,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/f/12,SH,out+files,out+files,intended,unsorted field lists follow process-specific hash iteration order
+48/f/16,join,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/f/18,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/ka/6,chain,out,match,fixed,matches on replay
+48/ka/7,chain,out,match,fixed,matches on replay
+48/ka/8,chain,out,match,fixed,matches on replay
+48/ka/10,chain,out+err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/ka/11,chain,out+err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/ka/12,chain,out,match,fixed,matches on replay
+48/ka/15,chain,out,match,fixed,matches on replay
+48/ka/16,chain,out,match,fixed,matches on replay
+48/ka/17,chain,out,match,fixed,matches on replay
+48/ka/18,chain,out+rc+err,match,fixed,matches on replay
+48/ka/20,chain,out,match,fixed,matches on replay
+48/ka/21,chain,out,match,fixed,matches on replay
+48/ka/24,chain,out,match,fixed,matches on replay
+48/ka/26,chain,out,match,fixed,matches on replay
+48/ka/28,chain,out,match,fixed,matches on replay
+48/ka/32,chain,out,match,fixed,matches on replay
+48/ka/33,chain,out,match,fixed,matches on replay
+48/ka/35,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+48/kb/1,chain,out,match,fixed,matches on replay
+48/kb/2,chain,out,match,fixed,matches on replay
+48/kb/6,chain,out,match,fixed,matches on replay
+48/kb/7,chain,out,match,fixed,matches on replay
+48/kb/8,chain,out,out,intended,unsorted field lists follow process-specific hash iteration order
+48/kb/10,chain,out+err,match,fixed,matches on replay
+48/kb/12,chain,out,match,fixed,matches on replay
+48/kb/17,chain,out,match,fixed,matches on replay
+48/kb/18,chain,out,match,fixed,matches on replay
+48/kb/19,chain,out,match,fixed,matches on replay
+48/kb/21,chain,out,match,fixed,matches on replay
+48/kb/22,chain,out+rc+err,out+rc+err,intended,"reject malformed UTF-8 with status 2, even if a later shell command exits successfully"
+48/kb/23,chain,out+rc+err,out+rc+err,intended,"reject malformed UTF-8 with status 2, even if a later shell command exits successfully"
+48/kb/24,join,out+rc+err,out+rc+err,intended,"reject malformed UTF-8 with status 2, even if a later shell command exits successfully"
+48/kb/25,SH,out+err+files,out+err+files,intended,"reject malformed UTF-8 with status 2, even if a later shell command exits successfully"
+48/kb/26,topn,rc+err,rc+err,intended,"reject malformed UTF-8 with status 2, even if a later shell command exits successfully"
+48/kb/27,fromkv,out+rc+err,out+rc+err,intended,"reject malformed UTF-8 with status 2, even if a later shell command exits successfully"
+48/kb/28,tojsonarray,out+rc+err,out+rc+err,intended,"reject malformed UTF-8 with status 2, even if a later shell command exits successfully"
+48/kb/29,fromcsv,out+err,out+err,intended,valid UTF-8 characters and BOM handling
+48/kb/30,SH,out+err,out+err,intended,"reject malformed UTF-8 with status 2, even if a later shell command exits successfully"
+48/kb/33,xform,out,out,intended,integer spelling after numeric coercion independent of earlier fractional inputs
+48/kb/36,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
