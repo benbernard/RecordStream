@@ -1862,6 +1862,64 @@ test expressions. No case timed out. There were no live database server,
 packet capture, system process, feed, gnuplot rendering, Woothee, performance
 or cross-platform checks in this round.
 
+### Thirty-eighth independent review
+
+A fresh reviewer ran 468 differential probes against
+[8376d97](https://github.com/benbernard/RecordStream/tree/8376d97e3a96879f0a5c5ab8cbdb17aad32f7d4c)
+(SHA-256 `c168c259b0394a6d05472ac5372a37fb9be8adda5a98b4cd1aaf34a8b382eab2`,
+seed 506011684). The reviewer saw five recent commit subjects and the
+previous report. The review used black-box tests only. Both previous
+major findings passed in the forms retested. There were **no high and
+three medium findings**, plus six low findings. Of 382 initial and 86
+follow-up probes, 114 differed on output, files or status. A further 65
+differed only on stderr. The reviewer exceeded the requested follow-up
+count by six, ran `git status` once, and included one unbounded input.
+All three processes for that case timed out and were killed. It supplies
+no evidence for early termination. Both implementations failed in 62
+cases including malformed invocations.
+
+The medium findings all produced incorrect data with status zero.
+
+* A filename attached to an output record was missing from the same
+  row in `$B` or a user variable. Filename annotation now updates the
+  emitted object after the snippet executes.
+* A join with a custom operation lost edits to nested containers. For
+  example, adding 1, 4 and 5 to a nested total yielded 1, 4 and 5.
+  The nested field now retains the running totals 1, 5 and 10. Each
+  match still starts with a fresh copy of the top-level fields.
+* In a Perl chain an operator can keep a reference to a row that
+  another operator changes later. A repeated `push_output($r,$r)`,
+  edits through `$B`, and reused child containers exposed stale copies
+  in buffered results. Worker identities now follow reused rows across
+  calls. A buffered consumer consults changes before rendering. A
+  command which already printed a row keeps the original output.
+  Shared objects and retained revisions in these chains can consume
+  memory in addition to sort spill files. A shell pipe ends this sharing.
+
+On [732465a](https://github.com/benbernard/RecordStream/tree/732465aa6524b46853363a8003157b7b38941ee5)
+all 40 medium cases matched Perl on replay. Of all 179 disagreements,
+45 matched exactly and 66 had intended differences. The latter include
+two cases where Perl repeats an older row on `push_input` during EOF
+handling and one where `chain --show-chain` feeds diagnostic text to
+the next program. The native version processes the newly inserted
+record once and keeps chain descriptions out of the input.
+
+The low-severity corrections cover lookahead order, aggregate valuation
+edits in `recs`, help for a malformed `generate` stage and the file error
+for a missing CSV delimiter. Of 68 open cases, 66 involve diagnostic
+text, location or repetition. Perl alone warns on a CSV header
+containing UTF-16LE bytes. Both versions stop at a blank line in a
+named file with the same output prefix. The tested Perl exited 25,
+and native exited 255. I also reproduced those statuses in 14 small
+named-file checks with blank or malformed records.
+
+Malformed UTF-8 still terminates the reader with status 2. A shell
+pipeline can hide that status. Output already written can include an
+unfinished JSON array, while a failed SQLite transaction can leave an
+empty database file. Valid UTF-8 split at a 64 KiB boundary was
+accepted. The reviewer also confirmed two SQLite round trips, two
+streaming pipelines of up to 400 rows, and multiplex output.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -1878,9 +1936,9 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Reviews ten through thirty-seven were replayed on `a4bb344`, `101edf1`,
+Reviews ten through thirty-eight were replayed on `a4bb344`, `101edf1`,
 `72326c7`, `a592fda`, `78bd2a7`, `33aa15a`, `c30d2a6`, `a0248a8`, `14fec1b`,
-`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5`, `aedd513`, `0cfb7eb`, `34f135c`, `aa6fd4d` and `8376d97` respectively.
+`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5`, `aedd513`, `0cfb7eb`, `34f135c`, `aa6fd4d`, `8376d97` and `732465a` respectively.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -1924,6 +1982,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 35 | 30 | 54 | 97 |
 | 36 | 26 | 44 | 101 |
 | 37 | 43 | 92 | 76 |
+| 38 | 45 | 66 | 68 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes

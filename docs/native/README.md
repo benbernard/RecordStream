@@ -226,8 +226,18 @@ segment ends, even if sort spills its own data to disk.
 
 In Perl `xform` windows, `$B` contains earlier records with the edits
 made by the snippet. Writes to fields in `$A` reach upcoming records.
-Keeping the previous record inside the next one can retain the full
-history even with `-B 1`.
+An inserted record from `push_input` follows rows already in lookahead.
+A field from `--filename-key` appears on the emitted record, so a later
+window can read it. Keeping the previous record inside the next one
+can retain the full history even with `-B 1`.
+
+A later snippet can edit an object that a chain stage already accepted.
+For example, when `xform -B 1` sets a field on the preceding record,
+a following `sort` can print the new field. An earlier write to stdout
+cannot change. Buffered stages may keep a copy of each revised row or
+shared container in memory until the segment ends. This extra storage
+can grow with the input even if the sort itself spills to disk. A
+separate process connected by a pipe sees only the serialized rows.
 
 Grouping by a whole nested record uses reference identity. A lookup
 row reused by a join, or a nested field copied to several rows by
