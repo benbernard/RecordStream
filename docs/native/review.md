@@ -2331,6 +2331,57 @@ TypeScript extension `expandjson` and treats filenames such as `|p`
 and `>w` literally. It does not launch a command or truncate a file
 implicitly when reading those names.
 
+### Forty-sixth independent review
+
+A new reviewer exercised
+[04cc3c6](https://github.com/benbernard/RecordStream/tree/04cc3c6a908bbc82fa974fd617532b8b5505abba)
+(SHA-256 `26e12f80f07526518e4761386e90f7d38f9654d03f40c8f57d359718b1327be0`,
+seed 992792234). All 399 initial and 78 follow-up probes reported Rust,
+201 with snippet interpreters. None timed out. The reviewer tested the
+archived binary without consulting the patch. A process listing exposed
+part of a subsequent edit after the final probe. The reviewer reported
+that it did not influence the results.
+
+Against Perl, 56 cases differed in output, files or status and 49 more
+in diagnostics. TypeScript differed on 402 including diagnostic text,
+343 without it. The reviewer adapted chain names and snippet languages
+for TypeScript. Grouped `multiplex`, a 4,000-line pipeline and an ASCII
+SQLite write and grouped read matched Perl. Neither the 95 random chains
+nor the targeted examples reproduced round 45's lost edits.
+
+**No high findings and one medium finding.** Eighteen probes exposed more
+places where the old field name after `flatten` lost its value. Besides
+`normalizetime`, this affected `stream2table`, `join`, `todb` and quoted
+domain language operands of `collate` and `decollate`. In particular, a
+successful SQLite insert stored four empty strings instead of 40, 55,
+60 and 15. The additional readers now register their key paths during
+planning. On [3def844](https://github.com/benbernard/RecordStream/tree/3def8446597cb9c52e03b0895fca425a3179c6e3)
+all 18 probes matched, including a dump of that database.
+
+The three low findings concerned a missing blank column from `totable`,
+the wrong usage page on a bad `tognuplot` stage and generic diagnostics.
+The first two now match in output, diagnostic presence and status. Invalid
+CSV delimiters, conflicting table sort options and several other invalid
+invocations now explain the specific error. Some message text still
+differs. Additional checks cover the plan printed into shell pipes by
+`chain --show-chain`, bad arguments, and distinguishing Perl clumpers from
+field names in aggregate expressions.
+
+Of the 105 disagreements, **21 matched exactly, 36 were intended
+differences and 48 remain open**. All remaining differences involve
+diagnostic wording, repetition or location. The state of each probe
+is recorded in the exploratory ledger.
+
+The intended differences include 15 unstable hash orders, five
+reference-address effects, six Unicode cases and the exit status of
+`seq` when a downstream reader closes early. Both recs processes in
+that pipeline reported SIGPIPE. The remaining nine cases deliberately
+reject malformed UTF-8 with status 2. That stops later files too. A
+streaming command can emit a valid prefix, a buffered command can emit
+nothing and a JSON array can remain incomplete. Check the reader's exit
+status or use `set -o pipefail` in Bash. Otherwise a later command can
+report success on partial input. Diagnostics still lack a line number.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -2347,9 +2398,9 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Reviews ten through forty-five were replayed on `a4bb344`, `101edf1`,
+Reviews ten through forty-six were replayed on `a4bb344`, `101edf1`,
 `72326c7`, `a592fda`, `78bd2a7`, `33aa15a`, `c30d2a6`, `a0248a8`, `14fec1b`,
-`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5`, `aedd513`, `0cfb7eb`, `34f135c`, `aa6fd4d`, `8376d97`, `732465a`, `001f91f`, `35a9749`, `f564133`, `b9e0c60`, `8c1d696`, `6e0119f` and `04cc3c6` respectively.
+`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5`, `aedd513`, `0cfb7eb`, `34f135c`, `aa6fd4d`, `8376d97`, `732465a`, `001f91f`, `35a9749`, `f564133`, `b9e0c60`, `8c1d696`, `6e0119f`, `04cc3c6` and `3def844` respectively.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -2401,6 +2452,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 43 | 34 | 34 | 49 |
 | 44 | 45 | 47 | 77 |
 | 45 | 30 | 35 | 64 |
+| 46 | 21 | 36 | 48 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes

@@ -16778,3 +16778,108 @@ id,command,at_review,replay,classification,reason
 45/kc/9,chain,out,match,fixed,matches on replay
 45/kc/13,chain,out,match,fixed,matches on replay
 45/kc/14,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/a/2,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/a/8,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/a/10,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/a/16,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/a/18,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/a/24,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/a/26,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/a/46,chain,out+err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/a/54,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/a/56,chain,out,match,fixed,matches on replay
+46/b/14,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/b/29,chain,out,out,intended,memory address in output or order
+46/b/40,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/b/43,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/b/55,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/b/63,chain,out,out,intended,memory address in output or order
+46/b/85,chain,out,out,intended,"preserve Unicode text, character widths and regular expression semantics"
+46/c/2,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/c/6,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/c/13,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/c/18,collate,out,out,intended,hash order of an unsorted key group
+46/c/19,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/c/22,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/c/28,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/c/33,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/c/37,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/c/38,collate,out,out,intended,memory address in output or order
+46/c/39,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/c/42,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/c/44,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/c/49,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/c/51,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/c/58,multiplex,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/d/9,fromcsv,errtext,match,fixed,matches on replay
+46/d/25,fromre,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/d/37,fromxml,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/d/41,fromjsonarray,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/d/42,tocsv,out,out,intended,memory address in output or order
+46/d/49,tohtml,out,out,intended,memory address in output or order
+46/d/51,toprettyprint,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/d/60,toptable,errtext,match,fixed,matches on replay
+46/d/61,tognuplot,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/d/64,grep,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/d/68,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/d/69,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/d/70,topn,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/d/72,xform,errtext,match,fixed,matches on replay
+46/d/73,topn,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/d/75,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/d/76,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/d/77,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/d/78,xform,err,err,intended,valid UTF-8 output without a Perl wide character warning
+46/d/79,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/d/80,normalizetime,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/e/24,xform,out,out,intended,"preserve Unicode text, character widths and regular expression semantics"
+46/f/1,xform,out+rc+err,out+rc+err,intended,"stop on malformed UTF-8 with status 2, including a pipeline whose final command succeeds"
+46/f/2,SH,out+err,out+err,intended,"stop on malformed UTF-8 with status 2, including a pipeline whose final command succeeds"
+46/f/3,sort,out+rc+err,out+rc+err,intended,"stop on malformed UTF-8 with status 2, including a pipeline whose final command succeeds"
+46/f/4,fromcsv,out+rc+err,out+rc+err,intended,"stop on malformed UTF-8 with status 2, including a pipeline whose final command succeeds"
+46/f/5,grep,out+rc+err,out+rc+err,intended,"stop on malformed UTF-8 with status 2, including a pipeline whose final command succeeds"
+46/f/6,totable,out+rc+err,out+rc+err,intended,"stop on malformed UTF-8 with status 2, including a pipeline whose final command succeeds"
+46/f/7,xform,out,out,intended,"preserve Unicode text, character widths and regular expression semantics"
+46/f/8,fromcsv,out+err,out+err,intended,"preserve Unicode text, character widths and regular expression semantics"
+46/f/9,SH,out+files,out+files,intended,"preserve Unicode text, character widths and regular expression semantics"
+46/f/11,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/f/16,join,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/f/17,join,out,out,intended,hash order of unmatched outer join records
+46/f/18,generate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/f/21,SH,out,out,intended,"seq can finish before head closes the pipe, both recs commands still report SIGPIPE"
+46/f/24,assert,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/ka/1,chain,out,match,fixed,matches on replay
+46/ka/2,chain,out,match,fixed,matches on replay
+46/ka/3,chain,out+rc+err,match,fixed,matches on replay
+46/ka/4,chain,out,match,fixed,matches on replay
+46/ka/8,chain,out,match,fixed,matches on replay
+46/ka/9,chain,out,match,fixed,matches on replay
+46/ka/10,chain,out+err,match,fixed,matches on replay
+46/ka/18,chain,out,match,fixed,matches on replay
+46/ka/25,chain,out,match,fixed,matches on replay
+46/ka/26,chain,out+err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/ka/27,SH,out,out,intended,hash order of an unsorted key group
+46/ka/28,SH,out,out,intended,hash order of an unsorted key group
+46/ka/30,collate,out,out,intended,hash order of an unsorted key group
+46/ka/31,collate,out,out,intended,hash order of an unsorted key group
+46/ka/32,SH,out,out,intended,hash order of unmatched outer join records
+46/ka/33,join,out,out,intended,hash order of unmatched outer join records
+46/kb/1,SH,out,out,intended,hash order of an unsorted key group
+46/kb/2,SH,out,out,intended,hash order of unmatched outer join records
+46/kb/5,totable,out,out,intended,hash order of an unsorted key group
+46/kb/6,multiplex,out,out,intended,hash order of an unsorted key group
+46/kb/7,collate,out,out,intended,hash order of an unsorted key group
+46/kb/8,chain,out,match,fixed,matches on replay
+46/kb/15,chain,out+err,match,fixed,matches on replay
+46/kb/17,chain,out,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+46/kb/19,chain,files,match,fixed,matches on replay
+46/kb/22,chain,out,match,fixed,matches on replay
+46/kb/23,chain,out+err,match,fixed,matches on replay
+46/kb/24,chain,out,match,fixed,matches on replay
+46/kb/26,chain,out+err,match,fixed,matches on replay
+46/kb/31,chain,out+err,match,fixed,matches on replay
+46/kb/37,xform,out+rc+err,out+rc+err,intended,"stop on malformed UTF-8 with status 2, including a pipeline whose final command succeeds"
+46/kb/38,tojsonarray,out+rc+err,out+rc+err,intended,"stop on malformed UTF-8 with status 2, including a pipeline whose final command succeeds"
+46/kb/39,SH,out+err+files,out+err+files,intended,"stop on malformed UTF-8 with status 2, including a pipeline whose final command succeeds"
+46/kc/1,SH,out,out,intended,hash order of an unsorted key group
+46/kc/2,SH,out,out,intended,hash order of an unsorted key group
