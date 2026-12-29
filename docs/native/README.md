@@ -90,11 +90,16 @@ includes the CLI and license files. No platform-specific database server
 or external interpreter is installed by the archive.
 
 [Native CI](../../.github/workflows/native.yml) builds Linux x64 and arm64,
-macOS Intel and Apple silicon, and Windows x64. All five run Rust unit
-tests. Linux x64 also runs the three-CLI checks, optional driver tests,
-native coverage check, and a short benchmark. The installer continues
-to use the existing release path unless a successful push run is selected.
-Use a run ID from the Native recs workflow and an authenticated GitHub CLI.
+macOS Intel and Apple silicon, and Windows x64 on pushes to `fast-recs`
+and `master`. All five run Rust unit tests. Other pull requests that
+trigger the workflow run both Linux builds and Windows. The `fast-recs`
+pull request uses its push checks to avoid duplicate builds. Linux x64
+also runs the three-CLI checks, optional driver tests, native coverage
+check and a short benchmark.
+
+For an opt-in native install, use an authenticated GitHub CLI and the
+run ID of a successful Native recs **push to `fast-recs`**. The installer
+checks that branch and event before downloading the artifact.
 
 ```sh
 NATIVE_RUN=RUN_ID INSTALL_DIR="$PWD/.native-bin" bash install.sh
@@ -108,7 +113,7 @@ If its checks and builds succeed, that workflow tags the next patch
 version and publishes four **Bun-compiled TypeScript** binaries on GitHub.
 The [documentation workflow](../../.github/workflows/docs.yml) also
 runs on these documentation changes. Native CI builds artifacts on
-pushes to `fast-recs`. It does not publish a Rust release.
+pushes to `fast-recs` and `master`. It does not publish a Rust release.
 
 * **Perl** keeps the CPAN distribution `App-RecordStream`, its
   `App::RecordStream` modules, `perl/recs` and its installed `recs` and
