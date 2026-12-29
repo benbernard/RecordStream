@@ -196,6 +196,10 @@ pub fn parse(args: &[String]) -> Option<Operation> {
             _ => files.push(a.clone()),
         }
     }
+    if all && !orders.is_empty() {
+        // A usage error must be reported before reading any records.
+        return None;
+    }
     let mut rows = vec![];
     Some(Box::new(move |data, out| {
         if let Some(line) = data {
@@ -223,10 +227,6 @@ pub fn parse(args: &[String]) -> Option<Operation> {
             ..Default::default()
         };
         if all {
-            if !orders.is_empty() {
-                eprintln!("Cannot specify both --sort and --sort-all-to-end");
-                return Some(Flow::Exit(1));
-            }
             for k in x.names.iter().chain(&y.names) {
                 writeln!(out, "creating comp for {k}").ok()?;
                 orders.insert(k.clone(), "*".into());

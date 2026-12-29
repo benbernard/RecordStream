@@ -481,7 +481,7 @@ fn annotate(args: &[String]) -> Option<Operation> {
     if fields.is_empty() {
         return None;
     }
-    let mut groups = crate::groups::AnnotationKeys::default();
+    let mut groups = crate::groups::RecordKeys::default();
     let expr = Expr::ordered(code)?;
     expr.dest()?;
 
@@ -585,12 +585,23 @@ fn decollate(args: &[String]) -> Option<Operation> {
         let specs = it.next()?;
         for s in specs.split(':') {
             let dl = matches!(flag.as_str(), "--dldeaggregator" | "-D") && s.contains('(');
-            let (name, args) = crate::collate::call(s, dl)?;
-            let args = args
+            let (name, raw) = crate::collate::call(s, dl)?;
+            let perl = dl && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default();
+            // In Perl DL, split(...) calls the built-in at compile time.
+            // A bare {{key}} also runs before a current record exists.
+            // The <<...>> form delays the lookup until each input row.
+            if perl && (name == "split" || raw.first().is_some_and(|s| s.trim().starts_with("{{")))
+            {
+                return None;
+            }
+            let args = raw
                 .iter()
                 .map(|x| x.trim_matches(['\'', '"']))
                 .collect::<Vec<_>>();
-            let source = |s: &str| crate::collate::Input::parse(s, dl, false);
+            let source = |s: &str| {
+                let spec = if perl { *raw.first()? } else { s };
+                crate::collate::Input::parse(spec, dl, false)
+            };
             steps.push(match (name, args.as_slice()) {
                 ("unarray", [src, dst]) => Step::Array(source(src)?, dst.to_string()),
                 ("unhash", [src, k, ..]) if args.len() <= 3 => Step::Hash(

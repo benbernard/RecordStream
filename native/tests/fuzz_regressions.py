@@ -101,6 +101,10 @@ def cases(Case):
             yield case(["collate", "-k", key, "-a", "records"], data, f"missing group parent {key}/{j}")
             yield case(["annotate", "-k", "x", "{{" + key + "}}=4"], data, f"missing annotation parent {key}/{j}")
     yield case(["multiplex", "-k", "x", "recs-tojsonarray"], grouped, "multiplex arrays")
+    yield case(["toprettyprint", "-k", "h/q,l/#1"], grouped + '{}\n', "pretty parent later missing")
+    yield case(["toptable", "-x", "x", "-y", "h/q", "-v", "l/#0", "--sort", "x", "--sa"], grouped, "incompatible table sorts")
+    for dl in ("unarray({{l}},'z')", "unarray('{{l}}','z')", "split('x',',','z')", "unarray(<<{{l}}>>,'z')"):
+        yield case(["decollate", "--dldeaggregator", dl], grouped, "deaggregation binding " + dl)
     yield case(["decollate", "--dldeaggregator", "unarray(<<$r->{l}>>,'x')"], grouped, "deaggregation snippet")
     yield case(["flatten", "-1", "h", "-k", "!.!rr"], '{"a":1,"h":{"x":{"y":{"z":3}}}}\n', "sequential flatten groups")
     for table in ("totable", "tohtml"):

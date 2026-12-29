@@ -792,7 +792,7 @@ pub struct Runner {
     pending: VecDeque<(Row, String)>,
     line: u64,
     cache: HashMap<Vec<String>, Row>,
-    group_keys: crate::groups::AnnotationKeys,
+    group_keys: crate::groups::RecordKeys,
     seen: bool,
     forced: usize,
 }

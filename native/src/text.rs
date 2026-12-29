@@ -427,7 +427,7 @@ fn pretty(args: &[String]) -> Option<Operation> {
             _ => return None,
         }
     }
-    fields.sort();
+    let mut groups = crate::groups::RecordKeys::default();
     Some(Box::new(move |data, out| {
         if limit == 0 {
             return Some(Flow::Exit(0));
@@ -436,11 +436,11 @@ fn pretty(args: &[String]) -> Option<Operation> {
             return Some(Flow::Next);
         };
         limit -= 1;
-        let row = decode(data, false)?;
+        let mut row = decode(data, false)?;
         let mut names = if fields.is_empty() {
             row.keys().cloned().collect()
         } else {
-            match crate::groups::available(&fields.join(","), &row) {
+            match groups.select(&fields, &mut row) {
                 Ok(keys) => keys,
                 Err(error) => {
                     eprintln!("{error}");
