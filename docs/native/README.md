@@ -204,6 +204,13 @@ sent down a chain. On Windows the Perl worker reserves stdin for requests
 and gives child processes an empty input stream. CI builds and unit-tests
 on Windows but does not test interactive interpreter I/O there.
 
+In Perl syntax, ordinary file and command I/O in a snippet defaults to
+UTF-8 text. Use an explicit layer such as `<:raw` to read binary data.
+The worker recognizes common explicit decoders, including `decode_utf8`
+and `decode_json`, and leaves the input as bytes in those snippets.
+Imported MD5 and Base64 functions receive UTF-8 bytes for character
+arguments. Arbitrary Perl modules can have their own encoding conventions.
+
 An expression such as `collate -A 'p= my $n=90; perc($n,"latency")'`
 runs its Perl setup once to build the aggregation plan. Rust evaluates
 the resulting percentile across the stream. A captured Perl expression

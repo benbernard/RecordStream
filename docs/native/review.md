@@ -878,6 +878,59 @@ an open bug here because the status is inconsistent with other invalid
 input. Streaming commands may already have emitted records when they
 detect invalid UTF-8. Check the exit status before using the output.
 
+### Eighteenth independent review
+
+A fresh read-only reviewer compared
+[a0248a8](https://github.com/benbernard/RecordStream/tree/a0248a8bf25893d0dc92fc4fd70650e7651ae6f4)
+(SHA-256 `c48bfaa8224eaf2872bd687fd041bd23f32a9366fd327a7c9275c573f38c58da`)
+with both CLIs in 479 cases, using base seed 13530584. The reviewer
+confirmed the previous high- and medium-severity fixes and found **one
+high and six medium issues** in 39 new examples. Of the 103 differences
+beyond stderr wording, the reviewer classified another 18 as low and
+46 as intentional. A further 88 had different diagnostic text, including
+26 with a different number of lines. TypeScript differed in 433 cases.
+
+| Severity | Finding | Cases | Change |
+|---|---|---:|---|
+| High | Perl snippet I/O could corrupt Unicode text from a child process, file, environment variable or filename. Text written to a file and arguments to byte functions could also use the wrong encoding. | 18 | Give text handles a UTF-8 layer, respect explicit decoders and encode character arguments to byte functions as UTF-8. |
+| Medium | Direct prints bypassed the next shell stage. | 6 | Route direct writes to the shell stage at the end of the current in-memory segment. |
+| Medium | Bare `eof` could wait on the private request pipe. | 2 | Test the input reader used by the command. |
+| Medium | `eof()`, `<>` and `$ARGV` observed the wrong stream. | 3 | Bind the current input handle and filename when evaluating a record. |
+| Medium | A user-defined `slot` or `read_request` could replace a worker helper. | 3 | Use a separate Perl package and explicitly qualify generated field access. |
+| Medium | A status set in `END` was lost. | 3 | Read the interpreter status after draining final output. |
+| Medium | Closing, changing the layer on or testing stdin could fail inside the worker. | 4 | Implement those operations on the input adapter. |
+
+The 409 initial cases and 70 follow-ups stayed below 480 overall. Initial
+smoke and help commands were outside these counts. Both CLIs failed with
+empty stdout in 45 comparisons, including some deliberate invalid cases.
+Three misplaced database flag probes were followed by corrected queries.
+A 1,500-record pipeline, a chain through a shell program, an early close
+and a paused pipe matched. The reviewer inspected strings in the executable
+to choose function names and did not read source. This round did not
+exercise prints in multiplex, server databases or non-Linux platforms.
+
+
+On [14fec1b](https://github.com/benbernard/RecordStream/tree/14fec1b0e3084e4b76a9f32b75b8f62690dc7c1c),
+36 of the 39 high and medium cases matched Perl on replay. For the other
+three, Perl looked up the wrong filename. The native result used the actual
+UTF-8 path. I checked every returned line or checksum against the supplied
+file contents. The Linux pipe suite also checks text read from accented
+and Japanese filenames and the bytes passed to a Base64 encoder. These
+checks cover common text and module calls. A lexical I/O layer cannot infer
+the intended encoding of an arbitrary byte stream. Use an explicit layer
+such as `:raw` for binary files.
+
+The replay also corrected the low-severity join case. Perl pushes the
+original database record after evaluating the expression. Mutations to
+its fields survive, but assigning a new record to the local `$d` does not
+replace it. The remaining open rows comprise 88 diagnostic text differences
+and 11 differences involving numeric sort on NaN strings, domain expressions,
+option placement, invalid usage and process state. The native reader treats
+filenames literally, including a name that ends in `|` and would cause
+Perl to run a command. Malformed UTF-8 still stops processing with status
+2. A streaming writer may already have emitted partial output, including
+an unfinished JSON array. Buffered commands may have written nothing.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -894,8 +947,9 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Reviews ten through seventeen were replayed on `a4bb344`, `101edf1`,
-`72326c7`, `a592fda`, `78bd2a7`, `33aa15a`, `c30d2a6` and `a0248a8` respectively.
+Reviews ten through eighteen were replayed on `a4bb344`, `101edf1`,
+`72326c7`, `a592fda`, `78bd2a7`, `33aa15a`, `c30d2a6`, `a0248a8` and `14fec1b`
+respectively.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -919,6 +973,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 15 | 39 | 34 | 91 |
 | 16 | 22 | 50 | 66 |
 | 17 | 47 | 97 | 70 |
+| 18 | 41 | 51 | 99 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes

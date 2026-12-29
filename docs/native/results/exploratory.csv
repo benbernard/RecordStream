@@ -11877,3 +11877,194 @@ id,command,at_review,replay,classification,reason
 17/s/52,xform,out,match,fixed,matches on replay
 17/s/64,SH,rc,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
 17/s/65,SH,out,out,intended,Perl hash order
+18/a/12,xform,out,match,fixed,matches on replay
+18/a/20,chain,out,match,fixed,matches on replay
+18/a/24,chain,out,out,open bug,option after the regex is honoured in chain
+18/a/28,join,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/a/31,multiplex,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/a/32,multiplex,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/a/36,chain,out,match,fixed,matches on replay
+18/a/37,xform,rc,match,fixed,matches on replay
+18/a/43,xform,out+rc+err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/a/49,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/a/57,xform,out+rc+err,match,fixed,matches on replay
+18/a/64,xform,out,match,fixed,matches on replay
+18/a/66,sort,out+err,out+err,open bug,nan strings sort differently
+18/b/4,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/b/6,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/b/8,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/b/9,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/b/23,eval,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/b/25,eval,out,out,intended,memory address
+18/b/39,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/b/41,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/b/42,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/b/43,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/b/44,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/b/48,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/b/50,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/b/51,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/b/54,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/b/60,xform,out,match,fixed,matches on replay
+18/b/63,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/b/65,assert,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/b/68,eval,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/b/72,eval,out,out,intended,memory address
+18/b/74,xform,out,out,intended,memory address
+18/b/76,eval,out,out,intended,memory address
+18/b/77,grep,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/b/78,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/b/82,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/b/85,grep,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/b/90,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/b/94,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/b/98,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/b/99,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/b/100,eval,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/b/106,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/b/107,xform,out,out,intended,memory address
+18/c/3,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/c/10,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/c/11,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/c/13,fromcsv,out+err,out+err,intended,byte order mark removed
+18/c/14,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/c/17,fromsplit,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/c/22,fromre,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/c/28,fromre,out+rc,out+rc,open bug,"invalid usage, different status or usage text"
+18/c/41,fromjsonarray,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/c/42,fromjsonarray,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/c/43,fromjsonarray,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/c/48,fromxml,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/c/55,xform,err,err,intended,correct Unicode output without a wide character warning
+18/c/57,tocsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/c/58,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/c/59,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/c/60,xform,out,out,intended,memory address
+18/c/61,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/c/62,topn,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/c/63,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/c/65,totable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/c/66,totable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/c/67,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/d/1,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/d/2,collate,out,out,intended,memory address
+18/d/4,collate,out,out,intended,memory address
+18/d/10,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/d/12,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/d/14,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/d/17,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/d/19,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/d/20,collate,out+rc+err,out+rc+err,open bug,rejected or accepted domain language differs
+18/d/21,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/d/22,collate,out+rc+err,out+rc+err,open bug,rejected or accepted domain language differs
+18/d/23,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/d/26,collate,out+rc+err,out+rc+err,open bug,rejected or accepted domain language differs
+18/d/30,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/d/34,collate,out,out,intended,memory address
+18/d/36,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/d/37,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/d/38,collate,out+rc+err,out+rc+err,open bug,rejected or accepted domain language differs
+18/d/40,collate,out,out,intended,memory address
+18/d/41,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/d/42,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/d/43,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/d/44,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/d/46,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/d/53,decollate,out+rc+err,out+rc+err,open bug,rejected or accepted domain language differs
+18/d/56,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/e/4,totable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/e/6,tocsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/e/7,tocsv,out,out,intended,memory address
+18/e/8,tohtml,out,out,intended,memory address
+18/e/18,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/e/20,topn,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/e/22,stream2table,out,out,intended,memory address
+18/e/24,tocsv,out,out,intended,memory address
+18/e/26,join,out,out,intended,Perl hash order
+18/e/29,join,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/e/31,join,out,match,fixed,matches on replay
+18/e/33,join,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/e/34,toptable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/e/35,toptable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/e/38,toptable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/e/39,toptable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/e/41,toptable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/e/44,togdgraph,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/e/45,normalizetime,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/e/48,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/e/49,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/f/1,annotate,out+err,out+err,intended,open the actual UTF-8 filename and return the verified file content or checksum
+18/f/2,xform,out,match,fixed,matches on replay
+18/f/3,xform,out+rc+err,out+rc+err,intended,open the actual UTF-8 filename and return the verified file content or checksum
+18/f/4,xform,out+err,out+err,intended,open the actual UTF-8 filename and return the verified file content or checksum
+18/f/5,xform,files,match,fixed,matches on replay
+18/f/7,xform,out,match,fixed,matches on replay
+18/f/9,xform,out,match,fixed,matches on replay
+18/f/10,xform,out+rc+err,match,fixed,matches on replay
+18/f/11,xform,out+rc+err,match,fixed,matches on replay
+18/f/12,xform,files,files,intended,Unicode text handling
+18/f/14,grep,out+rc,match,fixed,matches on replay
+18/f/16,generate,out,out,intended,Unicode text handling
+18/f/17,xform,out,match,fixed,matches on replay
+18/f/18,SH,out,match,fixed,matches on replay
+18/f/20,xform,out+rc+err,match,fixed,matches on replay
+18/f/21,xform,out,match,fixed,matches on replay
+18/f/24,chain,out,match,fixed,matches on replay
+18/f/25,chain,out,match,fixed,matches on replay
+18/f/28,chain,out,match,fixed,matches on replay
+18/f/29,xform,out+rc+err,match,fixed,matches on replay
+18/f/30,xform,out+rc+err,match,fixed,matches on replay
+18/f/31,xform,out+rc+err,match,fixed,matches on replay
+18/f/34,grep,rc,match,fixed,matches on replay
+18/f/35,xform,rc,match,fixed,matches on replay
+18/f/38,xform,out,match,fixed,matches on replay
+18/f/39,xform,out,match,fixed,matches on replay
+18/f/40,eval,out,match,fixed,matches on replay
+18/f/41,xform,out,out,open bug,process name and pending arguments differ in the isolated interpreter
+18/f/43,xform,out,out,open bug,"alarm handler executes in worker, unlike reference"
+18/f/45,SH,out,out,intended,Perl hash order and Unicode
+18/g/2,xform,out,match,fixed,matches on replay
+18/g/7,xform,out,out,intended,Unicode text handling
+18/g/9,xform,out,match,fixed,matches on replay
+18/g/10,collate,out,match,fixed,matches on replay
+18/g/11,eval,out,match,fixed,matches on replay
+18/g/12,eval,out,match,fixed,matches on replay
+18/g/13,xform,out,out,intended,Unicode text handling
+18/g/15,xform,out,out,intended,Unicode text handling
+18/g/16,annotate,out,match,fixed,matches on replay
+18/g/17,chain,out,match,fixed,matches on replay
+18/g/18,chain,out,match,fixed,matches on replay
+18/g/19,xform,out+rc,match,fixed,matches on replay
+18/g/20,grep,out+rc,match,fixed,matches on replay
+18/g/21,xform,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+18/g/23,xform,rc,rc,intended,malformed UTF-8 rejected with status 2
+18/g/24,fromcsv,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+18/s/1,xform,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+18/s/2,grep,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+18/s/3,sort,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+18/s/4,tocsv,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+18/s/5,totable,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+18/s/6,collate,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+18/s/7,collate,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+18/s/8,topn,rc+err,rc+err,intended,malformed UTF-8 rejected with status 2
+18/s/10,chain,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+18/s/11,tojsonarray,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+18/s/12,eval,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+18/s/13,fromcsv,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+18/s/14,fromre,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+18/s/15,fromsplit,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+18/s/16,fromkv,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+18/s/17,xform,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+18/s/18,fromjsonarray,out+rc+err,out+rc+err,intended,malformed UTF-8 rejected with status 2
+18/s/19,join,rc+err,rc+err,intended,malformed UTF-8 rejected with status 2
+18/s/20,xform,out,out+rc+err,intended,Unicode text handling
+18/s/21,xform,out,match,fixed,matches on replay
+18/s/22,generate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/s/23,xform,out,out,intended,Unicode text handling
+18/s/24,totable,out,out,intended,Unicode text handling
+18/s/35,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/s/40,xform,rc,rc,intended,treat a filename ending in a pipe literally to avoid executing a command
+18/s/44,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/s/46,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+18/s/47,xform,out,out,open bug,"invalid usage, different status or usage text"
+18/s/48,topn,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
