@@ -523,7 +523,7 @@ impl Database {
                         }
                     }
                     Value::String(s) => SqlValue::Text(s.clone()),
-                    Value::Bool(b) => SqlValue::Integer(i64::from(*b)),
+                    Value::Bool(b) | Value::Comparison(b) => SqlValue::Integer(i64::from(*b)),
                     v => SqlValue::Text(v.to_string()),
                 }
             });

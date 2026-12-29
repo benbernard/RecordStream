@@ -2,6 +2,18 @@
 //! a decimal lexeme and a quoted number. UTF-8 is checked once at entry.
 use crate::value::{Number, Row, Value, PURE};
 
+thread_local! {
+    static INTERNAL_INPUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+// Only consume type tags in frames emitted by our own record encoders.
+pub(crate) fn internal_input<T>(enabled: bool, run: impl FnOnce() -> T) -> T {
+    let outer = INTERNAL_INPUT.replace(enabled);
+    let result = run();
+    INTERNAL_INPUT.set(outer);
+    result
+}
+
 struct Parser<'a> {
     rest: &'a str,
     fast: bool,
@@ -175,8 +187,17 @@ impl<'a> Parser<'a> {
                 Some(Value::Array(list))
             }
             b'n' if self.take("null") => Some(Value::Null),
-            b'f' if self.take("false") => Some(Value::Bool(false)),
-            b't' if self.take("true") => Some(Value::Bool(true)),
+            b'f' | b't' => {
+                let value = self.take("true");
+                if !value && !self.take("false") {
+                    return None;
+                }
+                if INTERNAL_INPUT.get() && self.take("\t") {
+                    Some(Value::Comparison(value))
+                } else {
+                    Some(Value::Bool(value))
+                }
+            }
             _ => self.number(),
         }
     }

@@ -408,6 +408,38 @@ fn retain_numbers(source: &Row, target: &mut Row) {
 fn write_message(buf: &mut Vec<u8>, msg: &Row) -> io::Result<()> {
     let start = buf.len();
     crate::value::write_operands(buf, msg)?;
+    // No user string contains a literal tab after JSON encoding.
+    // Send paths only on messages which contain scalar comparisons.
+    if memchr::memchr(b'\t', &buf[start..]).is_some() {
+        fn visit(v: &Value, path: &mut Vec<Value>, paths: &mut Vec<Value>) {
+            match v {
+                Value::Comparison(_) => paths.push(Value::Array(path.clone())),
+                Value::Object(map) => {
+                    for (key, child) in map {
+                        path.push(key.clone().into());
+                        visit(child, path, paths);
+                        path.pop();
+                    }
+                }
+                Value::Array(list) => {
+                    for (index, child) in list.iter().enumerate() {
+                        path.push(index.into());
+                        visit(child, path, paths);
+                        path.pop();
+                    }
+                }
+                _ => (),
+            }
+        }
+        let mut paths = Vec::new();
+        for (key, child) in msg {
+            visit(child, &mut vec![key.clone().into()], &mut paths);
+        }
+        buf.pop();
+        buf.extend_from_slice(b",\"comparison_paths\":");
+        Value::Array(paths).write(buf)?;
+        buf.push(b'}');
+    }
     let inf = if *crate::value::JSON_XS {
         b"inf"
     } else {
@@ -554,8 +586,10 @@ impl Evaluator {
                     self.child.wait()?.code().unwrap_or(255),
                 ));
             }
-            let response = crate::json::decode(&buffer, self.language == Language::Javascript)
-                .ok_or_else(|| io::Error::other("invalid snippet response"))?;
+            let response = crate::json::internal_input(self.language == Language::Perl, || {
+                crate::json::decode(&buffer, self.language == Language::Javascript)
+            })
+            .ok_or_else(|| io::Error::other("invalid snippet response"))?;
             let Some(op) = response.get("record_method").and_then(Value::as_str) else {
                 return Ok(response);
             };

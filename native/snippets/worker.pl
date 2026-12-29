@@ -53,6 +53,9 @@ my $init=$codec->decode(scalar <$rpc_input>);
     our @ISA = ('JSON::PP');
     sub value_to_json {
         my ($self,$v)=@_;
+        if (defined(&builtin::is_bool) && builtin::is_bool($v) && !$self->isa('RecsWirePP')) {
+            return $v ? "true\t" : "false\t";
+        }
         if (defined($v) && !ref($v)) {
             my $flags=B::svref_2object(\$v)->FLAGS;
             return sprintf('%.17g',$v)
@@ -252,6 +255,15 @@ while(1){
         @queue=ref($input) eq 'ARRAY' ? @$input : ($input);
     }
     my $q=shift @queue;
+    # A JSON boolean is a reference. Restore only scalar comparisons
+    # identified by the host, including values nested in arrays.
+    for my $path (@{delete($q->{comparison_paths}) || []}) {
+        my $slot=\$q;
+        for my $k (@$path) {
+            $slot=ref($$slot) eq 'ARRAY' ? \($$slot->[$k]) : \($$slot->{$k});
+        }
+        $$slot=!!$$slot;
+    }
     if($mode eq 'script' && exists $q->{script}){
         my ($printed,$error)=('','');
         {

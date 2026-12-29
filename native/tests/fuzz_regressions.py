@@ -103,6 +103,12 @@ def cases(Case, tmp):
     unused.write_text(pair)
     yield case(["chain", "recs-xform", "{{z}}=1", "|", "recs-collate", "-a", "ct", str(unused), str(unused)], pair, "later file operands")
     yield case(["multiplex", "-k", "a", "recs-topn", "-n", "2", str(unused)], pair, "child file operands")
+    flags = '{"a":1,"g":"x","b":false\t}\n{"a":2,"g":"y","b":true}\n'
+    for producer in (["recs-xform"], ["recs-annotate", "-k", "g"]):
+        for consumer in (["recs-tocsv", "-k", "v,b"], ["recs-totable", "-k", "v,b"],
+                         ["recs-eval", '"<{{v}}><{{b}}>"'], ["recs-xform", '{{w}}="$r->{v}"']):
+            yield case(["chain", *producer, "{{v}} = {{a}} > 1", "|", *consumer], flags,
+                       "scalar comparison " + producer[0] + " " + consumer[0])
     epoch = '{"t":1700000000.123456,"g":"x"}\n{"t":1700000000.123459,"g":"x"}\n'
     for label, argv in [
         ("compare", ["grep", "my $c=1700000000.123457; {{t}} > $c"]),

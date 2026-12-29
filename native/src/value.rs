@@ -29,6 +29,9 @@ pub enum Value {
     #[default]
     Null,
     Bool(bool),
+    // Perl comparisons have string values "" and "1" even on an XS
+    // profile which writes them as JSON false and true.
+    Comparison(bool),
     Number(Number),
     // Only validated number tokens enter here. Their JSON spelling and their
     // arithmetic value live independently so even a nested copy round-trips.
@@ -120,7 +123,7 @@ impl Value {
         match self {
             Self::Number(n) => *n,
             Self::Literal(pair) => pair.0,
-            Self::Bool(b) => Number::Int(i128::from(*b)),
+            Self::Bool(b) | Self::Comparison(b) => Number::Int(i128::from(*b)),
             Self::Null => Number::Float(0.),
             Self::String(s) => Number::coerce(s),
             Self::Array(_) | Self::Object(_) => Number::Int(self.identity() as i128),
@@ -136,6 +139,7 @@ impl Value {
         match self {
             Self::Null => String::new(),
             Self::Bool(b) => u8::from(*b).to_string(),
+            Self::Comparison(b) => if *b { "1" } else { "" }.into(),
             Self::Number(n) => n.to_string(),
             Self::Literal(pair) => pair.0.to_string(),
             Self::String(s) => s.clone(),
@@ -149,7 +153,12 @@ impl Value {
     fn encode<const WIRE: bool>(&self, out: &mut impl Write) -> io::Result<()> {
         match self {
             Self::Null => out.write_all(b"null"),
-            Self::Bool(b) => out.write_all(if *b { b"true" } else { b"false" }),
+            // An unescaped tab is whitespace in JSON. Private encoders
+            // never emit it elsewhere. Input files never opt into tags.
+            Self::Comparison(b) if WIRE => out.write_all(if *b { b"true\t" } else { b"false\t" }),
+            Self::Bool(b) | Self::Comparison(b) => {
+                out.write_all(if *b { b"true" } else { b"false" })
+            }
             // The Perl display precision is too low for operands which
             // will be used again. Round only at the CLI output boundary.
             Self::Number(Number::Float(x)) if WIRE && x.is_finite() => {

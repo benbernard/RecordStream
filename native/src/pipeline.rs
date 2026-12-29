@@ -254,30 +254,47 @@ impl Factory {
         Ok(())
     }
 }
-fn feed(stages: &mut [Stage], line: &[u8], out: &mut impl Write) -> io::Result<()> {
+fn feed(stages: &mut [Stage], line: &[u8], out: &mut impl Write, typed: bool) -> io::Result<()> {
     let Some((head, tail)) = stages.split_first_mut() else {
         out.write_all(line)?;
         return writeln!(out);
     };
     let mut buf = vec![];
     let internal = !matches!(tail.first(), None | Some(Stage::Program(..)));
-    crate::value::intermediate(internal, || head.feed(line, &mut buf))?;
+    crate::json::internal_input(typed, || {
+        crate::value::intermediate(internal, || head.feed(line, &mut buf))
+    })?;
     if tail.is_empty() {
         return out.write_all(&buf);
     }
     for next in buf.split_inclusive(|b| *b == 10) {
-        feed(tail, next.strip_suffix(b"\n").unwrap_or(next), out)?;
+        feed(
+            tail,
+            next.strip_suffix(b"\n").unwrap_or(next),
+            out,
+            !matches!(head, Stage::Program(..)),
+        )?;
     }
     Ok(())
 }
-fn pump(stages: &mut [Stage], stream: impl Read, out: &mut impl Write) -> io::Result<()> {
+fn pump(
+    stages: &mut [Stage],
+    stream: impl Read,
+    out: &mut impl Write,
+    typed: bool,
+) -> io::Result<()> {
     let mut reader = BufReader::new(stream);
     let mut line = vec![];
     if reader.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
         reader.consume(3)
     }
     while reader.read_until(10, &mut line)? != 0 {
-        feed(stages, line.strip_suffix(b"\n").unwrap_or(&line), out)?;
+        feed(
+            stages,
+            line.strip_suffix(b"\n").unwrap_or(&line),
+            out,
+            typed,
+        )?;
         line.clear()
     }
     Ok(())
@@ -414,10 +431,10 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
         return Ok(0);
     }
     if files.is_empty() {
-        pump(&mut stages, io::stdin(), out)?
+        pump(&mut stages, io::stdin(), out, false)?
     } else {
         for name in files {
-            pump(&mut stages, File::open(name)?, out)?
+            pump(&mut stages, File::open(name)?, out, false)?
         }
     }
     // The Perl parent owns the first in-memory sequence. Its tail
@@ -427,7 +444,8 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
     while !stages.is_empty() {
         let mut spool = spooled_tempfile(SPOOL);
         let stage = stages.remove(0);
-        parent &= !matches!(stage, Stage::Program(..));
+        let typed = !matches!(stage, Stage::Program(..));
+        parent &= typed;
         let internal = !matches!(stages.first(), None | Some(Stage::Program(..)));
         let code = crate::value::intermediate(internal, || stage.close(&mut spool))?;
         if parent {
@@ -437,7 +455,7 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
         if stages.is_empty() {
             io::copy(&mut spool, out)?;
         } else {
-            pump(&mut stages, spool, out)?;
+            pump(&mut stages, spool, out, typed)?;
         }
     }
     Ok(status)

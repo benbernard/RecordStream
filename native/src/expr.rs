@@ -696,7 +696,7 @@ impl Atom {
             } else if *LEGACY {
                 flag(truth(&result))
             } else {
-                truth(&result).into()
+                Value::Comparison(truth(&result))
             });
         }
         Some(result)
@@ -929,7 +929,7 @@ impl Expr {
 pub fn truth(v: &Value) -> bool {
     match v {
         Value::Null => false,
-        Value::Bool(b) => *b,
+        Value::Bool(b) | Value::Comparison(b) => *b,
         Value::Number(n) => n.float() != 0.,
         Value::Literal(pair) => pair.0.float() != 0.,
         Value::String(s) => !s.is_empty() && s != "0",
