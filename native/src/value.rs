@@ -489,8 +489,7 @@ impl Number {
                 // forces a floating remainder, Perl rounds the divisor
                 // instead of truncating it. An exact u64::MAX still fits
                 // even though casting it to f64 rounds it up to 2^64.
-                let outside =
-                    |n: Self| matches!(n, Self::Float(f) if f.abs() >= 18446744073709551616.);
+                let outside = |n: Self| matches!(n, Self::Float(f) if f.is_nan() || f.abs() >= 18446744073709551616.);
                 if outside(self) || outside(other) {
                     let b = if outside(other) { b } else { b.round() };
                     if b == 0. {

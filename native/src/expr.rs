@@ -553,6 +553,7 @@ impl Atom {
                     }
                     "int" => match numeric(&v) {
                         n @ Number::Int(_) => n.into(),
+                        n if !n.float().is_finite() => n.into(),
                         n => Number::integer(n.float() as i128).unwrap_or(n).into(),
                     },
                     "contains" | "starts_with" | "ends_with" | "index" => {

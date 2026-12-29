@@ -147,6 +147,20 @@ pub fn normalize(args: &mut Vec<String>) {
             format!("--{alias}")
         };
         if perl
+            && matches!(cmd.as_str(), "collate" | "decollate")
+            && matches!(
+                alias,
+                "list-aggregators" | "list-clumpers" | "list-deaggregators"
+            )
+            && value.is_none()
+        {
+            // Registry listings exit during option processing, including
+            // after other valid switches and their operands.
+            out.truncate(1);
+            out.push(flag);
+            break;
+        }
+        if perl
             && alias == "aligned"
             && value.is_none()
             && it.as_slice().first().is_some_and(|s| !s.starts_with('-'))

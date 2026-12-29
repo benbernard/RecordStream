@@ -1410,11 +1410,12 @@ impl Runner {
         }
         let o = &self.options;
         let child_input = o.language == Language::Perl
-            && [
-                "`", "qx", "system", "open", "readpipe", "exec", "eval", "require",
-            ]
-            .iter()
-            .any(|term| o.code.contains(term));
+            && (o.mode == "generate"
+                || [
+                    "`", "qx", "system", "open", "readpipe", "exec", "eval", "require",
+                ]
+                .iter()
+                .any(|term| o.code.contains(term)));
         let batch = !child_input
             && matches!(o.mode.as_str(), "grep" | "xform" | "eval")
             && o.before == 0

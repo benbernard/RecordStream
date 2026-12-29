@@ -80,6 +80,22 @@ def main():
             assert result.returncode == 0 and result.stdout == (
                 b'{}\nx{"i":1}\n{}\nx{"i":2}\n{}\nx{"i":3}\n'
             ), (language, result)
+        # A seekable redirect shares its remaining bytes with children.
+        # A file argument leaves the real standard input available too.
+        data = b'{"k":1}\n{"k":2}\n{"k":3}\n'
+        (d / "input").write_bytes(data)
+        for args, expected in [
+            (["xform", '{{n}}=`/usr/bin/wc -l`+0'], b'{"k":1,"n":2}\n'),
+            (["xform", '{{n}}=`/usr/bin/wc -l`+0', "input"],
+             b'{"k":1,"n":3}\n{"k":2,"n":0}\n{"k":3,"n":0}\n'),
+            (["generate", '"/bin/cat"'],
+             b'{"_chain":{"k":1},"k":2}\n{"_chain":{"k":1},"k":3}\n'),
+        ]:
+            for cmd in ([binary], ["perl", ROOT / "perl/recs"]):
+                with (d / "input").open("rb") as source:
+                    check = sp.run([*cmd, *args], cwd=d, env=old, stdin=source,
+                                   capture_output=True, timeout=10)
+                assert check.returncode == 0 and check.stdout == expected, (cmd, args, check)
         perl = ["perl", ROOT / "perl/recs"]
         ts = [ROOT / "bin/recs"]
         path = d / "pipe"

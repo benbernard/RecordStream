@@ -950,3 +950,11 @@ def cases(Case, tmp):
     yield case(["chain", "recs-xform", 'system("/bin/echo stage"); {{q}}=1', "|",
                 "recs-grep", 'system(q(echo "{}")); {{a}}>1'], pair,
                "review seventeen chain side effects")
+    yield case(["collate","-1","--key","g","--list-agg"], "",
+               "review seventeen late registry listing")
+    for i, expr in enumerate(['sum(snip("{{t}}"))', "sum(snip('{{t}}'))"]):
+        yield case(["collate","-A","v="+expr], setup_data,
+                   f"review seventeen interpolation {i}")
+    for i, expr in enumerate(['int({{x}})', '{{x}} % 7', '7 % {{x}}']):
+        yield case(["eval",expr], '{"x":"NaN"}\n{"x":"Inf"}\n{"x":"-Inf"}\n',
+                   f"review seventeen nonfinite {i}")
