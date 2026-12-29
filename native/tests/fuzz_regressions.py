@@ -1045,3 +1045,17 @@ def cases(Case, tmp):
         '# open file\n{{s}}=~/ö/',
     ]):
         yield case(["grep",code], '{"s":"Köln"}\n{"s":"Bonn"}\n', f"review twenty literal match {i}")
+    for i, code in enumerate([
+        'my $b=pack("C",1); {{k}}=$r->{"é"}',
+        'my $b=pack("C",1); {{k}}={{é}}',
+        'my $b=pack("C",1); $r->{"é"}=3',
+        'my $b=pack("C",1); {{k}}=$r->{ {{index}} }',
+        'my $b=pack("C",1); {{k}}=$r->{obj}{"é"}',
+        'my $b=pack("C",1); {{日本}}=1',
+        'my $b=pack("C",1); {{k}}=$r->{"日本"}',
+        'my $b=pack("C",1); {{k}}=$prev->{"é"} if $prev; $prev=$r',
+    ]):
+        yield case(["xform", code], '{"é":"Zürich","日本":5,"index":"é","obj":{"é":9}}\n' * 2,
+                   f"review twenty one UTF-8 keys {i}")
+    yield case(["xform", "-MURI::Escape", "{{u}}=uri_escape({{s}}); {{v}}=uri_unescape({{u}})"],
+               '{"s":"Málaga"}\n{"s":"Łódź"}\n', "review twenty one URI octets")

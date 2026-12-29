@@ -77,12 +77,14 @@ sub read_request {
     local $/="\n";
     return scalar <$rpc_input>;
 }
+my $octets;
 sub record_method {
     my ($method,$row,$spec,$other)=@_;
-    send_result({record_method=>$method,row=>$row,spec=>$spec,other=>$other});
+    my $request={record_method=>$method,row=>$row,spec=>$spec,other=>$other};
+    send_result($octets ? transport_text({},0,$request) : $request);
     my $reply=$codec->decode(read_request());
     die $reply->{error} if defined $reply->{error};
-    return $reply->{result};
+    return $octets ? transport_text({},1,$reply->{result}) : $reply->{result};
 }
 my $init=$codec->decode(read_request());
 @ARGV=@{$init->{files}||[]};
@@ -292,28 +294,49 @@ sub App::RecordStream::KeySpec::find_key {
 # at the record boundary so qualified calls, methods and imports agree.
 my %installed;
 my $program=join "\n",map {$_//''} @{$init}{qw(imports pre code post)};
-my $octets=!$sdk && $program=~/(?:\b(?:Digest|MIME|Compress|Crypt|IO|IPC|File)::|\b(?:syswrite|sysread|decode_json|pack|unpack|open|qx)\b|`)/;
+$octets=!$sdk && $program=~/(?:\b(?:Digest|MIME|Compress|Crypt|IO|IPC|File)::|\b(?:syswrite|sysread|decode_json|pack|unpack|open|qx|uri_escape|uri_unescape|crypt)\b|`)/;
 $octets=0 if $program=~/:(?:utf8|encoding)\b/;
 my $external=!$sdk && ($octets || $program=~/(?:\b(?:glob|readdir|readlink|ENV|getcwd|ARGV|open|require|use)\b|<[^>]*\*[^>]*>)/);
 binmode STDOUT,':raw' if $octets;
-sub convert_text {
-    my ($seen,$encode)=@_;
-    if (!ref($_[2])) {
-        return unless defined($_[2]);
+# Convert keys and values together. Do not rewrite a caller's hash in
+# place. It may still be referenced from a closure on the next record,
+# and changing keys in place can overwrite another key mid-conversion.
+sub transport_text {
+    my ($seen,$encode,$value)=@_;
+    if (!ref($value)) {
+        return undef unless defined($value);
         if ($encode) {
-            utf8::encode($_[2]) if utf8::is_utf8($_[2]);
-        } elsif (!utf8::is_utf8($_[2])) {
-            # A regex on the original SV can set its string flag. PP
-            # would then quote an unrelated integer in the same record.
-            my $copy=$_[2];
-            $_[2]=$copy if $copy=~/[\xc2-\xf4]/ && utf8::decode($copy);
+            utf8::encode($value) if utf8::is_utf8($value);
+        } elsif (!utf8::is_utf8($value)) {
+            # Matching on the original can turn an integer into a string
+            # for JSON::PP. Test a separate scalar for UTF-8 lead bytes.
+            my $copy=$value;
+            return $copy if $copy=~/[\xc2-\xf4]/ && utf8::decode($copy);
         }
-        return;
+        return $value;
     }
-    return if $seen->{Scalar::Util::refaddr($_[2])}++;
-    my $kind=reftype($_[2])||'';
-    if ($kind eq 'HASH') { convert_text($seen,$encode,$_) for values %{$_[2]} }
-    if ($kind eq 'ARRAY') { convert_text($seen,$encode,$_) for @{$_[2]} }
+    my $kind=reftype($value)||'';
+    return $value unless $kind eq 'HASH' || $kind eq 'ARRAY';
+    # Preserve custom TO_JSON and overloaded objects. A recs record's
+    # TO_JSON returns a shallow hash, which we can copy directly.
+    return $value if Scalar::Util::blessed($value) && ref($value) ne 'App::RecordStream::Record';
+    my $id=Scalar::Util::refaddr($value);
+    return $seen->{$id} if exists $seen->{$id};
+    my $copy=$seen->{$id}= $kind eq 'HASH' ? {} : [];
+    if ($kind eq 'HASH') {
+        for my $key (keys %$value) {
+            my $name=$key =~ /[^\x00-\x7f]/ ? transport_text($seen,$encode,$key) : $key;
+            $copy->{$name}=transport_text($seen,$encode,$value->{$key});
+        }
+    } else {
+        push @$copy, transport_text($seen,$encode,$_) for @$value;
+    }
+    return $copy;
+}
+if ($octets) {
+    $init->{static_keys}=transport_text({},1,$init->{static_keys}) if $init->{static_keys};
+    %compiled_path=%{transport_text({},1,\%compiled_path)};
+    @ARGV=map {transport_text({},1,$_)} @ARGV;
 }
 my $check_directory=grep {defined && /\bchdir\b/} @{$init}{qw(pre code post)};
 require Cwd if $check_directory;
@@ -443,16 +466,15 @@ while(1){
     }
     my $scope=$q->{scope}||0;
     my $functions=$scopes{$scope} //= {map {$_=>compile_snippet($init->{$_},$_ eq 'code'?$suffix:'',$scope)} qw(pre code post)};
+    # Re-key before installing annotation ties so conversion is not
+    # recorded as a write by the user's program.
+    $q=transport_text({},1,$q) if $octets;
     $paths=$q->{paths} if exists $q->{paths};
     $chain_keys=$q->{chain_keys} if exists $q->{chain_keys};
     my $changes;
     if($mode eq 'annotate' && !$sdk){
         $changes={};
         $q->{r}=record_writes($q->{r},$changes,'');
-    }
-    if ($octets) {
-        my $seen={};
-        convert_text($seen,1,$q->{$_}) for grep {exists $q->{$_}} qw(r other before after);
     }
     my $r=$sdk ? RecsSDK->new($q->{r}) : App::RecordStream::Record->new($q->{r});
     # Pre/post hooks have no current input record in the original CLI.
@@ -531,7 +553,7 @@ while(1){
     # Do not let an unrelated errno from a pipe operation determine the
     # status of a failed JSON encoding.
     local $! = 0;
-    convert_text({},0,$reply) if $external;
+    $reply=transport_text({},0,$reply) if $external;
     if ($mode eq 'eval' && !$sdk && defined $reply->{value}
         && !utf8::is_utf8($reply->{value}) && $reply->{value}=~/[\x80-\xff]/) {
         $reply->{value_octets}=1;
