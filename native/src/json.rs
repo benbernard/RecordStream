@@ -170,6 +170,24 @@ impl<'a> Parser<'a> {
         }
         Some(map)
     }
+    fn container(&mut self, v: Value) -> Option<Value> {
+        if !INTERNAL_INPUT.get() || !self.take("\t \t") {
+            return Some(v);
+        }
+        let mut id = 0u64;
+        let mut bit = 0;
+        while matches!(self.rest.as_bytes().first(), Some(b' ' | b'\t')) {
+            if bit >= 64 {
+                return None;
+            }
+            if self.rest.starts_with('\t') {
+                id |= 1 << bit;
+            }
+            self.rest = &self.rest[1..];
+            bit += 1;
+        }
+        Some(Value::Shared(id, Box::new(v)))
+    }
     fn value(&mut self, depth: usize) -> Option<Value> {
         if depth > 512 {
             return None;
@@ -186,11 +204,13 @@ impl<'a> Parser<'a> {
             }
             b'{' => {
                 let row = self.object(depth + 1)?;
-                Some(if INTERNAL_INPUT.get() && self.take("\t") {
-                    Value::Record(row)
-                } else {
-                    Value::Object(row)
-                })
+                let value =
+                    if INTERNAL_INPUT.get() && !self.rest.starts_with("\t \t") && self.take("\t") {
+                        Value::Record(row)
+                    } else {
+                        Value::Object(row)
+                    };
+                self.container(value)
             }
             b'[' => {
                 self.rest = &self.rest[1..];
@@ -208,7 +228,7 @@ impl<'a> Parser<'a> {
                         }
                     }
                 }
-                Some(Value::Array(list))
+                self.container(Value::Array(list))
             }
             b'n' if self.take("null") => Some(Value::Null),
             // JSON::PP emits bare NaN in replies from the private Perl

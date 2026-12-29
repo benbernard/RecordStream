@@ -1289,6 +1289,7 @@ impl Cell {
         f: &Function,
         row: &Row,
         n: u64,
+        id: u64,
         fields: [Option<&str>; 2],
     ) -> io::Result<()> {
         use Op::*;
@@ -1334,9 +1335,9 @@ impl Cell {
                 Composite::Fields(first, second) => {
                     for key in row.keys().filter(|k| first.is_match(k)) {
                         let mut add = |name: Option<&str>| -> io::Result<()> {
-                            let id =
+                            let field_id =
                                 name.map_or_else(|| key.clone(), |name| format!("{key},{name}"));
-                            let state = self.fields.entry(id).or_default();
+                            let state = self.fields.entry(field_id).or_default();
                             if state.count == 0 {
                                 if let Child::Factory(factory) = child {
                                     let plan = factory
@@ -1358,6 +1359,7 @@ impl Cell {
                                 child.resolve(state.plan.as_deref())?,
                                 row,
                                 state.count,
+                                id,
                                 [Some(key), name],
                             )
                         };
@@ -1378,6 +1380,7 @@ impl Cell {
                 child.resolve(None)?,
                 row,
                 self.observations,
+                id,
                 fields,
             );
         }
@@ -1418,7 +1421,17 @@ impl Cell {
         if f.op == Constant {
             return Ok(());
         }
-        let x = if f.op == Inject {
+        let snapshot = || {
+            let value = Value::Record(row.clone());
+            if id == 0 {
+                value
+            } else {
+                Value::Shared(id, Box::new(value))
+            }
+        };
+        let x = if matches!(f.x, Input::Record) {
+            std::borrow::Cow::Owned(snapshot())
+        } else if f.op == Inject {
             std::borrow::Cow::Borrowed(&Value::Null)
         } else {
             f.x.get_for_fields(row, fields)?
@@ -1497,7 +1510,7 @@ impl Cell {
                 {
                     self.value = x.into_owned();
                     if record {
-                        self.chosen = Value::Record(row.clone())
+                        self.chosen = snapshot()
                     }
                 }
                 if compared {
@@ -1943,7 +1956,7 @@ struct Bucket {
     conflicting_key: bool,
     count: u64,
     state: Vec<Cell>,
-    history: VecDeque<Row>,
+    history: VecDeque<(u64, Row)>,
     groups: LinkedHashMap<GroupKey, Bucket>,
 }
 impl Bucket {
@@ -2003,7 +2016,7 @@ impl Bucket {
             writeln!(out)
         };
         if plan.originals {
-            for row in &self.history {
+            for (_, row) in &self.history {
                 emit(row)?
             }
         } else {
@@ -2015,6 +2028,7 @@ impl Bucket {
         &mut self,
         plan: &Plan,
         levels: &[Level],
+        id: u64,
         row: &Row,
         out: &mut impl Write,
     ) -> io::Result<()> {
@@ -2027,13 +2041,13 @@ impl Bucket {
             }
             self.count += 1;
             if plan.originals {
-                self.history.push_back(row.clone())
+                self.history.push_back((id, row.clone()))
             }
             if self.count == 1 {
                 self.state.resize_with(plan.functions.len(), Cell::default)
             }
             for (f, state) in plan.functions.iter().zip(&mut self.state) {
-                state.update(f, row, self.count, [None; 2])?
+                state.update(f, row, self.count, id, [None; 2])?
             }
             if plan.incremental {
                 self.emit(plan, out)?
@@ -2043,7 +2057,7 @@ impl Bucket {
         match first {
             Level::Keys(_) => unreachable!(),
             Level::Window(n) => {
-                self.history.push_back(row.clone());
+                self.history.push_back((id, row.clone()));
                 if self.history.len() > *n {
                     self.history.pop_front();
                 }
@@ -2052,8 +2066,8 @@ impl Bucket {
                         keys: self.keys.clone(),
                         ..Default::default()
                     };
-                    for r in &self.history {
-                        inner.push(plan, rest, r, out)?
+                    for (source, r) in &self.history {
+                        inner.push(plan, rest, *source, r, out)?
                     }
                     inner.finish(plan, rest, out)?;
                 }
@@ -2069,7 +2083,7 @@ impl Bucket {
                     // Each decoded object or array is a distinct Perl
                     // reference. The parser can reuse the same allocation
                     // for the next record, so its address is not a group ID.
-                    let k = if value.is_container() {
+                    let k = if value.is_fresh_container() {
                         self.count += 1;
                         GroupKey::Reference(self.count)
                     } else {
@@ -2125,7 +2139,7 @@ impl Bucket {
                         self.groups.get_mut(&k)
                     }
                     .unwrap();
-                    next.push(plan, rest, row, out)?;
+                    next.push(plan, rest, id, row, out)?;
                     if capacity.is_some_and(|n| self.groups.len() > n) {
                         self.groups.pop_front().unwrap().1.finish(plan, rest, out)?;
                     }
@@ -2418,7 +2432,14 @@ impl Aggregate {
                     .ok_or_else(|| io::Error::other(format!("Cannot look for {key} in scalar")))?;
             }
         }
-        self.root.push(&self.plan, &self.levels, &record, out)
+        // One record can be selected by several aggregates or visited
+        // through multiple cube levels. Retain its identity in a chain.
+        let id = if crate::value::is_intermediate() {
+            Value::new_id(false)
+        } else {
+            0
+        };
+        self.root.push(&self.plan, &self.levels, id, &record, out)
     }
     pub fn finish(self, out: &mut impl Write) -> io::Result<()> {
         self.root
@@ -2445,7 +2466,7 @@ mod tests {
                         ("ta".into(), Value::from(n)),
                         ("tb".into(), Value::from(4 - n)),
                     ]);
-                    cell.update(&plan, &row, n, [Some(key), None]).unwrap();
+                    cell.update(&plan, &row, n, 0, [Some(key), None]).unwrap();
                 }
                 let wanted = Row::from([
                     ("ta".into(), Value::from(expected)),

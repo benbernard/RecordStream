@@ -389,7 +389,7 @@ fn record_method(
 // equals that projection. Never retype a string or reinsert a deleted key.
 fn retain_numbers(source: &Row, target: &mut Row) {
     fn restore(input: &Value, output: &mut Value) {
-        match (input, &mut *output) {
+        match (input.inner(), output.inner_mut()) {
             (Value::Object(old), Value::Object(new)) => retain_numbers(old, new),
             (Value::Array(old), Value::Array(new)) => {
                 for (a, b) in old.iter().zip(new.iter_mut()) {
@@ -427,22 +427,37 @@ fn retain_numbers(source: &Row, target: &mut Row) {
 fn restore_record_classes(response: &mut Row) {
     // Type metadata travels separately so a user key can never
     // be mistaken for a type annotation.
-    if let Some(Value::Array(paths)) = response.remove("record_paths") {
+    for key in ["record_paths", "shared_paths"] {
+        let Some(Value::Array(paths)) = response.remove(key) else {
+            continue;
+        };
         for path in paths {
             let Some(parts) = path.as_array() else {
                 continue;
+            };
+            let (tag, parts) = if key == "shared_paths" {
+                let Some((id, parts)) = parts.split_first() else {
+                    continue;
+                };
+                (id.text().parse::<u64>().ok(), parts)
+            } else {
+                (None, parts.as_slice())
             };
             let Some((field, rest)) = parts.split_first() else {
                 continue;
             };
             let mut current = response.get_mut(&field.text());
             for part in rest {
-                current = current.and_then(|node| match node {
+                current = current.and_then(|node| match node.inner_mut() {
                     Value::Array(list) => list.get_mut(part.text().parse::<usize>().ok()?),
-                    _ => node.as_object_mut()?.get_mut(&part.text()),
+                    value => value.as_object_mut()?.get_mut(&part.text()),
                 });
             }
-            if let Some(slot @ Value::Object(_)) = current {
+            if let Some(id) = tag {
+                if let Some(slot) = current.filter(|v| v.is_fresh_container()) {
+                    *slot = Value::Shared(id, Box::new(std::mem::take(slot)));
+                }
+            } else if let Some(slot @ Value::Object(_)) = current {
                 if let Value::Object(row) = std::mem::take(slot) {
                     *slot = Value::Record(row);
                 }
@@ -465,24 +480,30 @@ fn write_message(buf: &mut Vec<u8>, msg: &Row) -> io::Result<()> {
             paths: &mut Vec<Value>,
             records: &mut Vec<Value>,
             refs: &mut Vec<Value>,
+            aliases: &mut Vec<Value>,
         ) {
-            match v {
+            if let Value::Shared(id, _) = v {
+                let mut marked = vec![Value::from(*id)];
+                marked.extend_from_slice(path);
+                aliases.push(Value::Array(marked));
+            }
+            match v.inner() {
                 Value::PerlRef(_) => refs.push(Value::Array(path.clone())),
                 Value::Comparison(_) => paths.push(Value::Array(path.clone())),
                 Value::Object(map) | Value::Record(map) => {
-                    if matches!(v, Value::Record(_)) {
+                    if matches!(v.inner(), Value::Record(_)) {
                         records.push(Value::Array(path.clone()));
                     }
                     for (key, child) in map {
                         path.push(key.clone().into());
-                        visit(child, path, paths, records, refs);
+                        visit(child, path, paths, records, refs, aliases);
                         path.pop();
                     }
                 }
                 Value::Array(list) => {
                     for (index, child) in list.iter().enumerate() {
                         path.push(index.into());
-                        visit(child, path, paths, records, refs);
+                        visit(child, path, paths, records, refs, aliases);
                         path.pop();
                     }
                 }
@@ -492,6 +513,7 @@ fn write_message(buf: &mut Vec<u8>, msg: &Row) -> io::Result<()> {
         let mut paths = Vec::new();
         let mut records = Vec::new();
         let mut refs = Vec::new();
+        let mut aliases = Vec::new();
         for (key, child) in msg {
             visit(
                 child,
@@ -499,9 +521,14 @@ fn write_message(buf: &mut Vec<u8>, msg: &Row) -> io::Result<()> {
                 &mut paths,
                 &mut records,
                 &mut refs,
+                &mut aliases,
             );
         }
         buf.pop();
+        if !aliases.is_empty() {
+            write!(buf, ",\"batch\":{},\"shared_paths\":", EPOCH.get())?;
+            Value::Array(aliases).write(buf)?;
+        }
         if !refs.is_empty() {
             buf.extend_from_slice(br#","ref_paths":"#);
             Value::Array(refs).write(buf)?;
@@ -1341,6 +1368,7 @@ pub struct Runner {
     vm: Interpreter,
     scope: u64,
     linked: bool,
+    pub(crate) rejected: Option<Row>,
     before: VecDeque<Row>,
     pending: VecDeque<(Row, String)>,
     line: u64,
@@ -1381,6 +1409,7 @@ impl Runner {
             vm,
             scope,
             linked: false,
+            rejected: None,
             source: None,
             before: VecDeque::new(),
             pending: VecDeque::new(),
@@ -1513,7 +1542,7 @@ impl Runner {
                     let v = crate::expr::path_mut(&mut annotated, &k).ok_or_else(|| {
                         io::Error::other(format!("Cannot look for {k} in annotation key"))
                     })?;
-                    reference |= v.is_container();
+                    reference |= v.is_fresh_container();
                     v.text()
                 };
                 group.push(value);
@@ -1552,10 +1581,14 @@ impl Runner {
         }
         // Perl omits both window arguments when no window was requested.
         if o.mode == "xform" && (o.language != Language::Perl || o.before > 0 || o.after > 0) {
-            context.insert(
-                "before".into(),
-                Value::Array(self.before.iter().cloned().map(Value::Object).collect()),
-            );
+            if o.language == Language::Perl && !o.typescript && phase == "code" {
+                context.insert("window_before".into(), o.before.into());
+            } else {
+                context.insert(
+                    "before".into(),
+                    Value::Array(self.before.iter().cloned().map(Value::Object).collect()),
+                );
+            }
             context.insert(
                 "after".into(),
                 Value::Array(
@@ -1619,6 +1652,7 @@ impl Runner {
         if phase == "code" {
             match o.mode.as_str() {
                 "grep" => {
+                    self.rejected = None;
                     if passed != o.invert {
                         self.seen = true;
                         self.forced = o.after;
@@ -1636,6 +1670,11 @@ impl Runner {
                             &o.filename,
                         )?;
                     } else {
+                        if o.stage && o.language == Language::Perl && o.before == 0 && o.after == 0
+                        {
+                            self.rejected = Some(mutated);
+                            return Ok(());
+                        }
                         if o.before != 0 {
                             self.before.push_back(if o.language == Language::Perl {
                                 mutated.clone()
@@ -1822,7 +1861,10 @@ impl Runner {
                 file
             };
             self.evaluate(&row, &file, "code", out)?;
-            if self.options.mode == "xform" && self.options.before > 0 {
+            if self.options.mode == "xform"
+                && self.options.before > 0
+                && (self.options.language != Language::Perl || self.options.typescript)
+            {
                 self.before.push_front(row);
                 self.before.truncate(self.options.before);
             }

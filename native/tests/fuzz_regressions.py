@@ -1353,6 +1353,38 @@ def cases(Case, tmp):
     ]):
         yield case(["chain", *steps], '{"s":"aa","n":8,"g":"x"}\n{"s":"bb","n":2,"g":"y"}\n{"s":"cc","n":6,"g":"x"}\n',
                    f"review thirty three live references {i}")
+    history = '{"n":1}\n{"n":2}\n{"n":3}\n{"n":4}\n'
+    for i, args in enumerate([
+        ["-B", "1", "{{before_val}}=$B->[0]"],
+        ["-B", "1", "{{total}}=($B->[0]{total}||0)+{{n}}"],
+        ["-B", "2", '{{keys}}=join ",",map{join "+",sort keys %$_}@$B'],
+        ["-C", "1", '{{s}}=($B->[0]{s}||0)."/".scalar(@$A)'],
+        ["-A", "2", "$A->[0]{from}={{n}} if @$A; $A->[1]{far}={{n}} if @$A>1"],
+        ["-A", "1", "$A->[0]={a=>9} if @$A"],
+        ['eval { die "oops\\n" }; {{caught}}=$@'],
+    ]):
+        yield case(["xform", *args], history, f"review thirty seven context and lookups {i}")
+    shared = '{"g":"a","a":[1,2],"h":{"v":1}}\n{"g":"b","a":[3],"h":{"v":1}}\n{"g":"a","a":[4],"h":{"v":2}}\n'
+    reference_db = tmp / "alias-db.jsonl"
+    reference_db.write_text('{"g":"a","m":{"k":"x"}}\n{"g":"b","m":{"k":"x"}}\n')
+    db_join = ["recs-join", "g", "g", str(reference_db)]
+    for i, steps in enumerate([
+        [*db_join, "|", "recs-collate", "-k", "m", "-a", "ct"],
+        [*db_join, "|", "recs-topn", "-k", "m", "-n", "1"],
+        [*db_join, "|", "recs-xform", "{{m/c}}++"],
+        ["recs-decollate", "-d", "unarray,a,p", "|", "recs-collate", "-k", "h", "-a", "ct"],
+        ["recs-xform", "$r=[{%$r},{%$r}]", "|", "recs-collate", "-k", "h", "-a", "ct"],
+        ["recs-xform", "push_output($r,{%$r})", "|", "recs-collate", "-k", "a", "-a", "ct"],
+        ["recs-xform", "{{m}}=$main::o||={x=>1}", "|", "recs-collate", "-k", "m", "-a", "ct"],
+        ["recs-xform", "{{m}}=$main::o||=App::RecordStream::Record->new({x=>1})", "|", "recs-collate", "-k", "m", "-a", "ct"],
+        ["recs-annotate", "-k", "g", "{{m}}={z=>$line}", "|", "recs-xform", "{{m/c}}++"],
+        ["recs-annotate", "-k", "g", "{{m}}={z=>$line}", "|", "recs-collate", "-k", "m", "-a", "ct"],
+        ["recs-collate", "-k", "g", "-a", "lastrec", "-a", "firstrec", "|", "recs-grep", "{{lastrec}} == {{firstrec}}"],
+        ["recs-collate", "-k", "g", "--cube", "-a", "lastrec", "|", "recs-collate", "-k", "lastrec", "-a", "ct"],
+        ["recs-generate", "--passthrough", "--keychain", "up", '"echo {}"', "|", "recs-grep", "{{n}}++ < 2"],
+    ]):
+        yield case(["chain", *steps], shared if i != 12 else history, f"review thirty seven shared containers {i}")
+    yield case(["collate", "-k", r"a\/b", "-a", "records"], history, "review thirty seven literal group probe")
     for i, tail in enumerate([
         ["recs-collate", "-k", "lastrec", "-a", "ct"],
         ["recs-topn", "-k", "lastrec", "-n", "1"],

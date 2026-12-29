@@ -16,7 +16,9 @@ pub fn check_index(name: &str, row: &Row) -> io::Result<()> {
     }
     if name.split_once("/#index").is_some_and(|(before, after)| {
         (after.is_empty() || after.starts_with('/'))
-            && matches!(crate::expr::lookup(row, before), Some(Value::Array(_)))
+            && crate::expr::lookup(row, before)
+                .and_then(Value::as_array)
+                .is_some()
     }) {
         return Err(io::Error::other("Cannot select non-numeric index: #index"));
     }
@@ -87,6 +89,11 @@ pub fn select(spec: &str, row: &mut Row) -> io::Result<Vec<String>> {
             }
             let resolved = key.strip_prefix('@').map(|s| fuzzy(row, s));
             let name = resolved.as_deref().unwrap_or(key);
+            // has_key_spec first probes the escaped literal. The
+            // resulting group name is then joined without escaping.
+            if name.contains(r"\/") && container_exists(row, name)? {
+                crate::expr::path_mut(row, name);
+            }
             for (i, _) in name.match_indices('/') {
                 let prefix = &name[..i];
                 if prefix.ends_with('\\') {
@@ -177,7 +184,7 @@ pub fn expand(spec: &str, row: &Row) -> io::Result<Vec<String>> {
                 result.push(name.clone());
             }
             if full || level < depth {
-                match value {
+                match value.inner() {
                     Value::Object(map) => stack.extend(
                         map.iter()
                             .rev()
@@ -282,7 +289,7 @@ pub fn container_exists(row: &Row, spec: &str) -> io::Result<bool> {
     };
     let mut node = row.get(first.as_ref());
     for part in parts {
-        node = match node {
+        node = match node.map(Value::inner) {
             None | Some(Value::Null) => return Ok(false),
             // KeySpec's compiled lookup treats a numeric # component as
             // an array subscript even when a hash has that literal key.

@@ -112,6 +112,7 @@ fn select(args: &[String]) -> Option<Vec<String>> {
 fn flatten(row: &mut Row, name: String, value: Value, depth: i32, sep: &str) -> Option<()> {
     if depth != 0 {
         match value {
+            Value::Shared(_, v) => return flatten(row, name, *v, depth, sep),
             Value::Object(obj) => {
                 for (k, v) in obj {
                     flatten(
@@ -254,7 +255,7 @@ fn top(args: &[String]) -> Option<Operation> {
             if value.is_null() {
                 eprintln!("Use of uninitialized value in concatenation (.) or string");
             }
-            reference |= value.is_container();
+            reference |= value.is_fresh_container();
             let str_value = value.text();
             group.push_str(&str_value);
             if *crate::value::PURE && matches!(value, Value::Number(crate::value::Number::Int(_))) {
@@ -540,7 +541,7 @@ fn annotate(args: &[String]) -> Option<Operation> {
             .map(|k| {
                 crate::groups::check_index(k, &row).ok()?;
                 let v = crate::expr::path_mut(&mut row, k)?;
-                reference |= v.is_container();
+                reference |= v.is_fresh_container();
                 scalar(v)
             })
             .collect::<Option<Vec<_>>>()?
@@ -885,7 +886,12 @@ fn decollate(args: &[String]) -> Option<Operation> {
         }
         Some(Flow::Next)
     }
-    Some(records(move |row, out| apply(&mut steps, &row, out, only)))
+    Some(records(move |mut row, out| {
+        if crate::value::is_intermediate() {
+            Value::share_fields(&mut row, false);
+        }
+        apply(&mut steps, &row, out, only)
+    }))
 }
 
 // The DB file is Perl's left-hand side. Within a key, matches retain DB
@@ -987,6 +993,9 @@ fn join(args: &[String]) -> Option<Operation> {
         if js && !lookup.contains_key(&k) {
             insertion_order.push(k.clone());
         }
+        if !ts && crate::snippets::ChainPerl::current().is_some() {
+            Value::share_fields(&mut row, true);
+        }
         lookup.entry(k).or_default().push(row);
     }
     let mut seen = std::collections::HashSet::new();
@@ -995,6 +1004,9 @@ fn join(args: &[String]) -> Option<Operation> {
             let mut row = decode(line, false)?;
             let k = group(&mut row, &input)?;
             if let Some(matches) = lookup.get_mut(&k) {
+                if matches.len() > 1 && !ts && crate::value::is_intermediate() {
+                    Value::share_fields(&mut row, false);
+                }
                 for item in matches {
                     if accumulate {
                         if let Some(vm) = &mut program {

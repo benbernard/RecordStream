@@ -28,7 +28,7 @@ struct Table {
 }
 fn table_text(row: &Row, key: &str) -> io::Result<String> {
     let v = crate::expr::lookup(row, key).unwrap_or(&Value::Null);
-    match v {
+    match v.inner() {
         // totable JSON-encodes all references, including nested recs
         // records. A user object can throw while being serialized.
         Value::Bool(_)

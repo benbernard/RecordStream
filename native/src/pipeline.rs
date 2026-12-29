@@ -356,7 +356,12 @@ fn feed_record(
         let changed = one
             .filter(|_| matches!(head,Stage::Script(script) if script.edits_source()))
             .and_then(|s| crate::json::internal_input(internal, || decode(s, false)));
-        if let Some(changed) = changed {
+        // A grep expression can edit the passed record even if its
+        // predicate suppresses the downstream emission.
+        if let Some(changed) = changed.or_else(|| match head {
+            Stage::Script(script) if buf.is_empty() => script.rejected.take(),
+            _ => None,
+        }) {
             *row = changed;
         } else {
             source = None;

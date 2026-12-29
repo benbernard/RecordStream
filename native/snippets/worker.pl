@@ -51,22 +51,32 @@ sub domain_valuation {
 
 # An aggregate can return a record or a container of records. Preserve
 # class information separately from ordinary user field names.
+use Hash::Util::FieldHash qw(fieldhash);
+# A field hash forgets an identity as soon as the referent is freed.
+# Perl owns odd IDs. Rust may send a retained even ID for a lookup table.
+fieldhash my %identity;
+my ($next_id,%retained,%batch,$batch_id);
 sub record_paths {
-    my ($v,$path,$paths,$active) = @_;
+    my ($v,$path,$paths,$active,$aliases) = @_;
     return unless ref $v;
     my $kind = ref $v;
     return unless $kind eq 'ARRAY' || $kind eq 'HASH' || $kind eq 'App::RecordStream::Record';
     my $id = Scalar::Util::refaddr($v);
     return if $active->{$id};
     local $active->{$id} = 1;
+    if ($aliases) {
+        my $tag=$identity{$v} //= 2 * ++$next_id + 1;
+        push @$aliases,[$tag,@$path];
+        $retained{$tag}=$v if $path->[0] eq 'changes' && @$path>1;
+    }
     if ($kind eq 'ARRAY') {
         for my $i (0..$#$v) {
-            record_paths($v->[$i], [@$path,$i], $paths,$active) if ref $v->[$i];
+            record_paths($v->[$i], [@$path,$i], $paths,$active,$aliases) if ref $v->[$i];
         }
     } else {
         push @$paths, $path if $kind eq 'App::RecordStream::Record';
         for my $key (keys %$v) {
-            record_paths($v->{$key}, [@$path,$key], $paths,$active) if ref $v->{$key};
+            record_paths($v->{$key}, [@$path,$key], $paths,$active,$aliases) if ref $v->{$key};
         }
     }
 }
@@ -422,6 +432,9 @@ sub App::RecordStream::KeySpec::find_key {
     # Once a spec has compiled, a later access in a hook follows the
     # cached path even when there is no current input record.
     $row={} if !defined($row) && $compiled_path{$spec};
+    # Compiling the first lookup for a path runs eval in KeySpec. Its
+    # successful result clears the exception variable in the caller.
+    $@='' unless $compiled_path{$spec} || $exact || ref $@;
     my $value=slot($row,\@parts,$exact,$capture);
     if ($capture) {
         $new_keys{$spec}=join '/',map {ref($_) ? '#'.$_->[0] : s{/}{\\/}gr} @parts;
@@ -610,6 +623,7 @@ sub compile_snippet {
 }
 my $suffix=$mode eq 'join'?'$d':($mode eq 'xform'||$mode eq 'annotate'||($sdk && $mode eq 'eval'))?'$r':'';
 my %fn=map {$_=>compile_snippet($init->{$_},$_ eq 'code'?$suffix:'')} qw(pre code post);
+my %windows;
 my %scopes=(0=>\%fn);
 # A chain selects the stage before running the hook. Keep interpreter
 # globals alive across stages, with each package's own $line and imports.
@@ -663,6 +677,7 @@ while(1){
         next;
     }
     if(my $id=$q->{release}){
+        delete $windows{$id};
         delete $scopes{$id};
         delete $programs{$id};
         delete $main::{"__MY__SafeCompartment_${id}::"};
@@ -743,6 +758,43 @@ while(1){
         }
         bless $slot, 'App::RecordStream::Record' if ref($slot) eq 'HASH';
     }
+    # Restore aliases only after blessing all nested records. Retain
+    # joins and cached annotations, but drop ordinary row aliases when
+    # the source advances. An ID is never supplied by public JSON.
+    if (my $paths=delete $q->{shared_paths}) {
+        if (!defined($batch_id) || $batch_id != $q->{batch}) {
+            %batch=(); $batch_id=$q->{batch};
+        }
+        for my $path (@$paths) {
+            my $id=shift @$path;
+            my $slot=\$q;
+            for my $k (@$path) {
+                $slot=ref($$slot) eq 'ARRAY' ? \($$slot->[$k]) : \($$slot->{$k});
+            }
+            next unless ref $$slot;
+            if (exists $retained{$id} || $id % 4 == 0) {
+                $$slot=$retained{$id} //= $$slot;
+            } else {
+                $$slot=$batch{$id} //= $$slot;
+            }
+            $identity{$$slot}=$id;
+        }
+    }
+    # The reference implementation copies the window arrays, but shares
+    # their records. A previous row contains edits from its own execution
+    # and writes through $A survive until the affected row becomes current.
+    my $window;
+    if (exists $q->{window_before} && $q->{phase} eq 'code') {
+        $window=$windows{$scope} //= {before=>[],after=>[]};
+        my $current=shift @{$window->{after}};
+        $q->{r}=$current if defined $current;
+        my $next=$window->{after};
+        for my $i (0..$#{$q->{after}}) {
+            $next->[$i] //= $q->{after}[$i];
+        }
+        $q->{before}=[@{$window->{before}}];
+        $q->{after}=[@$next];
+    }
     if (!$sdk && $mode eq 'xform') {
         for my $neighbor (@{$q->{before} || []}, @{$q->{after} || []}) {
             bless $neighbor, 'App::RecordStream::Record' if ref($neighbor) eq 'HASH';
@@ -786,6 +838,12 @@ while(1){
     } continue {
         $control = "next" if defined $control;
     }
+    if ($window) {
+        unshift @{$window->{before}},$r;
+        pop @{$window->{before}} if @{$window->{before}} > $q->{window_before};
+        # push_input queues records ahead of the original lookahead.
+        unshift @{$window->{after}},@inputs if @inputs;
+    }
     $printed=take_output();
     if(defined $failure){
         if(!$sdk && $q->{phase} eq 'pre'){
@@ -817,15 +875,17 @@ while(1){
         # Keep record methods on values created or forwarded by any
         # snippet stage. Top-level input and output rows are reblessed
         # by the receiver. Only nested records need annotations there.
-        my @classes;
-        for my $field ($mode eq 'aggregate' ? ('value') : qw(value r output input)) {
+        my (@classes,@shared);
+        for my $field ($mode eq 'aggregate' ? ('value') : qw(value r output input changes)) {
             my $v=$reply->{$field};
             next unless ref $v;
-            my @paths;
-            record_paths($v, [$field], \@paths, {});
+            my (@paths,@aliases);
+            record_paths($v, [$field], \@paths, {}, $q->{preserve_refs} ? \@aliases : undef);
             my $skip=$mode eq 'aggregate' ? 0 : ref($v) eq 'ARRAY' ? 2 : 1;
             push @classes,grep { @$_ > $skip } @paths;
+            push @shared,grep { @$_ > $skip+1 } @aliases;
         }
+        $reply->{shared_paths}=\@shared if @shared;
         $reply->{record_paths}=\@classes if @classes;
     }
     $reply->{suppress}=1 if $suppress;

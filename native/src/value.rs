@@ -60,6 +60,9 @@ pub enum Value {
     // The value lives in the Perl interpreter for this chain segment.
     // Only a private frame can carry its handle across native operators.
     PerlRef(u64),
+    // A shallow copy can outlive the original row. Keep its identity
+    // independently of the allocation backing the copied JSON data.
+    Shared(u64, Box<Value>),
 }
 
 impl From<Number> for Value {
@@ -102,6 +105,47 @@ macro_rules! numbers {
 }
 numbers!(u8, i32, i64, u32, u64, usize);
 impl Value {
+    // Worker IDs are odd. Native IDs distinguish retained lookup
+    // tables from references shared only within one input batch.
+    pub fn new_id(retained: bool) -> u64 {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(4);
+        NEXT.fetch_add(4, Ordering::Relaxed) + if retained { 0 } else { 2 }
+    }
+    pub fn share_fields(row: &mut Row, retained: bool) {
+        for v in row.values_mut() {
+            v.share_tree(retained);
+        }
+    }
+    fn share_tree(&mut self, retained: bool) {
+        match self {
+            Self::Array(a) => {
+                for v in a {
+                    v.share_tree(retained)
+                }
+            }
+            Self::Object(m) | Self::Record(m) => Self::share_fields(m, retained),
+            _ => return,
+        }
+        *self = Self::Shared(Self::new_id(retained), Box::new(std::mem::take(self)));
+    }
+    pub fn inner(&self) -> &Self {
+        if let Self::Shared(_, v) = self {
+            v
+        } else {
+            self
+        }
+    }
+    pub fn inner_mut(&mut self) -> &mut Self {
+        if let Self::Shared(_, v) = self {
+            v
+        } else {
+            self
+        }
+    }
+    pub fn is_fresh_container(&self) -> bool {
+        !matches!(self, Self::Shared(..)) && self.is_container()
+    }
     pub fn as_str(&self) -> Option<&str> {
         if let Self::String(s) = self {
             Some(s)
@@ -110,28 +154,28 @@ impl Value {
         }
     }
     pub fn as_array(&self) -> Option<&Vec<Value>> {
-        if let Self::Array(a) = self {
+        if let Self::Array(a) = self.inner() {
             Some(a)
         } else {
             None
         }
     }
     pub fn as_object(&self) -> Option<&Row> {
-        if let Self::Object(a) | Self::Record(a) = self {
+        if let Self::Object(a) | Self::Record(a) = self.inner() {
             Some(a)
         } else {
             None
         }
     }
     pub fn as_array_mut(&mut self) -> Option<&mut Vec<Value>> {
-        if let Self::Array(a) = self {
+        if let Self::Array(a) = self.inner_mut() {
             Some(a)
         } else {
             None
         }
     }
     pub fn as_object_mut(&mut self) -> Option<&mut Row> {
-        if let Self::Object(a) | Self::Record(a) = self {
+        if let Self::Object(a) | Self::Record(a) = self.inner_mut() {
             Some(a)
         } else {
             None
@@ -143,7 +187,10 @@ impl Value {
     // Each container is a distinct Perl reference. A nested recs record
     // has a class name, but shares the same identity rules as a plain hash.
     pub fn is_container(&self) -> bool {
-        matches!(self, Self::Array(_) | Self::Object(_) | Self::Record(_))
+        matches!(
+            self.inner(),
+            Self::Array(_) | Self::Object(_) | Self::Record(_)
+        )
     }
     pub fn is_null(&self) -> bool {
         matches!(self, Self::Null)
@@ -174,7 +221,7 @@ impl Value {
             Self::PerlRef(_) => operand("number", self, &Self::Null)
                 .map(|n| n.num())
                 .unwrap_or(Number::Float(0.)),
-            Self::Array(_) | Self::Object(_) | Self::Record(_) => {
+            Self::Array(_) | Self::Object(_) | Self::Record(_) | Self::Shared(..) => {
                 Number::Int(self.identity() as i128)
             }
         }
@@ -183,7 +230,12 @@ impl Value {
     fn identity(&self) -> u64 {
         use std::hash::{BuildHasher, RandomState};
         static STATE: LazyLock<RandomState> = LazyLock::new(RandomState::new);
-        (STATE.hash_one(std::ptr::from_ref(self)) & 0x3fff_ffff_fff8) | 0x4000_0000_0000
+        let id = if let Self::Shared(id, _) = self {
+            STATE.hash_one(id)
+        } else {
+            STATE.hash_one(std::ptr::from_ref(self))
+        };
+        (id & 0x3fff_ffff_fff8) | 0x4000_0000_0000
     }
     // Group keys must survive parser allocation reuse. Each decoded
     // reference belongs to one record, even when its contents are equal.
@@ -216,6 +268,14 @@ impl Value {
             Self::PerlRef(_) => operand("text", self, &Self::Null)
                 .map(|s| s.text())
                 .unwrap_or_default(),
+            Self::Shared(_, _) => {
+                let kind = match self.inner() {
+                    Self::Array(_) => "ARRAY",
+                    Self::Record(_) => "App::RecordStream::Record=HASH",
+                    _ => "HASH",
+                };
+                format!("{kind}(0x{:x})", self.identity())
+            }
             Self::Array(_) => format!("ARRAY(0x{:x})", self.identity()),
             Self::Record(_) => format!("App::RecordStream::Record=HASH(0x{:x})", self.identity()),
             Self::Object(_) => format!("HASH(0x{:x})", self.identity()),
@@ -226,6 +286,24 @@ impl Value {
     }
     fn encode<const WIRE: bool>(&self, out: &mut impl Write) -> io::Result<()> {
         match self {
+            Self::Shared(id, v) => {
+                v.encode::<WIRE>(out)?;
+                if WIRE {
+                    // A JSON whitespace suffix keeps frames consumable
+                    // by an ordinary decoder while preserving aliases for
+                    // the next recs stage. Low bit first, no leading zeros.
+                    let mut tag = [b' '; 67];
+                    tag[..3].copy_from_slice(b"\t \t");
+                    let len = 64 - id.leading_zeros() as usize;
+                    for i in 0..len {
+                        if id & (1 << i) != 0 {
+                            tag[3 + i] = b'\t';
+                        }
+                    }
+                    out.write_all(&tag[..3 + len])?;
+                }
+                Ok(())
+            }
             Self::PerlRef(id) if WIRE => write!(out, "\"{id}\"\t"),
             Self::PerlRef(_) => operand("json", self, &Self::Null)?.write(out),
             Self::Null => out.write_all(b"null"),

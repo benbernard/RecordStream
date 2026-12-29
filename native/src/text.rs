@@ -401,7 +401,7 @@ impl Pretty {
         let start = level * 3 + if self.left { 0 } else { pad };
         let end = if self.left { pad } else { 0 };
         write!(out, "{:start$}{k}{:end$} = ", "", "").ok()?;
-        match v {
+        match v.inner() {
             Value::Object(m) if self.nested => {
                 writeln!(out, "{}", if m.is_empty() { "EMPTY HASH" } else { "HASH:" }).ok()?;
                 for (k, v) in m {
@@ -420,7 +420,7 @@ impl Pretty {
                     .map(|v| {
                         // Perl compares references using addresses. Keep their
                         // type ordering and preserve input order within a type.
-                        let key = match v {
+                        let key = match v.inner() {
                             Value::Array(_) => "ARRAY(".to_string(),
                             Value::Object(_) => "HASH(".to_string(),
                             _ => scalar(v)?,
