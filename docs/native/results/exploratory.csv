@@ -13309,3 +13309,157 @@ id,command,at_review,replay,classification,reason
 25/s/7,chain,out+rc+err,out+rc+err,intended,"stop with status 2 at malformed UTF-8, retain any previously streamed prefix"
 25/s/8,fromre,out+rc+err,out+rc+err,intended,"stop with status 2 at malformed UTF-8, retain any previously streamed prefix"
 25/s/9,SH,out+err+files,out+err+files,intended,"sort rejects malformed UTF-8 before output, redirect creates an empty file, the shell reports the status"
+26/a/8,collate,out+rc+err,out+rc+err,open bug,invalid input: both fail or Perl hangs
+26/a/10,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/a/12,collate,out+rc,out+rc,open bug,invalid input: both fail or Perl hangs
+26/a/15,collate,out,match,fixed,matches on replay
+26/a/19,collate,out,match,fixed,matches on replay
+26/a/20,collate,out+rc+err,match,fixed,matches on replay
+26/a/21,collate,out+err,match,fixed,matches on replay
+26/a/25,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/a/27,decollate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/a/28,decollate,out+rc,out+rc,open bug,invalid input: both fail or Perl hangs
+26/a/31,collate,out+rc,out+rc,open bug,invalid input: both fail or Perl hangs
+26/a/33,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/a/34,collate,out+rc+err,match,fixed,matches on replay
+26/a/36,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/a/37,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/a/38,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/a/42,xform,out,out,intended,encode Unicode characters into UTF-8 once before taking the hex dump
+26/a/51,xform,out,out,intended,treat a UTF-8 source literal as characters
+26/a/52,xform,out,out,intended,measure and replace non-ASCII characters rather than splitting them into individual bytes
+26/a/56,collate,out+rc+err,match,fixed,matches on replay
+26/a/59,collate,out+rc+err,match,fixed,matches on replay
+26/a/61,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/a/62,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/a/63,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/a/64,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/a/65,collate,out+rc,out+rc,open bug,non-numeric window size: Perl warns and continues
+26/b/28,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/b/40,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/b/44,eval,out,out,intended,"reference labels differ by process address, warnings may omit the Perl call site"
+26/b/65,grep,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/b/66,assert,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/b/90,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/c/6,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/c/7,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/c/8,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/c/12,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/c/17,fromcsv,out+err,out+err,intended,preserve valid UTF-8 instead of writing raw Latin-1 or doubled UTF-8
+26/c/18,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/c/20,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/c/22,fromcsv,err,err,open bug,CSV header parsing omits the diagnostic about an incomplete hexadecimal escape
+26/c/23,fromcsv,out,out,intended,preserve valid UTF-8 instead of writing raw Latin-1 or doubled UTF-8
+26/c/25,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/c/26,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/c/27,fromcsv,err,err,open bug,CSV header parsing omits the diagnostic about an incomplete hexadecimal escape
+26/c/28,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/c/34,fromsplit,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/c/37,fromsplit,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/c/46,fromre,out,out,intended,preserve valid UTF-8 instead of writing raw Latin-1 or doubled UTF-8
+26/c/47,fromre,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/c/63,fromxml,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/c/64,fromxml,out,out,intended,preserve valid UTF-8 instead of writing raw Latin-1 or doubled UTF-8
+26/c/65,fromxml,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/c/69,fromjsonarray,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/c/70,fromjsonarray,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/c/77,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/c/78,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/c/79,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/c/80,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/c/81,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/c/82,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/c/83,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/c/84,xform,out,out,intended,"reference labels differ by process address, warnings may omit the Perl call site"
+26/c/85,sort,out,out,intended,"reference labels differ by process address, warnings may omit the Perl call site"
+26/c/86,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/c/87,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/c/88,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/c/89,xform,err,err,intended,write UTF-8 without a Perl wide character warning
+26/c/90,sort,err,err,intended,write UTF-8 without a Perl wide character warning
+26/c/95,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/c/97,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/c/98,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/c/99,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/c/100,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/c/101,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/d/1,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/d/5,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/d/12,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/d/13,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/d/14,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/d/16,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/d/19,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/d/22,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/d/35,collate,out+rc,out+rc,open bug,invalid input: both fail or Perl hangs
+26/d/37,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/d/43,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/d/45,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/d/46,collate,out,match,fixed,matches on replay
+26/d/49,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/d/50,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/d/53,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/d/54,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/d/55,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/d/56,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/d/57,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/d/58,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/d/61,topn,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/d/69,stream2table,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/d/74,normalizetime,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/e/1,tocsv,out,out,intended,"reference labels differ by process address, warnings may omit the Perl call site"
+26/e/4,totable,out,out,intended,table padding uses display width
+26/e/8,tohtml,out,out,intended,"reference labels differ by process address, warnings may omit the Perl call site"
+26/e/14,toptable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/e/28,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/e/33,generate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/fa/1,collate,out,match,fixed,matches on replay
+26/fa/2,collate,out,match,fixed,matches on replay
+26/fa/3,collate,out,match,fixed,matches on replay
+26/fa/4,collate,out,match,fixed,matches on replay
+26/fa/5,collate,out,match,fixed,matches on replay
+26/fa/6,collate,out,match,fixed,matches on replay
+26/fa/7,collate,out,match,fixed,matches on replay
+26/fa/8,collate,out,match,fixed,matches on replay
+26/fa/13,collate,out+rc+err,match,fixed,matches on replay
+26/fa/14,collate,out,match,fixed,matches on replay
+26/fa/15,collate,out,match,fixed,matches on replay
+26/fa/25,collate,out,match,fixed,matches on replay
+26/fa/27,collate,out,match,fixed,matches on replay
+26/fa/28,collate,out,match,fixed,matches on replay
+26/fa/29,collate,out,match,fixed,matches on replay
+26/fa/31,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/fa/32,collate,out,match,fixed,matches on replay
+26/fa/33,collate,out,match,fixed,matches on replay
+26/fa/37,collate,out+rc+err,match,fixed,matches on replay
+26/fa/40,collate,out+rc+err,match,fixed,matches on replay
+26/fb/1,collate,out,match,fixed,matches on replay
+26/fb/2,collate,out,match,fixed,matches on replay
+26/fb/3,collate,out,match,fixed,matches on replay
+26/fb/4,collate,out+rc+err,out+rc+err,open bug,invalid input: both fail or Perl hangs
+26/fb/5,collate,out,match,fixed,matches on replay
+26/fb/6,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/fb/7,decollate,out,match,fixed,matches on replay
+26/fb/10,collate,out,match,fixed,matches on replay
+26/fb/12,collate,out,match,fixed,matches on replay
+26/fb/15,collate,out+rc+err,match,fixed,matches on replay
+26/fb/28,eval,out,out,intended,numeric coercion of the final reference depends on its process address
+26/fb/33,SH,out+err+files,out+err+files,open bug,"sort, array output and join reject malformed input with 2, but an invalid UTF-8 snippet file triggers usage and 1"
+26/fb/34,fromcsv,out+rc+err,out+rc+err,intended,"malformed input UTF-8 stops processing with status 2, some commands have already written a prefix"
+26/fb/35,fromcsv,out+rc+err,out+rc+err,intended,"malformed input UTF-8 stops processing with status 2, some commands have already written a prefix"
+26/fb/36,chain,out+rc+err,out+rc+err,intended,"malformed input UTF-8 stops processing with status 2, some commands have already written a prefix"
+26/fb/37,xform,out,out,intended,preserve valid UTF-8 instead of writing raw Latin-1 or doubled UTF-8
+26/fb/38,SH,out,out,intended,"streaming filter can write earlier rows before rejecting malformed UTF-8, a grouped command can still have them buffered"
+26/fc/1,SH,out+err+files,out+err+files,intended,"malformed UTF-8 aborts SQLite table creation, subsequent read reports no such table"
+26/fc/2,SH,out,match,fixed,matches on replay
+26/s/1,xform,out+rc+err,out+rc+err,intended,"malformed input UTF-8 stops processing with status 2, some commands have already written a prefix"
+26/s/2,collate,out+rc+err,out+rc+err,intended,"malformed input UTF-8 stops processing with status 2, some commands have already written a prefix"
+26/s/3,totable,out+rc+err,out+rc+err,intended,"malformed input UTF-8 stops processing with status 2, some commands have already written a prefix"
+26/s/4,grep,out+rc+err,out+rc+err,intended,"malformed input UTF-8 stops processing with status 2, some commands have already written a prefix"
+26/s/5,fromcsv,out+rc+err,out+rc+err,intended,"malformed input UTF-8 stops processing with status 2, some commands have already written a prefix"
+26/s/6,fromsplit,out+rc+err,out+rc+err,intended,"malformed input UTF-8 stops processing with status 2, some commands have already written a prefix"
+26/s/9,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/s/10,SH,out,out,intended,"identical first three rows, a closed downstream pipe can reach the generator before or after it finishes"
+26/s/13,xform,out,out,open bug,invalid input: both fail or Perl hangs
+26/s/14,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+26/s/16,grep,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"

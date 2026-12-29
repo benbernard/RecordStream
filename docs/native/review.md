@@ -1261,6 +1261,42 @@ using the output. The reviewer exercised SQLite but all four multiplex
 attempts failed in both engines. They did not test remote services,
 large inputs, performance or other operating systems.
 
+### Twenty-sixth independent review
+
+The reviewer tested
+[3ded2e2](https://github.com/benbernard/RecordStream/tree/3ded2e29fce40327cde5d95cb922ac8defb1e3ef)
+(SHA-256 `79938737aed325a9d319d738b5c28a3b9cde7bd7ea3def3e1d17c0ebada2eec7`)
+using seed 194727659231148. In 395 initial comparisons and 80 follow-ups,
+72 Perl versus Rust differences affected output, status or files and
+82 affected only diagnostics. TypeScript differed from Perl in 429 cases.
+The reviewer identified **two high and three medium issues**.
+
+| Severity | Cases | Finding and change |
+|---|---:|---|
+| High | 11 | A captured `our` or `local` variable could disappear and change a result without a diagnostic. Retain the binding when the setup block ends. |
+| High | 11 | Doubled backslashes in a nested snippet could change a regular expression or delimiter. Decode the single-quoted constructor argument once when reading the domain expression. |
+| Medium | 3 | Captured `$a` or `$b` conflicted with aggregate operands. Respect the operands supplied to each callback. |
+| Medium | 2 | A computed percentile list with a deferred input could expose literal source as a key. Evaluate the list at setup and stringify numeric keys as Perl scalars. |
+| Medium | 8 | Valid setup expressions could fail with status 1. These include an aggregate constructed by a subroutine, a variable field with a typed separator, and `window(sqrt(4))`. |
+
+On [adf76ea](https://github.com/benbernard/RecordStream/tree/adf76ea0495a461dc65c197178a3a2d51dff9674)
+all 35 high and medium cases matched Perl on replay. An additional
+case involving a package-qualified variable now also matches.
+
+The 89 open rows include 78 that differ only in diagnostic text and two
+CSV cases missing a hexadecimal-escape warning. The other rows involve
+invalid options or domain expressions, a non-numeric window size and a
+file with invalid script bytes. The script is rejected as invalid usage
+with status 1. Invalid record bytes stop input with status 2. A redirect
+from a failed sort created an empty file. `todb` aborted creation of a new
+SQLite table when it encountered malformed input.
+
+The reviewer verified a SQLite write and two reads. Three multiplex
+examples passed. In one, input groups `a, b, a` received line numbers
+`1, 1, 2`. All 22 seeded collate cases matched on stdout and status.
+Of 104 Perl snippet probes, only a reference address differed. The
+review did not cover remote services, large files or other platforms.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -1277,9 +1313,9 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Reviews ten through twenty-five were replayed on `a4bb344`, `101edf1`,
+Reviews ten through twenty-six were replayed on `a4bb344`, `101edf1`,
 `72326c7`, `a592fda`, `78bd2a7`, `33aa15a`, `c30d2a6`, `a0248a8`, `14fec1b`,
-`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab` and `3ded2e2` respectively.
+`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2` and `adf76ea` respectively.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -1311,6 +1347,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 23 | 15 | 38 | 76 |
 | 24 | 19 | 64 | 79 |
 | 25 | 33 | 38 | 85 |
+| 26 | 36 | 29 | 89 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes
