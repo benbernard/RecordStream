@@ -1432,15 +1432,19 @@ impl ChainPerl {
     }
     // A Perl global can refer to a prior input that was never pushed
     // again. Read it at window emission, before the end-of-stream flush.
-    pub(crate) fn refresh_window_row(id: u64, row: &mut Row) -> io::Result<()> {
-        if id % 2 == 1 {
+    pub(crate) fn refresh_window(rows: &VecDeque<(u64, Row)>) -> io::Result<()> {
+        // The newest row has just been emitted. Native IDs are even.
+        let ids: Vec<Value> = rows
+            .iter()
+            .rev()
+            .skip(1)
+            .filter(|(id, _)| id % 2 == 1)
+            .map(|(id, _)| (*id).into())
+            .collect();
+        if !ids.is_empty() {
             if let Some(vm) = RUNNING.with_borrow(|stages| stages.front()?.0.borrow().clone()) {
-                let mut response = vm
-                    .borrow_mut()
-                    .exchange(&Row::from([("window_row".into(), id.into())]))?;
-                if let Some(Value::Object(latest)) = response.remove("value") {
-                    *row = latest;
-                }
+                vm.borrow_mut()
+                    .exchange(&Row::from([("snapshot".into(), Value::Array(ids))]))?;
             }
         }
         Ok(())

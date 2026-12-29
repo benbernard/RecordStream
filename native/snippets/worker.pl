@@ -701,25 +701,22 @@ while(1){
         send_result({printed=>take_output()});
         next;
     }
-    if (exists $q->{annotation} || exists $q->{window_row}) {
-        # A downstream operation can mutate the tied annotation, or
-        # the snippet can still hold an earlier row in a package variable.
-        my $cached = exists $q->{annotation};
-        my $v = $cached ? $annotations{$q->{annotation}} : $live{$q->{window_row}};
-        my $field = $cached ? 'changes' : 'value';
+    if (exists $q->{annotation}) {
+        # A downstream operation can add writes to the tied annotation.
+        my $changes=$annotations{$q->{annotation}};
         my (@records,@aliases);
-        record_paths($v,[$field],\@records,{},\@aliases);
-        # The enclosing object is already known to the caller.
+        record_paths($changes,['changes'],\@records,{},\@aliases);
         local $RecsStageJSON::carry=1;
-        send_result({$field=>$v,record_paths=>[grep {@$_>1} @records],
+        send_result({changes=>$changes,record_paths=>\@records,
                      shared_paths=>[grep {@$_>2} @aliases]});
         next;
     }
     if (exists $q->{snapshot}) {
-        # Send surviving references once more after the user's last
-        # snippet. It may have modified a globally stored row without
-        # explicitly returning it a second time.
-        my @live=map { Hash::Util::FieldHash::id_2obj($_) } keys %published;
+        # At end of input synchronize every surviving reference. At
+        # window emission only the requested earlier rows can be stale.
+        my @live=ref $q->{snapshot} eq 'ARRAY'
+            ? map { $live{$_} } grep { defined $live{$_} } @{$q->{snapshot}}
+            : map { Hash::Util::FieldHash::id_2obj($_) } keys %published;
         my (@records,@aliases);
         for my $i (0..$#live) {
             record_paths($live[$i],['history',$i],\@records,{},\@aliases);
@@ -826,6 +823,10 @@ while(1){
                 $slot=ref($$slot) eq 'ARRAY' ? \($$slot->[$k]) : \($$slot->{$k});
             }
             next unless ref $$slot;
+            # Restoring a live parent can already restore this child.
+            # A redundant STORE on a tied hash would cache an annotation
+            # for an input field the snippet never wrote.
+            next if ($identity{$$slot} // -1) == $id;
             if (exists $retained{$id} || $id % 4 == 0) {
                 $$slot=$retained{$id} //= $$slot;
             } else {
