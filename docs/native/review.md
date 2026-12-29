@@ -1168,6 +1168,47 @@ snippet cases produced no output or files in either implementation.
 The review excluded other platforms, performance, large inputs and
 remote databases.
 
+### Twenty-fourth independent review
+
+The next reviewer tested
+[d14984a](https://github.com/benbernard/RecordStream/tree/d14984a5b4173aa3c9166504c470d53b779378a5)
+(SHA-256 `8e9b3e82648b88c92bff92293dd22ccd1353418f2475deaebe20bf5a5b57a848`).
+The reviewer ran 442 initial cases and 36 follow-ups using seed
+10488365795239. Of the 162 differences from Perl, 94 affected output,
+status or files, and 68 affected stderr only. TypeScript differed from
+Perl in 430 cases. The three preceding medium findings did not recur.
+This round found **one high and one medium issue**, plus four rejected
+forms of the high issue rated medium. It also identified 20 low-severity
+cases and 57 intentional or unstable differences.
+
+| Severity | Cases | Finding and change |
+|---|---:|---|
+| High | 8 | `val(sub {...})` lost captured variables. Multiplying a field by a captured 3 could sum to zero instead of 33. Keep the callback and its lexical environment alive in the interpreter that created it. |
+| Medium | 4 | Named functions, stored valuations, `do` blocks and deaggregation could reject valid callbacks. Use the same callback mechanism for these forms. |
+| Medium | 5 | An explicit UTF-8 encode/decode round trip could turn Zoë into ZoÃ«. Preserve text corresponding to the original input bytes even if Perl changes the scalar's UTF-8 flag. Clear the mapping between records. |
+
+On [0836eab](https://github.com/benbernard/RecordStream/tree/0836eab6960fe8d4b1573ac635e40b594463c763)
+the 17 high and medium examples matched Perl on replay. Two additional
+constant container cases matched as well. A bare valuation is rejected
+before an internal callback identifier can appear in output. An array
+projection such as `[ct(),sum("t")]->[1]` still selects an aggregator.
+
+The remaining open cases include differences in diagnostics, malformed
+snippets, and unknown options. Two nested `<<...>>` inputs timed out in
+Perl and failed immediately in Rust. With `--incremental` and `for_field`,
+Perl stopped after the first output while Rust continued. A
+`chain --show-chain` description failed to parse in Perl. One list-context
+`JSON::PP` incremental parse returned one item in Perl and three in Rust.
+The ledger keeps these differences open even when Rust returned more
+data or avoided a timeout.
+
+One malformed input probe attempted to replace a SQLite table with
+`todb --drop`. Rust rejected the input with status 2 and retained both
+original rows. The reviewer did not settle an outer join ordering
+question because neither process printed a record for that input. This
+round did not exercise database servers, rendered graphs, spreadsheets
+or large files.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -1184,9 +1225,9 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Reviews ten through twenty-three were replayed on `a4bb344`, `101edf1`,
+Reviews ten through twenty-four were replayed on `a4bb344`, `101edf1`,
 `72326c7`, `a592fda`, `78bd2a7`, `33aa15a`, `c30d2a6`, `a0248a8`, `14fec1b`,
-`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c` and `d14984a` respectively.
+`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a` and `0836eab` respectively.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -1216,6 +1257,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 21 | 31 | 82 | 76 |
 | 22 | 6 | 75 | 122 |
 | 23 | 15 | 38 | 76 |
+| 24 | 19 | 64 | 79 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes
