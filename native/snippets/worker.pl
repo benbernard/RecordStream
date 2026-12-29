@@ -321,6 +321,7 @@ while(1){
         if ($@) {
             my $error=$@;
             if ($sdk) { $failure="Runtime error in $mode snippet: $error" }
+            elsif ($mode eq 'xform' && $q->{phase} eq 'pre') { $failure=$error }
             elsif ($mode eq 'join') { warn "Code died with $error\n"; $result=$r }
             elsif ($mode eq 'aggregate') { $result={__exception=>$error} }
             else { print STDERR $error; exit 255 }
@@ -329,8 +330,15 @@ while(1){
     } continue {
         $control = "next" if defined $control;
     }
-    if(defined $failure){print $codec->encode({error=>$failure}),"\n";next}
     utf8::decode($printed);
+    if(defined $failure){
+        if(!$sdk && $q->{phase} eq 'pre'){
+            send_result({pre_error=>$failure,printed=>$printed});
+        } else {
+            send_result({error=>$failure});
+        }
+        next
+    }
     my $truth=$result ? 1 : 0;
     if($mode eq 'eval' && !$sdk){$result=defined($result)?"$result":""}
     if($mode eq 'grep'||$mode eq 'assert'){$result=undef}

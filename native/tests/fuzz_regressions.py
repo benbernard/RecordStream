@@ -112,9 +112,14 @@ def cases(Case, tmp):
     collision = '{"a":1,"n":{"p":"one"}}\n{"a":3,"n":{"p":"one"}}\n'
     yield case(["collate", "-k", "n/p", "-a", "n/p=sum,a"], collision, "nested group wins")
     yield case(["collate", "-k", "n/p", "-a", "n=ct"], collision, "nested group conflicts with scalar")
-    holes = '{"id":0,"n":{"x":1,"y":[4]}}\n{"id":1,"n":{"x":2}}\n{"id":1,"n":{"x":3,"y":[5]}}\n'
-    for expr in ("{{q/w}}={{n/y/#0}}", "{{q}}={{n/z/p}}"):
+    # JSON::XS enumerates a newly tied hash in hash order. Keep the
+    # source's first tied container to one key, and check siblings when
+    # replaying the stored parent into a regular hash on the second row.
+    for expr, existing in [("{{q/w}}={{n/y/#0}}", {"y": [4]}), ("{{q}}={{n/z/p}}", {"z": {"p": 4}})]:
+        holes = json.dumps({"id": 0, "n": existing}) + '\n{"id":1,"n":{}}\n{"id":1,"n":{"x":3,"y":[5]}}\n'
         yield case(["annotate", "-k", "id", expr], holes, "read absent parent " + expr)
+    for pre in ("{{z}} = 9", 'print "abc"; die "oops"', "exit 255", "exit 4"):
+        yield case(["xform", "--pre-snippet", pre, "1"], pair, "pre-hook " + pre)
     epoch = '{"t":1700000000.123456,"g":"x"}\n{"t":1700000000.123459,"g":"x"}\n'
     for label, argv in [
         ("compare", ["grep", "my $c=1700000000.123457; {{t}} > $c"]),

@@ -1000,6 +1000,14 @@ impl Runner {
         if let Some(Value::String(text)) = result.remove("printed") {
             out.write_all(text.as_bytes())?
         }
+        if let Some(Value::String(error)) = result.remove("pre_error") {
+            // A failing pre-hook runs during operation initialization.
+            // An explicit exit from the hook bypasses this response.
+            out.flush()?;
+            eprintln!("{error}");
+            crate::help::show(&["xform".into(), "--help".into()])?;
+            return Err(crate::status_error(1));
+        }
         if let Some(Value::String(control)) = result.remove("control") {
             if control == "last" {
                 self.stopped = true;
