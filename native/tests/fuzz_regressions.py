@@ -1311,6 +1311,15 @@ def cases(Case, tmp):
         for key in ("h/x", "absent", "p/q/r"):
             yield case(["xform", '{{got}}=$r->has_key_spec("'+key+'")?1:0'], source,
                        f"review thirty one throwing lookup {i} {key}")
+    for i, steps in enumerate([
+        ["recs-xform", '{{o}}=App::RecordStream::Record->new({v=>{{a}}})'],
+        ["recs-xform", '{{o}}=App::RecordStream::Record->new({v=>{{a}}}); push_output($r)'],
+        ["recs-collate", "-a", "o=firstrec", "|", "recs-xform", '{{note}}=1'],
+        ["recs-collate", "-a", "o=firstrec", "|", "recs-grep", '$r->get("o")'],
+        ["recs-stream2table", "--field", "g"],
+    ]):
+        yield case(["chain", *steps, "|", "recs-xform", '{{t}}=ref {{o}}; {{o}}->rename("v","x")'],
+                   '{"g":"o","v":4,"a":5}\n', f"review thirty two record classes {i}")
     for agg, path in (("recs", "recs/#0"), ("lastrec", "lastrec"), ("firstrec", "firstrec")):
         yield case(["chain", "recs-collate", "-a", agg, "|", "recs-xform",
                     '{{f}}={{'+path+'}}->get("a")'], pair, f"review thirty one chain record {agg}")

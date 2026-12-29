@@ -624,7 +624,12 @@ fn pivot(args: &[String]) -> Option<Operation> {
             if *n == rows.len() {
                 rows.push(Row::new());
             }
-            rows[*n].insert(name, Value::Object(row));
+            let cell = if crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+                Value::Object(row)
+            } else {
+                Value::Record(row)
+            };
+            rows[*n].insert(name, cell);
             *n += 1;
         } else {
             for row in rows.drain(..) {

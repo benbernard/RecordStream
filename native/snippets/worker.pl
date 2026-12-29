@@ -674,14 +674,24 @@ while(1){
     $reply->{control}=$control if defined $control;
     $reply->{changes}=$changes if defined $changes;
     $reply->{r}=$r if $mode ne 'xform' && !defined $changes;
-    if ($mode eq 'aggregate' && ref $result) {
-        my @classes;
-        record_paths($result, [], \@classes, {});
-        $reply->{record_paths}=\@classes if @classes;
-    }
     $reply->{value}=$result if defined($result);
     $reply->{output}=\@outputs if @outputs;
     $reply->{input}=\@inputs if @inputs;
+    if (!$sdk && ($mode eq 'aggregate' || $init->{stage})) {
+        # Keep record methods on values created or forwarded by any
+        # snippet stage. Top-level input and output rows are reblessed
+        # by the receiver. Only nested records need annotations there.
+        my @classes;
+        for my $field ($mode eq 'aggregate' ? ('value') : qw(value r output input)) {
+            my $v=$reply->{$field};
+            next unless ref $v;
+            my @paths;
+            record_paths($v, [$field], \@paths, {});
+            my $skip=$mode eq 'aggregate' ? 0 : ref($v) eq 'ARRAY' ? 2 : 1;
+            push @classes,grep { @$_ > $skip } @paths;
+        }
+        $reply->{record_paths}=\@classes if @classes;
+    }
     $reply->{suppress}=1 if $suppress;
     $reply->{printed}=$printed if length $printed;
     $reply->{stdout_closed}=1 unless defined fileno(STDOUT);

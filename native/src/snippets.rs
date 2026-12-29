@@ -424,6 +424,33 @@ fn retain_numbers(source: &Row, target: &mut Row) {
     }
 }
 
+fn restore_record_classes(response: &mut Row) {
+    // Type metadata travels separately so a user key can never
+    // be mistaken for a type annotation.
+    if let Some(Value::Array(paths)) = response.remove("record_paths") {
+        for path in paths {
+            let Some(parts) = path.as_array() else {
+                continue;
+            };
+            let Some((field, rest)) = parts.split_first() else {
+                continue;
+            };
+            let mut current = response.get_mut(&field.text());
+            for part in rest {
+                current = current.and_then(|node| match node {
+                    Value::Array(list) => list.get_mut(part.text().parse::<usize>().ok()?),
+                    _ => node.as_object_mut()?.get_mut(&part.text()),
+                });
+            }
+            if let Some(slot @ Value::Object(_)) = current {
+                if let Value::Object(row) = std::mem::take(slot) {
+                    *slot = Value::Record(row);
+                }
+            }
+        }
+    }
+}
+
 // A non-finite literal cannot appear as a bare word in the RPC protocol.
 // The exponent communicates infinity without confusing it with user text.
 fn write_message(buf: &mut Vec<u8>, msg: &Row) -> io::Result<()> {
@@ -757,6 +784,7 @@ impl Evaluator {
                 crate::json::decode(frame, self.language == Language::Javascript)
             })
             .ok_or_else(|| io::Error::other("invalid snippet response"))?;
+            restore_record_classes(&mut response);
             if !printed.is_empty() {
                 if let Some(Value::String(text)) = response.remove("printed") {
                     printed.extend_from_slice(text.as_bytes());
@@ -998,28 +1026,7 @@ impl Evaluator {
         if let Some(text) = take_output(&mut msg, "printed") {
             crate::direct_print(&text)?;
         }
-        let mut v = msg.remove("value").unwrap_or_default();
-        // Type metadata travels separately so a user key can never
-        // be mistaken for a type annotation.
-        if let Some(Value::Array(paths)) = msg.remove("record_paths") {
-            for path in paths {
-                let Some(parts) = path.as_array() else {
-                    continue;
-                };
-                let mut current = Some(&mut v);
-                for part in parts {
-                    current = current.and_then(|node| match node {
-                        Value::Array(list) => list.get_mut(part.text().parse::<usize>().ok()?),
-                        _ => node.as_object_mut()?.get_mut(&part.text()),
-                    });
-                }
-                if let Some(slot @ Value::Object(_)) = current {
-                    if let Value::Object(row) = std::mem::take(slot) {
-                        *slot = Value::Record(row);
-                    }
-                }
-            }
-        }
+        let v = msg.remove("value").unwrap_or_default();
         if let Some(err) = v
             .as_object()
             .and_then(|o| o.get("__exception"))
