@@ -28,14 +28,35 @@ my $codec = ($ENV{RECS_JSON_BACKEND}||'') =~ /^(PP|JSONXS|XS37)$/
     ? RecsWirePP->new
     : eval { require Cpanel::JSON::XS; Cpanel::JSON::XS->new } || JSON::PP->new;
 $codec->utf8->allow_blessed->convert_blessed;
+# Keep the protocol off fd 1. A localized Perl scalar handle cannot
+# capture system(), a piped child, or syswrite(), and a child that prints
+# JSON could otherwise be mistaken for the reply to a different record.
+open my $rpc,'>&',\*STDOUT or die $!;
+$rpc->autoflush(1);
+open STDOUT,'+>',undef or die "Cannot capture snippet output: $!";
+open my $capture,'+<&',\*STDOUT or die $!;
+binmode $capture,':raw';
+STDOUT->autoflush(1);
+sub take_output {
+    my $size=sysseek($capture,0,1);
+    return '' unless $size > 0;
+    sysseek($capture,0,0) or die $!;
+    my $bytes='';
+    while (length($bytes) < $size) {
+        my $read=sysread($capture,$bytes,$size-length($bytes),length($bytes));
+        die "Cannot read snippet output: $!" unless $read;
+    }
+    sysseek($capture,0,0) or die $!;
+    truncate($capture,0) or die $!;
+    utf8::decode($bytes);
+    return $bytes;
+}
 sub send_result {
     my $json=$codec->encode($_[0]);
     # JSON::PP emits Inf for overflow. Use a valid exponent in transit.
     $json =~ s/"(?:[^"\\]|\\.)*"(*SKIP)(*F)|(?<![a-zA-Z])Inf/1e999/g if index($json,'Inf')>=0;
-    print $json,"\n";
+    print $rpc $json,"\n";
 }
-open my $rpc,'>&',\*STDOUT or die $!;
-$rpc->autoflush(1);
 open my $rpc_input,'<&',\*STDIN or die $!;
 sub record_method {
     my ($method,$row,$spec,$other)=@_;
@@ -78,6 +99,9 @@ if ($init->{stage} && !$init->{sdk}) {
 # record input as the outer command, including already-buffered lines.
 tie *STDIN,'RecsInput';
 my $mode=$init->{mode};
+# syswrite requires a raw handle. Ordinary Perl print should encode
+# character strings as UTF-8 even for code points below 256.
+binmode STDOUT, (grep {defined($_) && /\bsyswrite\b/} @{$init}{qw(pre code post)}) ? ':raw' : ':utf8';
 init_operations($init->{operations}) if $init->{operations};
 my $sdk=$init->{sdk};
 my (@inputs,@outputs,$suppress,$paths);
@@ -271,7 +295,7 @@ sub compile_snippet {
     my $fn=eval $src;
     if ($@) {
         my $error=$@;
-        print $codec->encode({error=>"Compilation error: $error"}),"\n";
+        print $rpc $codec->encode({error=>"Compilation error: $error"}),"\n";
         exit 0;
     }
     return $fn;
@@ -279,7 +303,7 @@ sub compile_snippet {
 my $suffix=$mode eq 'join'?'$d':($mode eq 'xform'||$mode eq 'annotate'||($sdk && $mode eq 'eval'))?'$r':'';
 my %fn=map {$_=>compile_snippet($init->{$_},$_ eq 'code'?$suffix:'')} qw(pre code post);
 my %scopes=(0=>\%fn);
-print "{}\n";
+print $rpc "{}\n";
 my @queue;
 while(1){
     unless(@queue) {
@@ -301,27 +325,24 @@ while(1){
     if($mode eq 'script' && exists $q->{script}){
         my ($printed,$error)=('','');
         {
-            local *STDOUT;
-            open STDOUT,'>',\$printed or die $!;
-            binmode STDOUT,':utf8';
             local @ARGV=@{$q->{argv}};
             my $result=do $q->{script};
             if(!defined $result){$error=$@||($!?"Couldn't read file $q->{script}: $!\n":"")}
         }
-        utf8::decode($printed);
-        print $codec->encode({printed=>$printed,error=>$error}),"\n";
+        $printed=take_output();
+        print $rpc $codec->encode({printed=>$printed,error=>$error}),"\n";
         next;
     }
     if(exists $q->{initialize} && $mode eq 'aggregate'){
         eval $q->{initialize};
         die $@ if $@;
-        print "{}\n";
+        print $rpc "{}\n";
         next;
     }
     if(my $id=$q->{release}){
         delete $scopes{$id};
         delete $main::{"RecsGroup${id}::"};
-        print "{}\n";
+        print $rpc "{}\n";
         next;
     }
     my $scope=$q->{scope}||0;
@@ -344,14 +365,10 @@ while(1){
     # block, and an ordinary return (even undef) reaches the assignment.
     my $control = "last";
     {
-        local *STDOUT;
-        open STDOUT,'>',\$printed or die $!;
-        binmode STDOUT,':utf8';
         # The protocol's setup message and batches have their own physical
         # line numbers. Scalar range operators use the input record number.
         local $. = $q->{line} if defined $q->{line};
-        # Opening the protocol's in-memory output handle can set ESPIPE.
-        # It is not an error from the user's snippet.
+        # Internal protocol I/O is not an error from the user's snippet.
         local $! = 0;
         $result=eval { $functions->{$q->{phase}}->($r,$q->{filename},$q->{before},$q->{after},$q->{line},$q->{other},$q->{a},$q->{b}) };
         if ($@) {
@@ -366,7 +383,7 @@ while(1){
     } continue {
         $control = "next" if defined $control;
     }
-    utf8::decode($printed);
+    $printed=take_output();
     if(defined $failure){
         if(!$sdk && $q->{phase} eq 'pre'){
             send_result({pre_error=>$failure,printed=>$printed});

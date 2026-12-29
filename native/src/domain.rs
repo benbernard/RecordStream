@@ -83,7 +83,9 @@ fn literal(text: &str, depth: usize) -> bool {
     let Some((op, args)) = crate::collate::call(text, true) else {
         return false;
     };
-    if !(CALLS.split_whitespace().any(|name| name == op)
+    if !(CALLS
+        .split_whitespace()
+        .any(|name| name == op || op.strip_prefix('_') == Some(name))
         || matches!(
             op,
             "type_agg"
@@ -122,6 +124,23 @@ pub fn expression(body: &str) -> Option<Cow<'_, str>> {
         snippets.push(m.get(0).unwrap().range());
         format!("['__snippet',{i}]")
     });
+    // Perl transforms <<...>> before evaluating the surrounding source.
+    // A lone left shift starts an unterminated inline snippet. A closing
+    // delimiter inside a snippet ends it even if it resembles a shift.
+    if program.contains("<<") || (!snippets.is_empty() && program.contains(">>")) {
+        return None;
+    }
+    for range in &snippets {
+        // The Perl transformer interpolates the body into a single-quoted
+        // constructor argument. Raw single quotes break that argument.
+        let mut escaped = false;
+        for c in body[range.clone()].chars() {
+            if c == '\'' && !escaped {
+                return None;
+            }
+            escaped = c == '\\' && !escaped;
+        }
+    }
     // A single-quoted for_field or fold template may itself contain
     // "$a + $b" or "sum($f)". Those variables are bound later, when the
     // aggregate runs. Only inspect operators outside literal strings.
@@ -135,6 +154,11 @@ pub fn expression(body: &str) -> Option<Cow<'_, str>> {
             "''"
         }
     });
+    // Outside a string or an inline snippet there is no record to
+    // dereference during setup. Let the normal command parser reject it.
+    if syntax.contains("{{") {
+        return None;
+    }
     // Captured lexical variables are bound by the persistent valuation
     // worker. Keep their setup and that snippet in the same interpreter.
     static DEFERRED: LazyLock<Regex> = LazyLock::new(|| {

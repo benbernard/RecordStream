@@ -106,6 +106,30 @@ pub fn normalize(args: &mut Vec<String>) {
             continue;
         }
         let Some((alias, spec)) = resolve(cmd, key) else {
+            if perl && cmd == "grep" {
+                // Getopt bundling permits an inversion switch immediately
+                // followed by a context count or an executor option.
+                if let Some(rest) = word
+                    .strip_prefix("-v")
+                    .filter(|s| s.starts_with(['A', 'B', 'C', 'e', 'E', 'm', 'M']))
+                {
+                    out.push("-v".into());
+                    out.push(format!("-{rest}"));
+                    if rest.len() == 1 {
+                        out.extend(it.next().cloned());
+                    }
+                    continue;
+                }
+            }
+            // These operations have no positional operands other than files
+            // and do not enable short option bundling. An unknown spelling
+            // terminates parsing, even if it starts with a recognized letter.
+            if perl && matches!(cmd.as_str(), "sort" | "topn" | "totable") {
+                out.push("--".into());
+                out.push(word.clone());
+                out.extend(it.cloned());
+                break;
+            }
             out.push(word.clone());
             continue;
         };

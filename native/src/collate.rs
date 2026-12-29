@@ -796,7 +796,11 @@ impl Function {
                         return None;
                     }
                 } else if kind == Percentiles && args[0].starts_with('[') {
-                    arguments(args[0].strip_prefix('[')?.strip_suffix(']')?).join(" ")
+                    arguments(args[0].strip_prefix('[')?.strip_suffix(']')?)
+                        .into_iter()
+                        .map(unquote)
+                        .collect::<Vec<_>>()
+                        .join(" ")
                 } else if args[0].starts_with('"') {
                     serde_json::from_str(args[0]).ok()?
                 } else {

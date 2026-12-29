@@ -910,3 +910,26 @@ def cases(Case, tmp):
     yield Case("review replay review sixteen negative compact offset",
                ["normalizetime", "-k", "t", "-n", "60"],
                b'{"t":"20210709T101112-0530"}\n', reference="date-error")
+    for i, args in enumerate([
+        ["grep","-vA1","{{a}}==3"], ["grep","-vB","1","{{a}}==3"],
+        ["topn","-n2"], ["sort","-ka=n"], ["totable","--KEY","a,b"],
+        ["toprettyprint","--n","2","-k","a"], ["toprettyprint","--n=1"],
+        ["collate","-A","x=concat(\"/\", <<{{s}} . 'q\\\\n'>>)"],
+        ["collate","-A","x=subset_agg(<<{{a}} >> 1>>,ct())"],
+    ]):
+        yield case(args, pair, f"review sixteen option or inline {i}")
+    for i, expr in enumerate([
+        'percmap(["50"],"t")', "percmap(['10',90],\"t\")",
+        'percmap([qw(10 90)],"t")', 'my @p=("25","75"); percmap(\\@p,"t")',
+        '[ct(),sum("t")]->[1]', '+{q=>sum("t")}->{q}',
+    ]):
+        yield case(["collate", "-k", "g", "-A", "v=" + expr], setup_data,
+                   f"review sixteen constructor {i}")
+    for i, (op, code) in enumerate([
+        ("xform", 'system("/bin/echo sys $line"); 1'),
+        ("grep", 'system("/bin/echo checking"); {{a}}>1'),
+        ("xform", 'system(q(/bin/echo "{}")); {{q}}=1'),
+        ("xform", r'open my $p, "|-", "/bin/cat"; print $p "p$line\n"; close $p; 1'),
+        ("eval", r'syswrite(STDOUT,"sw\n"); {{a}}'),
+    ]):
+        yield case([op, code], pair, f"review sixteen child stdout {i}")
