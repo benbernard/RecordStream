@@ -20,6 +20,19 @@ pub fn json(out: &mut Vec<u8>, row: &Row) -> Option<Flow> {
     Some(Flow::Next)
 }
 
+// Retain the record identity only on private in-process frames.
+fn forward(out: &mut Vec<u8>, row: Row, id: Option<u64>) -> Option<Flow> {
+    if let Some(id) = id.filter(|_| crate::value::is_intermediate()) {
+        Value::Shared(id, Box::new(Value::Object(row)))
+            .write_frame(out)
+            .ok()?;
+        out.push(10);
+        Some(Flow::Next)
+    } else {
+        json(out, &row)
+    }
+}
+
 pub fn run(op: Operation, args: &[String], out: &mut impl Write) -> io::Result<i32> {
     resume(op, args, out, io::stdin())
 }
@@ -305,15 +318,7 @@ fn top(args: &[String]) -> Option<Operation> {
             *count
         };
         if position <= n {
-            if let Some(id) = crate::json::row_id(data).filter(|_| crate::value::is_intermediate())
-            {
-                Value::Shared(id, Box::new(Value::Object(row)))
-                    .write_frame(out)
-                    .ok()?;
-                out.push(10);
-            } else {
-                json(out, &row)?;
-            }
+            forward(out, row, crate::json::row_id(data))?;
         }
         Some(Flow::Next)
     }))
@@ -365,15 +370,10 @@ fn delta(args: &[String]) -> Option<Operation> {
                         .into()
                 };
             }
-            if let Some(id) = id.filter(|_| crate::value::is_intermediate()) {
+            if let Some(id) = id {
                 crate::snippets::ChainPerl::patch(id, &last, fields.iter()).ok()?;
-                Value::Shared(id, Box::new(Value::Object(last)))
-                    .write_frame(out)
-                    .ok()?;
-                out.push(10);
-            } else {
-                json(out, &last)?;
             }
+            forward(out, last, id)?;
         }
         previous = Some((row, crate::json::row_id(data)));
         Some(Flow::Next)
@@ -427,7 +427,12 @@ fn normalize(args: &[String]) -> Option<Operation> {
     }
     let mut prior = None;
     let mut bound = None;
-    Some(records(move |mut row, out| {
+    Some(Box::new(move |line, out| {
+        let Some(data) = line else {
+            return Some(Flow::Next);
+        };
+        let mut row = decode(data, false)?;
+        let id = crate::json::row_id(data);
         let name = k.strip_prefix('@').map(|key| {
             if crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
                 crate::expr::fuzzy(&row, key)
@@ -460,8 +465,13 @@ fn normalize(args: &[String]) -> Option<Operation> {
         } else {
             prior?.into()
         };
-        row.insert(format!("n_{}", k.replacen('/', "_", 1)), value);
-        json(out, &row)
+        let dest = format!("n_{}", k.replacen('/', "_", 1));
+        row.insert(dest.clone(), value);
+        if let Some(tag) = id {
+            let path = dest.replace('/', r"\/");
+            crate::snippets::ChainPerl::patch(tag, &row, std::iter::once(&path)).ok()?;
+        }
+        forward(out, row, id)
     }))
 }
 
@@ -537,7 +547,11 @@ pub(crate) fn substream(
         }
         if active {
             seen = true;
-            json(out, &row)?;
+            if id.is_some() && crate::value::is_intermediate() {
+                forward(out, row.clone(), id)?;
+            } else {
+                json(out, &row)?;
+            }
             if let Some(expr) = &mut end {
                 end_line += 1;
                 // Perl pushes the record before testing the end predicate.
@@ -691,6 +705,13 @@ fn pivot(args: &[String]) -> Option<Operation> {
             let n = columns.entry(name.clone()).or_default();
             if *n == rows.len() {
                 rows.push(Row::new());
+            }
+            // Perl removes the grouping key from the original row.
+            // A later snapshot must not add it back to a nested cell.
+            if !is_spec {
+                if let Some(id) = crate::json::row_id(data) {
+                    crate::snippets::ChainPerl::patch(id, &row, std::iter::once(&k)).ok()?;
+                }
             }
             let cell = if crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
                 Value::Object(row)

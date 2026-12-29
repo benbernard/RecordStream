@@ -1473,6 +1473,11 @@ def cases(Case, tmp):
     annotation = ["recs-annotate", "-k", "k", "{{an}}={{id}}"]
     for i, steps in enumerate([
         ["recs-xform", "push_output($r,$r)", "|", *annotation],
+        ["recs-xform", "-B", "1", "{{before_val}}=$B->[0]", "|", *annotation],
+        [*annotation, "|", "recs-xform", '{{an}}.="+"'],
+        [*touch, "|", "recs-normalizetime", "-k", "id", "-e", "-n", "3", "|", "recs-sort", "-k", "id=-n"],
+        [*touch, "|", "recs-stream2table", "--field", "k", "|", "recs-collate", "-c", "window,2", "-a", "recs"],
+        [*touch, "|", "recs-grep", "-C", "1", "{{id}}==3", "|", "recs-substream", "-b", "{{id}}==2", "-e", "{{id}}==5", "|", "recs-collate", "-a", "recs"],
         ["recs-xform", "push_output($r)", "|", *annotation, "|", "recs-xform", "{{w}}={{an}}*2"],
         [*touch, "|", *annotation],
         [*touch, "|", "recs-xform", "1", "|", "recs-annotate", "-k", "k", "{{an}}={{nx}}"],

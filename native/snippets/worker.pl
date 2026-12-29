@@ -844,6 +844,10 @@ while(1){
         if (defined $row) {
             for my $change (@{$q->{patches}}) {
                 my ($parts,$new)=@$change;
+                if (@$change == 1) {
+                    delete $row->{$parts->[0]};
+                    next;
+                }
                 my $field=slot($row,$parts,1,0);
                 $$field=$new;
             }

@@ -1446,9 +1446,11 @@ impl ChainPerl {
         };
         let mut changes = vec![];
         for key in keys {
+            let mut change = vec![wire_path(key)];
             if let Some(value) = crate::expr::lookup(row, key) {
-                changes.push(Value::Array(vec![wire_path(key), value.clone()]));
+                change.push(value.clone());
             }
+            changes.push(Value::Array(change));
         }
         if !changes.is_empty() {
             vm.borrow_mut().exchange(&Row::from([
@@ -1805,12 +1807,15 @@ impl Runner {
                 } else {
                     result.extend(changes.clone());
                 }
-                if let Some(id) = self
-                    .input_id
-                    .take()
-                    .filter(|_| crate::value::is_intermediate() && o.filename.is_none())
-                {
+                let input = self.input_id.take();
+                // Even a final stage can mutate a row retained in an
+                // upstream snippet's lookbehind window.
+                if let Some(id) = input {
                     ChainPerl::patch(id, &result, changes.keys())?;
+                }
+                if let Some(id) =
+                    input.filter(|_| crate::value::is_intermediate() && o.filename.is_none())
+                {
                     Value::Shared(id, Box::new(Value::Object(result))).write_frame(out)?;
                     writeln!(out)?;
                 } else {

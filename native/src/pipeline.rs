@@ -805,6 +805,18 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
             }
         }
         if parsed.is_none() && !ts {
+            if cmd[0] == "collate"
+                && cmd.windows(2).any(|pair| {
+                    matches!(pair[0].as_str(), "-K" | "--dlkey")
+                        && pair[1]
+                            .split_once('=')
+                            .is_some_and(|(_, code)| crate::collate::setup_key(code, false))
+                })
+            {
+                eprintln!("Cannot look for key in scalar");
+                crate::help::show(&["collate".into(), "--help".into()])?;
+                return Ok(1);
+            }
             eprintln!("recs: invalid arguments for {name}");
             crate::help::show(&["chain".into(), "--help".into()])?;
             return Ok(1);
@@ -844,7 +856,7 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
         if !ts && cmd[0] == "annotate" && key.is_none() && matches!(stage, Stage::Ordered(_)) {
             annotations.push((stages.len(), perl.clone(), current.clone(), cmd.clone()));
         }
-        if !ts && cmd[0] == "topn" {
+        if !ts && matches!(cmd[0].as_str(), "topn" | "normalizetime" | "substream") {
             forward.push(stages.len());
         }
         if !ts && matches!(cmd[0].as_str(), "stream2table" | "delta" | "toptable") {
