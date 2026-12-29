@@ -215,8 +215,8 @@ impl Value {
             Self::Literal(pair) => out.write_all(pair.1.as_bytes()),
             Self::String(s) => Ok(serde_json::to_writer(out, s)?),
             Self::Record(row) if WIRE => {
-                out.write_all(b"\t")?;
-                encode_row::<WIRE>(out, row)
+                encode_row::<WIRE>(out, row)?;
+                out.write_all(b"\t")
             }
             Self::Object(row) | Self::Record(row) => encode_row::<WIRE>(out, row),
             Self::Array(list) => {

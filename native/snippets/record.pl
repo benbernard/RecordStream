@@ -32,7 +32,29 @@ sub sort {
     return @$list[@$indices];
 }
 sub get_key_list_for_spec { main::record_method('keys',@_) }
-sub has_key_spec { scalar(@{$_[0]->get_key_list_for_spec($_[1])}) ? 1 : 0 }
+# has_key_spec uses a throwing, vivifying lookup. The first miss
+# creates an undef slot and stops if an intermediate key was absent.
+# A successfully resolved path then uses the same accessor on later rows.
+my %checked_path;
+sub has_key_spec {
+    my ($r,$spec)=@_;
+    my $parts=$checked_path{$spec} // main::record_method('vivify',$r,$spec);
+    my $slot=\$r;
+    for my $key (@$parts) {
+        if (defined $$slot && !ref $$slot) {
+            require Data::Dumper;
+            die "Cannot look for $key in scalar: ".Data::Dumper::Dumper($$slot);
+        }
+        return 0 if !defined $$slot && !$checked_path{$spec};
+        if (ref($$slot) eq 'ARRAY' && $key !~ /^#\d+$/) {
+            require Data::Dumper;
+            die "Cannot select non-numeric index: $key (did you forget to prefix with a '#'?) for array: ".Data::Dumper::Dumper($$slot);
+        }
+        $slot=$key =~ /^#(\d+)$/ ? \($$slot->[$1]) : \($$slot->{$key});
+    }
+    $checked_path{$spec}=$parts;
+    return 1;
+}
 sub guess_key_from_spec {
     my ($r,$spec,$no_vivify,$throw)=@_;
     my $parts=main::record_method(($no_vivify || $throw)?'keys':'vivify',$r,$spec);

@@ -16,10 +16,24 @@ struct Element {
     direct_text: bool,
     plain_run: bool,
     pending_indent: String,
+    after_comment: bool,
     cdata: bool,
     mixed_text: bool,
 }
 impl Element {
+    // A whitespace-only run is significant at a tag boundary unless
+    // it contains a line break. Comments and CDATA discard it. Entities
+    // extend the current run, so delay this decision until the next event.
+    fn tag_boundary(&mut self) {
+        if !self.pending_indent.is_empty() && !self.pending_indent.contains('\n') {
+            self.direct_text = true;
+            self.mixed_text |= self.cdata;
+            self.text.push_str(&self.pending_indent);
+        }
+        self.pending_indent.clear();
+        self.after_comment = false;
+        self.plain_run = false;
+    }
     fn finish(mut self) -> Value {
         if self.direct_text {
             if self.values.is_empty() && !self.mixed_text {
@@ -213,8 +227,7 @@ impl Xml {
                         return Err(invalid("junk after document element"));
                     }
                     if let Some(parent) = stack.last_mut() {
-                        parent.plain_run = false;
-                        parent.pending_indent.clear();
+                        parent.tag_boundary();
                     }
                     depth += 1;
                     if depth > 256 {
@@ -254,6 +267,7 @@ impl Xml {
                             direct_text: false,
                             plain_run: false,
                             pending_indent: String::new(),
+                            after_comment: false,
                             cdata: false,
                             mixed_text: false,
                         });
@@ -269,33 +283,34 @@ impl Xml {
                     }
                     if let Some(node) = stack.last_mut() {
                         let value = text.xml_content(version);
-                        // XML::Twig discards indentation with a line break,
-                        // while spaces alone remain meaningful mixed content.
-                        if !value.contains('\n') || !value.trim().is_empty() || node.plain_run {
+                        let value = if node.after_comment && !node.plain_run {
+                            value.trim_start_matches('\n')
+                        } else {
+                            &value
+                        };
+                        if !node.plain_run && value.trim().is_empty() {
+                            if !node.after_comment {
+                                node.pending_indent.push_str(value);
+                            }
+                        } else {
                             node.mixed_text |= node.cdata;
                             node.direct_text = true;
                             node.plain_run = true;
-                            node.text.push_str(&value);
-                        } else {
-                            // quick-xml separates entity references from
-                            // surrounding text. Twig treats the entire run
-                            // as a single text node before trimming.
-                            node.pending_indent.push_str(&value);
+                            node.text.push_str(&node.pending_indent);
+                            node.pending_indent.clear();
+                            node.text.push_str(value);
                         }
                     }
                 }
                 Event::CData(text) => {
                     if let Some(node) = stack.last_mut() {
                         node.plain_run = false;
+                        node.after_comment = false;
                         node.pending_indent.clear();
                         // XML::Twig keeps CDATA as a separate text node.
                         // A sole text node is a scalar. Mixed text goes in
                         // content, with indentation before CDATA omitted.
                         if !self.atom {
-                            if !node.cdata && node.text.trim().is_empty() {
-                                node.text.clear();
-                                node.direct_text = false;
-                            }
                             node.mixed_text |= node.direct_text;
                             node.cdata = true;
                         }
@@ -305,6 +320,7 @@ impl Xml {
                 }
                 Event::Comment(_) | Event::PI(_) => {
                     if let Some(node) = stack.last_mut() {
+                        node.after_comment = true;
                         node.pending_indent.clear();
                     }
                 }
@@ -336,7 +352,8 @@ impl Xml {
                     depth = depth
                         .checked_sub(1)
                         .ok_or_else(|| invalid("unmatched closing element"))?;
-                    if let Some(node) = stack.pop() {
+                    if let Some(mut node) = stack.pop() {
+                        node.tag_boundary();
                         let name = node.name.clone();
                         if !self.atom {
                             if let Some(parent) = stack.last_mut() {

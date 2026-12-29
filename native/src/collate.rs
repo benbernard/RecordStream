@@ -156,6 +156,11 @@ impl Input {
             let text = access.replace_all(code, "{{$1}}");
             return Self::snippet(&text, js);
         }
+        // A reference supplied as a valuation is a stringified key,
+        // even if the array contains snippet objects. It is not code.
+        if s.starts_with('[') && s.ends_with(']') && s.contains("<<") {
+            return Some(Self::Key(s.into()));
+        }
         if s.contains("{{") {
             return Self::snippet(s, js);
         }

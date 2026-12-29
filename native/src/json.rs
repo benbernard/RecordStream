@@ -173,7 +173,14 @@ impl<'a> Parser<'a> {
         self.space();
         match self.rest.as_bytes().first()? {
             b'"' => Some(self.string()?.into()),
-            b'{' => self.object(depth + 1).map(Value::Object),
+            b'{' => {
+                let row = self.object(depth + 1)?;
+                Some(if INTERNAL_INPUT.get() && self.take("\t") {
+                    Value::Record(row)
+                } else {
+                    Value::Object(row)
+                })
+            }
             b'[' => {
                 self.rest = &self.rest[1..];
                 self.space();

@@ -96,23 +96,21 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
                     Some(Flow::Exit(1))
                 }));
             }
-            // Fast mode stops at the next quote even if the user
-            // agent contains an unescaped quote followed by more text.
-            let agent = if strict {
-                r#"(?<agent>(?:\\.|[^"\\])*)"(?:\s+.*)?"#
+            if strict {
+                let extra = if formats.iter().any(|f| f == "common" || f == "vhost_common") {
+                    r"|\s+.*"
+                } else {
+                    ""
+                };
+                apache = format!(
+                    r#"^(?:(?<vhost>\S+) )?(?<rhost>\S+) (?<logname>\S+) (?<user>\S+) \[(?<datetime>(?<date>[^:]+):(?<time>\S+) (?<timezone>[^\]]+))\] "(?<request>(?:\\.|[^"\\])*)" (?<status>\d+) (?<bytes>\d+|-)(?: "(?<referer>(?:\\.|[^"\\])*)" "(?<agent>(?:\\.|[^"\\])*)"(?:\s+.*)?{extra})?\s*$"#
+                );
             } else {
-                r#"(?<agent>[^"]*)".*"#
-            };
-            // A combined log can append timing or proxy fields. The
-            // default fast parser also accepts a common-log prefix.
-            let extra = if strict && !formats.iter().any(|f| f == "common" || f == "vhost_common") {
-                ""
-            } else {
-                r"|\s+.*"
-            };
-            apache = format!(
-                r#"^(?:(?<vhost>\S+) )?(?<rhost>\S+) (?<logname>\S+) (?<user>\S+) \[(?<datetime>(?<date>[^:]+):(?<time>\S+) (?<timezone>[^\]]+))\] "(?<request>(?:\\.|[^"\\])*)" (?<status>\d+) (?<bytes>\d+|-)(?: "(?<referer>(?:\\.|[^"\\])*)" "{agent}{extra})?\s*$"#
-            );
+                // Fast format recognizes a prefix. Protocol is optional,
+                // status and byte count are tokens, and each additional
+                // field can independently be bare or double quoted.
+                apache = r#"^(?<rhost>\S*)\s+(?<logname>\S*)\s+(?<user>\S*)\s+\[(?<datetime>(?<date>[^: ]+):(?<time>[^ ]+) (?<timezone>[-+0-9]+))\]\s+"(?<request>(?<method>\S+) (?<path>\S+)(?: (?<proto>[^\s"]*))?)"\s+(?<status>\S+)\s+(?<bytes>\S*)"#.to_owned();
+            }
             apache.as_str()
         }
         "fromxferlog" if args.is_empty() => {
@@ -177,24 +175,52 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
                 row.insert(k.to_string(), value.into());
             }
         }
-        if !strict {
-            // Apache::LogRegex's fast parser cuts at the first double
-            // quote even if escaped. Strict mode above honors escapes.
-            if let Some((left, right)) = row
-                .get("referer")
-                .and_then(|v| v.as_str())
-                .and_then(|s| s.split_once('"'))
-            {
-                let (referer, agent) = (left.to_string(), format!("{right}\""));
-                row.insert("referer".into(), referer.into());
-                row.insert("agent".into(), agent.into());
+        if !ftp && !strict {
+            if !row.contains_key("proto") {
+                row.insert("proto".into(), crate::value::Value::Null);
             }
-        }
-        if let Some(request) = row
-            .get("request")
-            .and_then(|r| r.as_str())
-            .map(str::to_owned)
-        {
+            let mut tail = &text[caps.get(0)?.end()..];
+            let mut extra = Vec::new();
+            for name in ["referer", "agent", "duration"] {
+                tail = tail.trim_start_matches(|c: char| c.is_ascii_whitespace());
+                if tail.is_empty() {
+                    break;
+                }
+                // An unterminated quote falls back to a bare token.
+                let (value, rest) = tail
+                    .strip_prefix('"')
+                    .and_then(|x| x.split_once('"'))
+                    .unwrap_or_else(|| {
+                        tail.split_at(
+                            tail.find(|c: char| c.is_ascii_whitespace())
+                                .unwrap_or(tail.len()),
+                        )
+                    });
+                extra.push((name, value));
+                tail = rest;
+            }
+            let width = if formats.is_empty() {
+                if extra.len() >= 2 {
+                    2
+                } else {
+                    0
+                }
+            } else {
+                let Some(width) = formats.iter().find_map(|f| match f.as_str() {
+                    "debug" if extra.len() >= 3 => Some(3),
+                    "combined" if extra.len() >= 2 => Some(2),
+                    "common" => Some(0),
+                    _ => None,
+                }) else {
+                    return reject();
+                };
+                width
+            };
+            for (name, value) in extra.into_iter().take(width) {
+                row.insert(name.into(), value.into());
+            }
+        } else if strict {
+            let request = row.get("request")?.as_str()?.to_owned();
             if !formats.is_empty() {
                 // The first matching format wins. A common-format
                 // parser consumes just the prefix of a combined log.
@@ -214,10 +240,7 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
                     row.remove("agent");
                 }
             }
-            if row.contains_key("vhost") && formats.is_empty() && !strict {
-                return reject();
-            }
-            let (method, path, proto) = if strict {
+            let (method, path, proto) = {
                 // Apache::Log::Parser strips only a final HTTP/d.d token.
                 // All other suffixes remain part of the request path.
                 let (req, proto) = request
@@ -233,17 +256,6 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
                     return reject();
                 };
                 (method, path.trim_start(), proto)
-            } else {
-                let Some((method, rest)) = request.split_once(' ') else {
-                    return reject();
-                };
-                let Some((path, proto)) = rest.rsplit_once(' ') else {
-                    return reject();
-                };
-                if path.contains(' ') || !proto.starts_with("HTTP/") || path.is_empty() {
-                    return reject();
-                }
-                (method, path, Some(proto))
             };
             row.insert("method".into(), method.into());
             row.insert("path".into(), path.into());

@@ -1307,6 +1307,15 @@ def cases(Case, tmp):
         'my $k=7; for_field(qr/^a/,<<k|_sum($f)>>)',
     ]):
         yield case(["collate", "-A", "r="+code], pair, f"review twenty nine registry alias {i}")
+    for i, source in enumerate(['{}\n', '{"h":{}}\n', '{"h":{"x":3}}\n{}\n', '{"h":3}\n']):
+        for key in ("h/x", "absent", "p/q/r"):
+            yield case(["xform", '{{got}}=$r->has_key_spec("'+key+'")?1:0'], source,
+                       f"review thirty one throwing lookup {i} {key}")
+    for agg, path in (("recs", "recs/#0"), ("lastrec", "lastrec"), ("firstrec", "firstrec")):
+        yield case(["chain", "recs-collate", "-a", agg, "|", "recs-xform",
+                    '{{f}}={{'+path+'}}->get("a")'], pair, f"review thirty one chain record {agg}")
+    yield case(["collate", "-A", "r=array([<<{{a}}>>,<<{{s}}>>])"], pair,
+               "review thirty one array reference as key")
     for i, code in enumerate([
         'xform(ii_agg(<<undef>>,<<$r>>),<<ref $r>>)',
         'ii_agg(<<undef>>,<<$r>>,<<$a->rename("a","other"); $a>>)',
@@ -1354,6 +1363,9 @@ def cases(Case, tmp):
         capture_output=True
     ).returncode == 0:
         for i, xml in enumerate([
+            '<b><![CDATA[x]]> <![CDATA[y]]></b>', '<b> <!-- space --> </b>',
+            '<b> <?pi x?> z</b>', '<b id="1">\n  <!-- note -->\n  new value\n</b>',
+            '<b id="1"><!-- note -->\n  &gt; text</b>', '<b>x<!-- note -->  y</b>',
             '<b><![CDATA[text]]></b>', '<b> <![CDATA[ a<b ]]> </b>', '<b> <![CDATA[x]]></b>',
             '<b><![CDATA[a]]><![CDATA[b]]></b>', '<b>x<![CDATA[a]]>y</b>',
             '<b><q>t<![CDATA[hi]]></q></b>', '<b><![CDATA[x]]> </b>',
@@ -1466,6 +1478,15 @@ def cases(Case, tmp):
     if perl and subprocess.run(
         [perl, "-MApache::Log::Parser", "-e", "1"], capture_output=True
     ).returncode == 0:
+        for i, args in enumerate([[], ["--fast"], ["--fast", '["combined"]'],
+                                  ["--fast", "[qw(debug combined common)]"]]):
+            yield case(["fromapache", *args],
+                       "".join('192.0.2.10 - bob [01/Mar/2025:03:04:05 +0000] '+entry+'\n'
+                               for entry in ('"GET /old" 200 15', '"HEAD /" 304 0 "-" "curl/7"',
+                                             '"GET /x HTTP/2" - - 1.5 2.5 9', '"GET /x HTTP/1.0" 200 1k 3 "q r"',
+                                             '"POST /v HTTP/1.1" abc 77 "ref" "agent',
+                                             '"GET /v HTTP/1.1" 200 1 "a "b" c" "d"')),
+                       f"review thirty one Apache token fields {i}")
         yield case(["fromapache", "--strict", '["common","combined"]'],
                    '10.0.0.1 - ann [03/Feb/2025:04:05:06 +0000] "GET /q1 HTTP/1.1" 200 41 1234\n',
                    "review thirty strict common Apache prefix")
