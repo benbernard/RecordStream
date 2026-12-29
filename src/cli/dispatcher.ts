@@ -31,6 +31,7 @@ import { GrepOperation } from "../operations/transform/grep.ts";
 import { EvalOperation } from "../operations/transform/eval.ts";
 import { XformOperation } from "../operations/transform/xform.ts";
 import { SortOperation } from "../operations/transform/sort.ts";
+import { Validate } from "../operations/transform/validate.ts";
 import { TopnOperation } from "../operations/transform/topn.ts";
 import { AssertOperation } from "../operations/transform/assert.ts";
 import { DeltaOperation } from "../operations/transform/delta.ts";
@@ -91,6 +92,7 @@ const operationRegistry = new Map<string, OpConstructor>([
   ["xform", XformOperation],
   ["sort", SortOperation],
   ["topn", TopnOperation],
+  ["validate", Validate],
   ["assert", AssertOperation],
   ["delta", DeltaOperation],
   ["expandjson", ExpandJsonOperation],

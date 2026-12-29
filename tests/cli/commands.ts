@@ -4,7 +4,7 @@ export const expectedCommands = [
   "fromsplit", "fromtcpdump", "fromxferlog", "fromxls", "fromxml",
   "annotate", "assert", "chain", "collate", "decollate", "delta",
   "eval", "expandjson", "flatten", "generate", "grep", "join", "multiplex",
-  "normalizetime", "parsedate", "sort", "stream2table", "substream", "topn", "xform",
+  "normalizetime", "parsedate", "sort", "stream2table", "substream", "topn", "validate", "xform",
   "tochart", "tocsv", "todb", "tofiles", "togdgraph", "tognuplot", "tohtml",
   "tojsonarray", "tojsonl", "toprettyprint", "toptable", "totable",
 ];

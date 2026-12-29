@@ -1,0 +1,29 @@
+=head1 NAME
+
+recs-validate - Check required fields and types against a schema
+
+=head1 USAGE
+
+ Usage: recs-validate --schema <key:type,...> [options] [files...]
+    Check string, int, number, bool, array, object and null fields in schema order.
+    Stop on the first invalid record unless --errors-key or --rejects is given.
+
+ Arguments:
+    --schema|key|k <key:type,...>  Append required key specs and types.
+    --coerce <keys>                Convert named fields from strings when
+                                   possible.
+    --errors-key <field>           Attach a list of violations to each record.
+    --rejects <file>               Write invalid records to a new JSONL file.
+    --filename-key|fk <keyspec>    Add a key with the source filename (if no
+                                   filename is applicable will put NONE)
+
+   Help Options:
+       --help  This help screen
+
+ Examples:
+    Collect all issues
+       recs-validate --schema id:string,qty:int --errors-key issues
+    Convert quantities
+       recs-validate --schema id:string,qty:int --coerce qty
+
+=cut

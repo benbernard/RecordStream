@@ -78,6 +78,7 @@ def samples(uri):
         "tognuplot":(["--dump-to-screen","--key","g,v"],DATA,"plot"),
         "tohtml":(["-k","g,v"],DATA,"ab"),
         "tofiles":(["--by","g","output-files"],DATA,""),
+        "validate":(["--schema","g:string"],DATA,"ab"),
         "tojsonarray":([],DATA,"["),
         "tojsonl":(["shards"],DATA,""),
         "topn":(["-k","g","-n","1"],DATA,'"v":1.5'),

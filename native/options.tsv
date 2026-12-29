@@ -44,6 +44,7 @@ topn	--filename-key|fk=s	delimiter=s	help	help-all	help-keygroups	help-keys	help
 toprettyprint	--filename-key|fk=s	1	aligned:s	help	help-all	help-keygroups	help-keys	help-keyspecs	keys|k=s	n=i	nonested	one
 toptable	--filename-key|fk=s	help	help-all	help-full	help-keygroups	help-keys	help-keyspecs	noheaders	pin=s	records|recs	sort-all-to-end|sa	sort=s	v-field|v=s	x-field|x=s	y-field|y=s
 totable	--filename-key|fk=s	clear	delim|d=s	help	help-all	help-keygroups	help-keys	help-keyspecs	key|k|field|f=s	no-header|n	spreadsheet|s
+validate	--filename-key|fk=s	coerce=s	errors-key=s	help	rejects=s	schema|key|k=s
 xform	--filename-key|fk=s	A|after=n	B|before=n	C|context=n	E=s	M=s	e=s	help	help-all	help-keyspecs	help-snippet	m=s	post-snippet=s	pre-snippet=s
 DBHandle/main	password=s	type=s	user=s
 DBHandle/mysql	dbname=s	host=s

@@ -59,6 +59,7 @@ my %WriteMakefileArgs = (
     "bin/recs-toprettyprint",
     "bin/recs-toptable",
     "bin/recs-totable",
+    "bin/recs-validate",
     "bin/recs-xform"
   ],
   "LICENSE" => "mit",

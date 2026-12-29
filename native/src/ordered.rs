@@ -1648,6 +1648,7 @@ pub fn parse(args: &[String]) -> Option<Operation> {
                 Some(Flow::Next)
             }))
         }
+        "validate" => crate::validate::parse(opts),
         "toptable" => crate::pivot::parse(opts),
         "join" => join(opts),
         "fromfixed" => crate::fixed::parse(&options(opts)),

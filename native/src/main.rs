@@ -36,6 +36,7 @@ mod text;
 mod tofiles;
 mod ts_help;
 mod update;
+mod validate;
 mod value;
 mod xml;
 

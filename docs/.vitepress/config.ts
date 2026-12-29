@@ -147,6 +147,7 @@ export default defineConfig({
             { text: "stream2table", link: "/reference/stream2table" },
             { text: "substream", link: "/reference/substream" },
             { text: "topn", link: "/reference/topn" },
+            { text: "validate", link: "/reference/validate" },
             { text: "xform", link: "/reference/xform" },
           ],
         },

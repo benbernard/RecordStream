@@ -340,7 +340,11 @@ pub fn operations(args: &[String], out: &mut impl Write) -> io::Result<Option<i3
             current.borrow_mut().clone_from(&path);
         }
         if sink.key.is_some() && !input.fill_buf()?.is_empty() {
-            sink.name = path;
+            sink.name = if args[0] == "validate" && path == "-" {
+                "NONE".into()
+            } else {
+                path
+            };
         }
         loop {
             line.clear();

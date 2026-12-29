@@ -146,7 +146,8 @@ class ShellOperation extends Operation {
           if (line.trim() === "") continue;
           try {
             this.pushRecord(Record.fromJSON(line));
-          } catch {
+          } catch (error) {
+            if (error instanceof FatalRecordError) throw error;
             this.pushLine(line);
           }
         }
@@ -160,7 +161,8 @@ class ShellOperation extends Operation {
     if (partial.trim()) {
       try {
         this.pushRecord(Record.fromJSON(partial));
-      } catch {
+      } catch (error) {
+        if (error instanceof FatalRecordError) throw error;
         this.pushLine(partial);
       }
     }

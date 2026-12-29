@@ -157,6 +157,7 @@ def data_cases(tmp):
     yield Case("dedup forced spill", ["collate", "--no-bucket", "-c", "dedup,id,memory=0"],
                b'{"id":1}\n{"id":2}\n{"id":1}\n')
     yield Case("route by key", ["tofiles", "--by", "id", str(tmp / "output-files")], b'{"id":1}\n{"id":2}\n')
+    yield Case("collect schema issues", ["validate", "--schema", "id:int", "--errors-key", "issues"], b'{"id":1}\n{"id":"2"}\n')
     db = tmp / "lookup.jsonl"
     db.write_text('{"team":"a","label":"A"}\n{"team":"a","label":"B"}\n')
     data = b'{"id":2,"team":"a","value":5}\n{"id":1,"team":"b","value":0}\n{"id":3,"team":"a","value":2}\n'

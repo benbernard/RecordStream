@@ -210,6 +210,10 @@ Outputs the top I<n> records. You may segment the input based on a list of keys
 such that unique values of keys are treated as distinct input streams. This
 enables top I<n> listings per value groupings.
 
+=item validate
+
+Check required fields and types against a schema.
+
 =item xform
 
 Perform a block of Perl on each record, which may modify the record, Record is

@@ -50,7 +50,12 @@ enum Source {
 type Sink = Box<dyn FnOnce(BufReader<SpooledTempFile>, &mut SpooledTempFile) -> io::Result<i32>>;
 pub enum Stage {
     Sink(Sink, SpooledTempFile, bool),
-    Annotated(Box<Stage>, Filename, String),
+    Annotated {
+        op: Box<Stage>,
+        source: Filename,
+        key: String,
+        stdin_label: &'static str,
+    },
     Ordered(Operation),
     Substream(Operation, ordered::AfterPush),
     Bulk(Box<Bulk>),
@@ -129,12 +134,18 @@ impl Stage {
     }
     pub(crate) fn feed(&mut self, line: &[u8], out: &mut Vec<u8>) -> io::Result<Flow> {
         match self {
-            Self::Annotated(op, source, key) => {
+            Self::Annotated {
+                op,
+                source,
+                key,
+                stdin_label,
+            } => {
                 let mut buf = Vec::new();
                 let flow = crate::value::intermediate(true, || op.feed(line, &mut buf));
                 crate::json::internal_input(true, || {
-                    crate::files::Output::new(out, Some(key.clone()), &source.borrow())
-                        .write_all(&buf)
+                    let name = source.borrow();
+                    let label = if *name == "-" { *stdin_label } else { &name };
+                    crate::files::Output::new(out, Some(key.clone()), label).write_all(&buf)
                 })?;
                 return flow;
             }
@@ -167,13 +178,20 @@ impl Stage {
         let mut status = 0;
         let mut buf = vec![];
         match self {
-            Self::Annotated(op, source, key) => {
+            Self::Annotated {
+                op,
+                source,
+                key,
+                stdin_label,
+            } => {
                 // A sort or aggregate emits after EOF. Annotate its output
                 // with the last successful read, not each row's origin.
                 let mut spool = spooled_tempfile(SPOOL);
                 let code = crate::value::intermediate(true, || op.close(&mut spool))?;
                 spool.rewind()?;
-                let mut sink = crate::files::Output::new(out, Some(key), &source.borrow());
+                let name = source.borrow();
+                let label = if *name == "-" { stdin_label } else { &name };
+                let mut sink = crate::files::Output::new(out, Some(key), label);
                 crate::json::internal_input(true, || io::copy(&mut spool, &mut sink))?;
                 return Ok(code);
             }
@@ -529,7 +547,7 @@ fn feed_record(
         }
     }
     let mut stage = head;
-    if let Stage::Annotated(inner, ..) = stage {
+    if let Stage::Annotated { op: inner, .. } = stage {
         stage = inner;
     }
     if let Stage::Substream(_, finish) = stage {
@@ -1026,7 +1044,14 @@ fn plan_chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32
             });
         }
         stages.push(match key {
-            Some(field) => Stage::Annotated(Box::new(stage), current.clone(), field),
+            Some(field) => Stage::Annotated {
+                op: Box::new(stage),
+                source: current.clone(),
+                key: field,
+                // Map stdin only for validate, without changing the shared
+                // name used by other stages or later file operands.
+                stdin_label: if cmd[0] == "validate" { "NONE" } else { "-" },
+            },
             None => stage,
         });
     }
@@ -1222,7 +1247,7 @@ fn run_chain(
                 // Downstream operations and their counters remain connected.
                 if let (Some(cmd), 1..) = (&csv_source, index) {
                     let head = match &mut stages[0] {
-                        Stage::Annotated(op, ..) => op.as_mut(),
+                        Stage::Annotated { op, .. } => op.as_mut(),
                         stage => stage,
                     };
                     *head = Stage::parse(cmd).ok_or_else(invalid)?;
