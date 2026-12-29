@@ -339,3 +339,32 @@ def review_five(seed, rows, kind):
         lines.append(text)
     ending = "" if kind == "noeol" else "\n"
     return ("\n".join(lines) + ending).encode("utf-8", "surrogateescape")
+
+
+def review_six(seed, rows, kind):
+    """Recreate the request streams in the sixth independent review."""
+    rng = random.Random(f"{seed}:{kind}")
+    lines = []
+    for i in range(1, rows + 1):
+        row = {
+            "id": i,
+            "region": rng.choice(["eu", "us", "ap", None]),
+            "req": {
+                "ms": round(rng.expovariate(0.02), 3),
+                "bytes": rng.randint(0, 10**7),
+                "tags": [rng.choice("pqr") for _ in range(rng.randint(0, 3))],
+            },
+            "st": rng.choice([200, 200, "200", 404, "500", None]),
+        }
+        if rng.random() < 0.02:
+            del row["req"]["ms"]
+        if rng.random() < 0.01:
+            row["note"] = rng.choice(["é", 'a,"b"', "multi\nline", ""])
+        lines.append(json.dumps(row, ensure_ascii=rng.random() < 0.5))
+    if kind == "scalar":
+        lines[-rows // 20] = '{"id":-1,"region":"eu","req":"timeout","st":200}'
+    elif kind == "badjson":
+        lines[-rows // 20] = '{"id":-1,"region":'
+    elif kind == "utf8":
+        lines[-rows // 20] = '{"id":-1,"region":"\udcff"}'
+    return ("\n".join(lines) + "\n").encode("utf-8", "surrogateescape")
