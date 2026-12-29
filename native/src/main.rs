@@ -336,7 +336,14 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
         }
     }
     if let Some(code) = help::show(&[command.to_owned(), "--help".into()])? {
-        eprintln!("recs: invalid arguments for {command}");
+        if let Some(message) = (!ts)
+            .then(|| arguments::usage_error(command, flags))
+            .flatten()
+        {
+            eprintln!("{message}");
+        } else {
+            eprintln!("recs: invalid arguments for {command}");
+        }
         return Ok(code.max(1));
     }
     eprintln!("recs: '{command}' is not a recs command.\n\nUse `recs --list-commands` to see known commands.");

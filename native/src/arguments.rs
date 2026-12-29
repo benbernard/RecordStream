@@ -124,7 +124,12 @@ pub fn normalize(args: &mut Vec<String>) {
             // These operations have no positional operands other than files
             // and do not enable short option bundling. An unknown spelling
             // terminates parsing, even if it starts with a recognized letter.
-            if perl && matches!(cmd.as_str(), "sort" | "topn" | "totable" | "tocsv") {
+            if perl
+                && matches!(
+                    cmd.as_str(),
+                    "sort" | "topn" | "totable" | "tocsv" | "toptable" | "frommultire"
+                )
+            {
                 out.push("--".into());
                 out.push(word.clone());
                 out.extend(it.cloned());
@@ -197,6 +202,7 @@ pub fn normalize(args: &mut Vec<String>) {
                     | "collate"
                     | "topn"
                     | "totable"
+                    | "toptable"
                     | "tocsv"
                     | "delta"
                     | "flatten"
@@ -226,7 +232,7 @@ pub fn normalize(args: &mut Vec<String>) {
                     out.extend([flag, cleaned]);
                     continue;
                 }
-                if matches!(cmd.as_str(), "topn" | "toprettyprint") {
+                if matches!(cmd.as_str(), "topn" | "toprettyprint" | "flatten") {
                     out.extend(["--".into(), word.clone()]);
                     out.extend(it.cloned());
                     break;
@@ -359,6 +365,47 @@ pub fn fast_options(opts: &[String]) -> Option<Vec<String>> {
 /// Perl prints the registry entry's own usage on a bad arity. Unknown
 /// clumpers go through Getopt's callback and use the enclosing command's
 /// help. The TS aliases are validated by the TS parser instead.
+// Called only after parsing failed. Preserve the useful part of Perl's
+// diagnostic without its source filename and line number.
+pub fn usage_error(cmd: &str, flags: &[String]) -> Option<String> {
+    let has = |names: &[&str]| flags.iter().any(|s| names.contains(&s.as_str()));
+    let value = |names: &[&str]| {
+        flags
+            .windows(2)
+            .rev()
+            .find(|p| names.contains(&p[0].as_str()))
+            .map(|p| p[1].as_str())
+    };
+    let message = match cmd {
+        "fromcsv" | "tocsv"
+            if value(&["-d", "--delim"]).is_some_and(|d| d.chars().count() != 1) =>
+        {
+            "Delimiter must be a single character\n"
+        }
+        "toptable" if has(&["--sort"]) && has(&["--sort-all-to-end", "--sa"]) => {
+            "Cannot specify both --sort and --sort-all-to-end"
+        }
+        "tognuplot" if !has(&["--key", "--fields", "-f", "-k"]) => {
+            "Must specify at least one field"
+        }
+        "topn" if value(&["-n", "--topn"]).is_none_or(|n| n == "0") => {
+            "Must at least specify --topn <value>"
+        }
+        "xform" | "grep" | "eval" | "assert" if flags.is_empty() => "Missing expression.",
+        "collate" if has(&["-A", "--dlaggregator"]) => {
+            if let Some(value) = flags
+                .windows(2)
+                .find(|p| matches!(p[0].as_str(), "-A" | "--dlaggregator") && !p[1].contains('='))
+            {
+                return Some(format!("Bad domain language aggregator option (missing '=' to separate name and code): {}",value[1]));
+            }
+            "Invalid domain language aggregator"
+        }
+        _ => return None,
+    };
+    Some(message.into())
+}
+
 pub fn registry_error(cmd: &str, flags: &[String]) -> std::io::Result<Option<i32>> {
     if cmd == "multiplex" {
         if let Some(i) = flags.iter().position(|s| s.starts_with("recs-")) {

@@ -67,6 +67,22 @@ impl Table {
             } else {
                 crate::groups::available(pattern, row)?
             };
+            // KeyGroups first checks a cached accessor (indexed by
+            // hyphen-joined components), then walks the actual path to
+            // get its column name. A previously selected literal can
+            // satisfy that check even when the path has no parent.
+            if new_names.is_empty()
+                && pattern.contains('/')
+                && !pattern.starts_with('!')
+                && !pattern.contains('\\')
+                && self.names.contains(&pattern.replace('/', "-"))
+                && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default()
+            {
+                if !self.names.iter().any(String::is_empty) {
+                    eprintln!("Use of uninitialized value $key in hash element");
+                }
+                new_names.push(String::new());
+            }
             crate::groups::annotation_keys(row, &mut new_names, id);
             for name in new_names {
                 crate::groups::check_index(&name, row)?;

@@ -102,9 +102,12 @@ impl Input {
         Some(Self::Snippet(Box::new(RefCell::new(vm))))
     }
     pub(crate) fn parse(s: &str, dl: bool, js: bool) -> Option<Self> {
+        let field = |key: &str| {
+            crate::expr::register_nested_key(key);
+            Some(Self::Key(key.into()))
+        };
         if !dl {
-            crate::expr::register_nested_key(s);
-            return Some(Self::Key(s.into()));
+            return field(s);
         }
         let s = s.trim();
         // In the domain language bare rec is a valuation of the entire
@@ -114,7 +117,7 @@ impl Input {
         let mut scalar = false;
         loop {
             if s.starts_with(['\'', '"']) {
-                return Some(Self::Key(unquote(s).into()));
+                return field(unquote(s));
             }
             if matches!(s, "rec" | "record" | "rec()" | "record()") {
                 return (!scalar).then_some(Self::Record);
@@ -146,6 +149,10 @@ impl Input {
                 "type_valuation" if !scalar => {}
                 "snip" if !scalar => return Self::snippet(&deferred_snippet(s, js)?, js),
                 "val" | "valuation" if !scalar => scalar = true,
+                // Perl's key() constructs a clumper. As a valuation
+                // its stringified reference selects a missing field.
+                "key" if !js => return Some(Self::Empty),
+                "field" if !js => return None,
                 "type_scalar" | "scalar" | "key" | "field" => scalar = true,
                 _ => return None,
             }
@@ -169,12 +176,12 @@ impl Input {
         // A reference supplied as a valuation is a stringified key,
         // even if the array contains snippet objects. It is not code.
         if s.starts_with('[') && s.ends_with(']') && s.contains("<<") {
-            return Some(Self::Key(s.into()));
+            return field(s);
         }
         if s.contains("{{") {
             return Self::snippet(s, js);
         }
-        Some(Self::Key(unquote(s).into()))
+        field(unquote(s))
     }
     fn evaluate(&self, row: &Row) -> io::Result<(Value, Option<Row>)> {
         match self {

@@ -618,8 +618,9 @@ fn plan_chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32
         }
         return Ok(0);
     }
+    let mut description = Vec::new();
     if show && !ts {
-        writeln!(out, "Chain Starts with:")?
+        writeln!(description, "Chain Starts with:")?
     }
     let mut perl = ChainPerl::default();
     let mut segments = std::collections::VecDeque::new();
@@ -662,7 +663,7 @@ fn plan_chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32
                 "Passed through a pipe to "
             };
             writeln!(
-                out,
+                description,
                 "{}{prefix}{} command: {}",
                 "  ".repeat(indent),
                 if recs { "Recs" } else { "Shell" },
@@ -896,6 +897,11 @@ fn plan_chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32
                 crate::help::show(&["collate".into(), "--help".into()])?;
                 return Ok(1);
             }
+            if let Some(message) = crate::arguments::usage_error(&cmd[0], &cmd[1..]) {
+                eprintln!("{message}");
+                crate::help::show(&[cmd[0].clone(), "--help".into()])?;
+                return Ok(1);
+            }
             eprintln!("recs: invalid arguments for {name}");
             crate::help::show(&["chain".into(), "--help".into()])?;
             return Ok(1);
@@ -1036,6 +1042,16 @@ fn plan_chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32
         perl.streaming();
     }
     segments.push_back(perl);
+    if !description.is_empty() {
+        // Each Perl continuation prints the same plan to its own STDOUT
+        // before it consumes input. Shell filters therefore see it too.
+        out.write_all(&description)?;
+        for stage in &mut stages {
+            if let Stage::Program(_, file, _) = stage {
+                file.write_all(&description)?;
+            }
+        }
+    }
     if dry {
         return Ok(0);
     }
@@ -1258,8 +1274,17 @@ fn finish_chain(
                     break;
                 }
             }
-        } else {
-            pump(stages, spool, out, typed, None, None)?;
+        } else if let Err(error) = pump(stages, spool, out, typed, None, None) {
+            // The Perl parent waits for the continuation, but keeps
+            // its own status if the child cannot decode shell output.
+            // Malformed UTF-8 must still stop the entire chain.
+            if !typed
+                && !crate::value::TYPESCRIPT.get().copied().unwrap_or_default()
+                && crate::exit_code(&error) == Some(255)
+            {
+                return Ok(status);
+            }
+            return Err(error);
         }
     }
     Ok(status)

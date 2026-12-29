@@ -477,6 +477,21 @@ fn duration(s: &str) -> Option<i64> {
     }
     Some(total)
 }
+fn resolve_key(row: &Row, spec: &str, bound: &mut Option<String>) -> Option<String> {
+    crate::expr::chain_alias(spec).or_else(|| {
+        let fuzzy = spec.strip_prefix('@')?;
+        Some(
+            if crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+                crate::expr::fuzzy(row, fuzzy)
+            } else {
+                bound
+                    .get_or_insert_with(|| crate::expr::fuzzy(row, fuzzy))
+                    .clone()
+            },
+        )
+    })
+}
+
 fn normalize(args: &[String]) -> Option<Operation> {
     let (mut epoch, mut strict, mut field, mut threshold) = (false, false, None, None);
     let mut it = args.iter();
@@ -493,6 +508,7 @@ fn normalize(args: &[String]) -> Option<Operation> {
         }
     }
     let (k, (t, fractional)) = (field?, threshold?);
+    crate::expr::register_nested_key(&k);
     if t <= 0 {
         return None;
     }
@@ -504,15 +520,7 @@ fn normalize(args: &[String]) -> Option<Operation> {
         };
         let mut row = decode(data, false)?;
         let id = crate::json::row_id(data);
-        let name = k.strip_prefix('@').map(|key| {
-            if crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
-                crate::expr::fuzzy(&row, key)
-            } else {
-                bound
-                    .get_or_insert_with(|| crate::expr::fuzzy(&row, key))
-                    .clone()
-            }
-        });
+        let name = resolve_key(&row, &k, &mut bound);
         let key = name.as_deref().unwrap_or(&k);
         crate::expr::bind_chain_key(k.trim_start_matches('@'), key);
         let v = crate::expr::path_mut(&mut row, key)?;
@@ -847,6 +855,7 @@ fn pivot(args: &[String]) -> Option<Operation> {
     }
     let is_spec = k.contains(['/', '@']);
     let k = crate::groups::canonical_key(k).to_owned();
+    crate::expr::register_nested_key(&k);
     let mut columns: HashMap<String, usize> = HashMap::new();
     let mut removed_keys = std::collections::HashSet::new();
     let mut ordinal = 0;
@@ -863,15 +872,7 @@ fn pivot(args: &[String]) -> Option<Operation> {
             }
             let removed;
             let value = if is_spec {
-                let key = k.strip_prefix('@').map(|n| {
-                    if crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
-                        crate::expr::fuzzy(&row, n)
-                    } else {
-                        bound
-                            .get_or_insert_with(|| crate::expr::fuzzy(&row, n))
-                            .clone()
-                    }
-                });
+                let key = resolve_key(&row, &k, &mut bound);
                 &*crate::expr::path_mut(&mut row, key.as_deref().unwrap_or(&k))?
             } else {
                 removed = if let Some(alias) = crate::expr::chain_alias(&k) {
@@ -1051,7 +1052,7 @@ fn decollate(args: &[String]) -> Option<Operation> {
                         regex::escape(delim)
                     };
                     Step::Split(
-                        crate::collate::Input::Key(src.to_string()),
+                        crate::collate::Input::parse(src, false, false)?,
                         regex::Regex::new(&pat).ok()?,
                         dst.to_string(),
                     )
@@ -1214,6 +1215,9 @@ fn join(args: &[String]) -> Option<Operation> {
     };
     let input = input.split(',').map(str::to_owned).collect::<Vec<_>>();
     let db = db.split(',').map(str::to_owned).collect::<Vec<_>>();
+    for key in &input {
+        crate::expr::register_nested_key(key);
+    }
     // Perl installs the override only for a true option value.
     let mut program = if let Some(code) = operation.filter(|s| js || (!s.is_empty() && s != "0")) {
         let keys = input.iter().chain(&db).cloned().map(Value::from).collect();
@@ -1242,6 +1246,8 @@ fn join(args: &[String]) -> Option<Operation> {
                         .as_str(),
                     _ => key.as_str(),
                 };
+                let alias = crate::expr::chain_alias(name);
+                let name = alias.as_deref().unwrap_or(name);
                 if let Some(value) = crate::expr::lookup(row, name) {
                     return scalar(value);
                 }

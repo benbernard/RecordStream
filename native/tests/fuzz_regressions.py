@@ -1672,10 +1672,42 @@ def cases(Case, tmp):
                "review forty five bad child aggregator")
     for cmd, kind in [("collate", "aggregator"), ("collate", "clumper"), ("decollate", "deaggregator")]:
         yield case([cmd, "--show-" + kind, "no_such_name"], "", "review forty five unknown " + kind)
+    flattened_db = tmp / "flattened.json"
+    flattened_db.write_text('{"cpu":55,"ok":1}\n')
+    lookup_rows = '{"h":{"x":40},"g":"a"}\n{"h":{"x":55},"g":"b"}\n'
+    for i, tail in enumerate([
+        ["recs-stream2table", "-f", "h/x"],
+        ["recs-decollate", "--dldeaggregator", '_split("h/x",qr/5/,"v")'],
+        ["recs-decollate", "-d", "split,h/x,/5/,v"],
+        ["recs-tognuplot", "--keys", "g,h/x", "--file", "plot"],
+        ["recs-collate", "-k", "g", "-A", 'n=sum("h/x")'],
+        ["recs-collate", "-A", "n=sum(field('h/x'))"],
+        ["recs-collate", "-A", "n=sum(key('h/x'))"],
+        ["recs-collate", "-A", "n=sum(type_scalar('h/x'))"],
+        ["recs-join", "h/x", "cpu", str(flattened_db)],
+        ["recs-normalizetime", "-k", "h/x", "-e", "-n", "20", "-s"],
+        ["recs-totable", "-k", "id,h/x,h-x"],
+        ["recs-totable", "-s", "-k", "h-x,h/x,id"],
+        ["recs-totable", "-s", "-k", "id,h/x"],
+    ]):
+        yield case(["chain", *flattened, *tail], lookup_rows, f"review forty six flattened lookup {i}")
+    for i, args in enumerate([
+        ["toptable", "-x"],
+        ["frommultire", "--no-record-re", "x=^S(.)", "-k", "x", "--re", "q=q(.)"],
+        ["flatten", "--depth", "1.5"],
+    ]):
+        yield case(args, "", f"review forty six invalid option {i}")
+    for i, tail in enumerate([[], ["|", cat], ["|", "recs-totable"], ["|", "recs-grep", "1"]]):
+        yield case(["chain", "--show-chain", "recs-xform", "{{b}}=1", "|", cat, *tail], pair,
+                   f"review forty six shell plan {i}")
     yield case(["tocsv", "--nope"], pair, "review forty two csv unknown operand")
     yield case(["chain", "recs-stream2table", "--field", "kind", "|", "recs-xform", "{{x}}=$r->{a}; {{y}}={{kind}}"],
                '{"kind":"a","q":1}\n{"kind":"kinder","q":2}\n', "review forty two pivot key")
     if subprocess.run(["perl", "-MDBD::SQLite", "-e1"], capture_output=True).returncode == 0:
+        db = tmp / "flattened.sqlite"
+        yield Case("review replay review forty six flattened SQLite values",
+                   ["chain", *flattened, "recs-todb", "--table", "sample", "-k", "h/x=INT", "--dbfile", str(db)],
+                   lookup_rows.encode(), artifact=db)
         for i, steps in enumerate([[], ["recs-xform", "{{n}}*=2", "|"], ["recs-sort", "-k", "n=-n", "|"]]):
             db = tmp / f"chain-{i}.sqlite"
             yield Case(f"review replay review thirty nine chained SQLite writer {i}",

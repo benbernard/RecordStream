@@ -166,6 +166,7 @@ impl Database {
                 "--filename-key" | "--fk" => d.filename = Some(next()?.into()),
                 "-k" | "--key" | "-f" | "--fields" if insert => {
                     for (name, t) in fields(next()?)? {
+                        crate::expr::register_nested_key(&name);
                         if let Some((_, kind)) = d.fields.iter_mut().find(|(n, _)| *n == name) {
                             *kind = t
                         } else {
