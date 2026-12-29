@@ -478,7 +478,7 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
             continue;
         }
         let mut cmd = normal(stage).ok_or_else(invalid)?;
-        if !ts && matches!(cmd[0].as_str(), "collate" | "decollate") {
+        if !ts && cmd[0] == "decollate" {
             if let Some(code) = crate::arguments::registry_error(&cmd[0], &cmd[1..])? {
                 return Ok(code);
             }
