@@ -2521,6 +2521,53 @@ in `totable` is reported on line two. The intended differences cover
 numeric precision and order independence, Unicode, hash order, memory
 addresses and treating filenames as literal paths.
 
+### Fiftieth independent review
+
+A new reviewer compared
+[1f00b84](https://github.com/benbernard/RecordStream/tree/1f00b84c1ed2c51704d8cc12d32e2d14e9ecc840)
+(SHA-256 `29923f841dfb76f27ccc59ccbe1998a00e1abe448a7c88e3b28ff0f1d6e66c03`,
+seed 168868189) with Perl and TypeScript. All 400 initial comparisons
+and 79 follow-ups ran in Rust. Of these, 208 used a Perl snippet worker.
+An extra manual Perl smoke test is outside these counts. No test timed
+out. Both Perl and Rust failed on 54 inputs, including invalid commands.
+TypeScript differed on 365 after excluding stderr and object key order.
+The reviewer verified the previous nested flatten and microsecond fixes.
+
+**One medium finding and no high findings.** Multiplying fractional
+seconds by a billion produces floating-point values beyond the exact
+integer range of binary64. An intermediate stage could read their
+shortest decimal representation as exact integers. That split a group
+of three into three separate groups and silently lost nine matches in
+a join to a file produced by the same tool.
+
+[279c059](https://github.com/benbernard/RecordStream/tree/279c05942ed4f0380210ca3789123b146bb6239b)
+preserves floating-point type and value between stages. The chain and
+shell pipeline both return ten matches. The same fix restores Perl's
+delta of 2048, previously 2000, for two computed timestamps.
+Of the 25 affected probes, 21 now agree byte for byte. The other four
+agree on the groups, counts and selected rows. They preserve the exact
+input token `1.712345678111221e18` in JSON where Perl emits the rounded
+`1.71234567811122e+18`. XS string context uses 15 significant digits for
+both input floats and computed floats, including CSV, SQLite text and
+group keys. This also brings the first CSV value in round 49's `ka/25`
+into agreement. Bare integer keys still keep their full digits.
+
+The five low findings concerned numeric spelling, empty table keys,
+invalid commands and aggregate snippets. Empty column selection now
+uses the default columns. The invalid invocations agree on status and
+stdout. Remaining numeric exceptions preserve input precision or avoid
+history-dependent typing. The reviewer also confirmed that rejecting
+malformed UTF-8 can leave a partial output stream, including an open
+JSON array, and that a later process can mask the error without shell
+`pipefail`. The rejection is deliberate.
+
+Of 147 differences, **32 matched exactly, 34 were intended and 81 remain
+open**. All open cases concern diagnostic wording, location or repetition.
+Other intended differences cover Unicode, memory addresses and Perl hash
+order. The review used small local inputs. It did not exercise remote
+databases, packet capture, process listings, Atom feeds, graphs, performance
+or other operating systems.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -2537,9 +2584,9 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Reviews ten through forty-nine were replayed on `a4bb344`, `101edf1`,
+Reviews ten through fifty were replayed on `a4bb344`, `101edf1`,
 `72326c7`, `a592fda`, `78bd2a7`, `33aa15a`, `c30d2a6`, `a0248a8`, `14fec1b`,
-`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5`, `aedd513`, `0cfb7eb`, `34f135c`, `aa6fd4d`, `8376d97`, `732465a`, `001f91f`, `35a9749`, `f564133`, `b9e0c60`, `8c1d696`, `6e0119f`, `04cc3c6`, `3def844`, `ffc46bd`, `6e7e168` and `1f00b84` respectively.
+`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5`, `aedd513`, `0cfb7eb`, `34f135c`, `aa6fd4d`, `8376d97`, `732465a`, `001f91f`, `35a9749`, `f564133`, `b9e0c60`, `8c1d696`, `6e0119f`, `04cc3c6`, `3def844`, `ffc46bd`, `6e7e168`, `1f00b84` and `279c059` respectively.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -2595,6 +2642,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 47 | 36 | 38 | 109 |
 | 48 | 31 | 31 | 85 |
 | 49 | 31 | 45 | 93 |
+| 50 | 32 | 34 | 81 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes
@@ -2661,6 +2709,11 @@ The parser now separates a JSON number's spelling from its arithmetic value.
   including nested fields and operands read in an expression. This promise
   applies to JSON numbers. Whitespace, object order and escape sequences
   are still normalized. A field the program computes gets a new encoding.
+* XS string context uses 15 significant digits for floating-point fields,
+  even if their decimal digits represent an exact integer above 2⁵³.
+  For example, CSV and join keys use `1.71234567811122e+18` for
+  `1.712345678111221e18`. Bare integer keys retain all their digits.
+  A computed float remains a float across in-memory stages.
 * For arithmetic a decimal point or an exponent alone does not force rounding.
   Recover the integer from the input digits when the mathematical value is
   whole and within −2⁶³ through 2⁶⁴−1 inclusive. This makes `1e18 + 1` exact.
