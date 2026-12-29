@@ -42,10 +42,15 @@ def cases(Case):
     z, neg = ("0.0", "-1.0") if os.environ.get("RECS_JSON_BACKEND") in ("XS","XS37") else ("0", "-1")
     for order in [(0,2,4,6), (6,4,2,0), (2,4,6,0)]:
         points = "".join(json.dumps({"x":10**16+k, "y":10**16+6-k})+"\n" for k in order)
+        # Check the translated coordinates directly against Perl. XS emits
+        # the integral regression slope as -1 but the correlation as -1.0.
+        args = ["collate","-a","var,x","-a","cov,x,y","-a","corr,x,y","-a","linreg,x,y"]
+        offsets = "".join(json.dumps({"x":k, "y":6-k})+"\n" for k in order)
+        yield Case("translated statistics " + str(order), args, offsets.encode())
         yield exact("centered statistics " + str(order),
-                    ["collate","-a","var,x","-a","cov,x,y","-a","corr,x,y","-a","linreg,x,y"],
+                    args,
                     points, '{"corr_x_y":%s,"cov_x_y":-5,"linreg_x_y":{"alpha":2e+16,'
-                    '"alpha_se":%s,"beta":%s,"beta_se":%s},"var_x":5}\n' % (neg,z,neg,z))
+                    '"alpha_se":%s,"beta":-1,"beta_se":%s},"var_x":5}\n' % (neg,z,z))
     yield exact("large delta",["delta","-k","x"],src,'{"x":2}\n')
     yield exact("large sort",["sort","-k","x=n"],'{"x":1000000000000000001}\n{"x":1e+18}\n',
                 '{"x":%s}\n{"x":1000000000000000001}\n'%wide_json(Decimal('1e+18'),'1e+18'))
