@@ -2273,6 +2273,64 @@ hash-order exception. Twelve malformed UTF-8 examples returned 2
 from the reader, including two shell examples that exposed the stage
 status separately from the final command.
 
+### Forty-fifth independent review
+
+A new reviewer tested the binary from
+[6e0119f](https://github.com/benbernard/RecordStream/tree/6e0119f967b9caa3d4bc111a3807e6cb32ba4a21)
+(SHA-256 `25550817b6473eacaa4b53fa52c99722781dfdb389d1bb932227166e182d8157`,
+seed 772969880). The 398 initial cases and 80 follow-ups all reported
+Rust, including 246 that invoked Perl snippets. No probe timed out.
+Against Perl, 69 differed in output, status or files and 60 more
+differed only in diagnostics. TypeScript differed on 399, including
+diagnostics. The reviewer repeated the TypeScript side using its own
+chain stage names and `--lang perl` after its first run rejected
+the `recs-` prefixes. The ledger uses the corrected comparison. Both native and Perl rejected 75 probes, many of which
+were invalid aggregator commands. A 3,000-record pipeline, a SQLite
+round trip and a grouped `multiplex` transform matched. Fresh valid
+inputs did not reproduce round 44's high or medium issues.
+
+The reviewer reported **one high and one medium finding**, both in
+`chain`.
+
+* Eleven cases lost an edit when two operations changed different parts
+  of a nested field after `annotate`. For example, a calculated total
+  disappeared when a subsequent operation formatted a CPU statistic.
+  The expected totals were 88 and 77. If the segment already requires
+  a Perl interpreter, the intervening ordinary Perl assignments now
+  use the same tied record. A fully native segment still runs in Rust.
+* Nine cases used a path such as `h/x` after flattening `h`. Perl's
+  accessor cache joins path components with hyphens, so the name
+  `h-x` bound during flattening is also used for `h/x`. Symptoms
+  included an empty stream, a wrong sum and incorrect sort order.
+  The pipeline now registers nested paths while building the stages
+  and preserves this binding for later reads and writes. Registration
+  is bounded by paths in the command line.
+
+On [04cc3c6](https://github.com/benbernard/RecordStream/tree/04cc3c6a908bbc82fa974fd617532b8b5505abba)
+all 20 examples matched exactly, including diagnostics. The 22 new
+regression cases passed on all four decoder profiles.
+
+Additional checks cover missing leaves in tied hashes, `substream`
+end edits visible to buffered consumers, invalid registry lookups,
+and `delta` applied to overlapping `multiplex` windows. The latter
+also addresses the preceding review's `f/27`. Its `b/75` sort and
+`f/22` invalid child aggregator now agree in output, files, diagnostic
+presence and status, with different warning text.
+
+Of 129 disagreements, **30 matched exactly, 35 were intended differences
+and 64 remain open**. Sixty-one concern diagnostic text, location or
+repetition. A missing argument to `toptable -x` and an invalid option
+to `frommultire` produced usage instead of treating arguments as files.
+The `--show-chain` shell diagnostic still differed.
+
+The intended differences include Unicode, rejection of malformed input,
+preserving integral floating-point types, hash order and memory addresses.
+The `toprettyprint` array in `b/45` had the same elements in a different
+order. Perl sorts references by address. Native also accepts the
+TypeScript extension `expandjson` and treats filenames such as `|p`
+and `>w` literally. It does not launch a command or truncate a file
+implicitly when reading those names.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -2289,9 +2347,9 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Reviews ten through forty-four were replayed on `a4bb344`, `101edf1`,
+Reviews ten through forty-five were replayed on `a4bb344`, `101edf1`,
 `72326c7`, `a592fda`, `78bd2a7`, `33aa15a`, `c30d2a6`, `a0248a8`, `14fec1b`,
-`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5`, `aedd513`, `0cfb7eb`, `34f135c`, `aa6fd4d`, `8376d97`, `732465a`, `001f91f`, `35a9749`, `f564133`, `b9e0c60`, `8c1d696` and `6e0119f` respectively.
+`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5`, `aedd513`, `0cfb7eb`, `34f135c`, `aa6fd4d`, `8376d97`, `732465a`, `001f91f`, `35a9749`, `f564133`, `b9e0c60`, `8c1d696`, `6e0119f` and `04cc3c6` respectively.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -2342,6 +2400,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 42 | 45 | 41 | 93 |
 | 43 | 34 | 34 | 49 |
 | 44 | 45 | 47 | 77 |
+| 45 | 30 | 35 | 64 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes

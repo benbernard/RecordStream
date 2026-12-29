@@ -16649,3 +16649,132 @@ id,command,at_review,replay,classification,reason
 44/kd/1,SH,out,out,intended,"a and c both occurred four times, Perl selects either depending on the hash seed"
 44/kd/3,chain,out,match,fixed,matches on replay
 44/kd/6,chain,out,match,fixed,matches on replay
+45/a/15,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/a/16,chain,out,match,fixed,matches on replay
+45/a/20,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/a/27,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/a/30,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/a/40,xform,out,out,intended,preserve integral floating-point representation after arithmetic
+45/a/42,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/a/44,chain,out,out,intended,same output except process addresses in reference labels
+45/a/46,collate,out,out,intended,Perl breaks ties in mode using hash iteration order
+45/a/47,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/a/48,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/a/49,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/a/51,toptable,out+rc,out+rc,open bug,toptable -x with no operand prints usage instead of treating the option as a file
+45/a/52,chain,out+err,out+err,open bug,show-chain output differs when the chain contains a shell stage
+45/b/1,chain,out,match,fixed,matches on replay
+45/b/5,chain,out,out,intended,same output except process addresses in reference labels
+45/b/6,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/b/9,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/b/11,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/b/12,chain,out,match,fixed,matches on replay
+45/b/14,chain,out,out,intended,same output except process addresses in reference labels
+45/b/20,chain,out,out,intended,same output except process addresses in reference labels
+45/b/36,chain,out,out,intended,same output except process addresses in reference labels
+45/b/38,chain,out,out,intended,same output except process addresses in reference labels
+45/b/39,chain,out,out,intended,same output except process addresses in reference labels
+45/b/43,chain,out,out,intended,same output except process addresses in reference labels
+45/b/45,chain,out,match,fixed,matches on replay
+45/b/47,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/b/56,chain,out,out,intended,same output except process addresses in reference labels
+45/b/67,chain,out,out,intended,same output except process addresses in reference labels
+45/b/69,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/b/78,chain,out,out,intended,same output except process addresses in reference labels
+45/b/85,chain,out,out,intended,same output except process addresses in reference labels
+45/b/94,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/c/10,chain,out,out,intended,same output except process addresses in reference labels
+45/c/35,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/c/44,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/c/48,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/c/49,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/c/51,collate,out,out,intended,numeric and string operations on process-specific addresses
+45/c/56,collate,out+err,match,fixed,matches on replay
+45/c/58,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/c/59,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/d/1,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/d/4,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/d/7,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/d/8,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/d/9,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/d/10,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/d/11,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/d/18,fromcsv,out+err,out+err,intended,Unicode character semantics and UTF-8 output
+45/d/36,fromre,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/d/40,frommultire,out+rc,out+rc,open bug,frommultire with an unknown option prints usage instead of file diagnostics
+45/d/47,fromjsonarray,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/d/50,fromxml,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/d/54,totable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/d/55,xform,out+files+err,out+files+err,intended,"filenames are literal, avoiding implicit execution of pipe names or truncation by a greater-than prefix"
+45/d/63,tocsv,out,out,intended,same output except process addresses in reference labels
+45/d/64,tocsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/d/66,tocsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/d/72,toprettyprint,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/d/76,tognuplot,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/d/79,toptable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/d/82,expandjson,out+rc+err,out+rc+err,intended,expandjson is a TypeScript extension without a Perl counterpart
+45/d/83,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/d/88,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/e/16,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/e/17,chain,out,match,fixed,matches on replay
+45/e/18,chain,out,match,fixed,matches on replay
+45/e/20,chain,out+err,match,fixed,matches on replay
+45/e/28,chain,out+err,match,fixed,matches on replay
+45/e/40,chain,out,match,fixed,matches on replay
+45/e/46,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/e/47,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/e/48,eval,out,out,intended,same output except process addresses in reference labels
+45/e/49,xform,out,out,intended,preserve integral floating-point representation after arithmetic
+45/e/50,xform,out,out,intended,numeric and string operations on process-specific addresses
+45/e/52,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/e/55,xform,out,out,intended,numeric and string operations on process-specific addresses
+45/e/56,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/e/58,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/e/61,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/e/65,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/e/67,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/e/68,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/e/70,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/f/1,xform,out+rc+err,out+rc+err,intended,malformed UTF-8 stops the reader with status 2 even if the last stage succeeds
+45/f/2,sort,out+rc+err,out+rc+err,intended,malformed UTF-8 stops the reader with status 2 even if the last stage succeeds
+45/f/3,fromcsv,out+rc+err,out+rc+err,intended,malformed UTF-8 stops the reader with status 2 even if the last stage succeeds
+45/f/4,collate,out+rc+err,out+rc+err,intended,malformed UTF-8 stops the reader with status 2 even if the last stage succeeds
+45/f/5,SH,out+err,out+err,intended,malformed UTF-8 stops the reader with status 2 even if the last stage succeeds
+45/f/6,tojsonarray,out+rc+err,out+rc+err,intended,malformed UTF-8 stops the reader with status 2 even if the last stage succeeds
+45/f/7,fromre,out+rc+err,out+rc+err,intended,malformed UTF-8 stops the reader with status 2 even if the last stage succeeds
+45/f/8,xform,err,err,intended,valid UTF-8 output without a Perl wide character warning
+45/f/9,xform,out,out,intended,Unicode character semantics and UTF-8 output
+45/f/18,join,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/f/24,generate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/f/25,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/f/27,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/ka/3,chain,out,match,fixed,matches on replay
+45/ka/7,chain,out,match,fixed,matches on replay
+45/ka/9,chain,out,match,fixed,matches on replay
+45/ka/11,chain,out,match,fixed,matches on replay
+45/ka/14,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/ka/16,chain,out,match,fixed,matches on replay
+45/ka/21,chain,out,match,fixed,matches on replay
+45/ka/25,chain,out+rc+err,match,fixed,matches on replay
+45/ka/28,chain,out,match,fixed,matches on replay
+45/kb/1,chain,out,out,intended,same output except process addresses in reference labels
+45/kb/7,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/kb/8,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/kb/12,chain,out,match,fixed,matches on replay
+45/kb/22,chain,out,match,fixed,matches on replay
+45/kb/24,chain,out,match,fixed,matches on replay
+45/kb/25,chain,out,match,fixed,matches on replay
+45/kb/26,chain,out,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/kb/27,chain,out+err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/kb/29,chain,out+rc+err,match,fixed,matches on replay
+45/kb/32,chain,out+rc+err,match,fixed,matches on replay
+45/kb/33,chain,out+err,match,fixed,matches on replay
+45/kb/36,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/kc/2,chain,out,match,fixed,matches on replay
+45/kc/3,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+45/kc/5,chain,out,match,fixed,matches on replay
+45/kc/6,chain,out,out,intended,same output except process addresses in reference labels
+45/kc/8,chain,out,match,fixed,matches on replay
+45/kc/9,chain,out,match,fixed,matches on replay
+45/kc/13,chain,out,match,fixed,matches on replay
+45/kc/14,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
