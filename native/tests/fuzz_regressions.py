@@ -1934,6 +1934,46 @@ def cases(Case, tmp):
     ids = '{"id":"9007199254740993","ratio":0.25}\n{"id":"1234567890123456","ratio":1.5}\n'
     yield case(["grep", "{{ratio}} <= {{id}}"], ids, "review fifty two quoted identifiers")
     yield case(["xform", "{{z}} = 0.1 + {{id}}"], ids, "review fifty two quoted addition")
+    stages = ('{"g":"x","n":4,"t":1700000001,"h":{"x":1}}\n'
+              '{"g":"y","n":10,"t":1700000061,"h":{"x":2}}\n'
+              '{"g":"x","n":7,"t":1700000400,"h":{"x":1}}\n')
+    for i, stage in enumerate((
+        ["recs-normalizetime", "-k", "t", "-e", "-t", "60"],
+        ["recs-normalizetime", "-k", "t", "-e", "--thresh", "60"],
+        ["recs-flatten", "--sep", "_", "--1", "h"],
+        ["recs-flatten", "--2", "h", "|", "recs-sort", "-k", "h-x=n"],
+        ["recs-totable", "--spread", "--no-head"],
+        ["recs-tocsv", "--nohead", "-k", "g,n"],
+        ["recs-tohtml", "--nohead", "--k", "g"],
+        ["recs-delta", "--ke", "n"],
+        ["recs-multiplex", "--ke", "g", "recs-collate", "-a", "ct"],
+        ["recs-toptable", "--x", "g", "--y", "n", "--v", "t", "--rec"],
+        ["recs-grep", "{{n}} > 4", "|", "recs-normalizetime", "-k", "t", "-e", "-t", "60"],
+        ["recs-stream2table", "--fi", "g"],
+    )):
+        yield case(["chain", *stage], stages, f"review fifty three chain flags {i}")
+    yield case(["chain", "recs-fromcsv", "--head", "|", "recs-sort", "--k", "a"],
+               'a,b\n2,x\n1,y\n', "review fifty three source flags")
+    for i, stage in enumerate((
+        ["recs-collate", "--agg", "ct"], ["recs-sort", "--rev", "-k", "n=n"],
+        ["recs-topn", "--top", "1"], ["recs-flatten", "--1", "h"],
+        ["recs-normalizetime", "-k", "t", "-e", "-t", "60"],
+    )):
+        yield case(["multiplex", "-k", "g", *stage], stages, f"review fifty three child flags {i}")
+    # Mixed IV and NV extrema use float text when a comparison promotes
+    # the winning integer, even when it was seen first.
+    mixed = ('{"g":"p","v":1000000000000000000}\n{"g":"p","v":1e18}\n'
+             '{"g":"q","v":1e18}\n{"g":"q","v":1000000000000000000}\n')
+    yield case(["collate", "-k", "g", "-a", "max,v", "-a", "min,v", "-a", "recformax,v"],
+               mixed, "review fifty three mixed extrema")
+    yield case(["collate", "-k", "g", "--dla", "x=max(<<{{v}}>>)", "--dla", "n=min(<<{{v}}>>)"],
+               mixed, "review fifty three mixed valuations")
+    table = tmp / "mixed-extrema"
+    table.write_text('{"v":2e18,"matched":"yes"}\n')
+    yield case(["chain", "recs-collate", "-k", "g", "--dla", "v=max(<<{{v}} * 2>>)",
+                "|", "recs-join", "v", "v", str(table)], mixed, "review fifty three extremum join")
+    yield case(["chain", "recs-flatten", "-d", "1", "h", "|", "recs-collate", "-a", "ct"],
+               stages, "review fifty three ambiguous option file operands")
     yield case(["tocsv", "--nope"], pair, "review forty two csv unknown operand")
     yield case(["chain", "recs-stream2table", "--field", "kind", "|", "recs-xform", "{{x}}=$r->{a}; {{y}}={{kind}}"],
                '{"kind":"a","q":1}\n{"kind":"kinder","q":2}\n', "review forty two pivot key")

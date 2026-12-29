@@ -29,6 +29,12 @@ fn normal(args: &[String]) -> Option<Vec<String>> {
         .unwrap_or(&cmd[0])
         .to_owned();
     cmd[0] = name;
+    // Perl runs the same Getopt parser for standalone commands, each
+    // chain stage and each multiplex child. Normalize after removing
+    // the recs- prefix, before validating or extracting input files.
+    if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+        crate::arguments::normalize(&mut cmd);
+    }
     Some(cmd)
 }
 type Filename = Rc<RefCell<String>>;
@@ -743,23 +749,6 @@ fn plan_chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32
             continue;
         }
         let mut cmd = normal(stage).ok_or_else(invalid)?;
-        // Perl runs the same Getopt parser for each member of a chain.
-        if !ts
-            && matches!(
-                cmd[0].as_str(),
-                "collate"
-                    | "sort"
-                    | "topn"
-                    | "decollate"
-                    | "toprettyprint"
-                    | "fromdb"
-                    | "todb"
-                    | "togdgraph"
-                    | "tognuplot"
-            )
-        {
-            crate::arguments::normalize(&mut cmd);
-        }
         if !ts && matches!(cmd[0].as_str(), "decollate" | "collate") {
             if let Some(code) = crate::arguments::registry_error(&cmd[0], &cmd[1..])? {
                 // Chain catches an unknown aggregator during construction.
@@ -833,7 +822,7 @@ fn plan_chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32
             if let Some(paths) = paths {
                 cmd.truncate(cmd.len() - paths.len());
                 if !ts
-                    && matches!(cmd[0].as_str(), "sort" | "topn")
+                    && matches!(cmd[0].as_str(), "sort" | "topn" | "flatten")
                     && cmd.last().is_some_and(|s| s == "--")
                 {
                     cmd.pop();

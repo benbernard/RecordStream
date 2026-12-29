@@ -128,7 +128,14 @@ pub fn normalize(args: &mut Vec<String>) {
             if perl
                 && matches!(
                     cmd.as_str(),
-                    "sort" | "topn" | "totable" | "tocsv" | "toptable" | "frommultire" | "collate"
+                    "sort"
+                        | "topn"
+                        | "totable"
+                        | "tocsv"
+                        | "toptable"
+                        | "frommultire"
+                        | "collate"
+                        | "flatten"
                 )
                 && !matches!(key, "no-bucket" | "nobucket")
             {
@@ -394,6 +401,9 @@ pub fn usage_error(cmd: &str, flags: &[String]) -> Option<String> {
             "Must at least specify --topn <value>"
         }
         "xform" | "grep" | "eval" | "assert" if flags.is_empty() => "Missing expression.",
+        "stream2table" if value(&["-f", "--field"]).is_none() => {
+            "You must specify a --field option"
+        }
         "delta" if value(&["-k", "--key", "--keys"]).is_none() => "Must specify --key",
         "join" if flags.len() >= 3 => {
             let mut args = vec!["join".to_owned()];
@@ -583,11 +593,11 @@ pub(crate) fn multiplex_error(flags: &[String]) -> Option<i32> {
                 }
                 extra
             }
-            "sort" | "delta" | "xform" | "grep" | "assert" | "eval" | "annotate" => {
+            "sort" | "delta" | "topn" | "xform" | "grep" | "assert" | "eval" | "annotate" => {
                 let mut args = nested.to_vec();
                 args[0] = name.into();
                 normalize(&mut args);
-                if matches!(name, "sort" | "delta") {
+                if matches!(name, "sort" | "delta" | "topn") {
                     sources(&args).is_some_and(|(_, files, _)| !files.is_empty())
                 } else {
                     crate::snippets::Runner::stage_files(&args)
@@ -598,13 +608,6 @@ pub(crate) fn multiplex_error(flags: &[String]) -> Option<i32> {
         };
         if has_files
             || (nested[0] == "recs-chain" && nested.len() > 1)
-            || (nested[0] == "recs-topn"
-                && nested[1..].chunks(2).any(|pair| {
-                    !matches!(
-                        pair[0].as_str(),
-                        "--key" | "-k" | "--topn" | "-n" | "--delimiter"
-                    )
-                }))
             || (nested[0] == "recs-tocsv"
                 && nested[1..]
                     .iter()

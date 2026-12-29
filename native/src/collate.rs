@@ -1547,6 +1547,17 @@ impl Cell {
                     self.value.warn_numeric("numeric comparison");
                     x.warn_numeric("numeric comparison");
                 }
+                // A numeric comparison with a fraction or wide NV can
+                // add a floating representation to either operand. XS
+                // uses that spelling even if the old extremum wins.
+                let floating = |v: &Value| {
+                    v.wide_decimal()
+                        || matches!(v, Value::Number(Number::Float(f)) if f.fract() != 0. || f.abs() >= 9_007_199_254_740_992.)
+                };
+                let floating_comparison = compared
+                    && !record
+                    && (!*PURE || *crate::value::JSON_XS)
+                    && (floating(&self.value) || floating(&x));
                 // rec() denotes the same reference across all the field
                 // aggregators for this row. A clone's address changes as
                 // it moves into the cell. Order whole-record references
@@ -1575,7 +1586,19 @@ impl Cell {
                     }
                 }
                 if compared {
-                    promote(&mut self.value)
+                    promote(&mut self.value);
+                }
+                if let (true, Value::Number(Number::Int(i))) = (floating_comparison, &self.value) {
+                    // The existing integer string remains the key inside
+                    // a chain. Only public JSON uses the added NV, and
+                    // only when its 15-digit form is lossless.
+                    if i.unsigned_abs() >= 1_000_000_000_000_000
+                        && Number::decimal(&crate::value::decimal(*i as f64, true))
+                            .and_then(Number::integral)
+                            == Some(*i)
+                    {
+                        self.value = Value::Compared(*i);
+                    }
                 }
             }
             Array | Concat | Percentile | Percentiles => {
