@@ -57,3 +57,10 @@ for engine in engines:
         result = run(engine, args)
         assert "unpivot" in result.stdout, (engine, args, result)
     print("Passed", *engine)
+
+# Existing TypeScript snippets still skip rows on per-record exceptions.
+snippet = subprocess.run(["bin/recs", "grep", '{{name}}.startsWith("x")'],
+                         input=b'{"name":"xa"}\n{"id":2}\n{"name":"xb"}\n',
+                         env=dict(os.environ, RECS_RUNTIME=str(Path.cwd())), capture_output=True, timeout=30)
+assert snippet.returncode == 0 and [json.loads(line) for line in snippet.stdout.splitlines()] == [
+    {"name": "xa"}, {"name": "xb"}]

@@ -1,3 +1,4 @@
+import { FatalRecordError } from "../FatalRecordError.ts";
 import { deaggregatorRegistry, type Deaggregator } from "../Deaggregator.ts";
 import { Record } from "../Record.ts";
 
@@ -19,7 +20,7 @@ export class UnpivotDeaggregator implements Deaggregator {
 
   deaggregate(record: Record): Record[] {
     if (Object.hasOwn(record.dataRef(), "key") || Object.hasOwn(record.dataRef(), "value")) {
-      throw new Error("unpivot: record already contains key or value");
+      throw new FatalRecordError("unpivot: record already contains key or value");
     }
     const rows: Record[] = [];
     for (const key of this.fields) {
