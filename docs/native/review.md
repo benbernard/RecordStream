@@ -1219,6 +1219,48 @@ orders whole-record references by arrival. All 18 repeats now return the
 same intact last row for both fields. The choice of row can still differ
 from Perl. The unit test also checks that `min(rec())` selects the first row.
 
+### Twenty-fifth independent review
+
+A fresh reviewer tested
+[5b98c7a](https://github.com/benbernard/RecordStream/tree/5b98c7a8204d787f101abfdc750af20ec0595ddb)
+(SHA-256 `974f3e86e3240f28388ee888417d680a639c63e571b1c451eaf45b34d9557ade`).
+The reviewer ran 398 initial probes and 80 follow-ups using seed
+64391855968524. They observed 156 differences between Perl and Rust.
+Of these, 89 affected output, status or files and 67 affected stderr
+alone. TypeScript differed from Perl 437 times. The previous round's
+failing examples passed on fresh inputs, but related forms exposed
+**one high and three medium issues**.
+
+| Severity | Cases | Finding and change |
+|---|---:|---|
+| High | 13 | `<<m\|...>>` could lose the variable `m` inside a fold, subset, or field factory. A sum of 50 silently became zero. Bind the requested variables when initializing those operations and pass setup through to nested inputs. |
+| Medium | 1 | `decollate` rejected a split expression with a captured variable. Bind its input like a domain grouping key. |
+| Medium | 4 | Concatenation used the source text of `type_scalar("-")` as its delimiter. Percentile arguments also ignored the wrapper. Unwrap scalar parameters before interpreting them. |
+| Medium | 10 | Splitting, joining or editing encoded text before decoding it could turn Zoë into ZoÃ«. In byte-oriented encode/decode operations, use the scalar's low bytes when they form valid UTF-8. |
+| Medium | 3 | `--dlclumper` accepted `window(2)` but rejected `window(1+1)`, quoted sizes and setup variables. Evaluate the clumper expression at setup. |
+
+On [3ded2e2](https://github.com/benbernard/RecordStream/tree/3ded2e29fce40327cde5d95cb922ac8defb1e3ef)
+all 31 high and medium cases matched Perl on replay. So did two additional
+cases involving a quoted transform inside a factory and the numeric type
+of a selected field. A fold now preserves the floating-point type of an
+integral quotient when the selected encoder distinguishes it. A database
+alias had also masked a delimiter named `$d` in field factories.
+
+Of 85 open rows, 75 differ only in diagnostic text. Nine of those now
+reject bare `y` as Perl does. The other ten involve the order of groups
+selected by a regular expression, an invalid option, two bad callbacks,
+two empty key specifications, a byte substring that splits a character
+and two nested snippets that timed out in Perl. The two group-order
+cases remain open because testing two hash seeds did not prove the
+order unstable.
+
+The malformed input checks confirmed status 2. A streaming filter can
+already have written a prefix, and a JSON array can lack its closing
+bracket. A failed sort wrote no rows. Check pipeline statuses before
+using the output. The reviewer exercised SQLite but all four multiplex
+attempts failed in both engines. They did not test remote services,
+large inputs, performance or other operating systems.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -1235,9 +1277,9 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Reviews ten through twenty-four were replayed on `a4bb344`, `101edf1`,
+Reviews ten through twenty-five were replayed on `a4bb344`, `101edf1`,
 `72326c7`, `a592fda`, `78bd2a7`, `33aa15a`, `c30d2a6`, `a0248a8`, `14fec1b`,
-`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a` and `0836eab` respectively.
+`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab` and `3ded2e2` respectively.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -1268,6 +1310,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 22 | 6 | 75 | 122 |
 | 23 | 15 | 38 | 76 |
 | 24 | 19 | 64 | 79 |
+| 25 | 33 | 38 | 85 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes
