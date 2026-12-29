@@ -1395,3 +1395,97 @@ a:add d:del e:edit S:save f:fork b:forks i:input x:export u:undo ?:help   undo:2
 │... (57 total)                                                                │
 └──────────────────────────────────────────────────────────────────────────────┘
 a:add d:del e:edit S:save f:fork b:forks i:input x:export u:undo ?:help   undo:2
+
+T14  orders.csv · X Down Enter · xclip records bytes under a disposable HOME
+
+------- Down
+┌────────────────────────────────────────────────────────────────────────────────────────────┐
+│ recs fromcsv --header [2]                                                                  │
+└────────────────────────────────────────────────────────────────────────────────────────────┘
+┌────────────────────────────────────────────────────────────────────────────────────────────┐
+│Inspector: fromcsv (2 records, cached just now)                                             │
+│#   name   price                                                                            │
+│  1 東京     10                                                                             │
+│  2 Paris  3                                                                                │
+└────────────────────────────────────────────────────────────────────────────────────────────┘
+a:add d:del e:edit S:save f:fork b:forks i:input x:export u:undo ?:help q:quit          undo:2
+┌────────────────────────────────────────────────┐
+│                                                │
+│ Export Pipeline                   [Esc] cancel │
+│                                                │
+│   Pipe script                                  │
+│     Multi-line shell script with | piping      │
+│ (copied to clipboard)                          │
+│ > Chain command                                │
+│     Single-line recs chain command (copied to  │
+│ clipboard)                                     │
+│   Save to file                                 │
+│     Write executable pipe script to a file     │
+│                                                │
+│ ↑↓:navigate  Enter:select  Esc:cancel          │
+│                                                │
+└────────────────────────────────────────────────┘
+
+------- Enter
+recs explorer                                       input:orders.csv (2 rec)   fork:main   [?]
+┌────────────────────────────────────────────────────────────────────────────────────────────┐
+│ recs fromcsv --header [2]                                                                  │
+└────────────────────────────────────────────────────────────────────────────────────────────┘
+┌────────────────────────────────────────────────────────────────────────────────────────────┐
+│Inspector: fromcsv (2 records, cached just now)                                             │
+│#   name   price                                                                            │
+│  1 東京     10                                                                             │
+│  2 Paris  3                                                                                │
+└────────────────────────────────────────────────────────────────────────────────────────────┘
+Copied chain command!                                                                   undo:2
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Clipboard bytes
+recs chain fromcsv --header
+
+T14  events.jsonl · x · xclip records bytes under a disposable HOME
+
+------- x
+recs explorer                                             input:events.jsonl   fork:main   [?]
+┌────────────────────────────────────────────────────────────────────────────────────────────┐
+│ (empty pipeline — press a to add a stage)                                                  │
+└────────────────────────────────────────────────────────────────────────────────────────────┘
+┌────────────────────────────────────────────────────────────────────────────────────────────┐
+│Inspector: (select a stage)                                                                 │
+│Select a stage to inspect its output                                                        │
+└────────────────────────────────────────────────────────────────────────────────────────────┘
+Copied pipe script!                                                                     undo:1
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Clipboard bytes
+#!/usr/bin/env bash

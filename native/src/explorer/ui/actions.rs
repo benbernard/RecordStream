@@ -708,7 +708,7 @@ impl View {
                 let new = if left {
                     self.pan().saturating_sub(step)
                 } else {
-                    (self.pan() + step).min(self.max_pan())
+                    self.pan().saturating_add(step)
                 };
                 self.s["inspector"]["horizontalOffset"] = new.into();
                 self.dirty = true;

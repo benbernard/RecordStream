@@ -57,7 +57,7 @@ Press `Enter` on a row to explore the full record. Fold nested arrays or objects
 
 In a table, use `l` to highlight the first column or `h` for the last. `g` prepares a filter on the selected row’s value. `s` prepares a sort. `c` prepares a `collate` with a count. You can adjust any of these drafts before applying it.
 
-Quick filters run natively. Simple values use `grep --lang fast`. Objects, arrays and literal field names the expression parser cannot represent use `explorer --match-json KEY JSON`. This is a streaming filter, so exporting a filter such as `recs explorer --match-json 'a/b' '[1,2]'` does not start another terminal UI. It looks for a field named `a/b` containing the array `[1,2]`.
+Quick filters run natively. Simple values use `grep --lang fast`. Objects, arrays, fields with mixed string and non-string values and literal field names the expression parser cannot represent use `explorer --match-json KEY JSON`. This is a streaming filter, so exporting a filter such as `recs explorer --match-json 'a/b' '[1,2]'` does not start another terminal UI. It looks for a field named `a/b` containing the array `[1,2]`.
 
 `F` opens Field Spotlight. It counts values across the whole stage, including rows outside the viewport. It reports frequencies, percentages and, for numeric values, minimum, mean and maximum. Select a value to filter, or sort or group by the field.
 

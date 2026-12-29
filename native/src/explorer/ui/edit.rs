@@ -355,12 +355,21 @@ impl View {
                 vec!["-k".to_owned(), field, "-a".into(), "count".into()],
             ),
             _ => {
+                // Spotlight counts JSON types separately. A string comparison
+                // alone would merge true with "true", or 42 with "42".
+                let types = list(&self.meta()["schema"])
+                    .iter()
+                    .find(|v| v["name"] == field)
+                    .map(|v| list(&v["types"]))
+                    .unwrap_or_default();
+                let ambiguous = types.len() > 1 && types.iter().any(|t| t == "string");
                 let expr = if value.is_null() {
                     format!("!defined({{{{{field}}}}})")
                 } else {
                     format!("{{{{{field}}}}} eq {}", json!(inspect::display(&value)))
                 };
                 if !field.contains(['/', '{', '}'])
+                    && !ambiguous
                     && !value.is_object()
                     && !value.is_array()
                     && crate::expr::Expr::parse(&expr, true).is_some()

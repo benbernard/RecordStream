@@ -301,19 +301,10 @@ impl View {
         }
         lines
     }
-    fn body(&self, w: usize, h: usize) -> Vec<String> {
-        if self.mode() == "table" {
-            return self.table(w, h);
-        }
+    fn text_lines(&self, h: usize) -> Vec<String> {
         let mut result = Vec::new();
-        let mut push = |s: &str| {
-            result.push(format!(
-                " {}",
-                slice(&clean(s), self.pan(), w.saturating_sub(1))
-            ))
-        };
         if self.mode() == "schema" {
-            push("Field             Filled  Types · Sample");
+            result.push("Field             Filled  Types · Sample".to_owned());
             for field in list(&self.meta()["schema"])
                 .iter()
                 .skip(self.row())
@@ -330,7 +321,7 @@ impl View {
                     .map(text)
                     .collect::<Vec<_>>()
                     .join(", ");
-                push(&format!(
+                result.push(format!(
                     "{} {:>3}%    {types} · {samples}",
                     pad(name, width(name).max(17)),
                     field["populatedPct"]
@@ -338,61 +329,63 @@ impl View {
             }
             return result;
         }
-        for i in self.row()..self.row() + h {
+        for i in self.row()..self.row().saturating_add(h) {
             let Some(row) = self.page.get(i) else {
                 break;
             };
             if self.mode() == "prettyprint" {
                 let value = serde_json::to_string_pretty(row).unwrap_or_default();
                 let start = if i == self.row() { self.line() } else { 0 };
-                for line in value.lines().skip(start).take(h) {
-                    push(line)
-                }
+                result.extend(
+                    value
+                        .lines()
+                        .skip(start)
+                        .take(h - result.len())
+                        .map(str::to_owned),
+                );
             } else if self.mode() == "json" {
-                push(&row.to_string())
+                result.push(row.to_string())
             } else {
-                push(text(row))
+                result.push(text(row).to_owned())
+            }
+            if result.len() >= h {
+                break;
             }
         }
-        result.truncate(h);
         result
     }
-    pub(super) fn max_pan(&self) -> usize {
-        let widest = match self.mode() {
-            "table" => inspect::widths(
+    fn body(&self, w: usize, h: usize) -> Vec<String> {
+        if self.mode() == "table" {
+            return self.table(w, h);
+        }
+        self.text_lines(h)
+            .iter()
+            .map(|s| format!(" {}", slice(&clean(s), self.pan(), w.saturating_sub(1))))
+            .collect()
+    }
+    fn max_pan(&self) -> usize {
+        let w = self.width.saturating_sub(self.left_width() + 1);
+        if self.mode() == "table" {
+            if self.field().is_some() {
+                return 0;
+            }
+            let widest: usize = inspect::widths(
                 list(&self.meta()["fieldNames"]),
                 &self.page.rows[..self.page.rows.len().min(64)],
             )
             .into_iter()
             .map(|v| v + 3)
-            .sum(),
-            "schema" => list(&self.meta()["schema"])
-                .iter()
-                .map(|f| width(&f.to_string()))
-                .max()
-                .unwrap_or_default(),
-            _ => self
-                .page
-                .rows
-                .iter()
-                .map(|row| {
-                    if self.mode() == "prettyprint" {
-                        serde_json::to_string_pretty(row)
-                            .unwrap_or_default()
-                            .lines()
-                            .map(width)
-                            .max()
-                            .unwrap_or_default()
-                    } else if self.mode() == "json" {
-                        width(&row.to_string())
-                    } else {
-                        width(&clean(text(row)))
-                    }
-                })
-                .max()
-                .unwrap_or_default(),
-        };
-        widest.saturating_sub(self.width.saturating_sub(self.left_width() + 11))
+            .sum();
+            let digits = self.count().to_string().len().max(2);
+            return widest.saturating_sub(w.saturating_sub(digits + 4) + 2);
+        }
+        let tab = usize::from(self.s["forks"].as_object().is_some_and(|f| f.len() > 1));
+        self.text_lines(self.height.saturating_sub(5 + tab))
+            .iter()
+            .map(|line| width(&clean(line)))
+            .max()
+            .unwrap_or_default()
+            .saturating_sub(w.saturating_sub(1))
     }
 
     fn main_rows(&self, w: usize, h: usize) -> Vec<String> {
@@ -662,7 +655,7 @@ impl View {
         lines
     }
 
-    fn modal_lines(&self, w: usize, h: usize) -> Vec<String> {
+    fn modal_lines(&mut self, w: usize, h: usize) -> Vec<String> {
         let mut lines = vec![self.title(w)];
         let mut options = vec![];
         let selected = self.selected;
@@ -723,8 +716,8 @@ impl View {
                         let label = m["name"].as_str().unwrap_or(text(&m["sessionId"]));
                         options.push(format!(
                             "{}  {}  {}  {}",
-                            pad(label, 17),
-                            pad(path, 16),
+                            pad(label, width(label).max(17)),
+                            pad(path, width(path).max(16)),
                             pad(&age(m), 10),
                             text(&m["pipelineSummary"])
                         ));
@@ -757,10 +750,11 @@ impl View {
                     for (id, v) in self.s[map].as_object().unwrap() {
                         let mark = if self.s[key] == *id { "*" } else { " " };
                         let label = if forks {
+                            let count = list(&v["stageIds"]).len();
                             format!(
-                                "{}   {} stages",
+                                "{}   {count} stage{}",
                                 text(&v["name"]),
-                                list(&v["stageIds"]).len()
+                                if count == 1 { "" } else { "s" }
                             )
                         } else {
                             format!("{}   {}", text(&v["label"]), text(&v["source"]["path"]))
@@ -833,6 +827,12 @@ impl View {
                     lines.push("─".repeat(w));
                     match command::export(&self.s, if selected == 1 { "chain" } else { "script" }) {
                         Ok(script) => {
+                            let widest = script
+                                .lines()
+                                .map(|s| width(&clean(s)))
+                                .max()
+                                .unwrap_or_default();
+                            self.modal_pan = self.modal_pan.min(widest.saturating_sub(w - 1));
                             let available = h.saturating_sub(lines.len() + 2).max(1);
                             let start = self
                                 .export_top
@@ -851,8 +851,9 @@ impl View {
                     let items = list(&stats["items"]);
                     let total = num(&stats["total"]);
                     lines.push(format!(
-                        " Field Spotlight · {}   {total} records · {} unique",
+                        " Field Spotlight · {}   {total} record{} · {} unique",
                         self.field().unwrap_or_default(),
+                        if total == 1 { "" } else { "s" },
                         items.len()
                     ));
                     if num(&stats["numeric"]) > 0 {
@@ -869,6 +870,16 @@ impl View {
                     let available = h.saturating_sub(lines.len() + 3);
                     let start = window(selected, items.len(), available);
                     let val_width = (w / 2).max(12);
+                    if self.modal_pan > 0 {
+                        let widest = items
+                            .iter()
+                            .skip(start)
+                            .take(available)
+                            .map(|p| width(&p[0].to_string()))
+                            .max()
+                            .unwrap_or_default();
+                        self.modal_pan = self.modal_pan.min(widest.saturating_sub(val_width));
+                    }
                     lines.push(format!("    {}  Count        %", pad("Value", val_width)));
                     for (i, pair) in items.iter().enumerate().skip(start).take(available) {
                         let value = pair[0].to_string();
@@ -889,6 +900,16 @@ impl View {
         }
         let available = h.saturating_sub(lines.len() + 2);
         let start = window(selected, options.len(), available);
+        if self.modal_pan > 0 && !options.is_empty() {
+            let widest = options
+                .iter()
+                .skip(start)
+                .take(available)
+                .map(|o| width(&clean(o)))
+                .max()
+                .unwrap_or_default();
+            self.modal_pan = self.modal_pan.min(widest.saturating_sub(w - 4));
+        }
         for (i, item) in options.iter().enumerate().skip(start).take(available) {
             lines.push(format!(
                 " {} {}",
@@ -925,7 +946,14 @@ impl View {
             _ => " ↑/↓ choose   Enter confirm   Esc back",
         }
     }
-    pub(super) fn rows(&self, w: usize, h: usize) -> Vec<String> {
+    pub(super) fn rows(&mut self, w: usize, h: usize) -> Vec<String> {
+        if self.modal == Main && self.pan() > 0 {
+            let limit = self.max_pan();
+            if self.pan() > limit {
+                self.s["inspector"]["horizontalOffset"] = limit.into();
+                self.dirty = true;
+            }
+        }
         let mut lines = if self.modal == Main {
             self.main_rows(w, h)
         } else {

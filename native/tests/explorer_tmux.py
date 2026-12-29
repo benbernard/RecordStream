@@ -1462,6 +1462,58 @@ class Explorer(unittest.TestCase):
         self.see("capture", "saved records", "5 lines", "東京", "Paris")
         self.compare_exports()
 
+    def test_spotlight_keeps_scalar_types(self):
+        rows = [{"active": True, "id": "first"}, {"active": "true", "id": "string"},
+                {"active": True, "id": "second"}]
+        (self.d / "flags.jsonl").write_text(jsonlines(rows))
+        self.start("flags.jsonl", env=dict(PATH=str(self.d)))
+        self.see("source", "3 records", "string")
+        self.keys("Tab", "l", "F")
+        self.see("frequency", "true.*66.7%", '"true".*33.3%')
+        self.keys("Enter")
+        self.see("bool-draft", "Output preview · 2 rows")
+        self.keys("Enter")
+        self.see("bool-only", "2 records", "first", "second", absent=("string",))
+        self.compare_exports(chain=False)
+        self.keys("u")
+        self.see("reset", "empty pipeline", "3 records", "string")
+        self.keys("Tab", "j", "l", "g", "Enter")
+        self.see("string-only", r"1 record\b", "string", absent=("first", "second"))
+        self.compare_exports(chain=False)
+
+    def test_pan_stops_at_edge(self):
+        row = {f"key-{i}": f"{i} units" for i in range(15)}
+        (self.d / "wide.jsonl").write_text(jsonlines([row]))
+        self.start("wide.jsonl")
+        self.see("first", "0 units")
+        self.keys("Tab", "h")
+        self.see("highlight", "Column key-14", "14 units")
+        self.keys(*(["]"] * 8))
+        self.see("still-visible", "Column key-14", "14 units")
+        self.keys("Escape", "Home", *(["]"] * 25))
+        self.see("right-limit", r"x\+[1-9]", "14 units")
+        self.resize(260, 40)
+        self.see("wider", r"x\+0", "0 units", "14 units")
+        self.resize(80, 24)
+        self.see("restored", r"x\+0", "0 units", absent=("14 units",))
+        self.keys("Enter", *(["]"] * 12))
+        self.see("short-values", "Record #1", "14 units")
+
+    def test_picker_long_names(self):
+        self.csv()
+        name = "quarterly acquisition numbers from all stores with a long name - final"
+        self.keys("S", name, "Enter")
+        self.see("name", "quarterly")
+        self.quit()
+        self.start()
+        self.see("recent", "quarterly")
+        self.keys(*(["]"] * 12))
+        self.see("pan", "final", "fromcsv")
+        self.keys("Enter")
+        self.see("resume", "quarterly", "東京", "Paris")
+        self.keys("b")
+        self.see("single", r"main\s+1 stage\b")
+
 
 if __name__ == "__main__":
     tests = unittest.TestSuite(Explorer(n) for n in unittest.defaultTestLoader.getTestCaseNames(Explorer)

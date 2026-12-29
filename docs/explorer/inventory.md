@@ -59,7 +59,7 @@ See the [verification guide](testing.md) for a regression test index and deliber
 | `F` Field Spotlight, frequencies, percentages, numeric statistics, ↑/↓ or `k j`, Enter filter, `s c` sort/group, Esc | Broken T13, first 20 only | Broken N11, list of raw values |
 | Enter opens tree, ↑/↓ or `k j` fields, ←/→ or `h l` records, Space expand, `y` copy, `q`/Esc close | Present | Broken N10, Enter folds, missing record keys, Space and `q` |
 | `x` multi-line script, `c` one-liner unless grouping, `X` picker, ↑/↓ or `k j`, Enter copy script/chain or save file, Esc | Broken T14 | Broken N9, N12, also supports cycling `x X` in picker |
-| Clipboard request and fallback | Present, terminal dependent | Present OSC 52, missing helper fallback, has save-to-file |
+| Clipboard request and fallback | Present for platform helper, missing the commented fallback | Present OSC 52, missing helper fallback, has save-to-file |
 | `v` open JSONL in `$EDITOR`, return and clean up | Broken T15 | Broken N13 |
 
 ## Line editing
@@ -92,7 +92,7 @@ Build with `bun install --frozen-lockfile --ignore-scripts && bun run build`. Ru
 | T11 | Press `f` on the reader, add `sort -k name`, then `b k Enter` | Empty fork with previous output still visible. Sort fails on raw CSV. Returning to main loses the cursor and leaves the other fork's error. |
 | T12 | On `orders.csv`, Tab, `j`, Enter | Detail still opens record 1. The inspector does not handle the scroll keys in Help. |
 | T13 | Tab, `l g`, Enter. Repeat from reader with `l F` then Enter. Try `l c` and confirm | Grep uses an expression rejected by JS. Collate uses `count,countAll` which takes one argument too many. The Spotlight actions reuse these defaults. |
-| T14 | On a file pipeline choose `X` then chain. In a record-only session with no stages export the script | Chain omits the input. The empty pipeline exports only a shebang. Verified in the serializer. |
+| T14 | On a file pipeline choose `X` then chain. In a record-only session with no stages export the script | Chain omits the input. The empty pipeline exports only a shebang. Captured both via a temporary `xclip` helper. |
 | T15 | With `EDITOR=/bin/true` press `v` on the CSV stage | The process exits instead of returning to the same view. |
 
 **Could not reproduce** a general inability to insert in the middle or to change existing arguments. With the modal settled, inserting `sort -k name` between `fromcsv` and `totable` correctly put Paris first. Tree navigation with Right also worked. No more specific historical failure list was supplied. The audit does not count guesses about those failures as reproductions.

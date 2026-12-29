@@ -36,7 +36,7 @@ With **pipeline focus**, press `k`, `h`, `↑` or `←` for the previous stage a
 | `PgDn` / `PgUp`, `Home` / `End` | Scroll a page or go to the beginning / end |
 | `t` | Cycle table → prettyprint → JSON → schema. Rendered text stays in text mode |
 | `h` / `l`, `←` / `→` | Highlight table columns or pan other views. From no highlight, `h` chooses the last column and `l` the first |
-| `[` / `]` | Pan left / right, including in wide tables |
+| `[` / `]` | Pan left / right. With a table column highlighted, use `h` / `l` or clear the selection first |
 | `Enter` | Inspect the current record or text line in detail |
 | `Esc` | Clear the column selection, then return to the pipeline |
 
