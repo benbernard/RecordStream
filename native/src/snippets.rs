@@ -947,7 +947,9 @@ impl Runner {
         out: &mut impl Write,
     ) -> io::Result<i32> {
         let o = &self.options;
-        if phase == "code" {
+        // TS counts input records. Perl counts snippet executions, so a
+        // cached annotation must not advance its $line.
+        if phase == "code" && o.typescript {
             self.line += 1;
         }
         let mut group = vec![];
@@ -993,6 +995,9 @@ impl Runner {
                 emit(out, &result, filename, &o.filename)?;
                 return Ok(0);
             }
+        }
+        if phase == "code" && !o.typescript {
+            self.line += 1;
         }
         let mut context = Row::from([
             ("filename".into(), filename.into()),

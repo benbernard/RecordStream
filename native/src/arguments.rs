@@ -130,6 +130,9 @@ pub fn normalize(args: &mut Vec<String>) {
         if perl
             && value.is_none()
             && n > it.len()
+            // A partially supplied multi-argument option reaches the
+            // operation with missing operands. A bare flag remains a file.
+            && (n == 1 || it.len() == 0)
             && matches!(
                 cmd.as_str(),
                 "sort"

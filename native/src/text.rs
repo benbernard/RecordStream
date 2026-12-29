@@ -413,6 +413,9 @@ impl Pretty {
 }
 fn pretty(args: &[String]) -> Option<Operation> {
     let (mut limit, mut fields, mut align) = (i64::MAX, vec![], false);
+    // Perl stores the signed printf width between records. A negative
+    // width is replaced by the next key, even if that key is shorter.
+    let mut negative_width = false;
     let mut fmt = Pretty {
         width: 0,
         left: false,
@@ -470,9 +473,16 @@ fn pretty(args: &[String]) -> Option<Operation> {
             }
         }
         if align {
+            if negative_width && !names.is_empty() {
+                fmt.width = 0;
+                negative_width = false;
+            }
             fmt.width = fmt
                 .width
                 .max(names.iter().map(|k| k.width()).max().unwrap_or(0));
+            if fmt.left && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+                negative_width = !negative_width && fmt.width != 0;
+            }
         }
         writeln!(out, "{:-<70}", "").ok()?;
         for k in &names {

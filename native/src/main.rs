@@ -378,6 +378,8 @@ fn main() {
             if e.to_string()
                 .starts_with("Can't use an undefined value as an ARRAY reference")
                 || e.to_string().starts_with("Not an ARRAY reference")
+                || e.to_string().starts_with("Not a HASH reference")
+                || e.to_string().starts_with("Can't use string (")
                 || e.to_string().starts_with("Cannot select non-numeric index")
                 || e.to_string().starts_with("Cannot look for ")
                 || e.to_string().starts_with("Illegal division by zero") =>

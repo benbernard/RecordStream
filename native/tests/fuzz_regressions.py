@@ -250,6 +250,21 @@ def cases(Case, tmp):
         for code in ('{{o}}=sprintf("%s",{{n}})', '{{o}}={{n}}'):
             yield case(["annotate", "-k", key, code], data,
                        f"annotation group identity {key} {code}")
+    yield case(["annotate", "-k", "g", '{{out/p}}=join "-",{{n}},$line'],
+               '{"g":"a","n":1}\n{"g":"a","n":2}\n{"g":"b","n":3}\n',
+               "review six annotation execution index")
+    for alignment in ["l", "left", "right"]:
+        yield case(["toprettyprint", "--aligned", alignment],
+                   '{"longer":1,"a":2}\n{"x":1,"ab":2}\n{}\n{"x":3}\n',
+                   "review six changing key widths " + alignment)
+    for flag in ["--ii-agg", "--mr-agg"]:
+        for count in range(1, 4):
+            yield case(["collate", flag] + ["x", "0", "$a+1"][:count], pair,
+                       f"review six partial {flag} {count}")
+    yield case(["collate", "--ii-agg", "x", "0", "$a+{{net/rx}}", "$a"],
+               '{"net":{"rx":1}}\n{"net":"down"}\n', "review six nested fold")
+    yield case(["chain", "recs-grep", "1", "|", "recs-collate", "-a", "ct:first,t:last,t"],
+               pair, "review six invalid nested stage")
     segments = '{"i":1,"b":1,"e":1}\n{"i":2,"b":0,"e":0}\n{"i":3,"b":1,"e":1}\n'
     segment = ["recs-substream", "-b", "{{b}}", "-e", "{{e}}"]
     yield case(["multiplex", "-k", "g", *segment],

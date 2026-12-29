@@ -448,6 +448,11 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
                 parsed = Stage::parse(&cmd);
             }
         }
+        if parsed.is_none() && !ts {
+            eprintln!("recs: invalid arguments for {name}");
+            crate::help::show(&["chain".into(), "--help".into()])?;
+            return Ok(1);
+        }
         stages.push(parsed.ok_or_else(invalid)?);
     }
     if dry {
