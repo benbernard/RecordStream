@@ -33,6 +33,7 @@ fn normal(args: &[String]) -> Option<Vec<String>> {
 pub enum Stage {
     Ordered(Operation),
     Bulk(Box<Bulk>),
+    Deferred(Box<Bulk>, SpooledTempFile),
     Script(Box<Runner>),
     Program(Vec<String>, File),
 }
@@ -62,6 +63,10 @@ impl Stage {
                 };
             }
             Self::Bulk(b) => b.push(line, out),
+            Self::Deferred(_, input) => {
+                input.write_all(line)?;
+                writeln!(input)
+            }
             Self::Script(r) => r.push(
                 decode(line, false)
                     .ok_or_else(|| crate::status_error(crate::json::invalid(line, false)))?,
@@ -84,6 +89,17 @@ impl Stage {
                 }
             }
             Self::Bulk(b) => return b.finish(out).map(|()| 0),
+            Self::Deferred(mut b, mut input) => {
+                input.rewind()?;
+                let mut reader = BufReader::new(input);
+                let mut line = Vec::new();
+                while reader.read_until(b'\n', &mut line)? != 0 {
+                    line.pop();
+                    crate::json::internal_input(true, || b.push(&line, &mut buf))?;
+                    line.clear();
+                }
+                return b.finish(out).map(|()| 0);
+            }
             Self::Script(mut r) => {
                 r.finish(&mut buf)?;
                 status = r.exit_code();
@@ -556,7 +572,18 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
             crate::help::show(&["chain".into(), "--help".into()])?;
             return Ok(1);
         }
-        stages.push(parsed.ok_or_else(invalid)?);
+        let stage = parsed.ok_or_else(invalid)?;
+        // Perl's sort and table readers first access fields at stream
+        // end. An upstream conditional may bind a name on the last row.
+        // Preserve internal frames in a bounded spool only when a
+        // preceding in-process stage can still affect those bindings.
+        let defer = !ts
+            && !matches!(stages.last(), None | Some(Stage::Program(..)))
+            && matches!(cmd[0].as_str(), "sort" | "totable");
+        stages.push(match stage {
+            Stage::Bulk(op) if defer => Stage::Deferred(op, spooled_tempfile(SPOOL)),
+            stage => stage,
+        });
     }
     if dry {
         return Ok(0);

@@ -490,6 +490,7 @@ pub struct Evaluator {
     stages: Vec<Option<crate::pipeline::Stage>>,
     keys: Vec<String>,
     bound: bool,
+    chain_size: Option<usize>,
     language: Language,
 }
 impl Drop for Evaluator {
@@ -521,6 +522,7 @@ impl Evaluator {
             stages: vec![],
             keys: vec![],
             bound: false,
+            chain_size: None,
             language: o.language,
         };
         if o.language == Language::Javascript {
@@ -658,13 +660,17 @@ impl Evaluator {
                 }
                 paths.push(Value::Array(parts));
             }
-            if self.language == Language::Perl {
-                if let Some(bindings) = crate::expr::chain_bindings() {
-                    context.insert("chain_keys".into(), bindings.into());
-                }
-            }
             context.insert("paths".into(), Value::Array(paths));
             self.bound = phase == "code";
+        }
+        // A later stage can bind a name while this snippet skips a
+        // conditional branch. Refresh before its next call. The shared
+        // map grows monotonically within one in-process pipeline.
+        if self.language == Language::Perl {
+            if let Some(bindings) = crate::expr::chain_bindings(self.chain_size) {
+                self.chain_size = Some(bindings.len());
+                context.insert("chain_keys".into(), bindings.into());
+            }
         }
         context.insert("phase".into(), phase.into());
         context.insert("r".into(), row.clone().into());

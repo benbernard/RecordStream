@@ -1556,6 +1556,7 @@ impl Aggregate {
                             crate::groups::available(&spec, &record)?
                         };
                         for name in fields.into_iter().rev() {
+                            crate::expr::bind_chain_key(&name, &name);
                             let name = crate::expr::chain_alias(&name).unwrap_or(name);
                             crate::groups::check_index(&name, row)?;
                             self.levels.push(Level::Key {

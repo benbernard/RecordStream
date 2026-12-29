@@ -1120,9 +1120,12 @@ pub fn bind_chain_key(key: &str, name: &str) {
     });
 }
 
-pub fn chain_bindings() -> Option<Row> {
+pub fn chain_bindings(previous_size: Option<usize>) -> Option<Row> {
     CHAIN_KEYS.with_borrow(|keys| {
         let keys = keys.as_ref()?;
+        if previous_size == Some(keys.len()) {
+            return None;
+        }
         Some(
             keys.iter()
                 .map(|(k, v)| (k.clone(), v.clone().into()))

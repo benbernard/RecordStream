@@ -30,7 +30,7 @@ impl Table {
         let mut probe = std::borrow::Cow::Borrowed(row);
         for pattern in &mut self.patterns {
             if let Some(k) = pattern.strip_prefix('@') {
-                *pattern = crate::expr::fuzzy_name(&probe, k);
+                *pattern = crate::expr::fuzzy(&probe, k);
                 if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
                     crate::expr::path_mut(probe.to_mut(), pattern);
                 }

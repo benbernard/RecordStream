@@ -399,6 +399,25 @@ def cases(Case, tmp):
                  ["toprettyprint", "--1", "--nested", "-k", "a"],
                  ["frommultire", "--start", "m=(.*)", "--re", "s=(.*)"]]:
         yield case(args, pair, "review ten positional operand " + args[0])
+    delayed = ('{"id":1,"mem_used":50}\n{"id":2,"mem_used":10}\n'
+               '{"id":3,"mem_used":70,"mem":4}\n{"id":4,"mem_used":20,"mem":6}\n')
+    for n, parent in enumerate([
+        ["recs-xform", "{{zz}}={{mem}} if {{id}}>2"],
+        ["recs-grep", "{{id}}<3 || {{mem}}>5"],
+        ["recs-grep", "{{id}}==1 || {{mem}}"],
+    ]):
+        for j, child in enumerate([
+            ["recs-xform", "{{yy}}={{mem}}"],
+            ["recs-xform", "my $v={{mem}}; {{yy}}=$v"],
+            ["recs-sort", "-k", "mem=n"],
+            ["recs-collate", "-k", "mem", "-a", "ct"],
+            ["recs-tocsv", "-k", "id,mem"],
+            ["recs-totable", "-k", "id,@mem"],
+            ["recs-topn", "-n", "3", "-k", "@mem"],
+            ["recs-delta", "-k", "@mem"],
+        ]):
+            yield case(["chain", *parent, "|", *child], delayed,
+                       f"review eleven delayed binding {n} {j}")
     skipped = ('{"id":1,"error_count":7}\n{"id":2,"error_count":0,"error":9}\n'
                '{"id":3,"error_count":0}\n{"id":4,"error_count":1,"error":8}\n')
     for n, args in enumerate([

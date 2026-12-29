@@ -300,6 +300,11 @@ fn output(args: &[String]) -> Option<Operation> {
                     }
                 };
             }
+            // CSV reads the selected columns while the first record is
+            // still passing through the chain, even if a cell is undef.
+            for name in &fields {
+                crate::expr::bind_chain_key(name, name);
+            }
             first = false;
         }
         let delim = sep.encode_utf8(&mut [0; 4]).as_bytes().to_owned();
