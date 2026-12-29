@@ -128,6 +128,18 @@ fn literal(text: &str, depth: usize) -> bool {
 // the domain-language compiler. Decode that layer exactly once, at
 // the command boundary, before recursively parsing nested aggregates.
 pub(crate) fn unescape_snippets(source: &str) -> Cow<'_, str> {
+    // The real Perl program ends at these statement markers. Trim
+    // before wrapping the expression in a subroutine, or the marker
+    // would also discard the wrapper's closing brace.
+    let mut source = source;
+    if source.contains("__END__") || source.contains("__DATA__") {
+        for stmt in crate::collate::split_terms(source, ';') {
+            if matches!(stmt.split_whitespace().next(), Some("__END__" | "__DATA__")) {
+                source = &source[..stmt.as_ptr() as usize - source.as_ptr() as usize];
+                break;
+            }
+        }
+    }
     static QUOTED: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?s)<<.*?>>|\bsnip\(\s*'(?:\\.|[^'\\])*'\s*\)").unwrap());
     if !source.contains(r"\\") && !source.contains(r"\'") {
@@ -304,6 +316,10 @@ pub(crate) fn deferred_plan(body: &str) -> Option<String> {
         || outside.starts_with(['(', '['])
         || outside.starts_with("return ")
         || outside.starts_with("do ")
+        || outside.starts_with("if ")
+        || outside.starts_with("if(")
+        || outside.starts_with("unless ")
+        || outside.starts_with("unless(")
         || outside.contains("//")
         || outside.contains("||")
         || outside.contains('?')

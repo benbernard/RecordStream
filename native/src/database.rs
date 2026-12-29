@@ -222,7 +222,10 @@ impl Database {
         }
         if !insert && d.sql.is_none() {
             if !has_table && !d.easy {
-                return None;
+                // The legacy driver opens an explicit database before
+                // fromdb checks for a missing operation. Never treat the
+                // remaining arguments as an insert or as SQL.
+                return (!ts && has_path && d.driver == "sqlite").then_some(d);
             }
             let table = d
                 .table
@@ -354,7 +357,16 @@ impl Database {
         let sql = format!("{prefix} ({params})");
         (prefix, sql)
     }
-    pub fn run(self, _args: &[String], out: &mut impl Write) -> io::Result<i32> {
+    pub fn run(self, args: &[String], out: &mut impl Write) -> io::Result<i32> {
+        if args[0] == "fromdb" && self.sql.is_none() {
+            if let Err(error) = Connection::open(&self.path) {
+                eprintln!("sqlite error: {error}");
+                return Ok(255);
+            }
+            eprintln!("Must define --table or --sql");
+            crate::help::show(&["fromdb".into(), "--help".into()])?;
+            return Ok(1);
+        }
         let mut input = io::stdin().lock();
         if self.sql.is_none()
             && self.inputs.is_empty()

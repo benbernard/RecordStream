@@ -646,6 +646,22 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
             return Ok(1);
         }
         let stage = parsed.ok_or_else(invalid)?;
+        // fromcsv reads its own handle at the start of a segment.
+        // Connected stages use the record interface, so a CSV header
+        // from tocsv is rejected as JSON. Never recurse between
+        // accept_line and accept_record on a well-formed object.
+        let stage = if !segment_start && !ts && cmd[0] == "fromcsv" {
+            Stage::Ordered(Box::new(|line, _| {
+                if let Some(bytes) = line {
+                    decode(bytes, false)?;
+                    eprintln!("fromcsv cannot consume in-memory records");
+                    return Some(Flow::Exit(255));
+                }
+                Some(Flow::Next)
+            }))
+        } else {
+            stage
+        };
         // Perl's sort and table readers first access fields at stream
         // end. An upstream conditional may bind a name on the last row.
         // Preserve internal frames in a bounded spool only when a

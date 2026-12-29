@@ -65,6 +65,12 @@ def main():
             PERL_HASH_SEED="0",
             PERL_PERTURB_KEYS="0",
         )
+        bad_script = d / "invalid.pl"
+        bad_script.write_bytes(b'{{x}}="\xe9"')
+        for opt in (["-E", str(bad_script)], ["--snippet-file=" + str(bad_script)]):
+            bad = sp.run([binary, "xform", *opt], input=DATA, env=env,
+                         capture_output=True, timeout=5)
+            assert bad.returncode == 2 and not bad.stdout and b"UTF-8" in bad.stderr, bad
         # Perl may mangle a Unicode filename before opening it. Check
         # the filesystem and byte-oriented imports independently.
         for filename, content, encoded in [

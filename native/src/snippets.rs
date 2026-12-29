@@ -132,10 +132,22 @@ struct Options {
     stage: bool,
 }
 impl Options {
-    fn parse(args: &[String]) -> Option<Self> {
-        Self::parse_args(args, true)
+    fn parse(args: &[String]) -> io::Result<Option<Self>> {
+        let mut failure = None;
+        let options = Self::parse_args(args, |path| {
+            std::fs::read_to_string(path)
+                .map_err(|e| failure = Some(e))
+                .ok()
+        });
+        match failure {
+            Some(err) if err.kind() == io::ErrorKind::InvalidData => Err(err),
+            _ => Ok(options),
+        }
     }
-    fn parse_args(args: &[String], read_scripts: bool) -> Option<Self> {
+    fn parse_args(
+        args: &[String],
+        mut read_script: impl FnMut(&str) -> Option<String>,
+    ) -> Option<Self> {
         let mut o = Options {
             mode: args[0].clone(),
             key: "_chain".into(),
@@ -164,11 +176,7 @@ impl Options {
                 "-e" | "--expr" => code.push(val()?.to_string()),
                 "-E" | "--snippet-file" => {
                     let path = val()?;
-                    code.push(if read_scripts {
-                        std::fs::read_to_string(path).ok()?
-                    } else {
-                        String::new()
-                    });
+                    code.push(read_script(path)?);
                 }
                 "-M" | "-m" => {
                     let module = val()?;
@@ -1149,10 +1157,10 @@ pub struct Runner {
 impl Runner {
     // Do not open an -E script twice. It can be a FIFO.
     pub fn stage_files(args: &[String]) -> Option<Vec<String>> {
-        Some(Options::parse_args(args, false)?.files)
+        Some(Options::parse_args(args, |_| Some(String::new()))?.files)
     }
     pub fn for_stage(args: &[String]) -> Option<Self> {
-        let mut options = Options::parse(args)?;
+        let mut options = Options::parse(args).ok()??;
         options.stage = true;
         Self::create(options).ok()
     }
@@ -1794,8 +1802,13 @@ pub fn discover() -> io::Result<serde_json::Value> {
 }
 pub fn run(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<Option<i32>> {
     Language::validate(args)?;
-    let Some(mut options) = Options::parse(args) else {
-        return Ok(None);
+    let mut options = match Options::parse(args) {
+        Ok(Some(options)) => options,
+        Ok(None) => return Ok(None),
+        Err(_) => {
+            eprintln!("recs: snippet file is not valid UTF-8");
+            return Ok(Some(2));
+        }
     };
     options.typescript = ts;
     let original = options.language == Language::Perl;

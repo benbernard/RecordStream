@@ -54,6 +54,10 @@ def main():
         # In the Perl CLI a late --drop is an input filename. Even a
         # populated database must remain untouched in that case.
         call('todb','--table','sample','--dbfile','guard.db',rows=[{'s':'keep'}])
+        late = subprocess.run([exe,'fromdb','--dbfile','late.db','--table','t'],cwd=work,
+                              capture_output=True,timeout=10)
+        assert late.returncode == 1 and b'Must define' in late.stderr, late
+        assert (work/'late.db').read_bytes() == b''
         # A late query is not an operation option in the Perl CLI.
         for opts in ([], ['--type','sqlite']):
             bad = subprocess.run([exe,'fromdb',*opts,'--dbfile','guard.db','--sql','DROP TABLE sample'],

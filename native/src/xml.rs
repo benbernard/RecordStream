@@ -14,6 +14,8 @@ struct Element {
     values: Row,
     text: String,
     direct_text: bool,
+    plain_run: bool,
+    pending_indent: String,
     cdata: bool,
     mixed_text: bool,
 }
@@ -210,6 +212,10 @@ impl Xml {
                     if depth == 0 && std::mem::replace(&mut root, true) {
                         return Err(invalid("junk after document element"));
                     }
+                    if let Some(parent) = stack.last_mut() {
+                        parent.plain_run = false;
+                        parent.pending_indent.clear();
+                    }
                     depth += 1;
                     if depth > 256 {
                         return Err(invalid("nesting exceeds 256 levels"));
@@ -246,6 +252,8 @@ impl Xml {
                             values,
                             text: String::new(),
                             direct_text: false,
+                            plain_run: false,
+                            pending_indent: String::new(),
                             cdata: false,
                             mixed_text: false,
                         });
@@ -263,18 +271,23 @@ impl Xml {
                         let value = text.xml_content(version);
                         // XML::Twig discards indentation with a line break,
                         // while spaces alone remain meaningful mixed content.
-                        if !value.contains('\n')
-                            || !value.trim().is_empty()
-                            || (node.direct_text && !node.cdata && !node.text.trim().is_empty())
-                        {
+                        if !value.contains('\n') || !value.trim().is_empty() || node.plain_run {
                             node.mixed_text |= node.cdata;
                             node.direct_text = true;
+                            node.plain_run = true;
                             node.text.push_str(&value);
+                        } else {
+                            // quick-xml separates entity references from
+                            // surrounding text. Twig treats the entire run
+                            // as a single text node before trimming.
+                            node.pending_indent.push_str(&value);
                         }
                     }
                 }
                 Event::CData(text) => {
                     if let Some(node) = stack.last_mut() {
+                        node.plain_run = false;
+                        node.pending_indent.clear();
                         // XML::Twig keeps CDATA as a separate text node.
                         // A sole text node is a scalar. Mixed text goes in
                         // content, with indentation before CDATA omitted.
@@ -290,10 +303,18 @@ impl Xml {
                         node.text.push_str(&text.xml_content(version))
                     }
                 }
+                Event::Comment(_) | Event::PI(_) => {
+                    if let Some(node) = stack.last_mut() {
+                        node.pending_indent.clear();
+                    }
+                }
                 Event::GeneralRef(r) => {
                     if let Some(node) = stack.last_mut() {
                         node.mixed_text |= node.cdata;
                         node.direct_text = true;
+                        node.plain_run = true;
+                        node.text.push_str(&node.pending_indent);
+                        node.pending_indent.clear();
                         if let Some(c) = r.resolve_char_ref().map_err(invalid)? {
                             node.text.push(c);
                         } else {

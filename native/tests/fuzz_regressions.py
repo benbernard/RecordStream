@@ -1307,6 +1307,8 @@ def cases(Case, tmp):
         'my $k=7; for_field(qr/^a/,<<k|_sum($f)>>)',
     ]):
         yield case(["collate", "-A", "r="+code], pair, f"review twenty nine registry alias {i}")
+    yield case(["chain", "recs-tocsv", "|", "recs-fromcsv", "--header"], pair,
+               "review twenty nine CSV header between connected stages")
     yield case(["sort", "-k", "a,b/#0"], '{"a":1}\n{"a":2}\n{"a":3,"b":true}\n{"a":3,"b":[2]}\n',
                "review twenty nine late invalid sort key")
     yield case(["toprettyprint", "--keys", "!!f"], '{"k":{"x":1,"y":[1,2]}}\n',
@@ -1316,6 +1318,8 @@ def cases(Case, tmp):
         'undef // subset_agg(<<{{a}}<9>>,ii_agg(<<0>>,<<$a+{{a}}>>,<<$a*2>>))',
         'LBL: for (1) { next LBL } # {{a}} "x\n my $str="a;b"; 1 ? sum("a") : ct()',
         'undef // _first(<<({{a}}>1?1:0)>>)',
+        'if (1) { ii_agg(<<0>>,<<$a+{{a}}>>) } else { ct() }',
+        'sum("a"); __END__ x', 'sum("a"); __DATA__ x', 'sum("__END__")',
     ]):
         yield case(["collate", "-A", "r="+code], pair, f"review twenty nine computed fallback {i}")
     if perl and subprocess.run(
@@ -1327,7 +1331,8 @@ def cases(Case, tmp):
             '<b><![CDATA[a]]><![CDATA[b]]></b>', '<b>x<![CDATA[a]]>y</b>',
             '<b><q>t<![CDATA[hi]]></q></b>', '<b><![CDATA[x]]> </b>',
             '<b content="a">x</b>', '<b><q>one</q><q/></b>',
-            '<b><![CDATA[ e ]]>&#65;a b</b>',
+            '<b><![CDATA[ e ]]>&#65;a b</b>', '<b>\n  &lt;x&gt;\n</b>',
+            '<b>a<q>z</q>\n  </b>', '<b>a<![CDATA[y]]>&amp;\n  </b>',
         ]):
             yield case(["fromxml", "--element", "b"], "<r>"+xml+"</r>\n", f"review twenty nine CDATA {i}")
         for i, xml in enumerate(["", "\n", "<r><b>1</b></r><x/>", "<r/>extra"]):
