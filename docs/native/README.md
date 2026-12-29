@@ -455,3 +455,5 @@ and remote database TLS are unverified. Portable process tables omit fields
 unavailable on the host. Perl's hash order can choose
 any of several tied modes or order unmatched join keys differently.
 The native implementation makes a deterministic choice in those cases.
+
+See [reading and writing Arrow](arrow.md) for the command and format contract.

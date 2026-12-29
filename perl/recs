@@ -6684,6 +6684,17 @@ if ($initial_dashdash or $looks_like_a_file) {
 }
 
 
+# Run the same binary codec from the source and packaged launchers.
+if (@ARGV && ($ARGV[0] =~ /\A(?:from|to)arrow\z/
+    || (@ARGV == 2 && $ARGV[0] eq 'help' && $ARGV[1] =~ /\A(?:from|to)arrow\z/))) {
+  my $native = $ENV{RECS_NATIVE};
+  require File::Spec;
+  die "Set RECS_NATIVE to the absolute path of native recs for arrow\n"
+    unless $native && File::Spec->file_name_is_absolute($native) && !$ENV{RECS_CODEC_ACTIVE};
+  $ENV{RECS_CODEC_ACTIVE} = 1;
+  exec { $native } $native, @ARGV or die "Cannot start native recs: $!\n";
+}
+
 # Run a subcommand
 my $operation = shift or die usage();
 my $recs = basename($0);
@@ -6738,7 +6749,7 @@ sub known_ops {
   my %seen;
   sort { $a cmp $b }
   grep { not $seen{$_}++ }
-  _lib_ops(), _path_ops()
+  _lib_ops(), qw(fromarrow toarrow), _path_ops()
 }
 
 sub _lib_ops {

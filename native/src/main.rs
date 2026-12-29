@@ -4,6 +4,7 @@ mod array;
 mod bulk;
 mod chart;
 mod collate;
+mod columnar;
 mod database;
 mod dates;
 mod delimited;
@@ -17,6 +18,7 @@ mod generate;
 mod graph;
 mod groups;
 mod help;
+mod ipc;
 mod json;
 mod logs;
 mod mongo;
@@ -67,6 +69,27 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
             return aliases::run(&args[1..]);
         }
         aliases::expand(&mut args);
+    }
+    // Binary framing belongs at the shell boundary, before record dispatch.
+    let cli = args.as_slice();
+    let (name, flags) = match cli {
+        [help, name] if help == "help" => (name.as_str(), &["--help".to_owned()][..]),
+        [name, flags @ ..] => (name.as_str(), flags),
+        _ => ("", &[][..]),
+    };
+    if matches!(name, "toarrow" | "fromarrow") {
+        if flags
+            .iter()
+            .take_while(|a| a.as_str() != "--")
+            .any(|a| matches!(a.as_str(), "--help" | "-h"))
+        {
+            columnar::help(include_str!("../../docs/native/arrow.md"), name)?;
+        } else {
+            ipc::run(name == "toarrow", flags).map_err(columnar::io_error)?;
+        }
+        return Ok(0);
+    }
+    if ts {
         if args.first().is_some_and(|s| s == "explorer") {
             return explorer::run(&args[1..]);
         }

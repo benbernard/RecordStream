@@ -120,6 +120,8 @@ def main():
         assert set(rows)==commands|{"expandjson","parsedate","fromxls","tochart"}
         for command,spec in rows.items():
             check([command,*spec[0]],*spec[1:])
+        check(["toarrow", "sample.arrow"], '{"value":7}\n', "")
+        check(["fromarrow", "sample.arrow"], "", '"value":7')
         check(["fromdb","--table","sample","--dbfile","table.db"],"","ab")
         assert (d/"test.png").read_bytes().startswith(b"\x89PNG")
         check(["--ts","help","grep"],"","grep")
