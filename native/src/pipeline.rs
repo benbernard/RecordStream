@@ -405,6 +405,7 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
     for (i, stage) in args.split(|s| s == "|").enumerate() {
         let Some(name) = stage.first() else {
             if !ts && i > 0 {
+                eprintln!("Use of uninitialized value $script in pattern match (m//)");
                 eprintln!("Can't exec \"\": No such file or directory");
                 continue;
             }

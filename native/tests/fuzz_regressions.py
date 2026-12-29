@@ -368,6 +368,16 @@ def cases(Case, tmp):
     yield case(["flatten", "-0", "missing-input"], pair, "review eight flatten operand")
     yield case(["collate", "-k", "a", "--cube", "--cube-default", "ZZ", "-a", "ct"], pair,
                "review eight cube operand")
+    for n, args in enumerate([
+        ["collate", "-k", "m/#1", "-a", "ct"],
+        ["collate", "-k", "@m/#1", "-a", "ct"],
+        ["topn", "-n", "2", "-k", "m/#1"],
+        ["tocsv", "-k", "m/#1"],
+        ["totable", "-k", "m/#1"],
+        ["toptable", "-x", "x", "-y", "y", "-v", "m/#1", "--recs"],
+    ]):
+        yield case(args, '{"x":"p","y":2,"m":{"#1":"oops"}}\n',
+                   f"review eight array index on object {n}")
     array_file = tmp / "review-eight-array.json"
     array_file.write_text('[{"a":5},{"a":3}]')
     first = ["chain", "recs-fromjsonarray"]
