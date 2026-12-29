@@ -311,6 +311,15 @@ def cases(Case, tmp):
                 '{{l}}=sprintf("%d",$line)'],
                '{"g":"a","s":1}\n{"g":"b","s":1}\n{"g":"a","s":1}\n{"g":"a","s":2}\n',
                "review six interpreter counter per group")
+    for head, tail, rows, label in [
+        (["recs-grep", "1"], [], pair + '{"a":\n', "malformed"),
+        (["recs-grep", "1"], ["|", "recs-collate", "-a", "ct"],
+         pair + '{"a":\n', "downstream count"),
+        (["recs-xform", 'die "stop\n" if {{a}}==3'], [], pair, "snippet death"),
+        (["recs-xform", "{{x/y}}=1"], [], pair + '{"x":"bad"}\n', "bad path"),
+        (["recs-collate", "-a", "ct"], [], pair + '{"a":\n', "incomplete aggregate"),
+    ]:
+        yield case(["chain", *head, "|", cat, *tail], rows, "review six shell prefix " + label)
     segments = '{"i":1,"b":1,"e":1}\n{"i":2,"b":0,"e":0}\n{"i":3,"b":1,"e":1}\n'
     segment = ["recs-substream", "-b", "{{b}}", "-e", "{{e}}"]
     yield case(["multiplex", "-k", "g", *segment],

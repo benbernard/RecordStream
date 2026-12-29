@@ -458,19 +458,51 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
     if dry {
         return Ok(0);
     }
-    if files.is_empty() {
-        pump(&mut stages, io::stdin(), out, false)?;
-    } else {
-        for name in files {
-            if let Flow::Exit(0) = pump(&mut stages, File::open(name)?, out, false)? {
-                break;
+    let result = (|| {
+        if files.is_empty() {
+            pump(&mut stages, io::stdin(), out, false)?;
+        } else {
+            for name in files {
+                if let Flow::Exit(0) = pump(&mut stages, File::open(name)?, out, false)? {
+                    break;
+                }
             }
         }
+        finish_chain(&mut stages, out, !ts)
+    })();
+    let Err(error) = result else {
+        return result;
+    };
+
+    // Perl's shell child has already received every record preceding the
+    // error. Its EOF still closes downstream stages. Discard only the
+    // failed in-memory segment, never finalize its partial aggregates.
+    let mut piped = false;
+    while let Some(i) = stages.iter().position(|s| matches!(s, Stage::Program(..))) {
+        piped = true;
+        stages.drain(..i);
+        // finish_chain removes at least the program itself even on failure.
+        // Keep the original error if another segment also fails.
+        if finish_chain(&mut stages, out, false).is_ok() {
+            break;
+        }
     }
+    if piped && !ts && crate::exit_code(&error) == Some(255) {
+        // The Perl parent exits with ESPIPE on a fatal error while
+        // writing to a shell filter. Preserve explicit UTF-8 status 2.
+        return Ok(29);
+    }
+    Err(error)
+}
+
+fn finish_chain(
+    stages: &mut Vec<Stage>,
+    out: &mut impl Write,
+    mut parent: bool,
+) -> io::Result<i32> {
     // The Perl parent owns the first in-memory sequence. Its tail
     // supplies the status even when a pipe continues in another process.
     let mut status = 0;
-    let mut parent = !ts;
     while !stages.is_empty() {
         let mut spool = spooled_tempfile(SPOOL);
         let stage = stages.remove(0);
@@ -485,7 +517,7 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
         if stages.is_empty() {
             io::copy(&mut spool, out)?;
         } else {
-            pump(&mut stages, spool, out, typed)?;
+            pump(stages, spool, out, typed)?;
         }
     }
     Ok(status)
