@@ -1209,6 +1209,16 @@ question because neither process printed a record for that input. This
 round did not exercise database servers, rendered graphs, spreadsheets
 or large files.
 
+A separate repeat of case `23/f/22` varied the Perl hash seed from 0
+through 17. The three input records each won `max(rec())` at least once
+because Perl compares reference addresses. Both field aggregates always
+chose the same row. In five of 18 runs on `0836eab`, Rust chose different
+rows for those fields. This was a separate bug from the synthetic keys.
+[5b98c7a](https://github.com/benbernard/RecordStream/tree/5b98c7a8204d787f101abfdc750af20ec0595ddb)
+orders whole-record references by arrival. All 18 repeats now return the
+same intact last row for both fields. The choice of row can still differ
+from Perl. The unit test also checks that `min(rec())` selects the first row.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
