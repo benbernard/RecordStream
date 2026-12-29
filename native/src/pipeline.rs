@@ -90,11 +90,29 @@ impl Stage {
             }
             Self::Program(cmd, mut f) => {
                 f.rewind()?;
-                let mut child = Command::new(&cmd[0])
+                let result = Command::new(&cmd[0])
                     .args(&cmd[1..])
-                    .stdin(f)
+                    .stdin(f.try_clone()?)
                     .stdout(Stdio::piped())
-                    .spawn()?;
+                    .spawn();
+                let mut child = match result {
+                    Ok(child) => child,
+                    Err(e)
+                        if !crate::value::TYPESCRIPT.get().copied().unwrap_or_default()
+                            && matches!(
+                                e.kind(),
+                                io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
+                            ) =>
+                    {
+                        // In Perl the forked reader continues to copy its
+                        // input when exec fails. A filter that actually
+                        // starts and exits nonzero is different (below).
+                        eprintln!("Can't exec \"{}\": {e}", cmd[0]);
+                        io::copy(&mut f, out)?;
+                        return Ok(0);
+                    }
+                    Err(e) => return Err(e),
+                };
                 io::copy(&mut child.stdout.take().unwrap(), out)?;
                 // A shell filter can signal no matches with status 1. Its
                 // output is still valid and the remaining stages must close.
@@ -316,6 +334,32 @@ fn pump(
     }
     Ok(Flow::Next)
 }
+// Array import validates a complete array before releasing its bytes.
+// Feed its existing spool directly into the rest of the chain, retaining
+// at most one unfinished record between writes.
+struct ChainInput<'a, W> {
+    stages: &'a mut [Stage],
+    out: &'a mut W,
+    partial: Vec<u8>,
+}
+impl<W: Write> Write for ChainInput<'_, W> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        for piece in bytes.split_inclusive(|&b| b == b'\n') {
+            if let Some(line) = piece.strip_suffix(b"\n") {
+                self.partial.extend_from_slice(line);
+                feed(self.stages, &self.partial, self.out, false)?;
+                self.partial.clear();
+            } else {
+                self.partial.extend_from_slice(piece);
+            }
+        }
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.out.flush()
+    }
+}
+
 pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32> {
     if ts && args.is_empty() {
         return Ok(0);
@@ -345,6 +389,7 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
     let mut stages = vec![];
     let mut files = vec![];
     let mut csv_source = false;
+    let mut array_source = None;
     let mut indent = 1;
     let mut last_recs = true;
     if args.is_empty() {
@@ -359,6 +404,10 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
     }
     for (i, stage) in args.split(|s| s == "|").enumerate() {
         let Some(name) = stage.first() else {
+            if !ts && i > 0 {
+                eprintln!("Can't exec \"\": No such file or directory");
+                continue;
+            }
             return Err(invalid());
         };
         let plugin = if ts {
@@ -409,14 +458,19 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
             // shell command, but separate arguments must stay literal.
             let command = if !ts
                 && stage.len() == 1
-                && name.contains(|c: char| {
-                    c.is_ascii_whitespace() || r#"$&*(){}[]'";\|?<>~`"#.contains(c)
-                }) {
+                && name.contains(|c: char| c == '\n' || r#"$&*(){}[]'";\|?<>~`"#.contains(c))
+            {
                 #[cfg(unix)]
                 let shell = vec!["/bin/sh".into(), "-c".into(), name.clone()];
                 #[cfg(not(unix))]
                 let shell = vec!["cmd".into(), "/D".into(), "/C".into(), name.clone()];
                 shell
+            } else if !ts && stage.len() == 1 {
+                let words: Vec<_> = name.split_ascii_whitespace().map(str::to_owned).collect();
+                if words.is_empty() {
+                    continue;
+                }
+                words
             } else {
                 stage.to_vec()
             };
@@ -424,6 +478,17 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
             continue;
         }
         let mut cmd = normal(stage).ok_or_else(invalid)?;
+        if !ts && matches!(cmd[0].as_str(), "collate" | "decollate") {
+            if let Some(code) = crate::arguments::registry_error(&cmd[0], &cmd[1..])? {
+                return Ok(code);
+            }
+        }
+        if i == 0 && !ts && cmd[0] == "fromjsonarray" {
+            if let Some(import) = crate::array::Import::parse(&cmd) {
+                array_source = Some(import);
+                continue;
+            }
+        }
         if !ts && cmd[0] == "multiplex" && crate::arguments::invalid_multiplex_child(&cmd[1..]) {
             return Ok(255);
         }
@@ -494,7 +559,17 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
         return Ok(0);
     }
     let result = (|| {
-        if files.is_empty() {
+        if let Some(import) = array_source {
+            let mut sink = ChainInput {
+                stages: &mut stages,
+                out,
+                partial: vec![],
+            };
+            let code = import.run(args, &mut sink)?;
+            if code != 0 {
+                return Err(crate::status_error(code));
+            }
+        } else if files.is_empty() {
             pump(&mut stages, io::stdin(), out, false)?;
         } else {
             for name in files {

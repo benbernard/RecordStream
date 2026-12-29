@@ -503,9 +503,6 @@ def xs_result(case, perl):
     if case.name == "quoted CSV control":
         # CSV_PP retains the carriage return and splits a quoted comma.
         return b'{"key":"x","value":"a,b"}\n', "silent", 0
-    if case.args == ["toptable","-x","team","-y","id","-v","value","--records"]:
-        # JSON::PP emits the stringified y key. XS preserves integer type.
-        return (re.sub(rb'"id":"([123])"', rb'"id":\1', perl[0]), *perl[1:])
     if case.args == ["fromcsv", "-k", "a,b"] and case.data.startswith(b' 1 , "hello, world"'):
         return b'{"a":"1","b":"hello, world"}\n{"a":"2","b":"two\\"quotes"}\n', "silent", 0
     if case.args == ["fromjsonarray","-k","x"] and case.data.startswith(b'[{"x":"}"'):

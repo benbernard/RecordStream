@@ -359,6 +359,27 @@ def cases(Case, tmp):
                    f"review seven shell stage {n}")
     for cmd in ["toprettyprint", "totable"]:
         yield case([cmd, "-k", "!m!d2!"], checks, f"review seven invalid key group {cmd}")
+    array_file = tmp / "review-eight-array.json"
+    array_file.write_text('[{"a":5},{"a":3}]')
+    first = ["chain", "recs-fromjsonarray"]
+    for n, stage in enumerate([
+        [],
+        [str(array_file), str(array_file), "|", "recs-collate", "-a", "ct"],
+        [str(array_file), str(tmp / "missing-array")],
+        [str(array_file), str(tmp / "missing-array"), "|", "recs-collate", "-a", "ct"],
+        ["--fk", "path", str(array_file), "|", "recs-xform", "{{b}}=1"],
+        ["|", "recs-grep", "0"],
+        ["|", "recs-tocsv", "-k", "q"],
+    ]):
+        yield case([*first, *stage], '[{"q":1},{"q":2}]', f"review eight array source {n}")
+    for n, stage in enumerate([
+        ["recs-decollate", "-d", "split,host,/,/,h"],
+        ["recs-xform", "{{a}}=1", "|", "missing-external-tool-xyz arg"],
+        ["recs-xform", "{{a}}=1", "|", "missing-external-tool-xyz", "arg", "|", "recs-collate", "-a", "ct"],
+        ["recs-xform", "{{a}}=1", "|", "exit 3"],
+        ["recs-xform", "{{a}}=1", "|"],
+    ]):
+        yield case(["chain", *stage], checks, f"review eight shell errors {n}")
     fk_data = tmp / "review-seven.json"
     fk_data.write_text(pair)
     missing = str(tmp / "review-seven-absent")
