@@ -28,6 +28,42 @@ impl Input {
             Evaluator::aggregate("", s, "", js, "code").ok()?,
         ))))
     }
+    fn dlkey(code: &str, js: bool) -> Option<Self> {
+        if js {
+            return Self::parse(code, true, js);
+        }
+        let code = code.trim().trim_end_matches(';').trim_end();
+        let body = *split_terms(code, ';').last()?;
+        let init = code.strip_suffix(body)?.trim();
+        if init.is_empty() {
+            return Self::parse(body, true, false);
+        }
+        let body = body.trim();
+        let call = if let Some(text) = body.strip_prefix("<<").and_then(|s| s.strip_suffix(">>")) {
+            let expr = text
+                .split_once('|')
+                .filter(|(names, _)| {
+                    !names.is_empty()
+                        && names
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == ',')
+                })
+                .map_or(text, |(_, expr)| expr);
+            format!("sub {{ my ($r) = @_; {expr}\n }}")
+        } else {
+            let expr = body.strip_prefix("val(")?.strip_suffix(')')?.trim();
+            if !expr.starts_with("sub") {
+                return None;
+            }
+            expr.to_owned()
+        };
+        let setup = format!("{init} $main::recs_key = {call}; 1");
+        let mut vm =
+            Evaluator::aggregate(&setup, "$main::recs_key->($r)", "", false, "code").ok()?;
+        vm.apply("pre", &Row::new(), &Value::Null, &Value::Null)
+            .ok()?;
+        Some(Self::Snippet(Box::new(RefCell::new(vm))))
+    }
     pub(crate) fn parse(s: &str, dl: bool, js: bool) -> Option<Self> {
         if !dl {
             return Some(Self::Key(s.into()));
@@ -1563,7 +1599,7 @@ impl Aggregate {
                     }
                     a.levels.push(Level::Key {
                         name: name.into(),
-                        source: Input::parse(code, true, js)?,
+                        source: Input::dlkey(code, js)?,
                         capacity: None,
                         cube: false,
                     });
@@ -1574,6 +1610,14 @@ impl Aggregate {
                     if dl && !js && !spec.contains('=') {
                         return None;
                     }
+                    let lowered;
+                    let spec = if dl && !js {
+                        let (name, body) = spec.split_once('=')?;
+                        lowered = format!("{name}={}", crate::domain::expression(body)?);
+                        &lowered
+                    } else {
+                        spec
+                    };
                     let f = Function::parse(spec, dl, js)?;
                     a.plan.functions.retain(|v| v.name != f.name);
                     a.plan.functions.push(f);

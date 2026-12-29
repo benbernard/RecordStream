@@ -806,3 +806,23 @@ def cases(Case, tmp):
     ]):
         yield case(["decollate", "-d", "split,@la,-,out"], data,
                    f"review fourteen split binding {n}")
+
+    setup_data = '{"g":"a","t":3,"x1":1}\n{"g":"a","t":5,"x1":4}\n{"g":"b","t":8,"x1":7}\n'
+    for i, code in enumerate([
+        '$k="t"; sum($k)', 'my $k="t"; avg($k)', '$p=90; perc($p,"t")',
+        '$d=";"; concat($d,"t")', 'sum("t" . "")', 'my %k=(a=>"t"); sum($k{a})',
+        '@l=map {"$_"} qw(t x1); sum($l[0])', 'if (1) { ct() } else { sum("t") }',
+        'sub mk { sum(shift) } mk("x1")', '$a=ct(); xform($a, <<$r*2>>)',
+        '1 ? ct() : sum("t")', 'return sum("t")', 'sum("t");', 'sum(q(t))',
+        'sum $x="t"', 'use List::Util qw(max); xform(recs(), <<scalar(@$r)>>)',
+    ]):
+        yield case(["collate", "-k", "g", "-A", "m=" + code], setup_data,
+                   f"review fourteen computed aggregate {i}")
+    for i, code in enumerate([
+        'my $z=2; <<z|{{x1}} % $z>>', '$z=2; val(sub{$_[0]{x1} % $z})',
+        '<<uc({{g}})>>;',
+    ]):
+        yield case(["collate", "-K", "k=" + code, "-a", "ct"], setup_data,
+                   f"review fourteen computed key {i}")
+    yield case(["decollate", "-D", '$f="a"; unarray(<<{{v}}>>,$f)'],
+               '{"v":[1,2]}\n', "review fourteen computed deaggregator")

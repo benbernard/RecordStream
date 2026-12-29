@@ -653,6 +653,13 @@ fn decollate(args: &[String]) -> Option<Operation> {
         let domain = matches!(flag.as_str(), "--dldeaggregator" | "-D");
         for s in specs.split(|ch| ch == ':' && !domain) {
             let dl = domain && s.contains('(');
+            let lowered;
+            let s = if dl && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+                lowered = crate::domain::expression(s)?;
+                &lowered
+            } else {
+                s
+            };
             let (name, raw) = crate::collate::call(s, dl)?;
             let perl = dl && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default();
             // In Perl DL, split(...) calls the built-in at compile time.
