@@ -28,7 +28,11 @@ impl Axis {
             let v = if k == "FIELD" {
                 field.into()
             } else {
-                lookup(row, k).cloned().unwrap_or_default()
+                if !crate::groups::container_exists(row, k).unwrap_or(true) {
+                    "".into()
+                } else {
+                    lookup(row, k).cloned().unwrap_or_default()
+                }
             };
             if v.is_null() {
                 eprintln!("Use of uninitialized value $key in hash element");
@@ -221,13 +225,16 @@ pub fn parse(args: &[String]) -> Option<Operation> {
                 Err(e) => eprintln!("Can't open {path}: {e}"),
             }
         }
-        let [x_names, y_names, v_names] = match (|| -> std::io::Result<_> {
+        // A matching fuzzy key is bound once for the whole table. Regex
+        // groups continue to discover columns on later records.
+        let bindings = crate::groups::Bindings::default();
+        let [x_names, y_names, v_names] = match bindings.with(|| -> std::io::Result<_> {
             Ok([
                 fields(&xs, &rows)?,
                 fields(&ys, &rows)?,
                 fields(&vs, &rows)?,
             ])
-        })() {
+        }) {
             Ok(names) => names,
             Err(error) => {
                 eprintln!("{error}");
@@ -258,7 +265,13 @@ pub fn parse(args: &[String]) -> Option<Operation> {
                 .collect::<std::collections::HashSet<_>>();
             rows.iter()
                 .flat_map(|r| r.keys())
-                .filter(|k| !used.contains(k.as_str()))
+                .filter(|k| {
+                    !used.contains(k.as_str())
+                        && (!k.contains('/')
+                            || rows
+                                .iter()
+                                .any(|r| crate::groups::container_exists(r, k).unwrap_or(false)))
+                })
                 .cloned()
                 .collect::<std::collections::BTreeSet<_>>()
                 .into_iter()

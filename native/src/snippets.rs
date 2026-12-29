@@ -1259,6 +1259,19 @@ impl Runner {
         };
         while self.pending.len() > after {
             let (row, file) = self.pending.pop_front().unwrap();
+            // With Perl lookahead the implicit filename belongs to the
+            // most recent read, including while draining the last window.
+            let file = if self.options.mode == "xform"
+                && self.options.after > 0
+                && self.options.language == Language::Perl
+            {
+                self.pending
+                    .back()
+                    .map(|(_, name)| name.clone())
+                    .unwrap_or(file)
+            } else {
+                file
+            };
             self.evaluate(&row, &file, "code", out)?;
             if self.options.mode == "xform" && self.options.before > 0 {
                 self.before.push_front(row);

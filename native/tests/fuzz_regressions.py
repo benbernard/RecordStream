@@ -701,3 +701,35 @@ def cases(Case, tmp):
                "review twelve plot third column")
     for expr in ["last('a')", "last(snip(<<$filename>>))", "_last('a')"]:
         yield case(["collate", "-A", "v=" + expr], pair, "review twelve last " + expr)
+
+    for n, stamp in enumerate([
+        "4 July 2023 at 5:06 pm", "2023-07-04 5:06:07 PM", "2023-185",
+        "2023070401:02:03", "7/4/23", "07-04-2023", "epoch 1688432523",
+        "2023-07", "Jul 2023", "noon Jul 4 2023", "midnight 2023-07-04",
+        "Sun Jul  4 09:08:07 UTC 2021", "Jul-04-2023", "04-Jul-2023 23:59",
+        "first Monday in July 2023", "2023-07-04T01", "12/31/99", "1/2/05",
+        "07/04/23 10:11:12", "7/4/23 5pm", "Jan 2024", "December 2021",
+        "Mar 15", "Mar 15 10:00", "Fri Mar 15 10:00:00 UTC 2024",
+        "Fri 15 Mar 2024 10:00:00 AM UTC", "15/Mar/2024", "15Mar2024",
+        "2024.03.15", "last day of Feb 2024", "last Friday in September 2024",
+    ]):
+        yield case(["normalizetime", "-s", "-k", "t", "-n", "60"],
+                   json.dumps({"t": stamp})+"\n", f"review thirteen date {n}")
+    yield Case("review replay review thirteen clock padding",
+               ["normalizetime", "-s", "-k", "t", "-n", "1"],
+               b'{"t":"2023-7-4 1:2:3"}\n', reference="date-error")
+    for n in (1, 2):
+        yield case(["xform", "-A", str(n), "{{src}}=$filename", str(plot1), str(plot2)],
+                   "", f"review thirteen lookahead filename {n}")
+
+    early, late = '{"n":"a","lat":1}\n', '{"name":"b","latency":8}\n'
+    for i, opts in enumerate([["-y","n","-v","@lat"], ["-y","@n","-v","lat"],
+                              ["-y","n","-x","FIELD","-v","@lat"],
+                              ["-y","n","-x","FIELD","-v","!lat!"]]):
+        for j, data in enumerate([early + late, late + early]):
+            yield case(["toptable", *opts], data, f"review thirteen pivot binding {i} {j}")
+    yield case(["toptable","-x","n","-v","@s/v"], '{"n":"a","s":{"v":1}}\n{"n":"b","sv":2}\n',
+               "review thirteen nested parent")
+    yield case(["stream2table","--field","@n"], early + late, "review thirteen stream key")
+    yield case(["collate","-k","user/name","--no-bucket","-a","ct"],
+               '{"user":{"name":"ann"},"host/n":"h1"}\n', "review thirteen no bucket")

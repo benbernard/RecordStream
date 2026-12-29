@@ -451,7 +451,7 @@ impl Graph {
         let label_ink = allocate("labelclr", "dblue");
         let axis_ink = allocate("axislabelclr", "dblue");
         let border = allocate("accentclr", "gray");
-        allocate("valuesclr", "dblue");
+        let value_ink = allocate("valuesclr", "dblue");
         allocate("legendclr", "dblue");
         let fill = setting("boxclr")
             .filter(|s| !matches!(*s, "" | "0"))
@@ -491,17 +491,33 @@ impl Graph {
                 .round_ties_even()
                 .clamp(-16384., f64::from(self.height) + 16384.) as i32
         };
-        let tick = int("tick_length", 4);
+        // The shorthand updates both settings at the point it occurs,
+        // so subsequent axis-specific options take precedence.
+        let tick_option = |axis: &str, both: &str| {
+            self.options
+                .iter()
+                .rev()
+                .find(|(k, _)| k == axis || k == both)
+                .map(|(_, v)| v.as_str())
+        };
+        let long_ticks =
+            |axis: &str| tick_option(axis, "long_ticks").is_some_and(|v| !matches!(v, "0" | ""));
+        let tick = |axis: &str| {
+            tick_option(axis, "tick_length")
+                .and_then(|v| v.parse::<i32>().ok())
+                .unwrap_or(4)
+                .clamp(-8192, 8192)
+        };
         for (i, s) in labels.iter().enumerate() {
             let yi = (f64::from(bottom) - i as f64 * f64::from(bottom - top) / f64::from(ticks))
                 .round_ties_even() as i32;
             image.line(
                 left,
                 yi,
-                if flag("y_long_ticks", false) {
+                if long_ticks("y_long_ticks") {
                     right
                 } else {
-                    left + tick
+                    left + tick("y_tick_length")
                 },
                 yi,
                 fg,
@@ -517,10 +533,10 @@ impl Graph {
                     xi,
                     bottom,
                     xi,
-                    if flag("x_long_ticks", false) {
+                    if long_ticks("x_long_ticks") {
                         top
                     } else {
-                        bottom - tick
+                        bottom - tick("x_tick_length")
                     },
                     fg,
                 )
@@ -546,13 +562,15 @@ impl Graph {
             [0, 255, 255],
             [255, 183, 0],
         ];
+        // The option parser supplies strings. GD requires an array for
+        // dclrs and rejects a scalar before writing the output file.
+        if let Some(colors) = setting("dclrs") {
+            eprintln!("Can't use string (\"{colors}\") as an ARRAY ref");
+            return Ok(255);
+        }
         let zero = y(0.).clamp(top, bottom);
         for (j, vs) in series[1..].iter().enumerate() {
-            let color = image.color(
-                setting("dclrs")
-                    .map(parse_color)
-                    .unwrap_or(palette[j % palette.len()]),
-            );
+            let color = image.color(palette[j % palette.len()]);
             let mut last = None;
             for (i, v) in vs.iter().enumerate() {
                 if v.is_null() {
@@ -592,6 +610,28 @@ impl Graph {
         }
         if self.kind == "bar" {
             image.line(left, zero, right, zero, fg)
+        }
+        if flag("show_values", false) {
+            let vertical = flag("values_vertical", false);
+            let spacing = int("values_space", 4);
+            for (j, data) in series[1..].iter().enumerate() {
+                let offset = if self.kind == "bar" && !flag("overwrite", false) {
+                    ((j as f64 + 0.5) / (series.len() - 1) as f64 - 0.5) * step
+                } else {
+                    0.0
+                };
+                for (i, v) in data.iter().enumerate().filter(|(_, v)| !v.is_null()) {
+                    let label = v.text();
+                    let x = (f64::from(coord(i)) + offset) as i32;
+                    let bottom = y(v.num().float()) - spacing;
+                    let (x, y) = if vertical {
+                        (x - 4, bottom)
+                    } else {
+                        (x - (text(&label) * 5 + 1) / 2, bottom - 8)
+                    };
+                    image.text(TINY, x, y, &label, value_ink, vertical);
+                }
+            }
         }
         image.save(
             &mut std::fs::File::create(&self.file)?,

@@ -351,131 +351,6 @@ fn duration(s: &str) -> Option<i64> {
     }
     Some(total)
 }
-pub fn timestamp(text: &str) -> Option<i64> {
-    use chrono::{DateTime, NaiveDate, NaiveDateTime};
-    if let Ok(d) =
-        DateTime::parse_from_rfc3339(text).or_else(|_| DateTime::parse_from_rfc2822(text))
-    {
-        return Some(d.timestamp());
-    }
-    use chrono::{Datelike, Local, TimeZone};
-    // Date::Manip DM5 interprets these abbreviations as fixed offsets,
-    // independently of whether that locale observes DST on this date.
-    let mut raw = text.trim();
-    let mut offset = None;
-    if let Some((prefix, zone)) = raw.rsplit_once(' ') {
-        offset = match zone.to_ascii_uppercase().as_str() {
-            "UTC" | "GMT" | "UT" => Some(0),
-            "EST" | "CDT" => Some(-5),
-            "EDT" => Some(-4),
-            "CST" | "MDT" => Some(-6),
-            "MST" | "PDT" => Some(-7),
-            "PST" => Some(-8),
-            "CET" | "BST" => Some(1),
-            "CEST" | "EET" => Some(2),
-            "EEST" => Some(3),
-            "JST" => Some(9),
-            _ => None,
-        };
-        if offset.is_some() {
-            raw = prefix.trim_end();
-        }
-    }
-    if raw.ends_with('Z') && raw.contains('T') {
-        raw = &raw[..raw.len() - 1];
-        offset = Some(0);
-    }
-    let wall_time = |t: NaiveDateTime| match offset {
-        Some(h) => Some(t.and_utc().timestamp() - h * 3600),
-        None => Local
-            .from_local_datetime(&t)
-            .earliest()
-            .map(|t| t.timestamp()),
-    };
-    static ORDINAL: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"(\d)(?:st|nd|rd|th)\b").unwrap());
-    let fixed = ORDINAL.replace_all(raw, "$1");
-    // Chrono requires a minute component for a clock time.
-    static CLOCK: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"(?i) ([0-9]{1,2})(am|pm)$").unwrap());
-    let with_minutes = CLOCK.replace(&fixed, " $1:00$2");
-    let raw = with_minutes.as_ref();
-    // Only exact midnight can use hour 24.
-    for suffix in [" 24:00:00", " 24:00", "T24:00:00", "T24:00"] {
-        if let Some(day) = raw.strip_suffix(suffix) {
-            let date = NaiveDate::parse_from_str(day, "%Y-%m-%d")
-                .ok()?
-                .succ_opt()?;
-            return wall_time(date.and_hms_opt(0, 0, 0)?);
-        }
-    }
-    for fmt in ["%Y-%m-%d %H:%M:%S%.f %z", "%Y-%m-%d %H:%M %z"] {
-        if let Ok(t) = DateTime::parse_from_str(raw, fmt) {
-            return Some(t.timestamp());
-        }
-    }
-    // The Apache log parser in the reference takes the wall time from
-    // the date prefix and discards the trailing offset.
-    if let Ok(t) = DateTime::parse_from_str(raw, "%d/%b/%Y:%H:%M:%S %z") {
-        return wall_time(t.naive_local());
-    }
-    for fmt in [
-        "%Y/%m/%d %H:%M:%S%.f",
-        "%Y/%m/%d %H:%M",
-        "%m/%d/%Y %I:%M %p",
-        "%m/%d/%Y %H:%M",
-        "%b %d %H:%M:%S %Y",
-        "%H:%M:%S %d %b %Y",
-        "%H:%M %d %b %Y",
-        "%Y%m%dT%H%M%S",
-        "%Y-%m-%dT%H%M%S",
-        "%B %d, %Y %H:%M:%S",
-        "%B %d %Y %H:%M:%S",
-        "%B %d %Y %I:%M%P",
-        "%Y %b %d %H:%M:%S",
-        "%Y-%m-%d %H:%M:%S%.f",
-        "%Y-%m-%d %H:%M",
-        "%Y-%m-%d %I:%M %p",
-        "%Y-%m-%dT%H:%M:%S%.f",
-        "%Y-%m-%dT%H:%M",
-        "%d %b %Y %H:%M",
-        "%d %b %Y %H:%M:%S",
-        "%b %d %Y %H:%M",
-        "%b %d %Y %H:%M:%S",
-        "%m/%d/%Y %H:%M:%S",
-        "%d/%b/%Y:%H:%M:%S",
-        "%a %b %d %H:%M:%S %Y",
-    ] {
-        if let Ok(t) = NaiveDateTime::parse_from_str(raw, fmt) {
-            return wall_time(t);
-        }
-    }
-    for fmt in [
-        "%Y-%m-%d",
-        "%Y%m%d",
-        "%Y/%m/%d",
-        "%b %d %Y",
-        "%d %b %Y",
-        "%B %d, %Y",
-        "%A, %B %d, %Y",
-        "%G-W%V-%u",
-    ] {
-        if let Ok(date) = NaiveDate::parse_from_str(raw, fmt) {
-            return wall_time(date.and_hms_opt(0, 0, 0)?);
-        }
-    }
-    // Date::Manip recognizes month/day with a period or slash. Omitting
-    // the year uses the local calendar year, even for a JSON decimal.
-    let mut fields = raw.split(['.', '/']);
-    let month = fields.next()?.parse().ok()?;
-    let day = fields.next()?.parse().ok()?;
-    let year = match fields.next() {
-        Some(s) if s.len() == 4 && fields.next().is_none() => s.parse().ok()?,
-        None => Local::now().year(),
-        _ => return None,
-    };
-    wall_time(NaiveDate::from_ymd_opt(year, month, day)?.and_hms_opt(0, 0, 0)?)
-}
 fn normalize(args: &[String]) -> Option<Operation> {
     let (mut epoch, mut strict, mut field, mut threshold) = (false, false, None, None);
     let mut it = args.iter();
@@ -512,7 +387,7 @@ fn normalize(args: &[String]) -> Option<Operation> {
         let v = crate::expr::path_mut(&mut row, key)?;
         let time = if epoch {
             v.num().float() as i64
-        } else if let Some(n) = timestamp(&v.text()).filter(|n| *n != 0) {
+        } else if let Some(n) = crate::dates::timestamp(&v.text()).filter(|n| *n != 0) {
             n
         } else {
             eprintln!("I can't understand Key: {k}, with value: {}", v.text());
@@ -706,13 +581,22 @@ fn pivot(args: &[String]) -> Option<Operation> {
     let is_spec = k.contains(['/', '@']);
     let k = crate::groups::canonical_key(k).to_owned();
     let mut columns: HashMap<String, usize> = HashMap::new();
+    let mut bound = None;
     let mut rows = vec![];
     Some(Box::new(move |line, out| {
         if let Some(data) = line {
             let mut row = decode(data, false)?;
             let removed;
             let value = if is_spec {
-                let key = k.strip_prefix('@').map(|n| crate::expr::fuzzy(&row, n));
+                let key = k.strip_prefix('@').map(|n| {
+                    if crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+                        crate::expr::fuzzy(&row, n)
+                    } else {
+                        bound
+                            .get_or_insert_with(|| crate::expr::fuzzy(&row, n))
+                            .clone()
+                    }
+                });
                 &*crate::expr::path_mut(&mut row, key.as_deref().unwrap_or(&k))?
             } else {
                 removed = if let Some(alias) = crate::expr::chain_alias(&k) {

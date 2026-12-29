@@ -1230,6 +1230,18 @@ impl Bucket {
         }
         let mut emit = |base: &Row| -> io::Result<()> {
             let mut row = base.clone();
+            // With --no-bucket, Perl also treats original field names as
+            // output key specs when constructing the result record.
+            if plan.originals && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+                for name in base.keys().filter(|k| k.contains('/')) {
+                    if let Some(value) = row.remove(name) {
+                        let slot = path_mut(&mut row, name).ok_or_else(|| {
+                            io::Error::other(format!("Cannot expand output key {name}"))
+                        })?;
+                        *slot = value;
+                    }
+                }
+            }
             // Perl first combines the aggregate record and the literal
             // group names, then expands nested group paths. Thus n/z
             // replaces a group named n, but coexists with a group n/q.

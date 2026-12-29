@@ -338,6 +338,13 @@ def driver_cases(tmp):
         graph = tmp / f"colors-{i}.png"
         yield Case(f"GD palette {i}", ["togdgraph","-k","u,ct","--png-file",str(graph),*options],
                    b'{"u":"a","ct":3}\n{"u":"b","ct":9}\n{"u":"c","ct":4}\n', artifact=graph)
+    for i, options in enumerate([
+        ["--type","bar","--width","500","--height","200","-o","show_values=1"],
+        ["--type","line","-o","long_ticks=1","-o","y_max_value=20","-o","y_tick_number=4"],
+    ]):
+        graph = tmp / f"values-{i}.png"
+        yield Case(f"GD labels {i}", ["togdgraph","-k","u,ct","--png-file",str(graph),*options],
+                   b'{"u":"al","ct":3}\n{"u":"bo","ct":7}\n{"u":"cy","ct":4}\n', artifact=graph)
     graph = tmp / "bars.png"
     yield Case("GD integral bar width", ["togdgraph","-k","a,b","--type","bar","--width","200",
                "-o","boxclr=pink","--png-file",str(graph)], b'{"a":1,"b":10}\n{"a":2,"b":20}\n'

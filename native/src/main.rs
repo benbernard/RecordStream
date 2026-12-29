@@ -5,6 +5,7 @@ mod bulk;
 mod chart;
 mod collate;
 mod database;
+mod dates;
 mod delimited;
 mod explorer;
 mod expr;
