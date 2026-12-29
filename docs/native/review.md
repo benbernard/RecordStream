@@ -1757,6 +1757,47 @@ The review included SQLite, GD graphs, malformed UTF-8 and pipelines of
 external database servers, packet capture, live feeds, rendered gnuplot
 graphs, performance or other platforms.
 
+### Thirty-sixth independent review
+
+A fresh reviewer tested [34f135c](https://github.com/benbernard/RecordStream/tree/34f135c1b00ba2cd1cc421be15b2eeb4237498cf)
+(SHA-256 `c720f63a9d2e1ee7c1c7679e065c9313a870706ccceaadf5da0d653349f4dfb8`)
+with seed 515016011. They saw the preceding report and five commit
+subjects without reading patches or implementation code. The 398 initial
+cases and 80 follow-ups produced 85 native differences in output, files
+or status and 86 more on stderr alone. TypeScript differed from Perl in
+427 cases including diagnostics. The previous medium cases worked in
+the forms retested, with a low-severity exception for objects defining
+only boolean conversion.
+
+The reviewer found **three medium issues, no high issues and seven
+low issues**. All three medium problems gave incorrect output with
+status zero.
+
+| Cases | Issue | Change |
+|---|---|---|
+| 8 | `generate --filename-key` omitted the source name. | Annotate the generated records. With passthrough, make the annotation visible on the source before evaluating the snippet. |
+| 7 | `totable` displayed a nested record such as `lastrec` as a memory address. | Encode nested records as JSON in both fixed-width and spreadsheet output. |
+| 4 | Grouping by a nested record could silently merge groups and drop rows. | Preserve the identity of distinct record references in `collate`, `topn`, `multiplex` and pivot columns. |
+
+On [aa6fd4d](https://github.com/benbernard/RecordStream/tree/aa6fd4d0f9312d6923e9ed824d90df74ab9524a5),
+17 of 19 medium cases matched exactly. In `d/74`, the table matched
+and warning text differed. In `j/5` only process-specific addresses in
+the headings differed. Nine reruns per engine with varying hash settings
+all had three distinct headings and identical tables after masking
+addresses. The tests also cover boolean overloads, edits to a passed
+record by a downstream transform, and an Apache layout colliding with a
+common field name. Invalid UTF-8 in a generator's output now stops the
+reader with status 2 and preserves the complete record prefix.
+All 2,246 focused comparisons across four decoder configurations and
+455 standalone checks passed.
+
+The review included SQLite, multiplex, shell commands and 900-record
+pipelines. No case timed out. Perl failed on 83 inputs, including some
+mistaken probes. The attempted Apache separator retest used invalid
+layouts, so it did not independently confirm that earlier change. The
+review did not exercise external database servers, packet capture, live
+feeds, rendered gnuplot graphs, performance or other platforms.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -1773,9 +1814,9 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Reviews ten through thirty-five were replayed on `a4bb344`, `101edf1`,
+Reviews ten through thirty-six were replayed on `a4bb344`, `101edf1`,
 `72326c7`, `a592fda`, `78bd2a7`, `33aa15a`, `c30d2a6`, `a0248a8`, `14fec1b`,
-`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5`, `aedd513`, `0cfb7eb` and `34f135c` respectively.
+`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5`, `aedd513`, `0cfb7eb`, `34f135c` and `aa6fd4d` respectively.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -1817,6 +1858,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 33 | 31 | 40 | 100 |
 | 34 | 51 | 53 | 112 |
 | 35 | 30 | 54 | 97 |
+| 36 | 26 | 44 | 101 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes
