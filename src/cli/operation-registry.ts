@@ -48,6 +48,7 @@ import { documentation as topn } from "../operations/transform/topn.ts";
 import { documentation as xform } from "../operations/transform/xform.ts";
 
 // ── Output operations ───────────────────────────────────────────
+import { documentation as toindex } from "../operations/output/toindex.ts";
 import { documentation as tocsv } from "../operations/output/tocsv.ts";
 import { documentation as todb } from "../operations/output/todb.ts";
 import { documentation as togdgraph } from "../operations/output/togdgraph.ts";
@@ -99,6 +100,7 @@ export const allDocs: CommandDoc[] = [
   xform,
   // Output
   tocsv,
+  toindex,
   todb,
   tochart,
   togdgraph,

@@ -40,6 +40,7 @@ _recs() {
     'xform:Transform records with snippets'
     'tocsv:Output records as CSV'
     'todb:Insert records into a SQLite database'
+    'toindex:Build or update a local SQLite lookup index'
     'togdgraph:Output records as a GD::Graph chart'
     'tognuplot:Output records as a gnuplot chart'
     'tohtml:Output records as an HTML table'
@@ -290,6 +291,12 @@ _recs() {
         '(--noheader --nh)'{--noheader,--nh}'[Omit CSV header]' \
         '(--delim -d)'{--delim,-d}'[Field delimiter]:delimiter' \
         '*:file:_files'
+      ;;
+    toindex)
+      _arguments \
+        '(--key -k)'{--key,-k}'[Index key]:key' \
+        '--upsert[Update an existing index]' \
+        '1:index:_files'
       ;;
     todb)
       _arguments \

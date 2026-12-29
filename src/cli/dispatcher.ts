@@ -47,6 +47,7 @@ import { ChainOperation, registerOperationFactory } from "../operations/transfor
 import { MultiplexOperation } from "../operations/transform/multiplex.ts";
 
 // -- Output operations --
+import { ToIndex } from "../operations/output/toindex.ts";
 import { ToCsv } from "../operations/output/tocsv.ts";
 import { ToJsonArray } from "../operations/output/tojsonarray.ts";
 import { ToPrettyPrint } from "../operations/output/toprettyprint.ts";
@@ -103,6 +104,7 @@ const operationRegistry = new Map<string, OpConstructor>([
   ["multiplex", MultiplexOperation],
   // Output
   ["tocsv", ToCsv],
+  ["toindex", ToIndex],
   ["tojsonarray", ToJsonArray],
   ["toprettyprint", ToPrettyPrint],
   ["totable", ToTable],

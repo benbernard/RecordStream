@@ -29,6 +29,9 @@ show what each program produced.
   The main text readers stop at malformed UTF-8 with status 2. Earlier
   output can already have been written. In Bash use `set -o pipefail` and
   discard output on failure. See [Unicode behavior](README.md#unicode).
+* **[Index paths](toindex.md).** A trailing directory separator is an
+  error for both index creation and updates. Older path normalization
+  could strip it and write to a file the caller did not name.
 * **Incidental process state.** Hash iteration order, memory addresses and
   stale operating-system errors vary between invocations. Native uses
   deterministic choices for tied modes and unmatched keys, and treats

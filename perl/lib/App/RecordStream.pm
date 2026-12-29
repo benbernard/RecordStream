@@ -222,6 +222,10 @@ then output with a chain link back to the original record.
 
 =over 4
 
+=item toindex
+
+Build or update a local SQLite lookup index.
+
 =item todb
 
 Inserts records into a DBI supported SQL database.  Will create a local SQLite

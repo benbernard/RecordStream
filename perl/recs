@@ -1510,6 +1510,129 @@ $fatpacked{"App/RecordStream/Operation/fromdb.pm"} = '#line '.(1+__LINE__).' "'.
   EXAMPLES
 APP_RECORDSTREAM_OPERATION_FROMDB
 
+$fatpacked{"App/RecordStream/Operation/toindex.pm"} = '#line '.(1+__LINE__).' "'.__FILE__."\"\n".<<'APP_RECORDSTREAM_OPERATION_TOINDEX';
+  package App::RecordStream::Operation::toindex;
+  use strict;
+  use warnings;
+  use base qw(App::RecordStream::Operation);
+  use App::RecordStream::KeySpec;
+  use Encode ();
+  use Cwd ();
+  use File::Basename ();
+  use File::Temp ();
+  use File::Spec ();
+  use JSON::PP ();
+  use POSIX ();
+
+  sub does_record_output { 0 }
+
+  sub init {
+    my ($self, $args) = @_;
+    my ($key, $update);
+    $self->parse_options($args, {
+      'key|k=s' => \$key, 'upsert' => \$update,
+    });
+    die "Expected -k KEY INDEX\n" unless @$args == 1 && length($args->[0]) && length($key)
+      && $key !~ m{^[!@#]|\\|^/|/$|//};
+    $key = Encode::decode('UTF-8', $key, Encode::FB_CROAK()) unless utf8::is_utf8($key);
+    $self->{parts} = App::RecordStream::KeySpec->new($key)->{PARSED_KEYS};
+    $self->{json} = JSON::PP->new->utf8->allow_nonref->max_depth(127)->allow_bignum;
+    die "Expected an index filename\n" if $args->[0] =~ m{/\z} || ($^O eq 'MSWin32' && $args->[0] =~ /\\\z/);
+    my $path = $self->{path} = File::Spec->rel2abs(shift @$args);
+    my $dir = Cwd::abs_path(File::Basename::dirname($path));
+    die "Unsupported database path\n" if !defined($dir) || $dir =~ /;/ || $path =~ /[;\x00]/;
+    require DBI;
+    if ($update) {
+      my @st = lstat($path);
+      die "Expected an existing regular index\n" if !@st || !-f _ || $st[3] != 1;
+    } else {
+      die "Index already exists\n" if -e $path || -l $path;
+      my $temp = $self->{temp} = File::Temp->new(DIR => File::Basename::dirname($path), UNLINK => 1);
+      $path = $temp->filename;
+      close $temp or die "Index: $!\n";
+    }
+    # Pass a filesystem path, never a second DBI connection attribute.
+    die "Unsupported database path\n" if $path =~ /[;\x00]/ || $path =~ /\A(?:file:|:memory:)/;
+    my $db = $self->{db} = DBI->connect('dbi:SQLite:dbname='.$path, '', '', {
+      RaiseError => 1, PrintError => 0, sqlite_unicode => 1, sqlite_open_flags => 2,
+    });
+    $db->do('PRAGMA trusted_schema=OFF');
+    $db->begin_work;
+    if ($update) {
+      my $rows = $db->selectall_arrayref('SELECT version,key_spec FROM recs_index');
+      die "Incompatible index\n" unless @$rows == 1 && $rows->[0][0] eq '1'  && $rows->[0][1] eq $key;
+    } else {
+      $db->do('CREATE TABLE recs_index(version INTEGER NOT NULL,key_spec TEXT NOT NULL)');
+      $db->do('INSERT INTO recs_index VALUES(1,?)', undef, $key);
+      $db->do('CREATE TABLE records(kind TEXT NOT NULL,key TEXT NOT NULL,record TEXT NOT NULL,PRIMARY KEY(kind,key)) WITHOUT ROWID');
+    }
+    my $sql = 'INSERT INTO records(kind,key,record) VALUES(?,?,?)';
+    $sql .= ' ON CONFLICT(kind,key) DO UPDATE SET record=excluded.record' if $update;
+    $self->{insert} = $db->prepare($sql);
+  }
+
+  sub accept_line {
+    my ($self, $line) = @_;
+    while ($line =~ /"(?:[^"\\]|\\.)*"|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g) {
+      die "JSON number out of range\n" if defined($1) && !POSIX::isfinite(0 + $1);
+    }
+    my $key = $self->{json}->decode($line);
+    die "Expected a JSON object\n" unless ref($key) eq 'HASH';
+    for my $part (@{$self->{parts}}) {
+      if (ref($key) eq 'HASH') { $key = $key->{$part} }
+      elsif (ref($key) eq 'ARRAY' && $part =~ /^#([0-9]+)$/) { $key = $key->[$1] }
+      else { die "Missing index key\n" }
+    }
+    if (ref($key) eq 'Math::BigFloat' || ref($key) eq 'Math::BigInt') {
+      die "Unsafe numeric index key\n" unless $key->is_int && abs($key) <= 9007199254740991;
+      $key = $key->numify;
+    }
+    die "Expected a string or integer index key\n" if !defined($key) || ref($key);
+    my $kind = $self->{json}->encode($key) =~ /^"/ ? 'string' : 'integer';
+    if ($kind eq 'integer') {
+      die "Unsafe numeric index key\n" unless POSIX::isfinite($key) && abs($key) <= 9007199254740991 && $key == int($key);
+      $key = sprintf('%.0f', 0 + $key);
+    }
+    die "Invalid index key\n" if !length($key) || $key =~ /\x00/;
+    $line =~ s/\r?\n?\z//;
+    $self->{insert}->execute($kind, "$key", Encode::decode('UTF-8', $line, Encode::FB_CROAK()));
+    return 1;
+  }
+
+  sub stream_done {
+    my ($self) = @_;
+    $self->{insert}->finish;
+    $self->{db}->commit;
+    $self->{db}->disconnect;
+    if ($self->{temp}) {
+      link($self->{temp}->filename, $self->{path}) or die "Publish index: $!\n";
+      delete $self->{temp};
+    }
+  }
+
+  sub usage {
+    my $options = $_[0]->options_string([
+      ['key|k <key>', 'Index by one concrete key spec.'],
+      ['upsert', 'Update an existing recs index. Last input row wins.'],
+    ]);
+    return <<USAGE;
+  Usage: recs-toindex -k <key> [--upsert] INDEX
+     Store full JSON records by a unique string or safe integer key in SQLite.
+     Commit once at EOF. By default require a new index and unique input keys.
+
+  Arguments:
+  $options
+
+  Examples:
+     Build an index
+        recs-toindex -k sku catalog.idx
+     Replace matching rows
+        recs-toindex -k sku --upsert catalog.idx
+  USAGE
+  }
+  1;
+APP_RECORDSTREAM_OPERATION_TOINDEX
+
 $fatpacked{"App/RecordStream/Operation/fromjsonarray.pm"} = '#line '.(1+__LINE__).' "'.__FILE__."\"\n".<<'APP_RECORDSTREAM_OPERATION_FROMJSONARRAY';
   package App::RecordStream::Operation::fromjsonarray;our$VERSION="4.0.25";use strict;use warnings;use base qw(App::RecordStream::Operation);use App::RecordStream::Record;use JSON::MaybeXS;sub init {my ($this,$args)=@_;my@fields;my$preserve_empty=undef;my$spec={'key|k=s'=>sub {push@fields,split(/,/,$_[1])},};$this->parse_options($args,$spec);$this->{'EXTRA_ARGS'}=$args;$this->{'FIELDS'}=\@fields;$this->{'JSON'}=JSON->new()}sub wants_input {return 0}sub stream_done {my ($this)=@_;my$files=$this->{'EXTRA_ARGS'};if (scalar @$files > 0){for my$file (@$files){$this->update_current_filename($file);open(my$fh,'<',$file)or die "Could not open file: $!\n";$this->get_records_from_handle($fh);close$fh}}else {$this->get_records_from_handle(\*STDIN)}}sub get_records_from_handle {my ($this,$fh)=@_;my$json=$this->{'JSON'};my$fields=$this->{'FIELDS'};my$has_fields=scalar @$fields;my$contents=do {local $/;<$fh>};my@arrays=$json->incr_parse($contents);for my$item (map {@$_}@arrays){$item=App::RecordStream::Record->new($item);my$record=$item;if ($has_fields){$record=App::RecordStream::Record->new();for my$field (@$fields){$record->set($field,${$item->guess_key_from_spec($field)})}}$this->push_record($record)}}sub usage {my ($this)=@_;my$options=[['key|k <keys>','Optional Comma separated list of field names.  If none specified, use all keys.  May be specified multiple times, may be key specs' ],];my$args_string=$this->options_string($options);return <<USAGE}1;
   Usage: recs-fromjsonarray <args> [<files>]
@@ -1986,7 +2109,7 @@ $fatpacked{"App/RecordStream/Operation/multiplex.pm"} = '#line '.(1+__LINE__).' 
 APP_RECORDSTREAM_OPERATION_MULTIPLEX
 
 $fatpacked{"App/RecordStream/Operation/multiplex/BaseClumperCallback.pm"} = '#line '.(1+__LINE__).' "'.__FILE__."\"\n".<<'APP_RECORDSTREAM_OPERATION_MULTIPLEX_BASECLUMPERCALLBACK';
-  package App::RecordStream::Operation::multiplex::BaseClumperCallback;use strict;use warnings;use App::RecordStream::Operation;use App::RecordStream::Record;use App::RecordStream::Stream::Sub;sub new {my$class=shift;my$script=shift;my$args=shift;my$line_key=shift;my$record_cb=shift;my$line_cb=shift;my$this={'SCRIPT'=>$script,'ARGS'=>$args,'LINE_KEY'=>$line_key,'RECORD_CB'=>$record_cb,'LINE_CB'=>$line_cb,};bless$this,$class;return$this}sub clumper_callback_begin {my$this=shift;my$bucket=shift;my$record_cb=$this->{'RECORD_CB'};my$record_cb2=sub {my$r=shift;return$record_cb->(App::RecordStream::Record->new(%$r,%$bucket))};my$next=App::RecordStream::Stream::Sub->new($record_cb2,$this->{'LINE_CB'});my@args=@{$this->{'ARGS'}};my$op=App::RecordStream::Operation::create_operation($this->{'SCRIPT'},\@args,$next);if(@args){die "Extra options to multiplex operation."}if(!$op->wants_input()){die "Multiplex operation must want input."}return$op}sub clumper_callback_push_record {my$this=shift;my$op=shift;my$record=shift;my$line_key=$this->{'LINE_KEY'};if(defined($line_key)){$op->accept_line(${$record->guess_key_from_spec($line_key)})}else {$op->accept_record($record)}}sub clumper_callback_end {my$this=shift;my$op=shift;$op->finish()}1;
+  package App::RecordStream::Operation::multiplex::BaseClumperCallback;use strict;use warnings;use App::RecordStream::Operation;use App::RecordStream::Record;use App::RecordStream::Stream::Sub;sub new {my$class=shift;my$script=shift;die "toindex requires direct input\n" if defined $script && $script =~ /(?:^|\/)recs-toindex\z/;my$args=shift;my$line_key=shift;my$record_cb=shift;my$line_cb=shift;my$this={'SCRIPT'=>$script,'ARGS'=>$args,'LINE_KEY'=>$line_key,'RECORD_CB'=>$record_cb,'LINE_CB'=>$line_cb,};bless$this,$class;return$this}sub clumper_callback_begin {my$this=shift;my$bucket=shift;my$record_cb=$this->{'RECORD_CB'};my$record_cb2=sub {my$r=shift;return$record_cb->(App::RecordStream::Record->new(%$r,%$bucket))};my$next=App::RecordStream::Stream::Sub->new($record_cb2,$this->{'LINE_CB'});my@args=@{$this->{'ARGS'}};my$op=App::RecordStream::Operation::create_operation($this->{'SCRIPT'},\@args,$next);if(@args){die "Extra options to multiplex operation."}if(!$op->wants_input()){die "Multiplex operation must want input."}return$op}sub clumper_callback_push_record {my$this=shift;my$op=shift;my$record=shift;my$line_key=$this->{'LINE_KEY'};if(defined($line_key)){$op->accept_line(${$record->guess_key_from_spec($line_key)})}else {$op->accept_record($record)}}sub clumper_callback_end {my$this=shift;my$op=shift;$op->finish()}1;
 APP_RECORDSTREAM_OPERATION_MULTIPLEX_BASECLUMPERCALLBACK
 
 $fatpacked{"App/RecordStream/Operation/normalizetime.pm"} = '#line '.(1+__LINE__).' "'.__FILE__."\"\n".<<'APP_RECORDSTREAM_OPERATION_NORMALIZETIME';

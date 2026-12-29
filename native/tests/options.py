@@ -65,6 +65,10 @@ def probe(command, name, flag, rows, d, ts):
         return [flag, *extra], ""
     if name == "filename-key":
         return [flag, "_src", *args], data
+    if command == "toindex":
+        if name == "upsert":
+            return [flag, *args], data
+        return replace("-k"), data
     if command == "chain":
         return [flag, *args], data
     if command in ("grep", "xform", "eval", "assert", "generate", "annotate"):
@@ -386,6 +390,11 @@ def main():
                         "bc.out",
                     ):
                         (d / path).unlink(missing_ok=True)
+                    if cmd == "toindex":
+                        (d / "sample.idx").unlink(missing_ok=True)
+                        if name == "upsert":
+                            subprocess.run([d / "bin/recs", "toindex", "-k", "g", "sample.idx"],
+                                           cwd=d, env=env, input=b"", capture_output=True, check=True)
                     prefix = (
                         [d / "bin/recs", *(["--ts"] if ts else [])]
                         if native

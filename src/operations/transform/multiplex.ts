@@ -267,6 +267,7 @@ export class MultiplexOperation extends Operation {
     }
 
     const operationName = remaining[0]!;
+    if (operationName === "toindex") throw new Error("Use a shell pipe to feed toindex directly");
     const operationArgs = remaining.slice(1);
 
     const callback = new MultiplexClumperCallback(

@@ -10,6 +10,7 @@ use App::RecordStream::Stream::Sub;
 sub new {
   my $class = shift;
   my $script = shift;
+  die "toindex requires direct input\n" if defined $script && $script =~ /(?:^|\/)recs-toindex\z/;
   my $args = shift;
   my $line_key = shift;
   my $record_cb = shift;

@@ -30,6 +30,7 @@ mod snippets;
 mod sort;
 mod stream;
 mod text;
+mod toindex;
 mod ts_help;
 mod update;
 mod value;
@@ -262,6 +263,7 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
         if !fast {
             let mut out = CommandOutput;
             let direct = match command {
+                "toindex" => Some(toindex::run(flags)?),
                 "tochart" => Some(chart::run(flags, &mut out)?),
                 "fromxls" | "expandjson" | "parsedate" => {
                     Some(extensions::run(command, flags, &mut out)?)
