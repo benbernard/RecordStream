@@ -185,7 +185,10 @@ sub slot {
 # Default Perl code expands {{...}} into this call before compilation.
 # Evaluate qq{} in the user's lexical scope, then split the resulting
 # string. This also leaves the original expansion visible in single quotes.
-my %compiled_path;
+# join has looked up both sides of the join before the operation executes.
+# The operation has $i and $d but no $r. Only a lookup already compiled by
+# that point can autovivify its local undefined row.
+my %compiled_path = map { (s/^\@//r) => 1 } @{$init->{join_keys} || []};
 sub App::RecordStream::KeySpec::find_key {
     my ($row,$spec)=@_;
     $spec =~ s/^\@//;

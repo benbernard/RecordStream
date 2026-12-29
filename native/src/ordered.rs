@@ -754,7 +754,8 @@ fn join(args: &[String]) -> Option<Operation> {
     let input = input.split(',').map(str::to_owned).collect::<Vec<_>>();
     let db = db.split(',').map(str::to_owned).collect::<Vec<_>>();
     let mut program = if let Some(code) = operation {
-        Some(crate::snippets::Evaluator::join(code, js).ok()?)
+        let keys = input.iter().chain(&db).cloned().map(Value::from).collect();
+        Some(crate::snippets::Evaluator::join(code, js, keys).ok()?)
     } else {
         None
     };

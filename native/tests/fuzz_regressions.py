@@ -202,3 +202,17 @@ def cases(Case, tmp):
     for n in (1, 2, 7):
         data = "".join(json.dumps({"key": i // 2, "v": i}) + "\n" for i in range(n))
         yield case(["sort", "-k", "key=n,missing,v=-n"], data, f"tie group length {n}")
+
+    db = tmp / "bindings.jsonl"
+    db.write_text('{"b":1}\n')
+    for name in ("a", "b", "unbound"):
+        yield case(
+            ["join", "--operation", "$d->{x}={{" + name + "}}", "a", "b", str(db)],
+            pair, "join prebound " + name,
+        )
+    for expression in ("{{v}} > 1.5", "128.0 <= {{v}}", "{{v}} + 1.5"):
+        yield case(
+            ["xform", "{{z}} = " + expression],
+            '{"v":128.0}\n{"v":"5"}\n{"v":3}\n',
+            "float operand " + expression,
+        )

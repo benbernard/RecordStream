@@ -494,7 +494,18 @@ pub fn numeric(v: &Value) -> Number {
 enum Context {
     Scalar,
     Numeric,
+    // XS leaves a floating field in NV form when its counterpart is an NV.
+    FloatOperand,
+    FractionalOperand,
     Text,
+}
+impl Context {
+    fn numeric(self) -> bool {
+        matches!(
+            self,
+            Self::Numeric | Self::FloatOperand | Self::FractionalOperand
+        )
+    }
 }
 impl Atom {
     fn eval(
@@ -610,7 +621,19 @@ impl Atom {
                 } else {
                     Context::Text
                 };
-                let x = a.eval(read, context)?;
+                // A numeric constant can require NV coercion without
+                // changing the value used for exact whole arithmetic.
+                let operand = |other: &Self| match (context, other) {
+                    (Context::Numeric, Self::Literal(Value::Number(Number::Float(f)))) => {
+                        if f.fract() == 0.0 {
+                            Context::FloatOperand
+                        } else {
+                            Context::FractionalOperand
+                        }
+                    }
+                    _ => context,
+                };
+                let x = a.eval(read, operand(b))?;
                 if op == "&&" || op == "||" {
                     return if truth(&x) == (op == "||") {
                         Some(x)
@@ -618,7 +641,7 @@ impl Atom {
                         b.eval(read, Context::Scalar)
                     };
                 }
-                let y = b.eval(read, context)?;
+                let y = b.eval(read, operand(a))?;
                 if op == "." {
                     return Some((x.text() + &y.text()).into());
                 }
@@ -824,7 +847,7 @@ impl Expr {
         let v = self.result(&mut |k, fuzzy, context| {
             let v = get(if fuzzy { self.resolution(k) } else { k })?;
             if !self.fast
-                && ((context == Context::Numeric && v.as_str().is_some() && !*PURE)
+                && ((context.numeric() && v.as_str().is_some() && !*PURE)
                     || (context == Context::Text
                         && *PURE
                         && matches!(v, Value::Number(Number::Int(_)))))
@@ -890,17 +913,24 @@ impl Expr {
             if context == Context::Text && *PURE && matches!(v, Value::Number(Number::Int(_))) {
                 *v = v.text().into();
             }
-            if context == Context::Numeric && !*PURE {
+            if context.numeric() && !*PURE {
                 match v {
                     Value::String(s) => {
                         let n = Number::coerce(s);
                         if n.float().is_finite() && n.to_string() == *s {
-                            *v = n.into()
+                            *v = if context == Context::FractionalOperand && n.float().abs() < 1e15
+                            {
+                                n.float().into()
+                            } else {
+                                n.into()
+                            }
                         }
                     }
                     // Coercion depends on this operand only. Never let
                     // a previous record change an expression's type.
-                    Value::Number(n @ Number::Float(_)) if n.float().abs() < 1e15 => {
+                    Value::Number(n @ Number::Float(_))
+                        if context == Context::Numeric && n.float().abs() < 1e15 =>
+                    {
                         if let Some(i) = n.integral() {
                             *n = if n.float().is_sign_negative() && i == 0 {
                                 Number::NegativeZero

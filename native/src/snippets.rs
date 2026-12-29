@@ -115,6 +115,7 @@ struct Options {
     pre: String,
     post: String,
     imports: String,
+    join_keys: Vec<Value>,
     files: Vec<String>,
     filename: Option<String>,
     group: Vec<String>,
@@ -524,6 +525,9 @@ impl Evaluator {
             ("imports".into(), o.imports.clone().into()),
             ("sdk".into(), (o.language != Language::Perl).into()),
         ]);
+        if o.mode == "join" {
+            setup.insert("join_keys".into(), Value::Array(o.join_keys.clone()));
+        }
         for (name, code) in [("code", &o.code), ("pre", &o.pre), ("post", &o.post)] {
             let rewritten = spec.replace_all(code, |m: &regex::Captures| {
                 if o.language == Language::Perl {
@@ -705,9 +709,10 @@ impl Evaluator {
         self.outstanding = count;
         Ok(())
     }
-    pub fn join(code: String, js: bool) -> io::Result<Self> {
+    pub fn join(code: String, js: bool, keys: Vec<Value>) -> io::Result<Self> {
         Self::new(&Options {
             mode: "join".into(),
+            join_keys: keys,
             language: if js {
                 Language::Javascript
             } else {
