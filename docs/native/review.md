@@ -336,6 +336,67 @@ read-only Git commands and created two empty SQLite fixtures outside the
 designated scratch directory by mistake, then removed them. They reported
 no source or patch inspection and no tracked edits.
 
+### Sixth independent review
+
+A different Claude session tested [556dfdf](https://github.com/benbernard/RecordStream/tree/556dfdf68de4008610e35a034feb21a2d8116e66).
+The supplied release executable had SHA-256
+`769c8a90c71f9c0ca41e2b3b931dd8a0783a9ab54f4d8ba66337524bfc1e4b31`.
+I verified the digest against the clean archive build. The reviewer
+verified that the binary stayed unchanged but could not independently
+confirm the source revision because the live checkout had advanced.
+
+The reviewer rejected this build with **three medium issues and no high
+issues**. Earlier high and medium examples passed on fresh inputs.
+There were 731 comparisons, including 473 matching successes, 101
+matching failures and 157 disagreements. Of the disagreements, 24
+exposed those three issues, 51 were rated low and 82 were marked
+intentional. The reviewer compared stderr presence. The separate
+regression runner also checks the diagnostic category.
+
+| Finding | Failure and correction |
+|---|---|
+| Annotation counter, 12 examples | A Perl helper used the input position for `$line`. In `annotate -k g '{{n}}="$line"'`, groups a, a, b must receive 1, 1, 2. Count only executions, including inside a chain or multiplex. The executor now shares the initially undefined counter across hooks in the same scope. |
+| Domain language, seven examples | `decollate --dldeaggregator '_split(hosts,qr/, */,host)'` rejected the example in its own help. Parse the underscore aliases, nested valuations, quoted names and regex delimiters. Emit capture groups and retain trailing empty fields. |
+| Shell pipeline, five examples | A failure before a shell stage discarded its entire input. Send all complete rows already emitted to the filter. Close downstream operations at EOF without finalizing a failed aggregate. |
+
+On [81253d1](https://github.com/benbernard/RecordStream/tree/81253d14f3ceacf7c39cb548202de9ce8c466007),
+22 of those 24 examples match Perl directly. The two malformed UTF-8
+cases emit both valid rows, then reject the invalid record with status 2.
+One further check with a downstream count emits `{"ct":2}` before the
+same error. In all, 56 of the 157 differences matched on replay, 81 are
+intentional and 20 remain open. This count treats three differences in
+Perl's in-process chain state as open, even though the reviewer accepted
+them as implementation effects. For instance, a downstream missing-key
+lookup can alter the tied annotation cache in Perl and overwrite a real
+value on a later input. Piping separate processes preserves that value.
+
+Other corrections include treating an empty `join --operation` or the
+string `0` as no override, as Perl does. The tests also check left
+alignment on shrinking records, nested pivot sorting, partial fold
+arguments, flags after a `fromre` pattern, and single-value percentiles.
+The 20 open observations include 13 named-file failure statuses (25 in
+Perl, 255 in Rust), the three chain effects, two decimal spellings after
+numeric use, one PNG byte comparison and one redirected database
+diagnostic. The ledger identifies each input.
+
+The randomized sets used seeds 6151 and 9907. Each stream seed (4242
+and 7313) supplied 9,000 rows per test with file, redirect and pipe
+variants. The generator used ASCII notes on the second seed. Chain and
+multiplex use redirection for the file variant too. A separate check
+compared all decoded JSON records or CSV cells from five commands on
+both seeds, interpreting the Perl Latin-1 byte for é as UTF-8 text.
+All ten matched, including the prefixes before a late error. The byte
+differences and nonzero statuses remain in the ledger. TypeScript ran
+on all 641 small cases and 30 stream probes. It differed from Perl in
+587 of the 671 comparisons.
+
+The reviewer exceeded the suggested 200–400 probes. They ran two
+read-only Git commands, consulted earlier documentation and tried older
+review binaries despite the isolation request. They reported no patch
+or source inspection. The round covered Linux x86-64 and excluded
+servers, packet capture, Atom feeds, process listing, MongoDB, Explorer,
+updates and gnuplot image output.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -350,19 +411,20 @@ will always match. `at_review` and `replay` give the differing dimensions.
 `files` covers generated files. The second reviewer compared diagnostic
 classes. The first replay compared diagnostic presence.
 
-This snapshot replays the small fixtures and fourth- and fifth-review streams on [556dfdf](https://github.com/benbernard/RecordStream/tree/556dfdf68de4008610e35a034feb21a2d8116e66).
-The second review's large streams were checked on `ba54700`, the third
-review's streams on `ef9bf47` and its live checks on `dcf16a7`. These counts
-include discrepancies found during replay, including byte differences
-omitted by looser comparisons during the reviews.
+This snapshot replays the small fixtures and stream tests from
+reviews two and four through six on [81253d1](https://github.com/benbernard/RecordStream/tree/81253d14f3ceacf7c39cb548202de9ce8c466007).
+The third review's streams were checked on `ef9bf47` and its live checks
+on `dcf16a7`. These counts include discrepancies found during replay,
+including byte differences omitted by looser comparisons during the reviews.
 
 | Review | Fixed | Intended | Open bug |
 |---|---:|---:|---:|
-| 1 | 2,275 | 409 | 537 |
-| 2 | 3,076 | 551 | 1,023 |
-| 3 | 260 | 251 | 89 |
-| 4 | 122 | 142 | 56 |
-| 5 | 79 | 99 | 22 |
+| 1 | 2,316 | 409 | 496 |
+| 2 | 3,108 | 551 | 991 |
+| 3 | 268 | 251 | 81 |
+| 4 | 128 | 142 | 50 |
+| 5 | 81 | 99 | 20 |
+| 6 | 56 | 81 | 20 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes
@@ -388,6 +450,7 @@ python3 native/tests/exploratory.py 1/xs1/782 --stdin
 python3 native/tests/exploratory.py 2/big/s1/0 --stdin > sample.jsonl
 python3 native/tests/exploratory.py 4/s/34/pipe --stdin > stream.jsonl
 python3 native/tests/exploratory.py 5/g77/10 --file s.json > s.json
+python3 native/tests/exploratory.py 6/g4242/25 --file scalar.jsonl > scalar.jsonl
 ```
 
 
