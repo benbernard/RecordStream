@@ -54,6 +54,13 @@ struct Worker {
     tx: mpsc::Sender<Event>,
 }
 
+#[derive(PartialEq, Eq)]
+enum RunMode {
+    File,
+    Pipe,
+    Preview,
+}
+
 impl Job {
     fn start(run: impl FnOnce(&Worker) + Send + 'static) -> Self {
         let (tx, rx) = mpsc::channel();
@@ -105,7 +112,7 @@ impl Worker {
         cfg: &V,
         source: Option<&Path>,
         file: &NamedTempFile,
-        preview: bool,
+        mode: RunMode,
     ) -> io::Result<()> {
         command::valid(cfg)?;
         self.check()?;
@@ -128,7 +135,9 @@ impl Worker {
         };
         let err = tempfile::tempfile()?;
         if let Some(path) = source.filter(|_| !command::independent(cfg)) {
-            if command::file_argument(cfg) {
+            // A cached stage represents a pipe. Exposing its temporary
+            // path to --filename-key would change the records on export.
+            if mode == RunMode::File && command::file_argument(cfg) {
                 cmd.arg(path).stdin(Stdio::null());
             } else {
                 cmd.stdin(File::open(path)?);
@@ -167,7 +176,7 @@ impl Worker {
             if let Some(status) = child.try_wait()? {
                 break status;
             }
-            let timed_out = preview && started.elapsed() > Duration::from_secs(3);
+            let timed_out = mode == RunMode::Preview && started.elapsed() > Duration::from_secs(3);
             if timed_out || self.check().is_err() {
                 #[cfg(target_os = "linux")]
                 // SAFETY: this unreaped child was put in its own process group
@@ -312,7 +321,12 @@ impl Plan {
                 ));
             }
             let file = new_cache(&self.dir)?;
-            worker.run(cfg, previous, &file, false)?;
+            let mode = if previous.is_some() && source["path"].as_str().map(Path::new) == previous {
+                RunMode::File
+            } else {
+                RunMode::Pipe
+            };
+            worker.run(cfg, previous, &file, mode)?;
             let rendered = if cfg["external"] == true {
                 seems_text(file.path())?
             } else {
@@ -455,7 +469,12 @@ fn sample(file: &Path, out: &mut NamedTempFile, text: bool) -> io::Result<Vec<V>
     Ok(rows)
 }
 
-pub fn preview(source: Option<PathBuf>, text: bool, cfg: Option<V>, opt_in: bool) -> Job {
+pub fn preview(
+    source: Option<PathBuf>,
+    text: bool,
+    cfg: io::Result<Option<V>>,
+    opt_in: bool,
+) -> Job {
     Job::start(move |w| {
         let mut view = Preview {
             input: vec![],
@@ -467,14 +486,14 @@ pub fn preview(source: Option<PathBuf>, text: bool, cfg: Option<V>, opt_in: bool
             if let Some(source) = source {
                 view.input = sample(&source, &mut input, text)?;
             }
-            let Some(cfg) = cfg else { return Ok(()) };
+            let Some(cfg) = cfg? else { return Ok(()) };
             command::valid(&cfg)?;
             if !opt_in && !command::previewable(&cfg) {
                 view.message = "Ctrl+E to run a sample with this command".into();
                 return Ok(());
             }
             let output = NamedTempFile::new()?;
-            w.run(&cfg, Some(input.path()), &output, true)?;
+            w.run(&cfg, Some(input.path()), &output, RunMode::Preview)?;
             view.output = sample(
                 output.path(),
                 &mut NamedTempFile::new()?,

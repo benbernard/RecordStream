@@ -388,7 +388,11 @@ impl View {
         self.page = Page::default();
         self.page_error.clear();
         self.dirty = true;
-        if !resume {
+        let failed = &self.s["lastError"]["stageId"];
+        if (failed == "" && !path(&self.s).is_empty())
+            || (failed != "" && !path(&self.s).contains(failed))
+            || self.s["lastError"]["sourceUnavailable"] == true
+        {
             self.s["lastError"] = V::Null;
         }
         if let Some(source) = self.input()["source"]["path"].as_str().map(PathBuf::from) {
@@ -424,15 +428,14 @@ impl View {
                         self.stop();
                         let stage = path_first(&self.s);
                         self.fail(stage, format!("Cannot read {}: {e}", source.display()));
+                        self.s["lastError"]["sourceUnavailable"] = true.into();
                         return Ok(());
                     }
                 }
             }
         }
         self.sync_page();
-        if !resume || self.s["lastError"].is_null() {
-            self.schedule();
-        }
+        self.schedule();
         Ok(())
     }
 
@@ -456,10 +459,19 @@ impl View {
         } else {
             self.saved_boundary().unwrap_or(0)
         };
+        // A failure is a result for this input and stage. Only a change at
+        // or above it, a new input or an explicit retry should run it again.
+        let end = ids
+            .iter()
+            .position(|id| *id == self.s["lastError"]["stageId"])
+            .unwrap_or(ids.len());
         let next = if ids.is_empty() {
-            (!self.input().is_null() && output(&self.s, "")["paged"] != true).then_some(0)
+            (self.s["lastError"].is_null()
+                && !self.input().is_null()
+                && output(&self.s, "")["paged"] != true)
+                .then_some(0)
         } else {
-            (start..ids.len()).find(|&i| output(&self.s, text(&ids[i]))["paged"] != true)
+            (start..end).find(|&i| output(&self.s, text(&ids[i]))["paged"] != true)
         };
         let Some(index) = next else {
             self.stop();

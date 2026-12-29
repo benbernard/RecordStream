@@ -174,6 +174,11 @@ impl Screen {
         view.redraw = false;
         view.width = size.0;
         view.height = size.1;
+        if self.size != size {
+            // At End, growing the terminal can expose rows above the old
+            // page. Read those before painting the first enlarged frame.
+            view.sync_page();
+        }
         self.size = size;
         let mut lines = if cols < 38 || rows < 9 {
             vec!["recs explorer".into(), "Resize to 80 × 24 or larger".into()]

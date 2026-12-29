@@ -546,13 +546,20 @@ impl View {
     fn samples(&self, w: usize, h: usize) -> Vec<String> {
         let mut lines = vec![];
         let current = &self.form;
+        let Some(sample) = &current.sample else {
+            return vec![" Sampling input…".into()];
+        };
         let rows = |rows: &[V], label: &str, tab: usize, w: usize| {
-            let mut result = vec![format!(
-                " {} {label} · {} row{}",
-                pointer(current.tab == tab),
-                rows.len(),
-                if rows.len() == 1 { "" } else { "s" }
-            )];
+            let mut heading = format!(" {} {label}", pointer(current.tab == tab));
+            // Only a sample which actually ran can produce zero results.
+            if !rows.is_empty() || sample.message.is_empty() {
+                heading.push_str(&format!(
+                    " · {} row{}",
+                    rows.len(),
+                    if rows.len() == 1 { "" } else { "s" }
+                ));
+            }
+            let mut result = vec![heading];
             let start = if current.tab == tab {
                 window(current.row, rows.len(), h.saturating_sub(1))
             } else {
@@ -574,9 +581,6 @@ impl View {
                 ));
             }
             result
-        };
-        let Some(sample) = &current.sample else {
-            return vec![" Sampling input…".into()];
         };
         if self.modal == Add {
             return rows(&sample.input, "Input sample", 1, w);

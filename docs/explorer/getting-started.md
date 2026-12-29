@@ -47,7 +47,7 @@ If you see previous work for this file, press `n` for a fresh pipeline. Explorer
                             │
                             │
                             │
- fromcsv --header                                    8 cached just now · 33 ms
+ fromcsv --header                                    8 cached just now · 12 ms
  a add  A before  e edit  d del  Tab inspect  u undo  X export  ? help  q quit
 ```
 
@@ -130,7 +130,7 @@ Now put the largest orders first.
                             │
                             │
                             │
- sort -k 'amount=-n'                     5/8 (63%) · 5 cached just now · 41 ms
+ sort -k 'amount=-n'                     5/8 (63%) · 5 cached just now · 11 ms
  a add  A before  e edit  d del  Tab inspect  u undo  X export  ? help  q quit
 ```
 

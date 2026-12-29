@@ -579,6 +579,7 @@ impl View {
         if self.running.as_deref() == Some(self.current()) {
             self.stop();
         }
+        self.s["lastError"] = V::Null;
         let cursor = self.s["cursorStageId"].clone();
         if cursor.is_null() {
             let key = format!("{}:", text(&self.s["activeInputId"]));

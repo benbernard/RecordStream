@@ -71,6 +71,8 @@ The first independent pass used a separate home and tmux server. The following c
 | Temporarily move the source file, fork and extend the saved result | `review_missing_source` checks saved bytes, offline rerun and recovery |
 | Go to the end of a long result or supply an invalid flag | `review_end_context` and `review_bad_option` check neighboring rows and the offending argument |
 
+Additional free-form sessions led to `follow_preview_status` and `follow_resize_last_page`. These check the input sample while a draft is incomplete and the newly visible rows after enlarging a window. `follow_error_belongs_to` checks that a new file clears an obsolete diagnostic and editing below a failed command does not repeat it. `filename_key_in_middle` verifies that a downstream stage sees standard input instead of a temporary filename. `saved_missing_enabled` checks the saved-command prompt for a session with an incomplete stage configuration.
+
 ## Compatibility choices
 
 - **Saving** uses atomic snapshots before an acknowledged change reaches the screen. An additional idle 30-second rewrite would not capture any newer pipeline state. In-progress form text stays private to the dialog.

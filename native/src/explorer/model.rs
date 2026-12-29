@@ -176,10 +176,14 @@ fn restore(s: &mut V, snapshot: &V) {
                 && (stage.is_empty() || keep.contains(stage))
         });
     }
+    if s["activeInputId"] != snapshot["activeInputId"]
+        || !keep.contains(text(&s["lastError"]["stageId"]))
+    {
+        s["lastError"] = V::Null;
+    }
     for &k in FIELDS {
         s[k] = snapshot[k].clone();
     }
-    s["lastError"] = V::Null;
 }
 
 pub fn remember_cursor(s: &mut V) {
@@ -362,6 +366,7 @@ fn change(s: &mut V, a: &V) -> Option<()> {
             let key = id();
             s["inputs"][&key] = json!({"id":key,"source":a["source"],"label":a["label"]});
             s["activeInputId"] = key.into();
+            s["lastError"] = V::Null;
         }
         "REMOVE_INPUT" => {
             let key = text(&a["inputId"]);
@@ -372,13 +377,19 @@ fn change(s: &mut V, a: &V) -> Option<()> {
             inputs.shift_remove(key)?;
             let next = inputs.keys().next()?.clone();
             if s["activeInputId"] == key {
+                s["lastError"] = V::Null;
                 s["activeInputId"] = next.into()
             }
             s["cache"]
                 .as_object_mut()?
                 .retain(|_, item| item["inputId"] != key);
         }
-        "SWITCH_INPUT" => s["activeInputId"] = a["inputId"].clone(),
+        "SWITCH_INPUT" => {
+            if s["activeInputId"] != a["inputId"] {
+                s["lastError"] = V::Null;
+                s["activeInputId"] = a["inputId"].clone();
+            }
+        }
         "MOVE_CURSOR" => {
             let ids = path(s);
             s["cursorStageId"] = ids[move_pos(

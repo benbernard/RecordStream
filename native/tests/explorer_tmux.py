@@ -57,14 +57,20 @@ class Explorer(unittest.TestCase):
         (self.d / "recs").symlink_to(BINARY)
         (self.d / "orders.csv").write_text(ORDERS)
         (self.d / "events.jsonl").write_text(jsonlines(EVENTS))
+        forbidden = self.d / "unexpected-runtime"
+        forbidden.write_text("#!/bin/sh\necho attempted >> \"$HOME/perl-called\"\nexit 1\n")
+        forbidden.chmod(0o700)
         self.env = dict(HOME=tmp.name, TMPDIR=tmp.name, LANG="C.UTF-8",
                         TERM="xterm-256color", SHELL="/bin/sh", PATH=tmp.name + ":" + os.environ["PATH"],
-                        EDITOR="/bin/true", NO_COLOR="1")
+                        RECS_SNIPPET_PERL=str(forbidden), EDITOR="/bin/true", NO_COLOR="1")
         self.live = False
         self.tmux("new-session", "-ds", "keeper", "exec sleep 7200")
         self.addCleanup(self.tmux, "kill-server", check=False)
         self.tmux("set-option", "-g", "status", "off")
         self.tmux("set-option", "-g", "set-clipboard", "off")
+
+    def tearDown(self):
+        self.assertFalse((self.d / "perl-called").exists(), "Explorer requested a Perl runtime")
 
     def tmux(self, *args, check=True):
         return subprocess.run([TMUX, "-f", "/dev/null", "-S", str(self.d / "socket"), *args],
@@ -1624,6 +1630,9 @@ class Explorer(unittest.TestCase):
                 self.see("input", "3 records", "東京")
                 self.keys("a", "grep", "Enter")
                 self.type(expr)
+                if "--lang fast" not in expr:
+                    self.see("paused-preview", r"Ctrl\+E to run", absent=("Output preview · 0 rows",))
+                    self.keys("C-e")
                 self.see("preview", "Output preview · 0 rows", absent=("exit status", "ERROR"))
                 self.keys("Enter")
                 self.see("empty", "grep.*0 cached", "No records", absent=("ERROR",))
@@ -1847,6 +1856,116 @@ class Explorer(unittest.TestCase):
     def test_review_bad_option(self):
         self.start("-p", "sort --not-a-sort-flag | totable", "orders.csv")
         self.see("broken", "ERROR at stage 2", "blocked", r"│.*--not-a-sort-flag")
+
+    def test_follow_preview_status(self):
+        self.csv()
+        self.keys("a")
+        self.see("add", "Search")
+        self.paste("recs sort -k name | recs totable")
+        self.see("batch", "Input · 3 rows", "Enter applies 2 stages", "東京",
+                 absent=("Output preview · 0 rows",))
+        self.keys("Tab", "End", "Enter")
+        self.see("input-detail", "Record #3", "Paris", "7")
+        self.keys("Escape", "Escape", "C-u", "-k 'name")
+        self.see("quote", "Input · 3 rows", "Unclosed quote", "東京",
+                 absent=("Output preview · 0 rows",))
+        self.keys("C-u", "--not-valid")
+        self.see("flag", "Input · 3 rows", "invalid arguments", absent=("Output preview · 0 rows",))
+        self.keys("C-c", "a", "grep", "Enter")
+        self.type("""'r.get("price") > 90'""")
+        self.see("manual", "Input · 3 rows", r"Ctrl\+E to run", absent=("Output preview · 0 rows",))
+        self.keys("C-e")
+        self.see("empty", "Output preview · 0 rows", absent=("Ctrl+E to run", "invalid", "exited"))
+        self.keys("C-c")
+        self.see("unchanged", "fromcsv.*3 cached", "1/1")
+
+    def test_follow_resize_last_page(self):
+        (self.d / "index.jsonl").write_text(jsonlines({"item": f"unit-{i:04}"} for i in range(300)))
+        self.start("index.jsonl")
+        self.see("head", "300 records", "unit-0000")
+        self.keys("Tab", "End")
+        self.see("bottom", "row 300/300", "unit-0299", "unit-0282")
+        self.resize(130, 52)
+        self.see("room", "row 300/300", "unit-0299", "unit-0254")
+        self.resize(80, 24)
+        self.see("small", "row 300/300", "unit-0299", "unit-0282", absent=("unit-0254",))
+        self.keys("Enter")
+        self.see("correct", "Record #300", "unit-0299")
+
+    def test_follow_paste_trailing_separator(self):
+        self.csv()
+        self.keys("a", "sort", "Enter")
+        self.see("editor", "Edit: sort")
+        self.paste("-k name |")
+        self.see("pasted", "Edit: sort", "Empty stage in pipeline")
+        self.keys("Enter")
+        self.see("invalid", "Edit: sort", "Stage 3", "Empty stage")
+        self.assertEqual(len(self.active_stages()), 1)
+        self.keys("Space", "totable", "Enter")
+        self.see("appended", "sort.*3 cached", "totable.*5L cached", "Paris")
+
+
+    def test_follow_error_belongs_to_input(self):
+        (self.d / "bad.jsonl").write_text('{"state":bad}\n')
+        self.start("bad.jsonl")
+        self.see("bad", "ERROR at input", "Invalid JSON")
+        self.quit()
+        saved = self.active()
+        self.start("-s", saved["sessionId"], "events.jsonl")
+        self.see("valid", "3 records", "東京", "Paris", absent=("ERROR", "Invalid JSON"))
+        self.keys("i", "Up", "Enter")
+        self.see("invalid", "ERROR at input", "Invalid JSON", "bad.jsonl")
+        self.keys("i", "Down", "Enter")
+        self.see("valid-again", "events.jsonl", "東京", "Paris", absent=("ERROR",))
+
+    def test_follow_error_belongs_to_stage(self):
+        stage = self.d / "failed"
+        stage.write_text('#!/bin/sh\necho attempt >> calls\necho "Could not price goods" >&2\nexit 4\n')
+        stage.chmod(0o700)
+        self.start("-p", "!failed", "orders.csv")
+        self.see("failed", "ERROR at stage 2", "Could not price goods")
+        self.keys("a", "sort", "Enter", "-k name", "Enter")
+        self.see("blocked", "ERROR at stage 2", "sort.*blocked")
+        self.assertEqual((self.d / "calls").read_text(), "attempt\n")
+        self.keys("e", "C-u", "-k price", "Enter")
+        self.see("still-blocked", "-k price", "ERROR at stage 2", "blocked")
+        self.assertEqual((self.d / "calls").read_text(), "attempt\n")
+        self.keys("k", "r")
+        self.see("retry", "2/3", "ERROR at stage 2", "Could not price goods")
+        self.assertEqual((self.d / "calls").read_text(), "attempt\n" * 2)
+        self.keys("Space", "j")
+        self.see("bypassed", "3 records", "sort.*3 cached", "Paris", absent=("ERROR",))
+
+    def test_filename_key_in_middle_and_at_source(self):
+        # Reading a working file is an implementation detail. A command
+        # downstream of a pipe must see "-" exactly as the shell reports it.
+        self.start("-p", "sort -k name --filename-key origin | tocsv -k name,price,origin", "orders.csv")
+        self.see("pipeline", "4 lines", "Paris,3,-", "東京", absent=("cache/", "data-worker",))
+        self.compare_exports(chain=False)
+        self.keys("k", "e")
+        self.see("preview", "Output preview · 3 rows", "origin=-", absent=("data-worker",))
+        self.keys("C-c", "Home", "e", "Space", "--filename-key source", "Enter", "End",
+                  "e", "C-u", "-k name,origin,source", "Enter")
+        self.see("input", "4 lines", "Paris,-,/", "orders.csv")
+        script = self.compare_exports(chain=False)
+        self.assertNotIn("data-worker", script)
+
+    def test_saved_missing_enabled_flag(self):
+        self.make_counter()
+        self.start("-p", "!observe | totable", "orders.csv")
+        self.see("original", "5 lines", "observe.*3 cached")
+        self.quit()
+        saved = self.active()
+        stage = self.active_stages()[1]["id"]
+        dict(saved["pipeline"]["stages"])[stage]["config"].pop("enabled")
+        saved["cacheManifest"] = []
+        (self.sessions / saved["sessionId"] / "session.json").write_text(json.dumps(saved))
+        self.start("-s", saved["sessionId"])
+        self.see("paused", "fromcsv.*3 cached", "observe.*stale", "press r")
+        self.assertEqual((self.d / "calls").read_text(), "started\n")
+        self.keys("r")
+        self.see("approved", "observe.*3 cached", "totable.*5L cached")
+        self.assertEqual((self.d / "calls").read_text(), "started\n" * 2)
 
 
 if __name__ == "__main__":

@@ -167,7 +167,7 @@ pub fn file_argument(cfg: &V) -> bool {
         && (matches!(text(&cfg["operationName"]), "fromxls" | "fromtcpdump")
             || list(&cfg["args"])
                 .iter()
-                .any(|a| matches!(text(a), "--filename-key" | "--fk")))
+                .any(|a| matches!(text(a).split('=').next(), Some("--filename-key" | "--fk"))))
 }
 
 pub fn independent(cfg: &V) -> bool {

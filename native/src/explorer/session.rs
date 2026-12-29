@@ -423,10 +423,14 @@ fn validate(s: &V) -> io::Result<()> {
         }
         for sid in list(&f["stageIds"]) {
             let stage = &s["stages"][text(sid)];
+            let cfg = &stage["config"];
             if !sid.is_string()
                 || stage["id"] != *sid
-                || !stage["config"]["args"].is_array()
-                || !stage["config"]["operationName"].is_string()
+                || !cfg["args"].is_array()
+                || !list(&cfg["args"]).iter().all(V::is_string)
+                || !cfg["operationName"].is_string()
+                || !(cfg["enabled"].is_null() || cfg["enabled"].is_boolean())
+                || !(cfg["external"].is_null() || cfg["external"].is_boolean())
             {
                 return Err(invalid());
             }
@@ -441,6 +445,13 @@ fn validate(s: &V) -> io::Result<()> {
 }
 
 fn upgrade_branches(s: &mut V) {
+    // Configuration checks, the saved-command guard and execution must all
+    // agree about whether an older stage without the optional flag runs.
+    for stage in s["stages"].as_object_mut().unwrap().values_mut() {
+        if stage["config"].is_object() && stage["config"]["enabled"].is_null() {
+            stage["config"]["enabled"] = true.into();
+        }
+    }
     // v1 stored paths relative to the launch directory. Keep them usable
     // when the upgraded session is subsequently opened from elsewhere.
     for input in s["inputs"].as_object_mut().unwrap().values_mut() {

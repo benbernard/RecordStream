@@ -18,7 +18,9 @@ def main():
         sdk=(ROOT/"native/snippets/worker.js").read_text().split("async function main()")[0]
         (d/"sdk.js").write_text(sdk+"\nexport {Record};\n")
         env=dict(HOME=tmp,PATH=tmp,NO_COLOR="1",TZ="UTC",RUN_SLOW="1",RECS_UNITS=str(d/"units"))
-        for lang in ("perl","node","python3"):
+        # Keep Perl off this isolated PATH. Only explicitly supplied user
+        # expressions in the upstream examples need a snippet runtime.
+        for lang in ("node","python3"):
             if exe:=shutil.which(lang):env["RECS_SNIPPET_"+lang.upper()]=exe
         tests=[]
         for source in sorted((ROOT/"tests/explorer").glob("*/*.test.ts")):

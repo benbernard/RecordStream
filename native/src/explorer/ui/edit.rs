@@ -82,21 +82,11 @@ impl View {
                 path.is_some_and(|p| search::detect(p) != true),
             )
         };
-        let cfg = if self.modal == Edit {
-            match self.draft_config() {
-                Ok(cfg) => Some(cfg),
-                Err(e) => {
-                    self.form.sample = Some(Preview {
-                        input: vec![],
-                        output: vec![],
-                        message: e.to_string(),
-                    });
-                    return;
-                }
-            }
-        } else {
-            None
-        };
+        // A draft can be incomplete, or contain several pasted operations.
+        // The input is still valid and remains inspectable in either case.
+        let cfg = (self.modal == Edit)
+            .then(|| self.draft_config())
+            .transpose();
         self.auxiliary = Some(jobs::preview(source, text, cfg, self.form.opt_in));
     }
     fn draft_config(&self) -> io::Result<V> {
