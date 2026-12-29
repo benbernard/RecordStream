@@ -68,6 +68,7 @@ recs-decollate
  split: split the provided field
  unarray: split the provided array
  unhash: split the provided hash
+ unpivot: expand selected top-level columns in order
  
  Help from: --help-domainlanguage:
  DOMAIN LANGUAGE

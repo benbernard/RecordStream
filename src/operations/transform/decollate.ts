@@ -171,11 +171,15 @@ export const documentation: CommandDoc = {
     },
     {
       description: "Decollate and only keep deaggregated fields",
-      command: "recs decollate --only -d 'unarray,items,,item'",
+      command: "recs decollate --only -d 'unarray,items,item'",
     },
     {
       description: "Expand a hash field into key-value records",
       command: "recs decollate -d 'unhash,data,key,value'",
+    },
+    {
+      description: "Turn February and January into key/value rows in that order and remove both columns",
+      command: "recs decollate -d unpivot,feb,jan",
     },
   ],
   seeAlso: ["collate"],
