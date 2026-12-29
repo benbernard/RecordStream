@@ -365,7 +365,7 @@ my %installed;
 # Match variables are dynamically scoped in Perl. Keep setup matches
 # out of the scope in which a user reads $&, $` or $' after a failed match.
 my ($external, $json_utf8, $round_trip);
-{
+sub configure_encoding {
     my $program=join "\n",map {$_//''} @{$init}{qw(imports pre code post)};
     $octets=!$sdk && $program=~/(?:\b(?:Digest|MIME|Compress|Crypt|IO|IPC|File|HTTP)::|\b(?:syswrite|sysread|utf8::decode|pack|unpack|open|qx|vec|binmode|uri_escape|uri_unescape|crypt)\b|`)/;
     # JSON::PP can decide dynamically whether an operand needs bytes.
@@ -384,6 +384,7 @@ my ($external, $json_utf8, $round_trip);
     $round_trip=$octets && $program=~/\bencode(?:_utf8)?\b/ && $program=~/\bdecode(?:_utf8)?\b/;
     $external=!$sdk && ($octets || $json_utf8 || $program=~/(?:\b(?:glob|readdir|readlink|ENV|getcwd|ARGV|open|require|use)\b|<[^>]*\*[^>]*>)/);
 }
+configure_encoding();
 # A JSON::PP snippet can decode UTF-8 input and encode another field
 # in the same expression. Convert only the operand of the byte decoder.
 # Passing the entire record as octets would double encode encode_json().
@@ -538,6 +539,10 @@ sub compile_snippet {
 my $suffix=$mode eq 'join'?'$d':($mode eq 'xform'||$mode eq 'annotate'||($sdk && $mode eq 'eval'))?'$r':'';
 my %fn=map {$_=>compile_snippet($init->{$_},$_ eq 'code'?$suffix:'')} qw(pre code post);
 my %scopes=(0=>\%fn);
+# A chain selects the stage before running the hook. Keep interpreter
+# globals alive across stages, with each package's own $line and imports.
+my %programs=(0=>[$init,$mode,$suffix,$octets,$json_utf8,$round_trip,$external]);
+my $active_program=0;
 send_result({});
 my $line_base=0;
 my @queue;
@@ -593,11 +598,28 @@ while(1){
     }
     if(my $id=$q->{release}){
         delete $scopes{$id};
+        delete $programs{$id};
         delete $main::{"RecsGroup${id}::"};
         send_result({});
         next;
     }
     my $scope=$q->{scope}||0;
+    if (my $program=$q->{register_stage}) {
+        $init=$program;
+        $mode=$init->{mode};
+        $suffix=$mode eq 'xform'||$mode eq 'annotate' ? '$r' : '';
+        configure_encoding();
+        $init->{static_keys}=transport_text({},1,$init->{static_keys}) if $octets && $init->{static_keys};
+        $programs{$scope}=[$init,$mode,$suffix,$octets,$json_utf8,$round_trip,$external];
+        $active_program=$scope;
+        $scopes{$scope}={map {$_=>compile_snippet($init->{$_},$_ eq 'code'?$suffix:'',$scope)} qw(pre code post)};
+        send_result({});
+        next;
+    }
+    if ($active_program != $scope && $programs{$scope}) {
+        ($init,$mode,$suffix,$octets,$json_utf8,$round_trip,$external)=@{$programs{$scope}};
+        $active_program=$scope;
+    }
     my $functions=$scopes{$scope} //= {map {$_=>compile_snippet($init->{$_},$_ eq 'code'?$suffix:'',$scope)} qw(pre code post)};
     # Re-key before installing annotation ties so conversion is not
     # recorded as a write by the user's program.
@@ -611,6 +633,11 @@ while(1){
             $slot=ref($slot) eq 'ARRAY' ? $slot->[$k] : $slot->{$k};
         }
         bless $slot, 'App::RecordStream::Record' if ref($slot) eq 'HASH';
+    }
+    if (!$sdk && $mode eq 'xform') {
+        for my $neighbor (@{$q->{before} || []}, @{$q->{after} || []}) {
+            bless $neighbor, 'App::RecordStream::Record' if ref($neighbor) eq 'HASH';
+        }
     }
     $paths=$q->{paths} if exists $q->{paths};
     $chain_keys=$q->{chain_keys} if exists $q->{chain_keys};

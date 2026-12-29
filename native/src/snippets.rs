@@ -670,6 +670,14 @@ impl Evaluator {
                 .unwrap()
                 .write_all(include_bytes!("../snippets/worker.js"))?;
         }
+        let setup = Self::setup(o, &mut vm.keys);
+        let response = vm.exchange(&setup)?;
+        if let Some(error) = response.get("error") {
+            return Err(io::Error::other(error.text()));
+        }
+        Ok((vm, response))
+    }
+    fn setup(o: &Options, keys: &mut Vec<String>) -> Row {
         let spec = Regex::new(r"\{\{(.*?)\}\}").unwrap();
         let mut setup = Row::from([
             ("mode".into(), o.mode.clone().into()),
@@ -706,8 +714,8 @@ impl Evaluator {
                         &m[1]
                     );
                 }
-                let i = vm.keys.len();
-                vm.keys.push(m[1].to_owned());
+                let i = keys.len();
+                keys.push(m[1].to_owned());
                 match o.language {
                     Language::Perl | Language::PerlSdk => format!("${{main::slot($r,{i})}}"),
                     _ => format!("__F[{i}]"),
@@ -737,11 +745,7 @@ impl Evaluator {
                 Value::Array(o.group.iter().cloned().map(Value::from).collect()),
             );
         }
-        let response = vm.exchange(&setup)?;
-        if let Some(error) = response.get("error") {
-            return Err(io::Error::other(error.text()));
-        }
-        Ok((vm, response))
+        setup
     }
     fn exchange(&mut self, msg: &Row) -> io::Result<Row> {
         let input = self.input.as_mut().unwrap();
@@ -1186,10 +1190,18 @@ impl SharedInput {
         Ok(())
     }
 }
+type Interpreter = std::rc::Rc<std::cell::RefCell<Evaluator>>;
+/// In-process Perl stages have separate snippet packages and counters,
+/// but explicitly qualified variables and subroutines share one interpreter.
+#[derive(Default)]
+pub(crate) struct ChainPerl {
+    vm: Option<Interpreter>,
+    next: u64,
+}
 pub struct Runner {
     pub(crate) source: Option<std::rc::Rc<std::cell::RefCell<String>>>,
     options: Options,
-    vm: std::rc::Rc<std::cell::RefCell<Evaluator>>,
+    vm: Interpreter,
     scope: u64,
     before: VecDeque<Row>,
     pending: VecDeque<(Row, String)>,
@@ -1205,10 +1217,30 @@ impl Runner {
     pub fn stage_files(args: &[String]) -> Option<Vec<String>> {
         Some(Options::parse_args(args, |_| Some(String::new()))?.files)
     }
-    pub fn for_stage(args: &[String]) -> Option<Self> {
+    pub(crate) fn for_stage(args: &[String], chain: &mut ChainPerl) -> Option<Self> {
         let mut options = Options::parse(args).ok()??;
         options.stage = true;
-        Self::create(options).ok()
+        if options.language != Language::Perl || options.typescript {
+            return Self::create(options).ok();
+        }
+        if let Some(vm) = &chain.vm {
+            chain.next += 1;
+            let setup = Evaluator::setup(&options, &mut Vec::new());
+            let reply = vm
+                .borrow_mut()
+                .exchange(&Row::from([
+                    ("register_stage".into(), setup.into()),
+                    ("scope".into(), chain.next.into()),
+                ]))
+                .ok()?;
+            if reply.contains_key("error") {
+                return None;
+            }
+            return Some(Self::with_interpreter(options, vm.clone(), chain.next));
+        }
+        let runner = Self::create(options).ok()?;
+        chain.vm = Some(runner.vm.clone());
+        Some(runner)
     }
     pub fn plugin(path: String, args: &[String]) -> io::Result<Self> {
         Self::create(Options {
@@ -1222,26 +1254,13 @@ impl Runner {
     }
     fn create(options: Options) -> io::Result<Self> {
         let vm = std::rc::Rc::new(std::cell::RefCell::new(Evaluator::new(&options)?));
-        Ok(Self {
+        Ok(Self::with_interpreter(options, vm, 0))
+    }
+    fn with_interpreter(options: Options, vm: Interpreter, scope: u64) -> Self {
+        Self {
             options,
             vm,
-            scope: 0,
-            source: None,
-            before: VecDeque::new(),
-            pending: VecDeque::new(),
-            line: 0,
-            cache: HashMap::new(),
-            group_keys: Default::default(),
-            seen: false,
-            forced: 0,
-            stopped: false,
-        })
-    }
-    pub fn scoped(&self, id: u64) -> Self {
-        Self {
-            options: self.options.clone(),
-            vm: self.vm.clone(),
-            scope: id,
+            scope,
             source: None,
             before: VecDeque::new(),
             pending: VecDeque::new(),
@@ -1252,6 +1271,9 @@ impl Runner {
             forced: 0,
             stopped: false,
         }
+    }
+    pub fn scoped(&self, id: u64) -> Self {
+        Self::with_interpreter(self.options.clone(), self.vm.clone(), id)
     }
     pub fn chain_pre(&mut self, out: &mut Vec<u8>) -> io::Result<()> {
         if !self.options.pre.is_empty() && self.options.language == Language::Perl {

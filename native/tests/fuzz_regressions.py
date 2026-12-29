@@ -1320,6 +1320,19 @@ def cases(Case, tmp):
     ]):
         yield case(["chain", *steps, "|", "recs-xform", '{{t}}=ref {{o}}; {{o}}->rename("v","x")'],
                    '{"g":"o","v":4,"a":5}\n', f"review thirty two record classes {i}")
+    for i, steps in enumerate([
+        ["recs-xform", "$main::sum+={{n}}", "|", "recs-collate", "-a", "ct", "|",
+         "recs-xform", "{{mean}}=$main::sum/{{ct}}"],
+        ["recs-xform", "$Foo::T+={{n}}", "|", "recs-grep", "$Foo::T>5"],
+        ["recs-xform", "sub main::twice { 2*shift } 1", "|", "recs-xform", "{{x}}=main::twice({{n}})"],
+        ["recs-xform", "$main::m={{n}}", "|", "recs-sort", "-k", "n=n", "|", "recs-xform", "{{u}}=$main::m"],
+        ["recs-xform", "{{t}}=$main::T", "|", "recs-xform", "$main::T.={{g}}"],
+        ["recs-xform", "$main::x{$r->{g}}++", "|", "recs-xform", "{{c}}=scalar keys %main::x"],
+        ["recs-xform", "-B", "1", "{{p}}=$B->[0]", "|", "recs-eval", 'ref({{p}})." ".({{p}} ? {{p}}->get("n") : "")'],
+        ["recs-xform", "-A", "1", "{{p}}=$A->[0]", "|", "recs-xform", '{{q}}={{p}}->get("n") if {{p}}'],
+    ]):
+        yield case(["chain", *steps], '{"g":"u","n":3}\n{"g":"v","n":8}\n{"g":"u","n":5}\n',
+                   f"review thirty two shared interpreter {i}")
     for agg, path in (("recs", "recs/#0"), ("lastrec", "lastrec"), ("firstrec", "firstrec")):
         yield case(["chain", "recs-collate", "-a", agg, "|", "recs-xform",
                     '{{f}}={{'+path+'}}->get("a")'], pair, f"review thirty one chain record {agg}")
@@ -1487,6 +1500,14 @@ def cases(Case, tmp):
     if perl and subprocess.run(
         [perl, "-MApache::Log::Parser", "-e", "1"], capture_output=True
     ).returncode == 0:
+        for i, args in enumerate([[], ['["combined"]'], ['[qw(debug combined common)]'],
+                                  ['[qw(common combined)]'], ['["vhost_common"]']]):
+            entries = ['"GET /p HTTP/1.1" 200 44 0.021', '"GET / HTTP/1.1" - - "-" "ag ent" 4',
+                       '"POST /a b HTTP/2" 20x 1.5 r a', '"GET / HTTP/1.0" 200 - "r" "user" "x"',
+                       '"GET / HTTP/1.0" 200 1 "r" "unclosed', '"GET /old" 200 7 "-" "u" 4.5']
+            data = "".join('192.0.2.1 - - [11/Mar/2026:08:15:00 +0000] '+v+'\n' for v in entries)
+            yield case(["fromapache", "--strict", *args], data+"host "+data.splitlines()[0]+"\n",
+                       f"review thirty two strict Apache layouts {i}")
         for i, args in enumerate([[], ["--fast"], ["--fast", '["combined"]'],
                                   ["--fast", "[qw(debug combined common)]"]]):
             yield case(["fromapache", *args],

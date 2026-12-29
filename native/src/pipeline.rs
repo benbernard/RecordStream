@@ -6,7 +6,7 @@ use crate::{
     expr::lookup,
     json::decode,
     ordered::{self, Flow, Operation},
-    snippets::{Runner, SharedInput},
+    snippets::{ChainPerl, Runner, SharedInput},
     value::{write_row, Row, Value},
 };
 use std::{
@@ -43,6 +43,9 @@ pub enum Stage {
 }
 impl Stage {
     pub(crate) fn parse(args: &[String]) -> Option<Self> {
+        Self::parse_chain(args, &mut ChainPerl::default())
+    }
+    fn parse_chain(args: &[String], perl: &mut ChainPerl) -> Option<Self> {
         if let Some(op) = ordered::stage(args) {
             return Some(Self::Ordered(op));
         }
@@ -53,7 +56,9 @@ impl Stage {
             args[0].as_str(),
             "xform" | "grep" | "eval" | "annotate" | "assert" | "generate"
         ) {
-            return Runner::for_stage(args).map(Box::new).map(Self::Script);
+            return Runner::for_stage(args, perl)
+                .map(Box::new)
+                .map(Self::Script);
         }
         None
     }
@@ -453,6 +458,7 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
     if show && !ts {
         writeln!(out, "Chain Starts with:")?
     }
+    let mut perl = ChainPerl::default();
     for (i, stage) in args.split(|s| s == "|").enumerate() {
         let Some(name) = stage.first() else {
             if !ts && i > 0 {
@@ -526,6 +532,7 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
             } else {
                 stage.to_vec()
             };
+            perl = ChainPerl::default();
             stages.push(Stage::Program(command, tempfile::tempfile()?, None));
             current = Rc::new(RefCell::new("-".to_owned()));
             continue;
@@ -628,7 +635,7 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
         let mut parsed = if !ts && cmd[0] == "substream" {
             ordered::substream(&cmd[1..], current.clone()).map(Stage::Ordered)
         } else {
-            Stage::parse(&cmd)
+            Stage::parse_chain(&cmd, &mut perl)
         };
         if i > 0 && !ts && cmd[0] != "join" {
             while cmd.len() > 1
@@ -637,7 +644,7 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
                 && parsed.is_none()
             {
                 cmd.pop();
-                parsed = Stage::parse(&cmd);
+                parsed = Stage::parse_chain(&cmd, &mut perl);
             }
         }
         if parsed.is_none() && !ts {
@@ -682,6 +689,7 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
             None => stage,
         });
     }
+    drop(perl);
     if dry {
         return Ok(0);
     }
