@@ -61,11 +61,14 @@ impl Csv {
                         if matches!(chars.peek(), Some(' ' | '\t'))
                             && chars
                                 .clone()
-                                .find(|n| !matches!(n, ' ' | '\t'))
+                                .find(|&n| n == self.sep || !matches!(n, ' ' | '\t'))
                                 .is_none_or(|n| n == self.sep)
                         {
                             chars.next();
-                            while matches!(chars.peek(), Some(' ' | '\t')) {
+                            while chars
+                                .peek()
+                                .is_some_and(|&n| n != self.sep && matches!(n, ' ' | '\t'))
+                            {
                                 self.value.push(chars.next()?);
                             }
                             self.state = State::End;
@@ -126,6 +129,40 @@ impl Csv {
     }
 }
 
+// The general reader strips line terminators. On the last physical
+// line only, a distinct escape can reach EOF instead of consuming LF.
+pub(crate) fn escaped_eof(args: &[String], line: &[u8]) -> bool {
+    let mut quote = Some('"');
+    let mut escape = '"';
+    let mut sep = ',';
+    let mut it = args.iter().skip(1);
+    while let Some(flag) = it.next() {
+        match flag.as_str() {
+            "--quote" => quote = it.next().and_then(|s| s.chars().next()),
+            "--escape" => escape = it.next().and_then(|s| s.chars().next()).unwrap_or(escape),
+            "--delim" | "-d" => sep = it.next().and_then(|s| s.chars().next()).unwrap_or(sep),
+            "--header" | "--strict" => {}
+            _ => {
+                it.next();
+            }
+        }
+    }
+    if quote == Some(escape) {
+        return false;
+    }
+    let Ok(s) = std::str::from_utf8(line) else {
+        return false;
+    };
+    let mut rest = s.chars().rev().peekable();
+    let mut count = 0;
+    while rest.next_if_eq(&escape).is_some() {
+        count += 1
+    }
+    // At the start of an unquoted field, a lone escape starts the field
+    // without consuming a following character.
+    count % 2 == 1 && rest.next().is_some_and(|c| c != sep)
+}
+
 fn input(args: &[String], csv: bool) -> Option<Operation> {
     let mut fields = vec![];
     let mut header = false;
@@ -169,12 +206,24 @@ fn input(args: &[String], csv: bool) -> Option<Operation> {
         } else {
             delim
         };
-        let re = pcre2::bytes::RegexBuilder::new()
+        match pcre2::bytes::RegexBuilder::new()
             .utf(true)
             .ucp(true)
             .build(&re)
-            .ok()?;
-        Some(re)
+        {
+            Ok(re) => Some(re),
+            // Perl evaluates split only when a physical line arrives.
+            Err(error) => {
+                return Some(Box::new(move |data, _| {
+                    if data.is_some() {
+                        eprintln!("fromsplit: {error}");
+                        Some(Flow::Exit(255))
+                    } else {
+                        Some(Flow::Next)
+                    }
+                }))
+            }
+        }
     };
     Some(Box::new(move |data, out| {
         let Some(bytes) = data else {

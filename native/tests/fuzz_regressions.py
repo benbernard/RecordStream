@@ -1026,3 +1026,10 @@ def cases(Case, tmp):
     ]):
         yield case(["eval",code], '{"s":"Zürich"}\n{"s":"plain"}\n',
                    f"review twenty byte literals {i}")
+    for i, (args, text) in enumerate([
+        (["fromcsv", "--escape", "\\","--delim","\t"], '"a" \tb\nc\td\n'),
+        (["fromcsv", "--strict", "--quote", ""], '"un"x"\n"c\\d"'),
+        (["fromsplit", "-d", "("], "a\n"),
+        (["fromsplit", "-d", "("], ""),
+    ]):
+        yield case(args, text, f"review twenty parser {i}")

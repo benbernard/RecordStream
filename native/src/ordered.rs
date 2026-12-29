@@ -56,6 +56,7 @@ pub fn resume(
             && !eof
             && !line.ends_with(b"\n")
             && (line.ends_with(b"\r")
+                || crate::delimited::escaped_eof(args, &line)
                 || (line.ends_with(b"\"")
                     && !args.iter().any(|s| s == "--quote" || s == "--escape")));
         let Some(flow) = (!unterminated).then(|| op(data, &mut bytes)).flatten() else {
