@@ -37,6 +37,7 @@ togdgraph	--filename-key|fk=s	dump-use-spec	graph-title=s	height=i	help	help-all
 tognuplot	--filename-key|fk=s	bargraph	dump-to-screen	file=s	gnuplot-command=s	help	help-all	help-keygroups	help-keys	help-keyspecs	key|k|fields|f=s	label=s	lines	plot=s	precommand=s	title=s	using=s
 tohtml	--filename-key|fk=s	cellattributes=s	help	help-all	help-keygroups	help-keys	help-keyspecs	keys|k|fields|f=s	noheader	rowattributes=s
 tojsonarray	--filename-key|fk=s	help
+tojsonl	batch-id=s	gzip	help	rows=s
 topn	--filename-key|fk=s	delimiter=s	help	help-all	help-keygroups	help-keys	help-keyspecs	key|k=s	topn|n=i
 toprettyprint	--filename-key|fk=s	1	aligned:s	help	help-all	help-keygroups	help-keys	help-keyspecs	keys|k=s	n=i	nonested	one
 toptable	--filename-key|fk=s	help	help-all	help-full	help-keygroups	help-keys	help-keyspecs	noheaders	pin=s	records|recs	sort-all-to-end|sa	sort=s	v-field|v=s	x-field|x=s	y-field|y=s

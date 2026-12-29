@@ -26,6 +26,7 @@ mod pipeline;
 mod pivot;
 mod processes;
 mod raster;
+mod shards;
 mod snippets;
 mod sort;
 mod stream;
@@ -262,6 +263,7 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
         if !fast {
             let mut out = CommandOutput;
             let direct = match command {
+                "tojsonl" => Some(shards::run(flags)?),
                 "tochart" => Some(chart::run(flags, &mut out)?),
                 "fromxls" | "expandjson" | "parsedate" => {
                     Some(extensions::run(command, flags, &mut out)?)

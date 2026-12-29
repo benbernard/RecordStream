@@ -77,6 +77,7 @@ def samples(uri):
         "tognuplot":(["--dump-to-screen","--key","g,v"],DATA,"plot"),
         "tohtml":(["-k","g,v"],DATA,"ab"),
         "tojsonarray":([],DATA,"["),
+        "tojsonl":(["shards"],DATA,""),
         "topn":(["-k","g","-n","1"],DATA,'"v":1.5'),
         "toprettyprint":([],DATA,"ab"),
         "toptable":(["-x","g","-y","t","-v","v"],DATA,"ab"),
