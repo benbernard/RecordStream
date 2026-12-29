@@ -64,3 +64,10 @@ snippet = subprocess.run(["bin/recs", "grep", '{{name}}.startsWith("x")'],
                          env=dict(os.environ, RECS_RUNTIME=str(Path.cwd())), capture_output=True, timeout=30)
 assert snippet.returncode == 0 and [json.loads(line) for line in snippet.stdout.splitlines()] == [
     {"name": "xa"}, {"name": "xb"}]
+
+# The chain has its own JSON exception handler, including implicit pipelines.
+stage = ['decollate', '-d', 'unpivot,a']
+for pipeline in [["chain", *stage], [*stage, "|", "grep", "1"], ["chain", "grep", "1", "|", *stage]]:
+    result = subprocess.run(["bin/recs", *pipeline], input=b'{"a":1,"key":2}\n',
+                            env=dict(os.environ, RECS_RUNTIME=str(Path.cwd())), capture_output=True, timeout=30)
+    assert result.returncode, (pipeline, result)
