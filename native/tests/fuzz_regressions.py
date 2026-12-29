@@ -267,3 +267,13 @@ def cases(Case, tmp):
                    f"flatten changed parent {j}")
     yield case(["chain", "recs-multiplex", "-k", "a", "--", "grep", "1", "|", "recs-grep", "1"],
                pair, "invalid chain child delimiter")
+
+    for child in [
+        ["recs-tocsv", "--header"],
+        ["recs-toptable", "-x", "a", "-y", "s", "-v", "b", "-s", "a=n"],
+        ["recs-toptable", "-x", "a", "-y", "s", "-v", "b", "-o"],
+    ]:
+        yield case(["chain", "recs-grep", "1", "|", *child], pair,
+                   "table chain operands " + child[-1])
+    yield case(["tohtml", "-k", "n/q/r"], '{"n":{"q":{"r":1}}}\n{"n":{"q":[]}}\n',
+               "table chain operands invalid HTML path")

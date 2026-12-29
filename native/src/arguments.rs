@@ -407,3 +407,27 @@ pub(crate) fn invalid_multiplex_child(flags: &[String]) -> bool {
     }
     false
 }
+
+/// An operation downstream in a Perl chain reads the upstream records,
+/// ignoring any remaining arguments in its own input file list.
+pub(crate) fn discard_table_files(cmd: &mut Vec<String>) {
+    if !matches!(cmd[0].as_str(), "tocsv" | "toptable" | "tohtml" | "totable") {
+        return;
+    }
+    normalize(cmd);
+    let mut end = 1;
+    while end < cmd.len() {
+        let Some(flag) = cmd[end].strip_prefix('-') else {
+            break;
+        };
+        let Some((_, spec)) = resolve(&cmd[0], flag.trim_start_matches('-')) else {
+            break;
+        };
+        let next = end + 1 + count(spec);
+        if next > cmd.len() {
+            break;
+        }
+        end = next;
+    }
+    cmd.truncate(end);
+}

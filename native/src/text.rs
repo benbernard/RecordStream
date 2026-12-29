@@ -348,6 +348,12 @@ fn html(args: &[String]) -> Option<Operation> {
                 eprintln!("{error}");
                 return Some(Flow::Exit(255));
             }
+            if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+                if let Err(error) = crate::groups::container_exists(&row, k) {
+                    eprintln!("{error}");
+                    return Some(Flow::Exit(255));
+                }
+            }
             let v = crate::expr::lookup(&row, k).unwrap_or(&Value::Null);
             let text = if truth(v) { scalar(v)? } else { String::new() };
             writeln!(out, "    <td {td}>{text}</td>").ok()?;
