@@ -47,7 +47,11 @@ pub fn parse(spec: &str) -> io::Result<Row> {
             "f" | "full" => "full_match",
             "s" | "sort" => "sort",
             "d" | "depth" => "depth",
-            _ => return Err(malformed()),
+            _ => {
+                return Err(io::Error::other(format!(
+                    "Malformed group spec: Unrecognized option: '{name}' in '{spec}'"
+                )))
+            }
         };
         if options.insert(key.into(), value.into()).is_some() {
             return Err(io::Error::other(format!(

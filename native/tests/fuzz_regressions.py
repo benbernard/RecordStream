@@ -347,8 +347,14 @@ def cases(Case, tmp):
             ("group", ["multiplex", "-k", "id", *assertion]),
         ]:
             yield case(args, checks, f"review seven assertion {label} {test}")
-    for n, stage in enumerate([["tail -n 1"], ["sort -r", "|", "recs-xform", "{{c}}=$line"],
-                               ["grep 2 | cat"], ["grep", "-F", "$var | cat"]]):
+    tail, sort, grep = (shutil.which(name) for name in ("tail", "sort", "grep"))
+    assert tail and sort and grep, "shell stage tests need tail, sort and grep"
+    for n, stage in enumerate([
+        [f"{tail} -n 1"],
+        [f"{sort} -r", "|", "recs-xform", "{{c}}=$line"],
+        [f"{grep} 2 | {cat}"],
+        [grep, "-F", "$var | cat"],
+    ]):
         yield case(["chain", "recs-xform", "{{b}}=1", "|", *stage], checks,
                    f"review seven shell stage {n}")
     for cmd in ["toprettyprint", "totable"]:
