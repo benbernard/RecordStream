@@ -124,3 +124,48 @@ def generated(case,perl):
                     blob=re.sub(rb'("result":)[^,}]+',lambda m:m[1]+output.encode(),blob)
         result.append(blob)
     return (b"".join(result),*perl[1:])
+
+
+def wide_decimal_cases(Case, tmp):
+    """Check the same computed keys with different order and magnitudes.
+
+    XS on Perl 5.38.2 prints the first difference as an IV and can drop
+    its join match. Perl 5.40.1 keeps the exponent. PP uses integers for
+    input and output alike. Only the Perl reference can use the old form.
+    """
+    def check(label, args, data, stable, legacy):
+        name = "review replay " + label
+        if os.environ.get("RECS_JSON_BACKEND") == "PP":
+            return Case(name, args, data.encode())
+        return Case(name, args, data.encode(), "wide-decimal",
+                    (stable.encode(), legacy.encode()))
+
+    def records(values):
+        return "".join('{"v":%s}\n' % v for v in values)
+
+    def token(value):
+        return wide_json(value, str(int(value)))
+
+    fields = ["4e18", "1e18", "2500000000000000000", '"3e18"']
+    total = sum(Decimal(v.strip('"')) for v in fields)
+    mean = total / len(fields)
+    template = '{"avg_v":%s,"sum_v":%s}\n'
+    stable = template % (token(mean), token(total))
+    for suffix, order in [("", fields), (" reversed", fields[::-1])]:
+        yield check("review fifty one decimal aggregates" + suffix,
+                    ["collate", "-a", "sum,v", "-a", "avg,v"], records(order),
+                    stable, stable if suffix else template % (int(mean), int(total)))
+
+    lookup = tmp / "delta-lookup"
+    lookup.write_text('{"v":2e18,"o":"x"}\n{"v":2.5e18,"o":"y"}\n{"v":5e17,"o":"z"}\n')
+    keys = {Decimal("2e18"): "x", Decimal("2.5e18"): "y", Decimal("5e17"): "z"}
+    for suffix, values in [("", ["1e18", "3e18", "5.5e18", "6e18"]),
+                           (" equal steps", ["1e18", "3e18", "5e18", "7e18"])]:
+        steps = [Decimal(b) - Decimal(a) for a, b in zip(values, values[1:])]
+        tokens = [token(step) for step in steps]
+        rows = ['{"o":"%s","v":%s}\n' % (keys[step], token(step)) for step in steps]
+        yield check("review fifty two delta keys" + suffix, ["delta", "-k", "v"],
+                    records(values), records(tokens), records([int(steps[0]), *tokens[1:]]))
+        yield check("review fifty two delta join" + suffix,
+                    ["chain", "recs-delta", "-k", "v", "|", "recs-join", "v", "v", str(lookup)],
+                    records(values), "".join(rows), "".join(rows[1:]))

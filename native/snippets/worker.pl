@@ -129,6 +129,21 @@ $|=1;
 {
     package RecsObjectJSON;
     our @ISA = ('JSON::PP');
+    if ($] < 5.040 && !$ENV{PERL_JSON_PP_USE_B} && defined(&builtin::created_as_number)) {
+        # On Perl 5.38 PP's 0 + $v eq $v test can compare an integer
+        # spelling to an exponent and quote a genuine floating scalar.
+        # Use the scalar's original type, never the text of a user string.
+        *value_to_json = sub {
+            my ($self,$v)=@_;
+            if (defined($v) && !ref($v) && builtin::created_as_number($v) &&
+                abs($v) >= 9007199254740992 && "$v" =~ /^-?\d+(?:\.\d+)?e[+-]\d+$/i) {
+                return $v;
+            }
+            # Inspecting $v can cache its string spelling. Pass the
+            # untouched argument on to PP, including for Inf and NaN.
+            return $self->SUPER::value_to_json($_[1]);
+        };
+    }
     sub object_to_json {
         my ($self,$v)=@_;
         # Cpanel::JSON::XS prefers TO_JSON, then a string-compatible

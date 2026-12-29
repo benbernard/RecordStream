@@ -2879,6 +2879,50 @@ explicitly tested exceptions. The main and driver checks reproduced the
 The [follow-up measurements](performance.md#follow-up-measurements)
 identify worker costs and include the same binary's 1 GB and 10 GB runs.
 
+### Perl 5.38 arithmetic follow-up
+
+The [first CI run after review 57](https://github.com/benbernard/RecordStream/actions/runs/52565230350)
+found three differences in the round 51 and 52 regressions. A separate
+Ubuntu 24.04 environment reproduced all three with Perl 5.38.2, both
+with JSON::XS 4.04 and with Cpanel::JSON::XS 4.37. They concern the
+[existing rule for whole decimal results](#number-literals).
+
+* Summing `4e18`, `1e18`, `2500000000000000000` and `"3e18"` in that
+  order produced `10500000000000000000` with a mean of
+  `2625000000000000000`. Reversing the records gave `1.05e+19` and
+  `2.625e+18`. The numerical values are equal.
+* Given `1e18`, `3e18`, `5.5e18` and `6e18`, Perl 5.38.2 emitted the
+  first delta as `2000000000000000000`. Joining the computed deltas to
+  `2e18`, `2.5e18` and `5e17` dropped that first match. A control with
+  `1e18`, `3e18`, `5e18` and `7e18` gave three equal differences.
+  Perl wrote the first as an integer and the other two as `2e+18`,
+  again dropping the first match.
+
+These are **intended arithmetic differences**. Perl 5.40.1 with XS and
+the reviewed executable use the exponent spelling consistently and
+return all three matches. The [regression checks](../../native/tests/arithmetic.py)
+derive expected sums, means, deltas and joined rows with Python Decimal.
+They record the exact older Perl outputs separately. The native result
+must match the stable bytes, silent stderr and status 0. With JSON::PP
+the original integer representation is checked directly against Perl.
+
+The second decoder on Ubuntu also exposed two **version-specific
+spelling differences** in round 47. Cpanel::JSON::XS 4.37 on Perl
+5.38.2 prints timestamp variances of `512` and `7680`. The same encoder
+on 5.40.1 prints `512.0` and `7680.0`. Native follows 5.40.1. The
+checks require the entire line, including the standard deviation.
+Both versions still use the raw second moment as described in round 47.
+The arithmetic and variance changes affect the tests and report only.
+
+The same environment exposed a separate **JSON type bug** in the Perl
+snippet worker. A record containing `[1e18,"1e+18"]` can cross the
+JSON::PP transport as two strings on Perl 5.38. The original Perl CLI
+kept the first element numeric. The worker now checks the scalar's
+original type before sending a wide exponent as a number. This leaves
+the quoted value alone. A 100-record regression exercises positive and
+negative numbers beside their text equivalents across worker batches.
+The check compares the full output directly with Perl.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is

@@ -1,6 +1,7 @@
 """Stable reduced cases from the exploratory reviews, run through the real CLIs."""
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -1755,7 +1756,18 @@ def cases(Case, tmp):
                "review forty seven numeric percentile")
     for i, offsets in enumerate([[1, 2, 4], [8, 272], [154, 300, 338, 119, 198, 284, 351]]):
         dates = "".join(json.dumps({"t": 1700000000 + offset}) + "\n" for offset in offsets)
-        yield case(["collate", "-a", "var,t", "-a", "stddev,t"], dates, f"review forty seven timestamp moments {i}")
+        args = ["collate", "-a", "var,t", "-a", "stddev,t"]
+        label = f"review forty seven timestamp moments {i}"
+        if i == 1 or os.environ.get("RECS_JSON_BACKEND") not in ("XS", "XS37"):
+            yield case(args, dates, label)
+            continue
+        # The same Cpanel::JSON::XS 4.37 prints var_t with .0 on Perl
+        # 5.40 and without it on 5.38. Keep the raw-moment values and
+        # every digit of stddev locked to the reference in both versions.
+        variance = {0: 512, 2: 7680}[i]
+        prefix = '{"stddev_t":%.15g,"var_t":%d' % (variance ** 0.5, variance)
+        yield Case("review replay " + label, args, dates.encode(), "timestamp-variance",
+                   ((prefix + ".0}\n").encode(), (prefix + "}\n").encode()))
     # A compiled lookup for h/v affects where flatten writes h-v.
     # A different path h/u can still refer to the flat h-u column.
     sibling = ('{"id":"x","h":{"v":"r","u":100}}\n{"id":"x","h":{"v":"w","u":130}}\n'
@@ -1883,9 +1895,13 @@ def cases(Case, tmp):
                numbers, "review fifty one decimal csv")
     yield case(["eval", "length({{n}} * 1e18)"], numbers, "review fifty one decimal length")
     yield case(["grep", '{{n}} * 1e18 eq "2e+18"'], numbers, "review fifty one decimal predicate")
-    yield case(["collate", "-a", "sum,v", "-a", "avg,v"],
-               '{"v":4e18}\n{"v":1e18}\n{"v":2500000000000000000}\n{"v":"3e18"}\n',
-               "review fifty one decimal aggregates")
+    from tests.arithmetic import wide_decimal_cases
+    yield from wide_decimal_cases(Case, tmp)
+    # Span several worker batches. A numeric token and a string with
+    # identical display text must keep their separate types on every row.
+    yield case(["xform", 'my $n=1; $r->{q}=$n; 1'],
+               '{"a":[1e18,"1e+18",-1e18,"-1e+18"]}\n' * 100,
+               "wide numeric and quoted worker fields")
     yield case(["grep", "$line % 2", "-C", "1"], pair, "review fifty one context after expression")
     yield case(["chain", "recs-xform", "{{z}}=0", "|", "recs-grep", "{{a}}==1", "-C", "1"],
                pair, "review fifty one context after chained expression")
@@ -1913,11 +1929,6 @@ def cases(Case, tmp):
         yield case(["chain", "recs-xform", snippet, "|", "recs-join", "total", "total", str(tiers)],
                    orders, f"review fifty two literal join destination {i}")
     deltas = '{"v":1e18}\n{"v":3e18}\n{"v":5.5e18}\n{"v":6e18}\n'
-    lookup = tmp / "delta-lookup"
-    lookup.write_text('{"v":2e18,"o":"x"}\n{"v":2.5e18,"o":"y"}\n{"v":5e17,"o":"z"}\n')
-    yield case(["delta", "-k", "v"], deltas, "review fifty two delta keys")
-    yield case(["chain", "recs-delta", "-k", "v", "|", "recs-join", "v", "v", str(lookup)],
-               deltas, "review fifty two delta join")
     yield case(["xform", "{{k}} = abs({{v}})"], '{"v":-2e18}\n{"v":7e18}\n', "review fifty two magnitude")
     yield case(["xform", "{{k}} = {{v}} / 10"], '{"v":2e16}\n{"v":7.5e16}\n', "review fifty two quotient")
     yield case(["xform", "{{k}} = {{v}} % 1000"], deltas, "review fifty two remainder")
