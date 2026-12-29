@@ -360,6 +360,7 @@ fn html(args: &[String]) -> Option<Operation> {
                 fields.extend(row.keys().cloned())
             } else {
                 fields = crate::groups::available(&fields.join(","), &row).ok()?;
+                crate::groups::annotation_keys(&row, &mut fields, crate::json::row_id(data));
             }
             if header {
                 writeln!(out, "  <tr {tr}>").ok()?;
@@ -484,6 +485,7 @@ fn pretty(args: &[String]) -> Option<Operation> {
                 }
             }
         };
+        crate::groups::annotation_keys(&row, &mut names, crate::json::row_id(data));
         names.sort();
         // KeyGroups takes a reference for each selected leaf before
         // printing any parent. A selected missing array element or hash

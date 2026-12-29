@@ -161,7 +161,7 @@ impl Stage {
                         if crate::snippets::has_revisions() && line.contains(&b'\t') {
                             let mut row = decode(&line, false).ok_or_else(invalid)?;
                             crate::snippets::refresh_row(&mut row, crate::json::row_id(&line));
-                            b.push_row(&row, &mut buf)
+                            b.push_tagged(&row, crate::json::row_id(&line), &mut buf)
                         } else {
                             b.push(&line, &mut buf)
                         }
@@ -773,11 +773,14 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
                     match Stage::try_parse(cmd, !segment_start) {
                         Err(error)
                             if !ts
-                                && cmd[0] == "generate"
+                                && matches!(
+                                    cmd[0].as_str(),
+                                    "generate" | "annotate" | "grep" | "eval"
+                                )
                                 && error.to_string().starts_with("Compilation error:") =>
                         {
                             eprintln!("{error}");
-                            crate::help::show(&["generate".into(), "--help".into()])?;
+                            crate::help::show(&[cmd[0].clone(), "--help".into()])?;
                             Err(crate::status_error(1))
                         }
                         Err(error)
@@ -856,7 +859,12 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
         if !ts && cmd[0] == "annotate" && key.is_none() && matches!(stage, Stage::Ordered(_)) {
             annotations.push((stages.len(), perl.clone(), current.clone(), cmd.clone()));
         }
-        if !ts && matches!(cmd[0].as_str(), "topn" | "normalizetime" | "substream") {
+        if !ts
+            && matches!(
+                cmd[0].as_str(),
+                "topn" | "normalizetime" | "substream" | "flatten" | "decollate"
+            )
+        {
             forward.push(stages.len());
         }
         if !ts && matches!(cmd[0].as_str(), "stream2table" | "delta" | "toptable") {

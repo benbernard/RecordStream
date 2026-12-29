@@ -1490,6 +1490,33 @@ def cases(Case, tmp):
         yield case(["chain", *steps], grouped, f"review forty edits through connected stages {i}")
     yield case(["collate", "-K", "group=k", "--adjacent", "-a", "array,id"], grouped,
                "review forty bare valuation name")
+    transient = ["recs-xform", "$last->{nx}={{id}} if $last; $last=$r"]
+    for i, steps in enumerate([
+        [*transient, "|", "recs-sort", "-k", "id=-n"],
+        [*transient, "|", "recs-xform", "1", "|", "recs-sort", "-k", "id=-n"],
+        [*transient, "|", "recs-grep", "-C", "1", "{{id}}==3", "|", "recs-sort", "-k", "id=-n"],
+        [*transient, "|", "recs-delta", "-k", "id"],
+        [*transient, "|", "recs-normalizetime", "-k", "v", "-e", "-n", "5", "|", "recs-collate", "-a", "recs"],
+        ["recs-xform", "$r=[$r,$r]", "|", "recs-stream2table", "--field", "k", "|", "recs-collate", "-a", "recs"],
+        [*touch, "|", *annotation, "|", "recs-tocsv", "-k", "id,k,nx,cnt,an"],
+        [*annotation, "|", "recs-tocsv", "-k", "id,k,nx,an"],
+        [*annotation, "|", "recs-totable", "-k", "id,n1,n2,an"],
+        [*annotation, "|", "recs-sort", "-k", "id=n", "|", "recs-tocsv", "-k", "id,n1,n2,an"],
+        [*annotation, "|", "recs-tohtml", "-k", "id,n1,an"],
+        [*annotation, "|", "recs-toprettyprint", "-k", "id,n1,an"],
+        [*annotation, "|", "recs-collate", "-k", "n1", "-a", "ct"],
+        ["recs-collate", "-c", "window,2", "-a", "recs", "|", "recs-xform", "{{recs/#0/s}}.=$line", "|", "recs-sort", "-k", "id=n"],
+    ]):
+        yield case(["chain", *steps], grouped, f"review forty one last reference {i}")
+    for i, steps in enumerate([
+        ["recs-xform", "$h->{nx}={{h/v}} if $h; $h=$r->{h}"],
+        ["recs-xform", "push @$list, {{h/v}} if $list; $list=$r->{a}"],
+        ["recs-xform", "-B", "1", "$B->[0]{nx}={{h/v}} if @$B", "|", "recs-flatten", "--deep", "h"],
+        ["recs-xform", "-B", "1", "$B->[0]{h}{nx}={{h/v}} if @$B", "|", "recs-flatten", "--deep", "h"],
+        ["recs-xform", "-B", "1", "$B->[0]{h}{nx}={{h/v}} if @$B", "|", "recs-decollate", "-d", "unarray,a,el"],
+    ]):
+        yield case(["chain", *steps, "|", "recs-sort", "-k", "g"], shared,
+                   f"review forty one retained nested record {i}")
     if subprocess.run(["perl", "-MDBD::SQLite", "-e1"], capture_output=True).returncode == 0:
         db = tmp / "chain.sqlite"
         for i, steps in enumerate([[], ["recs-xform", "{{n}}*=2", "|"], ["recs-sort", "-k", "n=-n", "|"]]):

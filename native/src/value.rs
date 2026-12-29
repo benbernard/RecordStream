@@ -110,7 +110,15 @@ impl Value {
     pub fn new_id(retained: bool) -> u64 {
         use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT: AtomicU64 = AtomicU64::new(4);
-        NEXT.fetch_add(4, Ordering::Relaxed) + if retained { 0 } else { 2 }
+        NEXT.fetch_add(8, Ordering::Relaxed) + if retained { 0 } else { 2 }
+    }
+    // Perl retains IDs divisible by four. Reserve every other retained
+    // ID for the first (tied) record emitted by each annotation group.
+    pub fn annotation_id() -> u64 {
+        Self::new_id(true) + 4
+    }
+    pub fn is_annotation(id: u64) -> bool {
+        id.is_multiple_of(8)
     }
     pub fn share_fields(row: &mut Row, retained: bool) {
         for v in row.values_mut() {
@@ -292,18 +300,7 @@ impl Value {
             Self::Shared(id, v) => {
                 v.encode::<WIRE>(out)?;
                 if WIRE {
-                    // A JSON whitespace suffix keeps frames consumable
-                    // by an ordinary decoder while preserving aliases for
-                    // the next recs stage. Low bit first, no leading zeros.
-                    let mut tag = [b' '; 67];
-                    tag[..3].copy_from_slice(b"\t \t");
-                    let len = 64 - id.leading_zeros() as usize;
-                    for i in 0..len {
-                        if id & (1 << i) != 0 {
-                            tag[3 + i] = b'\t';
-                        }
-                    }
-                    out.write_all(&tag[..3 + len])?;
+                    write_id(out, *id)?;
                 }
                 Ok(())
             }
@@ -358,6 +355,30 @@ pub fn intermediate<T>(enabled: bool, run: impl FnOnce() -> T) -> T {
     let result = run();
     INTERNAL.set(outer);
     result
+}
+
+fn write_id(out: &mut impl Write, id: u64) -> io::Result<()> {
+    // A JSON whitespace suffix keeps frames consumable
+    // by an ordinary decoder while preserving aliases for
+    // the next recs stage. Low bit first, no leading zeros.
+    let mut tag = [b' '; 67];
+    tag[..3].copy_from_slice(b"\t \t");
+    let len = 64 - id.leading_zeros() as usize;
+    for i in 0..len {
+        if id & (1 << i) != 0 {
+            tag[3 + i] = b'\t';
+        }
+    }
+    out.write_all(&tag[..3 + len])?;
+    Ok(())
+}
+
+pub(crate) fn write_tagged(out: &mut impl Write, row: &Row, id: Option<u64>) -> io::Result<()> {
+    write_row(out, row)?;
+    if let Some(id) = id.filter(|_| is_intermediate()) {
+        write_id(out, id)?;
+    }
+    Ok(())
 }
 
 pub fn write_row(out: &mut impl Write, row: &Row) -> io::Result<()> {

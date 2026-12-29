@@ -50,7 +50,7 @@ struct Field {
 
 pub struct Sort {
     fields: Vec<Field>,
-    first: Option<Row>,
+    first: Option<(Row, Option<u64>)>,
     numeric: bool,
     lazy_columns: bool,
     invalid: Option<String>,
@@ -148,7 +148,8 @@ impl Sort {
                 }
             }
         }
-        if let Some(first) = self.first.take() {
+        let id = crate::json::row_id(line);
+        if let Some((first, tag)) = self.first.take() {
             if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
                 for field in &mut self.fields {
                     if let Some(spec) = field.name.strip_prefix('@') {
@@ -156,17 +157,18 @@ impl Sort {
                     }
                 }
             }
-            self.comparable(first)?;
+            self.comparable(first, tag)?;
         }
         if let Some(flat) = crate::flat::Flat::parse(line).filter(|r| {
-            self.fields.iter().all(|f| {
-                key(&f.name)
-                    && r.get(&f.name).is_some_and(|v| {
-                        // The first comparator call may warn about malformed
-                        // strings. Defer that check until there are two records.
-                        !v.is_null() && (!f.numeric || v.as_str().is_none())
-                    })
-            })
+            id.is_none()
+                && self.fields.iter().all(|f| {
+                    key(&f.name)
+                        && r.get(&f.name).is_some_and(|v| {
+                            // The first comparator call may warn about malformed
+                            // strings. Defer that check until there are two records.
+                            !v.is_null() && (!f.numeric || v.as_str().is_none())
+                        })
+                })
         }) {
             let Some(k) = self.make_key(|name| flat.get(name)) else {
                 return Ok(false);
@@ -179,12 +181,12 @@ impl Sort {
             return Ok(false);
         };
         if self.seq == 0 {
-            self.first = Some(row);
+            self.first = Some((row, id));
             return Ok(true);
         }
-        self.comparable(row)
+        self.comparable(row, id)
     }
-    fn comparable(&mut self, mut row: Row) -> io::Result<bool> {
+    fn comparable(&mut self, mut row: Row, id: Option<u64>) -> io::Result<bool> {
         // A later key is only read if the preceding keys tie. It is
         // safe to sort with missing inputs represented by null, but
         // creating those paths eagerly would change the emitted records.
@@ -206,6 +208,13 @@ impl Sort {
             let name = name.as_deref().unwrap_or(&field.name);
             crate::expr::bind_chain_key(field.name.trim_start_matches('@'), name);
             crate::groups::container_exists(&row, name)?;
+            if id.is_some_and(crate::value::Value::is_annotation)
+                && !name.contains('/')
+                && !row.contains_key(name)
+            {
+                eprintln!("Use of uninitialized value in comparison");
+                continue;
+            }
             let Some(v) = path_mut(&mut row, name) else {
                 continue;
             };
@@ -215,7 +224,7 @@ impl Sort {
                 v.warn_numeric("numeric comparison");
             }
         }
-        self.push(&row)
+        self.push(&row, id)
     }
 
     // Lexicographically comparable composite keys. Escape NUL and use a
@@ -254,13 +263,13 @@ impl Sort {
         }
         Some(Key::Bytes(bytes))
     }
-    fn push(&mut self, row: &Row) -> io::Result<bool> {
+    fn push(&mut self, row: &Row, id: Option<u64>) -> io::Result<bool> {
         let Some(k) = self.make_key(|name| Some(lookup(row, name).cloned().unwrap_or_default()))
         else {
             return Ok(false);
         };
         let mut line = vec![];
-        crate::value::write_row(&mut line, row)?;
+        crate::value::write_tagged(&mut line, row, id)?;
         line.push(10);
         self.insert(k, line)
     }
@@ -339,8 +348,8 @@ impl Sort {
     }
 
     pub fn finish(mut self, out: &mut impl Write) -> io::Result<()> {
-        if let Some(single) = self.first.take() {
-            crate::value::write_row(out, &single)?;
+        if let Some((single, id)) = self.first.take() {
+            crate::value::write_tagged(out, &single, id)?;
             return writeln!(out);
         }
         if self.lazy_columns {
@@ -360,30 +369,41 @@ impl Sort {
                 Some(file) => file,
                 None => out,
             };
-            let mut previous: Option<Row> = None;
+            let mut previous: Option<(Row, Option<u64>)> = None;
             let mut visit = |entry: &Entry| -> io::Result<()> {
                 // Runs contain our own encoded rows. Restore nested record
                 // methods and comparison flags before the final key walk.
                 let mut row =
                     crate::json::internal_input(true, || crate::json::decode(&entry.2, false))
                         .ok_or_else(|| io::Error::other("invalid sorted record"))?;
-                if let Some(mut last) = previous.take() {
+                let id = crate::json::internal_input(true, || {
+                    crate::json::row_id(entry.2.strip_suffix(b"\n").unwrap_or(&entry.2))
+                });
+                if let Some((mut last, tag)) = previous.take() {
                     for (i, field) in fields.iter().enumerate() {
-                        let get = |row: &mut Row| -> io::Result<crate::value::Value> {
-                            let key = field
-                                .name
-                                .strip_prefix('@')
-                                .map(|s| crate::expr::fuzzy(row, s))
-                                .or_else(|| crate::expr::chain_alias(&field.name));
-                            let name = key.as_deref().unwrap_or(&field.name);
-                            crate::groups::container_exists(row, name)?;
-                            let v = path_mut(row, name).cloned().unwrap_or_default();
-                            if i > 0 && v.is_null() {
-                                eprintln!("Use of uninitialized value in comparison");
-                            }
-                            Ok(v)
-                        };
-                        let (a, b) = (get(&mut last)?, get(&mut row)?);
+                        let get =
+                            |row: &mut Row, id: Option<u64>| -> io::Result<crate::value::Value> {
+                                let key = field
+                                    .name
+                                    .strip_prefix('@')
+                                    .map(|s| crate::expr::fuzzy(row, s))
+                                    .or_else(|| crate::expr::chain_alias(&field.name));
+                                let name = key.as_deref().unwrap_or(&field.name);
+                                crate::groups::container_exists(row, name)?;
+                                let v = if id.is_some_and(crate::value::Value::is_annotation)
+                                    && !name.contains('/')
+                                    && !row.contains_key(name)
+                                {
+                                    crate::value::Value::Null
+                                } else {
+                                    path_mut(row, name).cloned().unwrap_or_default()
+                                };
+                                if i > 0 && v.is_null() {
+                                    eprintln!("Use of uninitialized value in comparison");
+                                }
+                                Ok(v)
+                            };
+                        let (a, b) = (get(&mut last, tag)?, get(&mut row, id)?);
                         let equal = if field.all
                             && (a.as_str() == Some("ALL") || b.as_str() == Some("ALL"))
                         {
@@ -397,10 +417,10 @@ impl Sort {
                             break;
                         }
                     }
-                    crate::value::write_row(&mut sink, &last)?;
+                    crate::value::write_tagged(&mut sink, &last, tag)?;
                     writeln!(sink)?;
                 }
-                previous = Some(row);
+                previous = Some((row, id));
                 Ok(())
             };
             if self.runs.is_empty() {
@@ -412,8 +432,8 @@ impl Sort {
                 }
                 self.merge(&mut visit)?;
             }
-            if let Some(last) = previous {
-                crate::value::write_row(&mut sink, &last)?;
+            if let Some((last, tag)) = previous {
+                crate::value::write_tagged(&mut sink, &last, tag)?;
                 writeln!(sink)?;
             }
             if let Some(mut file) = staged {
@@ -488,7 +508,7 @@ fn external_matches_memory() {
                 for n in 0..100 {
                     let row =
                         Row::from([("x".into(), (n * 37 % 11).into()), ("n".into(), n.into())]);
-                    assert!(sort.push(&row).unwrap());
+                    assert!(sort.push(&row, None).unwrap());
                 }
                 let mut bytes = vec![];
                 sort.finish(&mut bytes).unwrap();

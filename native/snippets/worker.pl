@@ -56,12 +56,20 @@ use Hash::Util::FieldHash qw(fieldhash);
 # Perl owns odd IDs. Rust may send a retained even ID for a lookup table.
 fieldhash my %identity;
 fieldhash my %published;
+# A snippet can modify its previous row, then replace the last
+# reference to it in the same expression. Keep that final state
+# until this reply. Outside a buffered callback the weak registry
+# is sufficient and no records should survive on its account.
+our $retiring;
+sub App::RecordStream::Record::DESTROY {
+    push @$retiring, $_[0] if $retiring && exists $published{$_[0]};
+}
 our ($buffered,%revisions);
 my $message_number;
 my ($next_id,%retained,%batch,$batch_id,%annotations);
 # Keep lookup by wire ID weak. A user variable or a context window can
 # hold a row past its original epoch, but the registry must not do so.
-my (%live,$sweep);
+my (%live,$sweep,%watched);
 sub remember_ref {
     my ($tag,$v)=@_;
     $live{$tag}=$v;
@@ -727,6 +735,7 @@ while(1){
         next;
     }
     if(my $id=$q->{release}){
+        delete $watched{$id};
         delete $windows{$id};
         delete $lookahead{$id};
         delete $scopes{$id};
@@ -809,12 +818,21 @@ while(1){
         }
         bless $slot, 'App::RecordStream::Record' if ref($slot) eq 'HASH';
     }
+    # Plain hashes and arrays have no destructor. A user variable can
+    # hold one even when the containing record is gone. Pin just those
+    # surviving from the previous result while this callback runs.
+    my @retired=map { $live{$_} } grep { defined $live{$_} } @{delete($watched{$scope}) || []};
+    local $retiring=$q->{buffered} ? \@retired : undef;
     # Restore aliases only after blessing all nested records. Retain
     # joins and cached annotations, but drop ordinary row aliases when
     # the source advances. An ID is never supplied by public JSON.
     if (my $paths=delete $q->{shared_paths}) {
+        # Overlapping windows can share records across consecutive
+        # batches. Keep the last batch alive until all aliases resolve,
+        # then let references absent from this batch expire.
+        my %previous;
         if (!defined($batch_id) || $batch_id != $q->{batch}) {
-            %batch=(); $batch_id=$q->{batch};
+            %previous=%batch; %batch=(); $batch_id=$q->{batch};
         }
         for my $path (@$paths) {
             my $id=shift @$path;
@@ -921,6 +939,8 @@ while(1){
     } continue {
         $control = "next" if defined $control;
     }
+    undef $retiring;
+    push @$history,@retired if @retired;
     if ($window) {
         unshift @{$window->{before}},$r;
         pop @{$window->{before}} if @{$window->{before}} > $q->{window_before};
@@ -983,12 +1003,20 @@ while(1){
             next unless ref $v;
             my (@paths,@aliases);
             record_paths($v, [$field], \@paths, {}, $q->{preserve_refs} ? \@aliases : undef);
+            if ($buffered && !defined($q->{window_before}) && ($field eq 'value' || $field eq 'r' || $field eq 'output')) {
+                for my $path (@aliases) {
+                    my $id=$path->[0];
+                    next unless defined $live{$id};
+                    my $kind=ref($live{$id});
+                    push @{$watched{$scope}},$id if $kind eq 'HASH' || $kind eq 'ARRAY';
+                }
+            }
             my $skip=$mode eq 'aggregate' ? 0 : ref($v) eq 'ARRAY' ? 2 : 1;
             push @classes,grep { @$_ > $skip } @paths;
             # Preserve top-level xform identities as well. The input
             # may be pushed twice, or edited by a later window.
-            my $root=($q->{annotation_id} && $field eq 'value')
-                     || ($mode eq 'xform' && $field =~ /^(?:value|output|history)$/)
+            my $root=$field eq 'history' || ($q->{annotation_id} && $field eq 'value')
+                     || ($mode eq 'xform' && $field =~ /^(?:value|output)$/)
                      || (($mode eq 'grep' || $mode eq 'assert') && $field eq 'r' && $q->{buffered});
             push @shared,grep { @$_ > $skip+1-($root ? 1 : 0) } @aliases;
         }

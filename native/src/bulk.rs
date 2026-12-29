@@ -17,6 +17,7 @@ const MEMORY: usize = 8 * 1024 * 1024;
 use crate::collate::Aggregate;
 
 struct Table {
+    first: bool,
     patterns: Vec<String>,
     dynamic: bool,
     names: Vec<String>,
@@ -45,7 +46,14 @@ fn table_text(row: &Row, key: &str) -> io::Result<String> {
 }
 
 impl Table {
-    fn push(&mut self, row: &Row) -> io::Result<bool> {
+    fn push(&mut self, row: &Row, id: Option<u64>) -> io::Result<bool> {
+        if self.first && id.is_some_and(Value::is_annotation) && self.patterns.is_empty() {
+            // Tied and ordinary inputs can resolve different names for
+            // the same literal spec, so expand it for each row.
+            self.patterns = std::mem::take(&mut self.names);
+            self.widths.clear();
+        }
+        self.first = false;
         let mut probe = std::borrow::Cow::Borrowed(row);
         for pattern in &mut self.patterns {
             if let Some(k) = pattern.strip_prefix('@') {
@@ -54,11 +62,12 @@ impl Table {
                     crate::expr::path_mut(probe.to_mut(), pattern);
                 }
             }
-            let new_names = if pattern == "!.!returnrefs!sort" {
+            let mut new_names = if pattern == "!.!returnrefs!sort" {
                 row.keys().filter(|k| !k.is_empty()).cloned().collect()
             } else {
                 crate::groups::available(pattern, row)?
             };
+            crate::groups::annotation_keys(row, &mut new_names, id);
             for name in new_names {
                 crate::groups::check_index(&name, row)?;
                 if !self.names.contains(&name) {
@@ -280,6 +289,7 @@ impl Bulk {
                     patterns.clear();
                 }
                 Kind::Table(Table {
+                    first: true,
                     dynamic: !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default()
                         && patterns
                             .iter()
@@ -379,7 +389,7 @@ impl Bulk {
     fn accept(&mut self, row: Row, out: &mut impl Write) -> io::Result<bool> {
         match &mut self.kind {
             Kind::Group(a) => a.push(&row, out).map(|_| true),
-            Kind::Table(t) => t.push(&row),
+            Kind::Table(t) => t.push(&row, None),
             Kind::Sort(_) => unreachable!(),
         }
     }
@@ -392,21 +402,15 @@ impl Bulk {
         }
         let row = decode(line, false)
             .ok_or_else(|| crate::status_error(crate::json::invalid(line, false)))?;
-        if let Kind::Group(a) = &mut self.kind {
-            return a.push_tagged(&row, crate::json::row_id(line), out);
-        }
-        self.push_row(&row, out)
-    }
-    pub fn push_row(&mut self, row: &Row, out: &mut Vec<u8>) -> io::Result<()> {
-        self.push_tagged(row, None, out)
+        self.push_tagged(&row, crate::json::row_id(line), out)
     }
     pub fn push_tagged(&mut self, row: &Row, id: Option<u64>, out: &mut Vec<u8>) -> io::Result<()> {
         match &mut self.kind {
             Kind::Group(a) => a.push_tagged(row, id, out),
-            Kind::Table(t) => t.push(row).map(|_| ()),
+            Kind::Table(t) => t.push(row, id).map(|_| ()),
             Kind::Sort(s) => {
                 let mut line = vec![];
-                crate::value::write_row(&mut line, row)?;
+                crate::value::write_tagged(&mut line, row, id)?;
                 s.push_line(&line)?
                     .then_some(())
                     .ok_or_else(|| io::Error::other("invalid sort record"))

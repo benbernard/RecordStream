@@ -2454,11 +2454,12 @@ impl Aggregate {
                     Level::Keys(spec) => {
                         // Binding a nested group reads its prefixes by
                         // reference even if the field is then dropped.
-                        let fields = if retain && spec.contains('/') {
+                        let mut fields = if retain && spec.contains('/') {
                             crate::groups::select(&spec, record.to_mut())?
                         } else {
                             crate::groups::available(&spec, &record)?
                         };
+                        crate::groups::annotation_keys(&record, &mut fields, source);
                         for name in fields.into_iter().rev() {
                             crate::expr::bind_chain_key(&name, &name);
                             let name = crate::expr::chain_alias(&name).unwrap_or(name);

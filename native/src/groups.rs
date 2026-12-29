@@ -233,6 +233,19 @@ impl Bindings {
     }
 }
 
+// A tied hash from annotate does not create an entry when KeyGroups
+// takes a reference to a missing leaf. Its resolved name is then undef.
+pub(crate) fn annotation_keys(row: &Row, keys: &mut [String], id: Option<u64>) {
+    if id.is_some_and(crate::value::Value::is_annotation) {
+        for name in keys {
+            if !name.contains('/') && !row.contains_key(name) {
+                eprintln!("Use of uninitialized value $key in hash element");
+                name.clear();
+            }
+        }
+    }
+}
+
 pub fn available(spec: &str, row: &Row) -> io::Result<Vec<String>> {
     let bindings = BINDINGS.with_borrow(Clone::clone);
     if let Some(cache) = bindings.filter(|_| !TYPESCRIPT.get().copied().unwrap_or_default()) {

@@ -1652,7 +1652,10 @@ impl Runner {
         self.downstream_retains = buffered;
         self.buffered = buffered
             && self.options.language == Language::Perl
-            && matches!(self.options.mode.as_str(), "xform" | "grep" | "assert");
+            && matches!(
+                self.options.mode.as_str(),
+                "xform" | "grep" | "assert" | "annotate"
+            );
 
         let perl = self.options.language == Language::Perl
             && !self.options.typescript
@@ -1852,7 +1855,7 @@ impl Runner {
             && o.language == Language::Perl
             && !o.typescript
             && crate::value::is_intermediate())
-        .then(|| Value::new_id(true));
+        .then(Value::annotation_id);
         if let Some(id) = annotation {
             context.insert("annotation_id".into(), id.into());
         }

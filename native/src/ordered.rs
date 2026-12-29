@@ -211,7 +211,13 @@ fn transform(args: &[String]) -> Option<Operation> {
             }
         }
     }
-    Some(records(move |mut row, out| {
+    Some(Box::new(move |line, out| {
+        let Some(data) = line else {
+            return Some(Flow::Next);
+        };
+        let mut row = decode(data, false)?;
+        let id = crate::json::row_id(data);
+        let prior = id.map(|_| row.clone());
         // Each option owns a key group. Bind it to the first record as
         // modified by the options before it, then reuse that binding.
         for (spec, d, bound) in &mut fields {
@@ -241,7 +247,18 @@ fn transform(args: &[String]) -> Option<Operation> {
                 flatten(&mut row, k.clone(), val.unwrap_or(Value::Null), *d, &sep)?;
             }
         }
-        json(out, &row)
+        // A later write through a lookbehind reference must see the
+        // flattened shape, including the removal of the source key.
+        if let Some((tag, original)) = id.zip(prior) {
+            let fields: Vec<_> = original
+                .keys()
+                .filter(|k| !row.contains_key(*k))
+                .chain(row.keys().filter(|k| row.get(*k) != original.get(*k)))
+                .map(|k| k.replace('/', r"\/"))
+                .collect();
+            crate::snippets::ChainPerl::patch(tag, &row, fields.iter()).ok()?;
+        }
+        forward(out, row, id)
     }))
 }
 
@@ -651,6 +668,11 @@ fn annotate(args: &[String]) -> Option<Operation> {
                     changes.push((key, change));
                 }
                 e.insert(changes);
+                if crate::value::is_intermediate()
+                    && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default()
+                {
+                    return forward(out, row, Some(Value::annotation_id()));
+                }
             }
         }
         json(out, &row)
@@ -667,12 +689,19 @@ fn pivot(args: &[String]) -> Option<Operation> {
     let is_spec = k.contains(['/', '@']);
     let k = crate::groups::canonical_key(k).to_owned();
     let mut columns: HashMap<String, usize> = HashMap::new();
+    let mut removed_keys = std::collections::HashSet::new();
     let mut ordinal = 0;
     let mut bound = None;
     let mut rows = vec![];
     Some(Box::new(move |line, out| {
         if let Some(data) = line {
             let mut row = decode(data, false)?;
+            let id = crate::json::row_id(data);
+            // push_output can forward the same input twice. The second
+            // access sees the key already removed by the first one.
+            if !is_spec && id.is_some_and(|id| !removed_keys.insert(id)) {
+                row.remove(&k);
+            }
             let removed;
             let value = if is_spec {
                 let key = k.strip_prefix('@').map(|n| {
@@ -709,7 +738,7 @@ fn pivot(args: &[String]) -> Option<Operation> {
             // Perl removes the grouping key from the original row.
             // A later snapshot must not add it back to a nested cell.
             if !is_spec {
-                if let Some(id) = crate::json::row_id(data) {
+                if let Some(id) = id {
                     crate::snippets::ChainPerl::patch(id, &row, std::iter::once(&k)).ok()?;
                 }
             }
@@ -718,7 +747,7 @@ fn pivot(args: &[String]) -> Option<Operation> {
             } else {
                 Value::Record(row)
             };
-            let cell = if let Some(id) = crate::json::row_id(data) {
+            let cell = if let Some(id) = id {
                 Value::Shared(id, Box::new(cell))
             } else {
                 cell

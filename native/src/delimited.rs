@@ -373,6 +373,7 @@ fn output(args: &[String]) -> Option<Operation> {
                     }
                 };
             }
+            crate::groups::annotation_keys(&row, &mut fields, crate::json::row_id(line));
             // CSV reads the selected columns while the first record is
             // still passing through the chain, even if a cell is undef.
             for name in &fields {
