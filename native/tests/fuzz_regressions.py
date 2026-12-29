@@ -1098,11 +1098,44 @@ def cases(Case, tmp):
     ]):
         yield case(["collate", "-A", f"r=for_field(qr/^t/, {template})"],
                    '{"tx":3,"ty":4}\n{"tx":5,"ty":1}\n', f"review twenty two field factory {i}")
+    field_rows = ('{"__field1":"mine","__field2":4,"rx":30,"tx":7}\n'
+                  '{"__field1":"yours","rx":12,"tx":90}\n{"rx":25,"tx":8}\n')
+    for i, template in enumerate([
+        'for_field(qr/x$/, <<recformax($f)>>)',
+        'for_field(qr/^rx$/, <<recs()>>)',
+        'for_field(qr/^rx$/, qr/^tx$/, <<firstrec()>>)',
+        'for_field(qr/x$/, <<$f eq "rx" ? recformin($f) : lastrec()>>)',
+        'for_field(qr/x$/, <<sum(val(sub { $_[0]->{$f} ** 2 }))>>)',
+        r'for_field(qr/x$/, <<xform(sum($f), snip("\$r*2"))>>)',
+    ]):
+        yield case(["collate", "-A", "r=" + template], field_rows,
+                   f"review twenty three field records {i}")
+    for i, template in enumerate([
+        r'for_field(qr/^t/, <<mr_agg(snip("1"), snip("\$a+\$b"))>>)',
+        r'for_field(qr/^t/, <<ii_agg(snip("0"), snip("\$a+1"))>>)',
+        "mr_agg(snip('1'), snip('$a+$b'), snip('$a*2'))",
+        "ii_agg(snip('0'), snip('$a+{{tx}}'))",
+    ]):
+        yield case(["collate", "-A", "r=" + template],
+                   '{"tx":3,"ty":4}\n{"tx":5,"ty":1}\n{"tx":2,"ty":8}\n',
+                   f"review twenty three explicit snippet fold {i}")
+    for i, code in enumerate([
+        r'my $j=JSON::PP->new->utf8; my $m="decode"; {{v}}=$j->$m("[\"{{s}}\"]")->[0] eq "ok" ? 1 : 0',
+        r'my $j=JSON::PP->new->utf8; $j->incr_parse("[{{n}},\"{{s}}\"]"); {{v}}=$j->incr_parse->[0]',
+        r'my ($d,$n)=JSON::PP->new->utf8->decode_prefix("[{{n}}]{{s}}"); {{v}}=$d->[0]; {{len}}=$n',
+    ]):
+        yield case(["xform", "-MJSON::PP", code],
+                   '{"s":"Zoë","n":1}\n{"s":"Київ 日","n":2}\n{"s":"ok","n":3}\n',
+                   f"review twenty three JSON decoder {i}")
     yield case(["collate", "-K", "n=<<CODE\nlen({{g}})\nCODE", "-a", "ct"],
                '{"g":"x"}\n', "review twenty two unterminated key snippet")
     if perl and subprocess.run(
         [perl, "-MApache::Log::Parser", "-e", "1"], capture_output=True
     ).returncode == 0:
+        yield case(["fromapache", "--verbose"],
+                   '1.2.3.4 - - [02/Feb/2021:10:00:00 +0530] "-" 408 -\n'
+                   '1.2.3.4 - - [02/Feb/2021:10:00:00 +0530] "GET /  HTTP/1.1" 304 -\n',
+                   "review twenty three verbose rejected Apache requests")
         yield case(["fromapache", "--strict"],
                    "".join(f'1.2.3.4 - - [02/Feb/2021:10:00:00 +0530] "{req}" 200 42\n'
                            for req in ("GET /x HTTP/2", "POST / HTTP/2.0", "GET  /no-protocol",

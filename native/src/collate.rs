@@ -13,6 +13,8 @@ use std::{
 
 pub(crate) enum Input {
     Key(String),
+    Field(usize),
+    FieldValuation(Box<RefCell<Evaluator>>),
     Expression(Box<Expr>),
     Snippet(Box<RefCell<Evaluator>>),
     Record,
@@ -152,8 +154,26 @@ impl Input {
         Some(Self::Key(unquote(s).into()))
     }
     pub(crate) fn get<'a>(&self, row: &'a Row) -> io::Result<std::borrow::Cow<'a, Value>> {
+        self.get_for_fields(row, [None; 2])
+    }
+    fn get_for_fields<'a>(
+        &self,
+        row: &'a Row,
+        names: [Option<&str>; 2],
+    ) -> io::Result<std::borrow::Cow<'a, Value>> {
         use std::borrow::Cow::*;
         Ok(match self {
+            Input::Field(i) => Borrowed(
+                names[*i]
+                    .and_then(|key| row.get(key))
+                    .unwrap_or(&Value::Null),
+            ),
+            Input::FieldValuation(vm) => Owned(vm.borrow_mut().apply(
+                "code",
+                row,
+                &Value::from(names[0]),
+                &Value::from(names[1]),
+            )?),
             Input::Snippet(vm) => {
                 Owned(
                     vm.borrow_mut()
@@ -208,6 +228,24 @@ fn captured_body(s: &str) -> &str {
         .map_or(s, |(_, body)| body)
 }
 
+fn deferred_snippet(s: &str, js: bool) -> Option<std::borrow::Cow<'_, str>> {
+    // snip(...) is the explicit constructor for a deferred
+    // expression. A quoted Perl argument is evaluated once at
+    // setup, including escapes for the fold variables.
+    if !js {
+        if let Some(("snip", params)) = call(s, true) {
+            let [arg] = params.as_slice() else {
+                return None;
+            };
+            if arg.starts_with('"') && arg.ends_with('"') {
+                let code = crate::domain::interpolate(arg)?;
+                return Some(captured_body(&code).to_owned().into());
+            }
+            return Some(captured_body(snippet_text(arg)).into());
+        }
+    }
+    Some(captured_body(snippet_text(s)).into())
+}
 fn snippet_text(s: &str) -> &str {
     let s = s.trim();
     s.strip_prefix("<<")
@@ -470,6 +508,9 @@ impl Function {
         })
     }
     fn parse(spec: &str, dl: bool, js: bool) -> Option<Self> {
+        Self::parse_bound(spec, dl, js, false)
+    }
+    fn parse_bound(spec: &str, dl: bool, js: bool, fields: bool) -> Option<Self> {
         use Op::*;
         // Perl split drops trailing empty operands before deriving the name.
         let spec = if dl || js {
@@ -603,7 +644,7 @@ impl Function {
                     let code = if js {
                         snippet_text(expr).replace("$a", "{{__result}}")
                     } else {
-                        let body = captured_body(snippet_text(expr));
+                        let body = deferred_snippet(expr, false)?;
                         // Binding the actual value keeps @$r, %$r, $#$r,
                         // string interpolation and lexical shadowing valid.
                         // Substituting a hash access for each occurrence of
@@ -621,16 +662,16 @@ impl Function {
                         } else {
                             Input::snippet(&code, js)?
                         }),
-                        Child::Fixed(Box::new(Self::parse(child, true, js)?)),
+                        Child::Fixed(Box::new(Self::parse_bound(child, true, js, fields)?)),
                     )
                 }
                 ("subset_aggregator" | "subset_agg", [pred, child]) => (
                     Composite::Subset(if !js && !init.is_empty() {
                         Input::dlkey(&format!("{init} {pred}"), false)?
                     } else {
-                        Input::snippet(snippet_text(pred), js)?
+                        Input::snippet(&deferred_snippet(pred, js)?, js)?
                     }),
-                    Child::Fixed(Box::new(Self::parse(child, true, js)?)),
+                    Child::Fixed(Box::new(Self::parse_bound(child, true, js, fields)?)),
                 ),
                 ("for_field", [patterns @ .., template]) if (1..=2).contains(&patterns.len()) => {
                     if !js && patterns.iter().any(|pattern| pattern.starts_with('/')) {
@@ -668,14 +709,10 @@ impl Function {
                         // A preconstructed aggregate is not a factory.
                         return None;
                     };
-                    let code = body
-                        .replace("$f1", "__field1")
-                        .replace("$f2", "__field2")
-                        .replace("$f", "__field1");
                     let child = if !js && body.contains("{{") && body.contains("$f") {
                         // There is no record until the factory returns an aggregate.
                         Child::NeedsRecord
-                    } else if let Some(child) = Self::parse(&code, true, js) {
+                    } else if let Some(child) = Self::parse_bound(body, true, js, true) {
                         Child::Fixed(Box::new(child))
                     } else if !js {
                         let (op, args) = call(body, true).unwrap_or(("", vec![]));
@@ -720,28 +757,14 @@ impl Function {
                     | "map_reduce_aggregator"
             )
         {
-            fn snippet(s: &str) -> Option<&str> {
-                let code = snippet_text(s);
-                Some(match code.split_once('|') {
-                    Some((names, body))
-                        if !names.is_empty()
-                            && names
-                                .split(',')
-                                .all(|n| n.chars().all(|c| c.is_alphanumeric() || c == '_')) =>
-                    {
-                        body
-                    }
-                    _ => code,
-                })
-            }
             if !(2..=3).contains(&args.len()) {
                 return None;
             }
             let mut f = Self::fold(
                 &name,
-                snippet(args[0])?,
-                snippet(args[1])?,
-                snippet(args.get(2).copied().unwrap_or("<<$a>>"))?,
+                &deferred_snippet(args[0], js)?,
+                &deferred_snippet(args[1], js)?,
+                &deferred_snippet(args.get(2).copied().unwrap_or("<<$a>>"), js)?,
                 op.starts_with('i'),
                 js,
             )?;
@@ -783,6 +806,28 @@ impl Function {
         let mut percentiles = None;
         let mut y = Input::Empty;
         let argument = |raw: &str| {
+            if fields {
+                // Keep field bindings out of the record. Aggregators such
+                // as recformax and recs return that record verbatim.
+                let key = match call(raw, true) {
+                    Some(("val" | "valuation" | "key" | "field", args)) if args.len() == 1 => {
+                        args[0]
+                    }
+                    _ => raw,
+                };
+                match key {
+                    "$f" | "$f1" | "\"$f\"" | "\"$f1\"" => return Some(Input::Field(0)),
+                    "$f2" | "\"$f2\"" => return Some(Input::Field(1)),
+                    _ => {}
+                }
+                if !js && key.starts_with("sub") && key.contains("$f") {
+                    let code = format!(
+                        "my ($f,$f1,$f2) = @_[6,6,7]; local ($a,$b); my $fn = {key}; $fn->($r)"
+                    );
+                    let vm = Evaluator::aggregate("", &code, "", false, "code").ok()?;
+                    return Some(Input::FieldValuation(Box::new(RefCell::new(vm))));
+                }
+            }
             // Perl treats a bare CODE reference in an aggregate argument
             // as a field name. Only val(sub {...}) supplies the input row.
             // A dlkey, in contrast, accepts a subroutine directly.
@@ -982,7 +1027,13 @@ impl Cell {
         }
         (self.sums[0] / n as f64 + self.origin[0] as f64).into()
     }
-    fn update(&mut self, f: &Function, row: &Row, n: u64) -> io::Result<()> {
+    fn update(
+        &mut self,
+        f: &Function,
+        row: &Row,
+        n: u64,
+        fields: [Option<&str>; 2],
+    ) -> io::Result<()> {
         use Op::*;
         if let Some(inner) = &f.inner {
             let (wrapper, child) = inner.as_ref();
@@ -991,10 +1042,8 @@ impl Cell {
                     return Ok(())
                 }
                 Composite::Fields(first, second) => {
-                    for (key, x) in row.iter().filter(|(k, _)| first.is_match(k)) {
-                        let mut r = row.clone();
-                        r.insert("__field1".into(), x.clone());
-                        let mut add = |name: Option<&str>, r: &Row| -> io::Result<()> {
+                    for key in row.keys().filter(|k| first.is_match(k)) {
+                        let mut add = |name: Option<&str>| -> io::Result<()> {
                             let id =
                                 name.map_or_else(|| key.clone(), |name| format!("{key},{name}"));
                             let state = self.fields.entry(id).or_default();
@@ -1010,17 +1059,19 @@ impl Cell {
                                 }
                             }
                             state.count += 1;
-                            state
-                                .cell
-                                .update(child.resolve(state.plan.as_deref())?, r, state.count)
+                            state.cell.update(
+                                child.resolve(state.plan.as_deref())?,
+                                row,
+                                state.count,
+                                [Some(key), name],
+                            )
                         };
                         if let Some(re) = second {
-                            for (name, y) in row.iter().filter(|(k, _)| re.is_match(k)) {
-                                r.insert("__field2".into(), y.clone());
-                                add(Some(name), &r)?;
+                            for name in row.keys().filter(|k| re.is_match(k)) {
+                                add(Some(name))?;
                             }
                         } else {
-                            add(None, &r)?
+                            add(None)?
                         }
                     }
                     return Ok(());
@@ -1032,6 +1083,7 @@ impl Cell {
                 child.resolve(None)?,
                 row,
                 self.observations,
+                fields,
             );
         }
         if f.op == Count {
@@ -1056,7 +1108,7 @@ impl Cell {
         if f.op == Constant {
             return Ok(());
         }
-        let x = f.x.get(row)?;
+        let x = f.x.get_for_fields(row, fields)?;
         if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
             // These aggregators put the scalar into a hash, compare it or
             // stringify it. Unlike sum/count they warn for a missing value.
@@ -1142,11 +1194,13 @@ impl Cell {
                 *slot = slot.num().math(Number::Int(1), "+").unwrap().into();
             }
             ToKeys => {
-                self.counts
-                    .insert(x.group_label(n), f.y.get(row)?.into_owned());
+                self.counts.insert(
+                    x.group_label(n),
+                    f.y.get_for_fields(row, fields)?.into_owned(),
+                );
             }
             Uni | Biv => {
-                let y = f.y.get(row)?;
+                let y = f.y.get_for_fields(row, fields)?;
                 if x.is_null() || (f.op == Biv && y.is_null()) {
                     return Ok(());
                 }
@@ -1166,7 +1220,7 @@ impl Cell {
                 if x.is_null() {
                     eprintln!("Use of uninitialized value $x in multiplication (*)");
                 }
-                let y = f.y.get(row)?;
+                let y = f.y.get_for_fields(row, fields)?;
                 y.warn_numeric("multiplication (*)");
                 if matches!(f.op, Covariance | Correlation | Regression) && y.is_null() {
                     eprintln!("Use of uninitialized value $y in multiplication (*)");
@@ -1574,7 +1628,7 @@ impl Bucket {
                 self.state.resize_with(plan.functions.len(), Cell::default)
             }
             for (f, state) in plan.functions.iter().zip(&mut self.state) {
-                state.update(f, row, self.count)?
+                state.update(f, row, self.count, [None; 2])?
             }
             if plan.incremental {
                 self.emit(plan, out)?

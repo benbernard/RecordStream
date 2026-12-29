@@ -298,11 +298,12 @@ my %installed;
 my ($external, $json_utf8);
 {
     my $program=join "\n",map {$_//''} @{$init}{qw(imports pre code post)};
-    $octets=!$sdk && $program=~/(?:\b(?:Digest|MIME|Compress|Crypt|IO|IPC|File|HTTP)::|\b(?:syswrite|sysread|decode_json|pack|unpack|open|qx|vec|binmode|uri_escape|uri_unescape|crypt)\b|`)/;
-    # A JSON object configured with ->utf8 expects encoded octets in
-    # decode(), even when construction and decoding are separate calls.
-    $json_utf8=!$sdk && $program=~/->\s*utf8\b/ && $program=~/->\s*decode\b/;
-    $octets=1 if $json_utf8 && $program!~/\bJSON::PP\b/;
+    $octets=!$sdk && $program=~/(?:\b(?:Digest|MIME|Compress|Crypt|IO|IPC|File|HTTP)::|\b(?:syswrite|sysread|utf8::decode|pack|unpack|open|qx|vec|binmode|uri_escape|uri_unescape|crypt)\b|`)/;
+    # JSON::PP can decide dynamically whether an operand needs bytes.
+    # Leave its text and encode operands alone, even if the snippet also
+    # calls decode_json or chooses a decoder method at run time.
+    $json_utf8=!$sdk && $program=~/\bJSON::PP\b/;
+    $octets=1 if !$sdk && !$json_utf8 && $program=~/(?:->\s*utf8\b|\bdecode_json\b)/;
     # Percent encoding formats one octet per escape. Plain ord() on a
     # character retains its normal Unicode semantics.
     $octets=1 if !$sdk && $program=~/\bsprintf\b[^;]*%%0?2[xX][^;]*\bord\b/;
@@ -317,15 +318,19 @@ my ($external, $json_utf8);
 # in the same expression. Convert only the operand of the byte decoder.
 # Passing the entire record as octets would double encode encode_json().
 if ($json_utf8 && !$octets) {
-    my $decode=\&JSON::PP::decode;
-    *JSON::PP::decode=sub {
-        if (utf8::is_utf8($_[1]) && $_[0]->get_utf8) {
-            my $bytes=$_[1];
-            utf8::encode($bytes);
-            return $decode->($_[0],$bytes);
-        }
-        goto &$decode;
-    };
+    for my $method (qw(decode decode_prefix incr_parse)) {
+        my $original=JSON::PP->can($method) or next;
+        *{"JSON::PP::$method"}=sub {
+            # incr_parse() with no input drains a buffered document.
+            # Preserve caller context and the original argument count.
+            if (@_ > 1 && utf8::is_utf8($_[1]) && $_[0]->get_utf8) {
+                my ($self,$bytes,@rest)=@_;
+                utf8::encode($bytes);
+                return $original->($self,$bytes,@rest);
+            }
+            goto &$original;
+        };
+    }
 }
 binmode STDOUT,':raw' if $octets;
 # Diagnostics and user prints must use the same encoding as stdout.

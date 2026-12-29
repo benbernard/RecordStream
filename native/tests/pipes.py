@@ -134,6 +134,28 @@ def main():
             assert item["s"] == item["d"] == original["s"], item
             assert json.loads(item["e"]) == [original["s"]], item
 
+        # Exercise each byte decoder independently. A literal decode()
+        # in another operation must not change dynamic method dispatch.
+        for program in [
+            r'''my $j=JSON::PP->new; $j->utf8(1); my $m="decode";
+                {{d}}=$j->$m("[\"{{s}}\"]")->[0];''',
+            r'''my $j=JSON::PP->new->utf8; $j->incr_parse("[");
+                $j->incr_parse("\"{{s}}\"]"); {{d}}=$j->incr_parse->[0];''',
+            r'''my ($d,$len)=JSON::PP->new->utf8->decode_prefix("[\"{{s}}\"]tail");
+                {{d}}=$d->[0]; {{len}}=$len;''',
+            r'''my $copy={{s}}; utf8::decode($copy) or die; {{d}}=$copy;''',
+        ]:
+            result = sp.run(
+                [binary, "xform", "-MJSON::PP", program],
+                cwd=d, env=old, input=b"".join(json.dumps(r).encode()+b"\n" for r in mixed),
+                capture_output=True, timeout=5,
+            )
+            assert result.returncode == 0 and not result.stderr, result
+            rows = [json.loads(line) for line in result.stdout.splitlines()]
+            assert [r["d"] for r in rows] == [r["s"] for r in mixed], result
+            if "decode_prefix" in program:
+                assert all(r["len"] == len(r["s"].encode()) + 4 for r in rows), result
+
         # Raw file descriptor writes can look like protocol messages.
         # Keep all three rows, including the ones after a JSON-looking line.
         for language, runtime, code in [
