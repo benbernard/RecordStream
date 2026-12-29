@@ -308,12 +308,14 @@ fn delta(args: &[String]) -> Option<Operation> {
             for k in &fields {
                 let next = crate::expr::path_mut(&mut row, k)?;
                 let old = crate::expr::path_mut(&mut last, k)?;
-                *old = if truth(next) && truth(old) {
+                *old = if !truth(next) || !truth(old) {
+                    Value::Null
+                } else if matches!(old, Value::PerlRef(_)) || matches!(next, Value::PerlRef(_)) {
+                    crate::snippets::ChainPerl::operand("subtract", next, old).ok()?
+                } else {
                     crate::expr::numeric(next)
                         .math(crate::expr::numeric(old), "-")?
                         .into()
-                } else {
-                    Value::Null
                 };
             }
             json(out, &last)?;
@@ -737,7 +739,14 @@ fn decollate(args: &[String]) -> Option<Operation> {
                 ),
                 ("split", [src, delim, dst]) if perl => Step::Split(
                     source(src)?,
-                    crate::collate::field_regex(delim, false)?,
+                    if raw[1] == "undef" {
+                        eprintln!(
+                            "Use of uninitialized value $value in concatenation (.) or string"
+                        );
+                        crate::collate::field_regex("", false)?
+                    } else {
+                        crate::collate::field_regex(delim, false)?
+                    },
                     dst.to_string(),
                 ),
                 ("split", [src, delim, dst]) => {

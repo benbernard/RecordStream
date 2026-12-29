@@ -152,6 +152,7 @@ sub record_method {
     return $octets ? transport_text({},1,$reply->{result}) : $reply->{result};
 }
 my $init=$codec->decode(read_request());
+my $public_codec=$codec;
 @ARGV=@{$init->{files}||[]};
 # A chained Perl result may be used as another stage's operand. The
 # standard encoders stringify NVs at display precision. Preserve their
@@ -678,12 +679,16 @@ while(1){
         my ($a,$b)=@{$q}{qw(a b)};
         my $value=eval {
             if ($op eq 'add') { $a+$b }
+            elsif ($op eq 'subtract') { $a-$b }
+            elsif ($op eq 'divide') { $a/$b }
+            elsif ($op eq 'truth') { $a ? 1 : 0 }
+            elsif ($op eq 'json') { $public_codec->decode($public_codec->encode([$a]))->[0] }
             elsif ($op eq 'text') { "$a" }
             elsif ($op eq 'number') { my $n=0+$a; "$n" }
             else { $a }
         };
         my $error=$@;
-        local $RecsStageJSON::carry=$op eq 'add';
+        local $RecsStageJSON::carry=$op =~ /^(?:add|subtract|divide)$/;
         send_result($error ? {error=>$error} : {value=>$value});
         next;
     }
@@ -760,7 +765,7 @@ while(1){
     }
     $reply->{control}=$control if defined $control;
     $reply->{changes}=$changes if defined $changes;
-    $reply->{r}=$r if $mode ne 'xform' && !defined $changes;
+    $reply->{r}=$r if $mode ne 'xform' && ($mode ne 'eval' || $sdk) && !defined $changes;
     $reply->{value}=$result if defined($result);
     $reply->{output}=\@outputs if @outputs;
     $reply->{input}=\@inputs if @inputs;

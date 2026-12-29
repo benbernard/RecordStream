@@ -1215,6 +1215,7 @@ struct Cell {
     counts: Row,
     sums: [f64; 5],
     integer_sum: Option<i128>,
+    overloaded_sum: Option<Box<Value>>,
     origin: [i128; 2],
     observations: u64,
     nested: Option<Box<Cell>>,
@@ -1537,6 +1538,17 @@ impl Cell {
                     *s += v;
                 }
             }
+            Mean if matches!(x.as_ref(), Value::PerlRef(_)) || self.overloaded_sum.is_some() => {
+                let sum = if n == 1 {
+                    x.into_owned()
+                } else {
+                    let prior = self.overloaded_sum.take().map(|s| *s).unwrap_or_else(|| {
+                        (self.sums[0] + self.origin[0] as f64 * (n - 1) as f64).into()
+                    });
+                    crate::snippets::ChainPerl::operand("add", &prior, &x)?
+                };
+                self.overloaded_sum = Some(Box::new(sum));
+            }
             Mean | Variance | Stddev | Covariance | Correlation | Regression => {
                 x.warn_numeric("multiplication (*)");
                 if x.is_null() {
@@ -1775,6 +1787,11 @@ impl Cell {
                 }
                 stats.into()
             }
+            Mean if self.overloaded_sum.is_some() => crate::snippets::ChainPerl::operand(
+                "divide",
+                self.overloaded_sum.as_deref().unwrap(),
+                &n.into(),
+            )?,
             Mean => self.mean(n),
             Variance | Stddev | Covariance | Correlation | Regression => {
                 let [x, y, xx, yy, xy] = self.sums;

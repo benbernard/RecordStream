@@ -137,6 +137,9 @@ impl Value {
             None
         }
     }
+    pub fn reference_truth(&self) -> bool {
+        operand("truth", self, &Self::Null).is_ok_and(|v| v.num().float() != 0.)
+    }
     pub fn is_null(&self) -> bool {
         matches!(self, Self::Null)
     }

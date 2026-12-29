@@ -42,6 +42,32 @@ fn formats_list(value: &str) -> Option<Vec<String>> {
         .collect()
 }
 
+// Fast layouts specify only the fields following the common prefix.
+fn fast_layouts(value: &str) -> Option<Vec<Vec<String>>> {
+    fn named(name: &str) -> Option<Vec<String>> {
+        Some(match name {
+            "common" => Vec::new(),
+            "combined" => vec!["referer".into(), "agent".into()],
+            "debug" => vec!["referer".into(), "agent".into(), "duration".into()],
+            _ => return None,
+        })
+    }
+    if let Some(names) = formats_list(value) {
+        return names.iter().map(|s| named(s)).collect();
+    }
+    let body = value.strip_prefix('[')?.strip_suffix(']')?;
+    crate::collate::arguments(body)
+        .into_iter()
+        .map(|arg| {
+            if arg.starts_with('[') {
+                formats_list(arg)
+            } else {
+                named(arg.trim_matches(['\'', '"']))
+            }
+        })
+        .collect()
+}
+
 const REQUIRED: [&str; 7] = [
     "rhost", "logname", "user", "datetime", "request", "status", "bytes",
 ];
@@ -97,22 +123,29 @@ impl Layout {
                 }
                 let parts = crate::collate::arguments(rule.strip_prefix('[')?.strip_suffix(']')?);
                 let sep = parts.first()?;
-                let sep: String = if let Some(single) =
-                    sep.strip_prefix('\'').and_then(|s| s.strip_suffix('\''))
-                {
-                    single.to_owned()
+                let separator = if sep.starts_with("qr") {
+                    Some(crate::collate::field_regex(sep, false)?)
                 } else {
-                    serde_json::from_str(sep).ok()?
+                    let sep: String = if let Some(single) =
+                        sep.strip_prefix('\'').and_then(|s| s.strip_suffix('\''))
+                    {
+                        single.to_owned()
+                    } else {
+                        serde_json::from_str(sep).ok()?
+                    };
+                    if sep.is_empty() {
+                        return None;
+                    }
+                    if sep == " " {
+                        None
+                    } else {
+                        Some(Regex::new(&sep).ok()?)
+                    }
                 };
                 let fields = formats_list(parts.get(1)?)?;
-                if sep.is_empty() || !REQUIRED.iter().all(|k| fields.iter().any(|f| f == k)) {
+                if !REQUIRED.iter().all(|k| fields.iter().any(|f| f == k)) {
                     return None;
                 }
-                let separator = if sep == " " {
-                    None
-                } else {
-                    Some(Regex::new(&sep).ok()?)
-                };
                 // Only a user-supplied Perl callback needs the interpreter.
                 // Compile it once and pass an ordinary hash on each match.
                 let check = match parts.get(2).copied() {
@@ -308,7 +341,7 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
                     // The Perl CLI accepts a Perl array literal, including
                     // single-quoted format names. Decode the literal subset
                     // directly, without evaluating arbitrary option text.
-                    let Some(parsed) = formats_list(value) else {
+                    let Some(parsed) = fast_layouts(value) else {
                         let name = flag.trim_start_matches('-').to_string();
                         return Some(Box::new(move |_, _| {
                             eprintln!("eval of option {name} failed. syntax error at input");
@@ -348,6 +381,10 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
         }
         _ => return None,
     };
+    if !ftp && !strict && formats.is_empty() {
+        formats = fast_layouts("[qw(combined common)]")?
+    }
+    let max_fields = formats.iter().map(Vec::len).max().unwrap_or_default();
     let re = Regex::new(re).ok()?;
     let parser = woothee.then(woothee::parser::Parser::new);
     Some(Box::new(move |data, out| {
@@ -400,7 +437,7 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
                 }
                 let mut tail = &text[caps.get(0)?.end()..];
                 let mut extra = Vec::new();
-                for name in ["referer", "agent", "duration"] {
+                for _ in 0..max_fields {
                     tail = tail.trim_start_matches(|c: char| c.is_ascii_whitespace());
                     if tail.is_empty() {
                         break;
@@ -415,28 +452,14 @@ pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
                                     .unwrap_or(tail.len()),
                             )
                         });
-                    extra.push((name, value));
+                    extra.push(value);
                     tail = rest;
                 }
-                let width = if formats.is_empty() {
-                    if extra.len() >= 2 {
-                        2
-                    } else {
-                        0
-                    }
-                } else {
-                    let Some(width) = formats.iter().find_map(|f| match f.as_str() {
-                        "debug" if extra.len() >= 3 => Some(3),
-                        "combined" if extra.len() >= 2 => Some(2),
-                        "common" => Some(0),
-                        _ => None,
-                    }) else {
-                        return reject();
-                    };
-                    width
+                let Some(fields) = formats.iter().find(|fields| fields.len() <= extra.len()) else {
+                    return reject();
                 };
-                for (name, value) in extra.into_iter().take(width) {
-                    row.insert(name.into(), value.into());
+                for (name, value) in fields.iter().zip(extra) {
+                    row.insert(name.clone(), value.into());
                 }
             }
         }

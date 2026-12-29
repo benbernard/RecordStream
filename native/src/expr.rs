@@ -984,6 +984,7 @@ impl Expr {
 pub fn truth(v: &Value) -> bool {
     match v {
         Value::Null => false,
+        Value::PerlRef(_) => v.reference_truth(),
         Value::Bool(b) | Value::Comparison(b) => *b,
         Value::Number(n) => n.float() != 0.,
         Value::Literal(pair) => pair.0.float() != 0.,

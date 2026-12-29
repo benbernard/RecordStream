@@ -1372,6 +1372,20 @@ def cases(Case, tmp):
     ]):
         yield case(["chain", *steps], '{"s":"aa","n":8}\n{"s":"bb","n":2}\n{"s":"cc","n":6}\n',
                    f"review thirty four Perl operands {i}")
+    for i, steps in enumerate([
+        ["recs-xform", "-m", "Time::Piece", "{{t}}=Time::Piece::gmtime(86400*{{n}}); {{u}}=Time::Piece::gmtime(172800)",
+         "|", "recs-grep", "$r->{t} > $r->{u}", "|", "recs-eval", "{{s}}"],
+        ["recs-xform", "my $p={name=>'x'}; push @{$p->{kids}},{up=>$p}; {{t}}=$p", "|", "recs-eval", "$r->{t}{kids}[0]{up}{name}"],
+        ["recs-xform", "my $a=[1]; {{p}}=$a; {{q}}=$a", "|", "recs-xform", "push @{$r->{p}},2; {{l}}=scalar @{$r->{q}}"],
+        ["recs-xform", r'$main::f="@"; {{e}}="a\@b"', "|", "recs-decollate", "--dldeaggregator", '_split("e",$main::f,"o")'],
+    ]):
+        yield case(["chain", *steps], '{"s":"a","n":1}\n{"s":"c","n":4}\n',
+                   f"review thirty four chain values {i}")
+    for i, tail in enumerate([["recs-tojsonarray"], ["recs-totable", "-k", "s,b"], ["recs-tohtml", "--keys", "s,b"],
+                              ["recs-delta", "-k", "b"], ["recs-collate", "-a", "m=avg,b"]]):
+        yield case(["chain", "recs-xform", "-M", "Math::BigInt", "{{b}}=Math::BigInt->new({{n}}*2)", "|", *tail],
+                   '{"s":"x","n":4}\n{"s":"y","n":-2}\n{"s":"z","n":0}\n',
+                   f"review thirty four live operands {i}")
     for key in ("u/n=-n", "u/n=n,u/a"):
         yield case(["chain", "recs-stream2table", "--field", "g", "|", "recs-sort", "-k", key,
                     "|", "recs-eval", 'ref({{u}})." ".{{u}}->get("n")'],
@@ -1544,6 +1558,14 @@ def cases(Case, tmp):
     if perl and subprocess.run(
         [perl, "-MApache::Log::Parser", "-e", "1"], capture_output=True
     ).returncode == 0:
+        yield case(["fromapache", "--strict", '[[qr/;/,[qw(rhost logname user datetime request status bytes vhost)],sub{1}]]'],
+                   'a;-;amy;[11/Mar/2026:08:15:02 +0000];"GET /x HTTP/1.1";200;5;web\n',
+                   "review thirty four qr Apache separator")
+        for i, spec in enumerate(['[["a","b"]]', '[[qw(referer agent userid usertrack)],"combined","common"]']):
+            yield case(["fromapache", "--fast", spec],
+                       '1.1.1.1 - u [10/Oct/2000:13:55:36 -0700] "GET /k HTTP/1.0" 200 5 "r" "UA x" "uid" "trk"\n'
+                       '2.2.2.2 - u [10/Oct/2000:13:55:36 -0700] "GET /k HTTP/1.0" 200 5\n',
+                       f"review thirty four fast Apache fields {i}")
         yield case(["fromapache", "--strict", '[["|",[qw(rhost logname user datetime request status bytes vhost)],sub{1}]]'],
                    'a|-|amy|[11/Mar/2026:08:15:02 +0000]|"GET /x HTTP/1.1"|200|5|web\n',
                    "review thirty four empty regex separator match")
