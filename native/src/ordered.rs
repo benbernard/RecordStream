@@ -477,24 +477,17 @@ fn annotate(args: &[String]) -> Option<Operation> {
         [flags @ .., flag] if flag == "-e" => flags,
         _ => opts,
     };
-    let mut fields = select(opts)?;
+    let fields = select(opts)?;
     if fields.is_empty() {
         return None;
     }
-    fields.sort();
+    let mut groups = crate::groups::AnnotationKeys::default();
     let expr = Expr::ordered(code)?;
     expr.dest()?;
 
     let mut cache: HashMap<String, (String, Value)> = HashMap::new();
     Some(records(move |mut row, out| {
-        let mut keys = Vec::new();
-        for field in &mut fields {
-            if let Some(abbreviation) = field.strip_prefix('@') {
-                *field = crate::expr::fuzzy(&row, abbreviation);
-            }
-            keys.extend(crate::groups::select(field, &mut row).ok()?);
-        }
-        keys.sort();
+        let keys = groups.select(&fields, &mut row).ok()?;
         let group = keys
             .iter()
             .map(|k| {

@@ -96,6 +96,30 @@ pub fn select(spec: &str, row: &mut Row) -> io::Result<Vec<String>> {
     Ok(fields)
 }
 
+/// The Perl annotation operation expands patterns on each record. A
+/// literal key spec, however, compiles to a direct lookup as soon as
+/// its parent exists. Further calls can create a missing parent.
+#[derive(Default)]
+pub struct AnnotationKeys(std::collections::HashMap<String, String>);
+
+impl AnnotationKeys {
+    pub fn select(&mut self, specs: &[String], row: &mut Row) -> io::Result<Vec<String>> {
+        let mut keys = vec![];
+        for spec in specs.iter().flat_map(|s| s.split(',')) {
+            if spec.starts_with('!') || TYPESCRIPT.get().copied().unwrap_or_default() {
+                keys.extend(select(spec, row)?);
+            } else if let Some(key) = self.0.get(spec) {
+                keys.push(key.clone());
+            } else if let Some(key) = select(spec, row)?.pop() {
+                self.0.insert(spec.to_owned(), key.clone());
+                keys.push(key);
+            }
+        }
+        keys.sort();
+        Ok(keys)
+    }
+}
+
 pub fn expand(spec: &str, row: &Row) -> io::Result<Vec<String>> {
     let mut result = vec![];
     for key in spec.split(',') {

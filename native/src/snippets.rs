@@ -792,6 +792,7 @@ pub struct Runner {
     pending: VecDeque<(Row, String)>,
     line: u64,
     cache: HashMap<Vec<String>, Row>,
+    group_keys: crate::groups::AnnotationKeys,
     seen: bool,
     forced: usize,
 }
@@ -819,6 +820,7 @@ impl Runner {
             pending: VecDeque::new(),
             line: 0,
             cache: HashMap::new(),
+            group_keys: Default::default(),
             seen: false,
             forced: 0,
         })
@@ -832,6 +834,7 @@ impl Runner {
             pending: VecDeque::new(),
             line: 0,
             cache: HashMap::new(),
+            group_keys: Default::default(),
             seen: false,
             forced: 0,
         }
@@ -875,11 +878,7 @@ impl Runner {
         let mut row = row;
         if o.mode == "annotate" {
             annotated = row.clone();
-            let mut fields = Vec::new();
-            for spec in &o.group {
-                fields.extend(crate::groups::select(spec, &mut annotated)?);
-            }
-            fields.sort();
+            let fields = self.group_keys.select(&o.group, &mut annotated)?;
             for k in fields {
                 let value = if o.typescript {
                     crate::expr::lookup(&annotated, &k)

@@ -110,6 +110,8 @@ def cases(Case):
     yield case(["xform", "{{q}} = {{s}} =~ /^HASH/ || {{n}} % 0"],
                '{"s":{}}\n{"s":[]}\n', "one failure after emitted prefix")
 
+    for code in ("{{ans}} = 1", "my $v = 1; {{ans}} = $v"):
+        yield case(["annotate", "-k", "h/q", code], '{}\n' + grouped + '{}\n', "late group binding " + code)
     for j, stages in enumerate([
         ["recs-sort", "-k", "a", "|", "recs-grep", "{{a}}>9"],
         ["recs-sort", "-k", "a", "|", "recs-grep", "my $v = {{a}}; $v > 9"],
