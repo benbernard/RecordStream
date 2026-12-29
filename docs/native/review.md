@@ -2613,6 +2613,50 @@ process-specific references. The reviewer did not test other operating
 systems, remote servers, packet capture, process listings, Atom feeds,
 graphs or large-file performance.
 
+### Fifty-second independent review
+
+A fresh reviewer tested
+[15a6cac](https://github.com/benbernard/RecordStream/tree/15a6cac452950a97c7be8b91c7914bd387503622)
+(SHA-256 `6f9f28613fd258ba2d878e051bf33131ee25218cf682eddc42d69f532093e655`,
+seed 26111561) against Perl and TypeScript in 399 initial cases and 80
+follow-ups. One malformed invocation failed before reaching any CLI.
+Of the remaining 478 Rust traces, 125 also invoked a Perl snippet worker.
+The 155 native single-expression probes include error cases. Several
+random programs used invalid aggregator lists. No test timed out.
+The reviewer counted 413 TypeScript differences excluding diagnostic
+text and object field order. The wrapper selected Perl syntax for TS
+and adapted the chain and multiplex commands.
+
+**One medium finding and no high findings.** Eleven probes lost rows,
+split groups or changed filter status after computing a whole floating
+value. Eight more differed in number spelling alone. For example, three
+deltas joined to a lookup file in Perl and TypeScript. Rust joined none.
+The previous fixes to sum, mean and simple arithmetic held up.
+
+[969c4e6](https://github.com/benbernard/RecordStream/tree/969c4e6d15aeca766a32db4c96b908399bd7a278)
+preserves floating keys across `delta`, `abs`, division and the private
+messages sent to Perl snippets and map-reduce aggregators. All 19 probes
+now agree, including the shell pipe and in-process chain versions of
+the three-row join. Remainders keep their integer spelling.
+
+The reviewer withdrew an initial high finding because a fuzzy assignment
+to `{{total}}` can legitimately select `subtotal`. We still matched Perl
+in all eight join examples. Opening a lookup file now binds literal keys
+before an earlier snippet resolves its destination, so the assignment
+leaves `subtotal` alone in those chains. A separate `collate` example
+still omits a null field on a retained record.
+
+Of 151 disagreements, **38 matched exactly, 55 were intended and 58
+remain open**. Of the open cases, 49 differed only in diagnostic text,
+seven included numeric spelling differences, one sorted NaN in a
+different position and one omitted the null field described above.
+The intended differences cover exact integer operands, Unicode and
+malformed input, unordered output and process-specific addresses.
+All four quoted ID examples now keep the long ID as text. Two still
+differ because Perl rounds a separate unquoted integer. The reviewer
+did not test remote services, capture, live process lists, feeds,
+graphs, large files, timing or other platforms.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -2629,9 +2673,9 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Reviews ten through fifty-one were replayed on `a4bb344`, `101edf1`,
+Reviews ten through fifty-two were replayed on `a4bb344`, `101edf1`,
 `72326c7`, `a592fda`, `78bd2a7`, `33aa15a`, `c30d2a6`, `a0248a8`, `14fec1b`,
-`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5`, `aedd513`, `0cfb7eb`, `34f135c`, `aa6fd4d`, `8376d97`, `732465a`, `001f91f`, `35a9749`, `f564133`, `b9e0c60`, `8c1d696`, `6e0119f`, `04cc3c6`, `3def844`, `ffc46bd`, `6e7e168`, `1f00b84`, `279c059` and `15a6cac` respectively.
+`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5`, `aedd513`, `0cfb7eb`, `34f135c`, `aa6fd4d`, `8376d97`, `732465a`, `001f91f`, `35a9749`, `f564133`, `b9e0c60`, `8c1d696`, `6e0119f`, `04cc3c6`, `3def844`, `ffc46bd`, `6e7e168`, `1f00b84`, `279c059`, `15a6cac` and `969c4e6` respectively.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -2689,6 +2733,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 49 | 31 | 45 | 93 |
 | 50 | 32 | 34 | 81 |
 | 51 | 24 | 48 | 107 |
+| 52 | 38 | 55 | 58 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes

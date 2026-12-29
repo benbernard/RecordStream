@@ -17708,3 +17708,154 @@ id,command,at_review,replay,classification,reason
 51/kc/12,chain,out,match,fixed,matches on replay
 51/kc/13,chain,out,out,open bug,all nonfinite values survive but position of NaN in numeric sort differs from Perl
 51/s/3,SH,out,match,fixed,matches on replay
+52/a/3,SH,out,out,intended,"process-specific addresses, tied output order or unordered hash iteration"
+52/a/4,chain,out,match,fixed,matches on replay
+52/a/5,SH,out,match,fixed,matches on replay
+52/a/7,SH,files,match,fixed,matches on replay
+52/a/8,grep,out,match,fixed,matches on replay
+52/a/9,grep,out,out,open bug,whole number or signed zero spelling changes after numeric or string coercion
+52/a/10,eval,out,out,intended,keep exact operand digits instead of rounding whole numbers
+52/a/13,chain,out,match,fixed,matches on replay
+52/a/16,chain,out,out,open bug,all nonfinite values survive but position of NaN in numeric sort differs from Perl
+52/a/19,chain,out,match,fixed,matches on replay
+52/a/23,chain,out,match,fixed,matches on replay
+52/a/31,xform,out,out,intended,keep exact operand digits instead of rounding whole numbers
+52/a/33,chain,out,out,intended,keep exact operand digits instead of rounding whole numbers
+52/a/35,grep,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/a/36,grep,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/a/37,grep,out,out,open bug,whole number or signed zero spelling changes after numeric or string coercion
+52/a/40,decollate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/a/41,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/a/42,xform,out+rc+err,out+rc+err,intended,reject malformed UTF-8 with a diagnostic instead of passing invalid bytes
+52/a/43,sort,out+rc+err,out+rc+err,intended,reject malformed UTF-8 with a diagnostic instead of passing invalid bytes
+52/a/44,tojsonarray,out+rc+err,out+rc+err,intended,reject malformed UTF-8 with a diagnostic instead of passing invalid bytes
+52/a/45,grep,rc+err,rc+err,intended,reject malformed UTF-8 with a diagnostic instead of passing invalid bytes
+52/a/46,SH,err,err,intended,reject malformed UTF-8 with a diagnostic instead of passing invalid bytes
+52/a/47,topn,rc+err,rc+err,intended,reject malformed UTF-8 with a diagnostic instead of passing invalid bytes
+52/a/48,totable,out+rc+err,out+rc+err,intended,reject malformed UTF-8 with a diagnostic instead of passing invalid bytes
+52/a/49,tocsv,out+rc+err,out+rc+err,intended,reject malformed UTF-8 with a diagnostic instead of passing invalid bytes
+52/a/50,fromcsv,out+rc+err,out+rc+err,intended,reject malformed UTF-8 with a diagnostic instead of passing invalid bytes
+52/a/51,fromre,out+rc+err,out+rc+err,intended,reject malformed UTF-8 with a diagnostic instead of passing invalid bytes
+52/a/52,fromkv,out+rc+err,out+rc+err,intended,reject malformed UTF-8 with a diagnostic instead of passing invalid bytes
+52/a/53,chain,out+rc+err,out+rc+err,intended,reject malformed UTF-8 with a diagnostic instead of passing invalid bytes
+52/a/54,xform,out,out,intended,"character semantics, display width or valid UTF-8 output"
+52/b/4,xform,out,out,open bug,whole number or signed zero spelling changes after numeric or string coercion
+52/b/10,chain,out,out,intended,"quoted identifier now kept as text, other unquoted integers retain exact digits where Perl rounds"
+52/b/14,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/b/25,grep,out,match,fixed,matches on replay
+52/b/54,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/b/57,eval,out,out,intended,"character semantics, display width or valid UTF-8 output"
+52/b/60,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/b/61,xform,out,match,fixed,matches on replay
+52/b/70,chain,out,out,intended,exact original integer operand digits where Perl rounds after numeric use
+52/b/80,chain,out,match,fixed,matches on replay
+52/b/83,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/b/92,xform,out,out,intended,"character semantics, display width or valid UTF-8 output"
+52/b/98,eval,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/b/108,eval,out,out,intended,"character semantics, display width or valid UTF-8 output"
+52/b/110,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/b/111,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/b/112,xform,out,out,open bug,whole number or signed zero spelling changes after numeric or string coercion
+52/b/120,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/b/125,grep,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/c/2,grep,out,out,intended,keep exact operand digits instead of rounding whole numbers
+52/c/3,xform,out,out,intended,keep exact operand digits instead of rounding whole numbers
+52/c/4,xform,out,out,intended,keep exact operand digits instead of rounding whole numbers
+52/c/5,xform,out,out,intended,keep exact operand digits instead of rounding whole numbers
+52/c/8,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/c/9,sort,out,out,intended,keep exact operand digits instead of rounding whole numbers
+52/c/16,delta,out,out,intended,keep exact operand digits instead of rounding whole numbers
+52/c/18,annotate,out,out,intended,keep exact operand digits instead of rounding whole numbers
+52/c/20,eval,out,out,intended,keep exact operand digits instead of rounding whole numbers
+52/c/24,xform,out,out,intended,keep exact operand digits instead of rounding whole numbers
+52/c/34,grep,out,out,intended,exact original integer operand digits where Perl rounds after numeric use
+52/c/36,xform,out,match,fixed,matches on replay
+52/c/37,grep,out,match,fixed,matches on replay
+52/c/39,xform,out,out,intended,"character semantics, display width or valid UTF-8 output"
+52/c/41,xform,out,out,open bug,whole number or signed zero spelling changes after numeric or string coercion
+52/c/44,xform,out,out,intended,"character semantics, display width or valid UTF-8 output"
+52/c/46,grep,out,out,intended,exact original integer operand digits where Perl rounds after numeric use
+52/c/50,xform,out,out,intended,"quoted identifier now kept as text, other unquoted integers retain exact digits where Perl rounds"
+52/c/57,xform,out,out,intended,exact original integer operand digits where Perl rounds after numeric use
+52/c/59,xform,out,out,open bug,whole number or signed zero spelling changes after numeric or string coercion
+52/c/63,xform,out,out,intended,keep exact operand digits instead of rounding whole numbers
+52/c/72,xform,out,out,intended,exact original integer operand digits where Perl rounds after numeric use
+52/d/2,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/d/5,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/d/7,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/d/8,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/d/14,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/d/18,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/d/22,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/d/24,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/d/25,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/d/26,SH,out,out,intended,"process-specific addresses, tied output order or unordered hash iteration"
+52/d/29,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/d/32,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/d/34,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/d/35,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/d/41,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/d/44,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/d/45,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/d/46,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/d/47,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/d/50,SH,out,out,intended,"process-specific addresses, tied output order or unordered hash iteration"
+52/d/51,SH,out,out,intended,"process-specific addresses, tied output order or unordered hash iteration"
+52/d/52,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/d/53,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/d/54,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/d/56,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/d/57,grep,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/d/58,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/d/59,SH,out,match,fixed,matches on replay
+52/d/60,chain,out,match,fixed,matches on replay
+52/e/1,fromcsv,out,out,intended,"character semantics, display width or valid UTF-8 output"
+52/e/2,fromcsv,out,out,intended,"character semantics, display width or valid UTF-8 output"
+52/e/3,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/e/7,fromcsv,out+err,out+err,intended,"character semantics, display width or valid UTF-8 output"
+52/e/12,fromcsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/e/26,fromjsonarray,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/e/29,tocsv,out,out,intended,"process-specific addresses, tied output order or unordered hash iteration"
+52/e/30,tocsv,out,out,intended,"process-specific addresses, tied output order or unordered hash iteration"
+52/e/31,tocsv,out,out,intended,"process-specific addresses, tied output order or unordered hash iteration"
+52/e/32,totable,out,out,intended,"character semantics, display width or valid UTF-8 output"
+52/e/34,tohtml,out,out,intended,"process-specific addresses, tied output order or unordered hash iteration"
+52/e/37,chain,out,out,intended,"process-specific addresses, tied output order or unordered hash iteration"
+52/e/39,SH,out,out,intended,"process-specific addresses, tied output order or unordered hash iteration"
+52/e/40,SH,out+files,out+files,intended,"character semantics, display width or valid UTF-8 output"
+52/e/42,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/e/44,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/e/45,totable,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/e/46,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/f/1,collate,out,out,intended,keep exact operand digits instead of rounding whole numbers
+52/f/2,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/f/3,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/f/4,collate,out,match,fixed,matches on replay
+52/f/16,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/ka/1,SH,out,match,fixed,matches on replay
+52/ka/14,chain,out,match,fixed,matches on replay
+52/ka/15,chain,out,match,fixed,matches on replay
+52/ka/18,xform,out,match,fixed,matches on replay
+52/ka/20,xform,out,match,fixed,matches on replay
+52/ka/23,xform,out,out,intended,keep exact operand digits instead of rounding whole numbers
+52/ka/29,delta,out,match,fixed,matches on replay
+52/ka/30,delta,out,match,fixed,matches on replay
+52/ka/31,SH,out+rc,match,fixed,matches on replay
+52/ka/32,SH,out+files,match,fixed,matches on replay
+52/ka/33,SH,out,match,fixed,matches on replay
+52/ka/34,delta,out,match,fixed,matches on replay
+52/kb/1,chain,out,match,fixed,matches on replay
+52/kb/10,chain,out,match,fixed,matches on replay
+52/kb/19,SH,out,match,fixed,matches on replay
+52/kb/20,chain,out,match,fixed,matches on replay
+52/kb/21,SH,out,match,fixed,matches on replay
+52/kb/22,xform,out,out,open bug,whole number or signed zero spelling changes after numeric or string coercion
+52/kb/28,SH,out,match,fixed,matches on replay
+52/kc/8,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+52/kd/1,chain,out,match,fixed,matches on replay
+52/kd/2,chain,out,match,fixed,matches on replay
+52/kd/5,chain,out,match,fixed,matches on replay
+52/ke/1,chain,out,match,fixed,matches on replay
+52/ke/2,chain,out,match,fixed,matches on replay
+52/ke/3,chain,out,match,fixed,matches on replay
+52/ke/4,chain,out,out,open bug,a literal key missing after fuzzy assignment is not materialized as null on a retained record
