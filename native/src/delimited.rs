@@ -112,7 +112,9 @@ impl Csv {
                 if *crate::value::PURE {
                     // CSV_PP keeps distinct escapes in plain text, but
                     // rejects one at the end of an already-open field.
-                    if self.state == State::Plain && chars.peek().is_none() {
+                    if self.state == State::Plain
+                        && chars.peek().is_none_or(|&next| next == self.sep)
+                    {
                         return None;
                     }
                     self.value.push(c);

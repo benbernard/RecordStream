@@ -1069,7 +1069,7 @@ def cases(Case, tmp):
                '{"b":"no"}\n{"b":"_ok_"}\n{"b":null}\n', "review twenty one match variables")
     for i, (pattern, data) in enumerate([("(a", "a\n"), ("(a", ""), ("", "x\n0\n")]):
         yield case(["fromre", pattern], data, f"review twenty one fromre {i}")
-    for i, data in enumerate(['a,""', 'a, """"', 'a,"""', 'a","', 'a""']):
+    for i, data in enumerate(['a,""', 'a, """"', 'a,"""', 'a","', 'a""', 'a",x', 'a",x\n']):
         yield case(["fromcsv", "--quote", "'"], data, f"review twenty one escaped EOF {i}")
     for i, code in enumerate([
         'my $u=Encode::decode("UTF-8", {{s}}); {{n}}=length $u',
