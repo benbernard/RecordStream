@@ -1,5 +1,6 @@
 """Exercise explicit Explorer exports on a private PTY with no system clipboard."""
 
+import argparse
 import base64
 import os
 from pathlib import Path
@@ -29,9 +30,13 @@ def copied(fd, key, value):
     expect(fd, b"\x1b]52;c;" + base64.b64encode(value) + b"\x07")
 
 
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--binary", type=Path, default=ROOT / "native/target/release/recs")
+args = parser.parse_args()
+
 with tempfile.TemporaryDirectory() as tmp:
     d = Path(tmp)
-    shutil.copy2(ROOT / "native/target/release/recs", d / "recs")
+    shutil.copy2(args.binary, d / "recs")
     (d / "data.jsonl").write_bytes(DATA)
     editor = d / "stub editor"
     editor.write_text(
@@ -56,16 +61,18 @@ with tempfile.TemporaryDirectory() as tmp:
         )
     try:
         expect(fd, "東京".encode())
-        one = b"recs sort -k n data.jsonl"
+        source = b" < " + os.fsencode((d / "data.jsonl").resolve())
+        one = b"recs sort -k n" + source
         script = b"#!/usr/bin/env bash\n" + one + b"\n"
         copied(fd, b"x", script)
         copied(fd, b"c", one)
-        copied(fd, b"Xj\r", b"recs chain sort -k n")
+        copied(fd, b"Xj\r", b"recs chain sort -k n" + source)
         os.write(fd, b"Xjj\r")
         expect(fd, b"Saved to ")
         assert [p.read_bytes() for p in d.glob("recs-pipeline-*.sh")] == [script]
         os.write(fd, b"v")
-        expect(fd, b"\x1b[?1049l")
+        expect(fd, b"Returned from editor")
+        os.write(fd, b"q")
         deadline = time.monotonic() + 8
         while time.monotonic() < deadline:
             done, status = os.waitpid(pid, os.WNOHANG)

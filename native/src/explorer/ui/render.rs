@@ -469,9 +469,10 @@ impl View {
         let current = &self.form;
         let rows = |rows: &[V], label: &str, tab: usize, w: usize| {
             let mut result = vec![format!(
-                " {} {label} · {} rows",
+                " {} {label} · {} row{}",
                 pointer(current.tab == tab),
-                rows.len()
+                rows.len(),
+                if rows.len() == 1 { "" } else { "s" }
             )];
             let start = if current.tab == tab {
                 window(current.row, rows.len(), h.saturating_sub(1))
@@ -585,15 +586,15 @@ impl View {
                 lines.push(format!("{}│ {description}", pad(&label, 23)));
             }
         }
-        lines.push(bar(
-            &"─".repeat(w),
-            &format!(
-                " docs {}–{} / {}  PgUp/PgDn ",
-                self.form.doc + 1,
-                (self.form.doc + docs).min(help.len()),
-                help.len()
-            ),
-            w,
+        let label = format!(
+            " docs {}–{} / {}  PgUp/PgDn ",
+            (self.form.doc + 1).min(help.len()),
+            (self.form.doc + docs).min(help.len()),
+            help.len()
+        );
+        lines.push(format!(
+            "{}{label}",
+            "─".repeat(w.saturating_sub(width(&label)))
         ));
         lines.extend(self.samples(w, samples));
         lines
@@ -842,7 +843,7 @@ impl View {
                 " j/k scroll  h/l column or pan  [ ] pan  t view  Enter detail  Esc back  ? help"
             }
             Main => {
-                " a add  A before  e edit  d delete  Tab inspect  u undo  X export  ? help  q quit"
+                " a add  A before  e edit  d del  Tab inspect  u undo  X export  ? help  q quit"
             }
             Welcome => " ↑/↓ choose   Enter resume   o open file   n new   q quit",
             Resume => " ↑/↓ choose   Enter resume   n or Esc start fresh",

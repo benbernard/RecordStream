@@ -488,6 +488,7 @@ pub fn export(s: &V, input: &V, mode: &str) -> String {
 pub fn output<'a>(s: &'a V, id: &str) -> &'a V {
     &s["cache"][format!("{}:{id}", text(&s["activeInputId"]))]
 }
+#[cfg(test)]
 pub fn kind(name: &str) -> &'static str {
     match name {
         "sort" => "reorder",
@@ -497,6 +498,7 @@ pub fn kind(name: &str) -> &'static str {
         _ => "transform",
     }
 }
+#[cfg(test)]
 pub fn delta(s: &V, id: &str) -> V {
     let curr = output(s, id);
     let stage = &s["stages"][id];

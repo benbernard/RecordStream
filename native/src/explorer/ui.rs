@@ -2,6 +2,7 @@
 //! each have their own cancellable worker. Only this thread owns the TTY.
 mod actions;
 mod edit;
+mod input;
 mod render;
 mod screen;
 
@@ -535,6 +536,7 @@ pub fn run(s: V, base: &Path, launch: Launch) -> io::Result<i32> {
     // Coalesce a burst into one draw and atomic save. A frame acknowledging
     // a structural change is never shown before its recovery point is written.
     let mut changed = true;
+    let mut input = input::Input::default();
     loop {
         for auxiliary in [false, true] {
             match view.receive(auxiliary) {
@@ -557,13 +559,14 @@ pub fn run(s: V, base: &Path, launch: Launch) -> io::Result<i32> {
             screen.draw(&mut view)?;
             changed = false;
         }
-        if (view.worker.is_some() || view.auxiliary.is_some() || view.form.due.is_some())
-            && !event::poll(Duration::from_millis(24))?
-        {
-            continue;
-        }
-        for _ in 0..128 {
-            let result = match event::read()? {
+        let active = view.worker.is_some() || view.auxiliary.is_some() || view.form.due.is_some();
+        let delay = Duration::from_millis(if active { 24 } else { 100 });
+        for i in 0..128 {
+            let wait = if i == 0 { delay } else { Duration::ZERO };
+            let Some(event) = input.next(wait, (view.width, view.height))? else {
+                break;
+            };
+            let result = match event {
                 event::Event::Key(k) if k.kind != KeyEventKind::Release => view.key(k, &mut screen),
                 event::Event::Paste(text) => view.paste(&text).map(|_| true),
                 event::Event::Resize(_, _) => {
@@ -580,9 +583,6 @@ pub fn run(s: V, base: &Path, launch: Launch) -> io::Result<i32> {
                 }
                 Ok(true) => {}
                 Err(e) => view.message = e.to_string(),
-            }
-            if !event::poll(Duration::ZERO)? {
-                break;
             }
         }
     }

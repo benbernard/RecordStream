@@ -184,9 +184,7 @@ pub fn scan(
             break;
         }
         number += 1;
-        if number % 256 == 0 {
-            check(None)?;
-        }
+        check(None)?;
         if text {
             index.add(at, None);
         } else if let Some(row) = decode(&bytes, number)? {

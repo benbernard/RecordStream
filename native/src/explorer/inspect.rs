@@ -1,6 +1,7 @@
 use super::model::*;
 use serde_json::{json, Value as V};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
+use unicode_width::UnicodeWidthStr;
 
 pub fn type_name(v: &V) -> &'static str {
     match v {
@@ -19,7 +20,9 @@ pub fn display(v: &V) -> String {
         _ => v.to_string(),
     }
 }
+#[cfg(test)]
 pub fn schema(data: &V) -> Vec<V> {
+    use std::collections::BTreeSet;
     let rows = list(&data["records"]);
     if rows.is_empty() {
         return vec![];
@@ -47,7 +50,7 @@ pub fn widths(fields: &[V], rows: &[V]) -> Vec<usize> {
     fields
         .iter()
         .map(|key| {
-            let width = |v: &V| display(v).chars().count();
+            let width = |v: &V| display(v).width();
             let widest = rows
                 .iter()
                 .map(|row| width(&row[text(key)]))

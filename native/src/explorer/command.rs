@@ -216,7 +216,7 @@ pub fn export(s: &V, mode: &str) -> io::Result<String> {
         valid(cfg)?;
         if enabled == 0 && input["source"]["kind"] == "file" {
             if independent(cfg) {
-                input = V::Null;
+                input = json!({});
             } else {
                 input["source"]["redirect"] = json!(!file_argument(cfg));
             }

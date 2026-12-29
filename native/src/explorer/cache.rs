@@ -1,13 +1,16 @@
-//! Editor cache insertion order is the eviction order. Large entries can
-//! spill inside a caller-owned directory. The inspector still needs the
-//! current result in memory, even under the 'none' cache policy.
+//! Production stores paged results on disk. The in-memory LRU and spill
+//! helpers below run the original library compatibility tests.
 use super::model::*;
-use serde_json::{json, Map, Value as V};
+use serde_json::Value as V;
+#[cfg(test)]
+use serde_json::{json, Map};
+#[cfg(test)]
 use std::{
     fs,
     io::{self, Write},
     path::Path,
 };
+#[cfg(test)]
 const SPILL: u64 = 50 * 1024 * 1024;
 pub fn retain(config: &V, stage: &V) -> bool {
     match text(&config["cachePolicy"]) {
@@ -16,6 +19,7 @@ pub fn retain(config: &V, stage: &V) -> bool {
         _ => true,
     }
 }
+#[cfg(test)]
 fn size(item: &V) -> u64 {
     if item["spillFile"].is_string() {
         0
@@ -23,6 +27,7 @@ fn size(item: &V) -> u64 {
         item["sizeBytes"].as_u64().unwrap_or_default()
     }
 }
+#[cfg(test)]
 fn remove(entries: &mut Map<String, V>, dir: Option<&Path>, key: &str) {
     if let Some(item) = entries.shift_remove(key) {
         if let (Some(root), Some(file)) = (dir, item["spillFile"].as_str()) {
@@ -37,6 +42,7 @@ fn remove(entries: &mut Map<String, V>, dir: Option<&Path>, key: &str) {
         }
     }
 }
+#[cfg(test)]
 fn spill(item: &V, dir: &Path) -> io::Result<V> {
     fs::create_dir_all(dir)?;
     let mut f = tempfile::Builder::new()
@@ -49,6 +55,7 @@ fn spill(item: &V, dir: &Path) -> io::Result<V> {
     let (_, path) = f.keep()?;
     Ok(json!(path))
 }
+#[cfg(test)]
 pub fn put(entries: &mut Map<String, V>, config: &V, mut item: V, dir: Option<&Path>) {
     let pinned = list(&config["pinnedStageIds"]);
     if !retain(config, &item["stageId"]) {

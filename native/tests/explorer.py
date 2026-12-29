@@ -35,7 +35,8 @@ def main():
                 text=text.replace("/tmp/recs-explorer-cache-test",str(d/"spill-test"))
             if source.name=="smoke.test.ts":
                 # Inspect the native application's help entries and match arms.
-                ui=(ROOT/"native/src/explorer/ui.rs").read_text()
+                editor=ROOT/"native/src/explorer"
+                ui=(editor/"ui.rs").read_text()+"\n"+"\n".join(p.read_text() for p in sorted((editor/"ui").glob("*.rs")))
                 keys=set(re.findall(r"K::Char\('([^']+)'",ui))
                 for group in re.findall(r"K::Char\(([^)]*)\)",ui):
                     keys.update(re.findall(r"'(.)'",group))

@@ -184,6 +184,7 @@ pub fn cache_write(dir: &Path, item: &V) -> io::Result<V> {
     }
     Ok(m)
 }
+#[cfg(test)]
 pub fn cache_all(dir: &Path, cache: &V) -> io::Result<Vec<V>> {
     cache
         .as_object()

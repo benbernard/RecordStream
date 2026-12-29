@@ -22,24 +22,27 @@ def main():
     assert "explorer::run(" in (rust.parent/"main.rs").read_text()
     modules=set(re.findall(r"^mod (\w+);$",entry,re.M))
     assert modules==set(files)-{"mod"} and "ui::run(" in entry
+    ui={p.stem:p.read_text() for p in (rust/"ui").glob("*.rs")}
+    assert set(ui)==set(re.findall(r"^mod (\w+);$",files["ui"],re.M))
+    files["ui"]+="\n"+"\n".join(ui.values())
     features={
-        "useExecution":"executor::execute(","useAutoSave":"session::save(","useUndoRedo":"reduce(",
+        "useExecution":"jobs::pipeline(","useAutoSave":"session::save(","useUndoRedo":"reduce(",
         "useVimIntegration":"vim::process(","WelcomeScreen":"Welcome to recs explorer",
-        "TitleBar":"recs explorer","PipelineBar":"Pipeline","ForkTabs":'"Forks"',
-        "InspectorPanel":"Inspector","StatusBar":"footer","InspectorHeader":"focus {panel}",
+        "TitleBar":"recs explorer","PipelineBar":"self.pipeline(","ForkTabs":"self.branches(",
+        "InspectorPanel":"self.inspector(","StatusBar":"self.footer(","InspectorHeader":"Inspector · {op}",
         "RecordView":"serde_json::to_string_pretty(","RecordTable":"inspect::widths(",
-        "SchemaView":"inspect::schema(","AddStageModal":'self.open("Add Stage")',
-        "EditStageModal":'self.open("Edit")',"ConfirmDialog":'self.open("Delete stage?")',
-        "HelpPanel":'self.open("Help")',"ExportPicker":'self.open("Export")',
-        "ForkManager":'self.open("Forks")',"InputSwitcher":'self.open("Inputs")',
-        "LargeFileWarning":'self.open("Large file")',"SessionPicker":"session::sessions(",
-        "SaveSessionModal":'self.open("Save")',"RecordDetail":"inspect::tree(",
-        "FieldSpotlight":'self.open("Field")',"reducer.ts":"reduce(","selectors.ts":"delta(",
-        "serialization.ts":"export(","undo.ts":'"UNDO"',"types.ts":"Value as V",
-        "executor.ts":"executor::execute(","input-loader.ts":"executor::load(",
-        "intercept-receiver.ts":"executor::result(","session-manager.ts":"session::hydrate(",
-        "auto-save.ts":"session::save(","session-cache-store.ts":"session::cache_read(",
-        "file-detect.ts":"search::detect(","fuzzy-match.ts":"search::rank(",
+        "SchemaView":'self.meta()["schema"]',"AddStageModal":"self.open(Add)",
+        "EditStageModal":"self.open(Edit)","ConfirmDialog":"self.open(Delete)",
+        "HelpPanel":"self.open(Help)","ExportPicker":"self.open(Export)",
+        "ForkManager":"self.manager(Forks)","InputSwitcher":"self.manager(Inputs)",
+        "LargeFileWarning":"self.open(Large)","SessionPicker":"session::sessions(",
+        "SaveSessionModal":"self.name_session(","RecordDetail":"inspect::tree(",
+        "FieldSpotlight":"self.open(Spotlight)","reducer.ts":"reduce(","selectors.ts":"self.current()",
+        "serialization.ts":"command::export(","undo.ts":'"UNDO"',"types.ts":"Value as V",
+        "executor.ts":"worker.run(","input-loader.ts":"Page::read(",
+        "intercept-receiver.ts":"data::scan(","session-manager.ts":"session::restore(",
+        "auto-save.ts":"session::save(","session-cache-store.ts":"cache_read(&dir, m)",
+        "file-detect.ts":"search::detect(","fuzzy-match.ts":"search::matches(",
         "getCursorStage":'["cursorStageId"]',"getCursorOutput":"output(","getActivePath":"path(",
         "getDownstreamStages":"invalidate(s, &ids[","getEnabledStages":'cfg["enabled"]',
     }
@@ -53,10 +56,12 @@ def main():
     for label in cases:
         name=label.split(" > ")[-1].split()[0]
         src=files["ui"]
-        if name=="getDownstreamStages":src=files["model"]
+        if name in ("executor.ts","intercept-receiver.ts"):src=files["jobs"]
+        if name=="session-cache-store.ts":src=files["session"]
+        if name in ("getDownstreamStages","getEnabledStages"):src=files["model"]
         if name in exceptional:
             if name=="usePipeline.ts":assert "reduce(" in src
-            if name=="cache-manager.ts":assert "cache::put(" in files["executor"]
+            if name=="cache-manager.ts":assert "cache::retain(" in files["jobs"]
             check=exceptional[name]
         else:
             check=features[name]

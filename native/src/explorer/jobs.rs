@@ -3,7 +3,7 @@
 use super::{cache, command, data, model::*, session};
 use serde_json::{json, Value as V};
 use std::{
-    fs::{self, File},
+    fs::File,
     io::{self, BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -79,7 +79,9 @@ impl Job {
 }
 impl Drop for Job {
     fn drop(&mut self) {
-        self.cancel.store(true, Ordering::Relaxed);
+        // Reap a cancelled command even on Esc followed immediately by quit.
+        // Workers never wait for a response from the UI thread.
+        self.finish();
     }
 }
 
@@ -232,7 +234,14 @@ impl Plan {
         let (path, temp, rendered) = if legacy {
             let file = new_cache(&self.dir)?;
             let original = session::legacy_file(&self.dir, &step.cached)?;
-            fs::copy(original, file.path())?;
+            let mut reader = File::open(original)?;
+            let mut writer = file.reopen()?;
+            loop {
+                worker.check()?;
+                if io::copy(&mut (&mut reader).take(256 * 1024), &mut writer)? == 0 {
+                    break;
+                }
+            }
             (file.path().to_owned(), Some(file.into_temp_path()), false)
         } else if step.id.is_empty() || cfg["enabled"] == false {
             let path = input_path()?.to_owned();
@@ -382,7 +391,11 @@ pub fn pipeline(s: &V, dir: PathBuf) -> Job {
         steps.push(Step {
             id: String::new(),
             cfg: V::Null,
-            cached: output(s, "").clone(),
+            cached: if cache::retain(&s["cacheConfig"], &V::Null) {
+                output(s, "").clone()
+            } else {
+                V::Null
+            },
         });
     }
     let plan = Plan {
