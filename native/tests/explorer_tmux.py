@@ -3251,6 +3251,22 @@ class Explorer(unittest.TestCase):
         self.see("only-first", "2 cached", "north", absent=("south",))
         self.compare_exports(chain=False)
 
+    def test_quick_array_like_column(self):
+        rows = [{"#0": n, "#id": who} for n, who in [(2, "A"), (1, "B"), (2, "A")]]
+        (self.d / "headers.jsonl").write_text(jsonlines(rows))
+        self.start("headers.jsonl")
+        self.see("headers", "3 records", "#0", "#id")
+        self.keys("Tab", "l", "c")
+        self.see("array", "Rename", "array index", absent=("Edit:",))
+        self.assertEqual(self.active_stages(), [])
+        self.keys("s", "Enter")
+        self.see("sort", "sort.*3 cached", "#0", r"› 1 +1 +B")
+        self.keys("u")
+        self.see("original", "empty pipeline", "3 records")
+        self.keys("Tab", "l", "l", "c", "Enter")
+        self.see("grouped", "collate.*2 cached", "#id", "count", "A +2", "B +1")
+        self.compare_exports()
+
 
 if __name__ == "__main__":
     tests = unittest.TestSuite(Explorer(n) for n in unittest.defaultTestLoader.getTestCaseNames(Explorer)

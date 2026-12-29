@@ -383,6 +383,15 @@ impl View {
                     "Rename this field first · comma separates native keys",
                 ));
             }
+            if key == 'c'
+                && field
+                    .strip_prefix('#')
+                    .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+            {
+                return Err(command::invalid(
+                    "Rename this field first · collate treats #digits as an array index",
+                ));
+            }
             if field.is_empty() || field.starts_with(['!', '@']) || field.contains(['=', '\\']) {
                 return Err(command::invalid(
                     "Rename this field first · reserved native key syntax",

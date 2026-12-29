@@ -124,7 +124,7 @@ In a manual test of train delays, the bars for 서울역 and 中央駅 started t
 
 The ninth review extended this to multiple series. `chart_multi_series_padding` checks a wide label followed by zero and negative values, with a numeric field name in the legend. It compares every visible line against the raw chart with the expected terminal padding. `chart_label_outside_page` checks that scrolling past the widest label keeps the bars in the same column.
 
-A change in native key parsing caused quick grouping by `a/b` to merge three different values into one. `review_literal_sort_group` checks the actual keys and values in both sorted and grouped records and replays the exports. `quick_count_column` checks that a field named `count` survives aggregation. `quick_fuzzy_column` uses `@name` and `name` side by side, verifies that unsupported sorts and groups explain how to proceed, and filters the literal field.
+A change in native key parsing caused quick grouping by `a/b` to merge three different values into one. `review_literal_sort_group` checks the actual keys and values in both sorted and grouped records and replays the exports. `quick_count_column` checks that a field named `count` survives aggregation. `quick_fuzzy_column` uses `@name` and `name` side by side, verifies that unsupported sorts and groups explain how to proceed, and filters the literal field. The tenth review found a confusing error when grouping a field named `#0`. `quick_array_like_column` checks the explanation, sorting by `#0` and grouping by `#id`.
 
 ## Compatibility choices
 
