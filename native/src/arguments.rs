@@ -392,8 +392,12 @@ pub fn usage_error(cmd: &str, flags: &[String]) -> Option<String> {
         "xform" | "grep" | "eval" | "assert" if flags.is_empty() => "Missing expression.",
         "normalizetime" if !has(&["-k", "--key"]) => "Must specify --key",
         "normalizetime" if !has(&["-n", "--threshold"]) => "Must specify --threshold",
-        "collate" if has(&["-K", "--dlkey"]) => "Invalid domain language valuation",
-        "collate" if has(&["-C", "--dlclumper"]) => "Invalid domain language clumper",
+        "collate" if has(&["-K", "--dlkey"]) => {
+            "recs: invalid arguments for collate (invalid domain language valuation)"
+        }
+        "collate" if has(&["-C", "--dlclumper"]) => {
+            "recs: invalid arguments for collate (invalid domain language clumper)"
+        }
         "collate" if has(&["-A", "--dlaggregator"]) => {
             if let Some(value) = flags
                 .windows(2)
