@@ -24,7 +24,7 @@ $|=1;
         return $self->SUPER::value_to_json($v);
     }
 }
-my $codec = ($ENV{RECS_JSON_BACKEND}||'') =~ /^(PP|JSONXS|XS37)$/
+my $codec = do { ($ENV{RECS_JSON_BACKEND}||'') =~ /^(PP|JSONXS|XS37)$/ }
     ? RecsWirePP->new
     : eval { require Cpanel::JSON::XS; Cpanel::JSON::XS->new } || JSON::PP->new;
 $codec->utf8->allow_blessed->convert_blessed;
@@ -293,10 +293,15 @@ sub App::RecordStream::KeySpec::find_key {
 # expand binary output, prohibit sysread and corrupt packed data. Convert
 # at the record boundary so qualified calls, methods and imports agree.
 my %installed;
-my $program=join "\n",map {$_//''} @{$init}{qw(imports pre code post)};
-$octets=!$sdk && $program=~/(?:\b(?:Digest|MIME|Compress|Crypt|IO|IPC|File)::|\b(?:syswrite|sysread|decode_json|pack|unpack|open|qx|uri_escape|uri_unescape|crypt)\b|`)/;
-$octets=0 if $program=~/:(?:utf8|encoding)\b/;
-my $external=!$sdk && ($octets || $program=~/(?:\b(?:glob|readdir|readlink|ENV|getcwd|ARGV|open|require|use)\b|<[^>]*\*[^>]*>)/);
+# Match variables are dynamically scoped in Perl. Keep setup matches
+# out of the scope in which a user reads $&, $` or $' after a failed match.
+my $external;
+{
+    my $program=join "\n",map {$_//''} @{$init}{qw(imports pre code post)};
+    $octets=!$sdk && $program=~/(?:\b(?:Digest|MIME|Compress|Crypt|IO|IPC|File)::|\b(?:syswrite|sysread|decode_json|pack|unpack|open|qx|uri_escape|uri_unescape|crypt)\b|`)/;
+    $octets=0 if $program=~/:(?:utf8|encoding)\b/;
+    $external=!$sdk && ($octets || $program=~/(?:\b(?:glob|readdir|readlink|ENV|getcwd|ARGV|open|require|use)\b|<[^>]*\*[^>]*>)/);
+}
 binmode STDOUT,':raw' if $octets;
 # Convert keys and values together. Do not rewrite a caller's hash in
 # place. It may still be referenced from a closure on the next record,

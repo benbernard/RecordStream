@@ -160,14 +160,22 @@ pub(crate) fn escaped_eof(args: &[String], line: &[u8]) -> bool {
     let Ok(s) = std::str::from_utf8(line) else {
         return false;
     };
-    let mut rest = s.chars().rev().peekable();
-    let mut count = 0;
-    while rest.next_if_eq(&escape).is_some() {
-        count += 1
+    if !s.ends_with(escape) {
+        return false;
     }
-    // At the start of an unquoted field, a lone escape starts the field
-    // without consuming a following character.
-    count % 2 == 1 && rest.next().is_some_and(|c| c != sep)
+    // At field start the first escape only opens the plain field.
+    // Further escapes consume a character, even a separator. Reuse
+    // the row scanner to distinguish them, including loose whitespace.
+    let mut parser = Csv {
+        sep,
+        quote,
+        escape,
+        strict: args.iter().any(|arg| arg == "--strict"),
+        state: State::Start,
+        fields: vec![],
+        value: String::new(),
+    };
+    matches!(parser.line(s), Some(None)) && parser.state == State::Plain
 }
 
 fn input(args: &[String], csv: bool) -> Option<Operation> {

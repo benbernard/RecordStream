@@ -2,6 +2,7 @@
 
 import json
 import shutil
+import subprocess
 
 
 def cases(Case, tmp):
@@ -1057,5 +1058,16 @@ def cases(Case, tmp):
     ]):
         yield case(["xform", code], '{"é":"Zürich","日本":5,"index":"é","obj":{"é":9}}\n' * 2,
                    f"review twenty one UTF-8 keys {i}")
-    yield case(["xform", "-MURI::Escape", "{{u}}=uri_escape({{s}}); {{v}}=uri_unescape({{u}})"],
-               '{"s":"Málaga"}\n{"s":"Łódź"}\n', "review twenty one URI octets")
+    # The isolated worker has no PERL5LIB. Test the optional URI module
+    # only where the system interpreter can load it in that environment.
+    if (perl := shutil.which("perl")) and subprocess.run(
+        [perl, "-MURI::Escape", "-e", "1"], env={}, capture_output=True
+    ).returncode == 0:
+        yield case(["xform", "-MURI::Escape", "{{u}}=uri_escape({{s}}); {{v}}=uri_unescape({{u}})"],
+                   '{"s":"Málaga"}\n{"s":"Łódź"}\n', "review twenty one URI octets")
+    yield case(["xform", r'''({{b}}//"")=~/(ok)/; {{g}}="$&|$`|$'"; {{match}}=$1'''],
+               '{"b":"no"}\n{"b":"_ok_"}\n{"b":null}\n', "review twenty one match variables")
+    for i, (pattern, data) in enumerate([("(a", "a\n"), ("(a", ""), ("", "x\n0\n")]):
+        yield case(["fromre", pattern], data, f"review twenty one fromre {i}")
+    for i, data in enumerate(['a,""', 'a, """"', 'a,"""', 'a","', 'a""']):
+        yield case(["fromcsv", "--quote", "'"], data, f"review twenty one escaped EOF {i}")

@@ -114,11 +114,23 @@ fn fromre(args: &[String]) -> Option<Operation> {
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--key" | "-k" | "--field" | "-f" => fields.extend(keys(it.next()?)?),
-            s if pattern.is_none() && !s.starts_with('-') => pattern = Some(Pattern::new(s)?),
+            s if pattern.is_none() && !s.starts_with('-') => pattern = Some(s),
             _ => return None,
         }
     }
-    let re = pattern?;
+    let source = pattern?;
+    // The Perl command evaluates the expression in accept_line. Bad
+    // patterns are fatal only when the first input line arrives.
+    let Some(re) = Pattern::new(if source.is_empty() { "0" } else { source }) else {
+        return Some(Box::new(|data, _| {
+            if data.is_some() {
+                eprintln!("fromre: invalid regular expression");
+                Some(Flow::Exit(255))
+            } else {
+                Some(Flow::Next)
+            }
+        }));
+    };
     Some(Box::new(move |data, out| {
         if let Some(line) = data {
             if let Some(found) = re.captures(std::str::from_utf8(line).ok()?) {
