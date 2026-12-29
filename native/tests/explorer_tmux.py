@@ -1841,6 +1841,31 @@ class Explorer(unittest.TestCase):
             self.assertAlmostEqual(row["stddev_t"], statistics.pstdev(offsets))
             self.compare_exports()
 
+    def test_statistics_across_origins(self):
+        # Small fractional changes should remain visible at either origin.
+        x = [0, .125, .375, .875, .875, 2.5, 6.25]
+        y = [3.25, 7.5, .5, 4.5, 1.75, 6.5, 5.25]
+        mx, my = statistics.mean(x), statistics.mean(y)
+        cov = sum((a - mx) * (b - my) for a, b in zip(x, y)) / len(x)
+        for name, base in (("centered", 0.), ("offset", 60_000_000.)):
+            rows = [{"t": base + a, "u": base + b} for a, b in zip(x, y)]
+            (self.d / f"{name}.jsonl").write_text(jsonlines(rows))
+        self.start("-p", "collate -a var,t -a stddev,t -a cov,t,u -a corr,t,u -a linreg,t,u",
+                   "centered.jsonl", env=dict(PATH=str(self.d)), size=(158, 30))
+        for name in ("centered", "offset"):
+            if name == "offset":
+                self.keys("i", "a", "offset.jsonl", "Enter")
+            self.see(name, name + r"\.jsonl", "collate.*1 cached", "var_t", "stddev_t")
+            token = self.tokens()[self.active_stages()[0]["id"]]
+            row = json.loads((self.sessions / self.active()["sessionId"] / "cache" / token).read_text())
+            self.compare_exports()
+            with self.subTest(input=name):
+                self.assertAlmostEqual(row["var_t"], statistics.pvariance(x))
+                self.assertAlmostEqual(row["stddev_t"], statistics.pstdev(x))
+                self.assertAlmostEqual(row["cov_t_u"], cov)
+                self.assertAlmostEqual(row["corr_t_u"], cov / (statistics.pstdev(x) * statistics.pstdev(y)))
+                self.assertAlmostEqual(row["linreg_t_u"]["beta"], cov / statistics.pvariance(x))
+
     def test_review_none_navigation(self):
         self.make_counter()
         self.start("-p", "fromcsv --header | !observe | totable", "orders.csv")

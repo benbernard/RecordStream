@@ -150,6 +150,8 @@ Run `--filter 'stage_input'` to check files named inside the pipeline. The cases
 
 `timestamp_spread_across_inputs` switches the same `collate` stage between elapsed times and timestamps with a large epoch offset. The cached variance and standard deviation must agree with Python’s population statistics at both epoch offsets. The driver runs the exports and compares them with each stage result.
 
+A second case, `statistics_across_origins`, uses two fields and seven fractional observations. Adding 60 million to both fields must preserve their variance, standard deviation, covariance, correlation and regression slope. This checks a smaller offset that was still large enough to lose precision when subtracting rounded squares.
+
 ## Compatibility choices
 
 - **Saving** uses atomic snapshots before an acknowledged change reaches the screen. An additional idle 30-second rewrite would not capture any newer pipeline state. In-progress form text stays private to the dialog.
