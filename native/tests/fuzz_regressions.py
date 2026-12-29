@@ -1353,6 +1353,14 @@ def cases(Case, tmp):
     ]):
         yield case(["chain", *steps], '{"s":"aa","n":8,"g":"x"}\n{"s":"bb","n":2,"g":"y"}\n{"s":"cc","n":6,"g":"x"}\n',
                    f"review thirty three live references {i}")
+    yield case(["generate", "--passthrough", '{{d}}=5; {{l}}=[1,{{a}}]; "echo {}"'], pair,
+               "review thirty five generate mutated record")
+    yield case(["chain", "recs-xform", "-MTime::Seconds", "{{b}}=Time::Seconds->new({{a}})"], pair,
+               "review thirty five scalar overload")
+    if subprocess.run(["perl", "-MGD::Graph::points", "-e1"], capture_output=True).returncode == 0:
+        png = tmp / "repeated.png"
+        yield Case("review replay review thirty five repeated GD key", ["togdgraph", "-k", "x,x", "--png-file", str(png)],
+                   b'{"x":1}\n{"x":2}\n{"x":5}\n', artifact=png)
     for i, steps in enumerate([
         ["recs-xform", "-MTime::Piece", "{{t}}=gmtime({{n}}*86400)"],
         ["recs-xform", "-Mversion", '{{b}}=version->parse("2.3.4")', "|", "recs-tojsonarray"],

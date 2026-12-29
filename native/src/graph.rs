@@ -218,7 +218,10 @@ impl Graph {
                 self.kind, self.width, self.height, self.file
             )?;
         }
-        let mut series = vec![Vec::new(); self.fields.len()];
+        // GD stores data by field name. Repeated selectors append to
+        // the same column, though the dump still lists every selector.
+        let mut series: Vec<Vec<Value>> = Vec::new();
+        let mut columns = Vec::new();
         let mut file = if self.gd || self.dump {
             None
         } else {
@@ -242,7 +245,14 @@ impl Graph {
                     eprintln!("Must specify using if more than 2 fields");
                     return Ok(25);
                 }
-                series.resize_with(self.fields.len(), Vec::new);
+                if self.gd {
+                    let mut indices = std::collections::HashMap::new();
+                    for field in &self.fields {
+                        let next = indices.len();
+                        columns.push(*indices.entry(field).or_insert(next));
+                    }
+                    series.resize_with(indices.len(), Vec::new);
+                }
             }
             if first && self.gd && self.dump {
                 for field in &self.fields {
@@ -264,7 +274,7 @@ impl Graph {
                     eprintln!("Use of uninitialized value $record_spec[{i}] in join");
                 }
                 if self.gd {
-                    series[i].push(v.clone());
+                    series[columns[i]].push(v.clone());
                 }
                 let value = if !self.gd && v.is_null() {
                     "0".to_string()
@@ -281,7 +291,12 @@ impl Graph {
             }
         }
         if self.gd {
-            return self.plot(series, out);
+            if series.len() == 1 {
+                let n = series[0].len();
+                series.push((1..=n).map(|i| Value::from(i as i64)).collect());
+                columns = vec![1, 0];
+            }
+            return self.plot(columns.iter().map(|&i| series[i].as_slice()).collect(), out);
         }
         if let Some(file) = file {
             let script = self.script(&file.path().to_string_lossy());
@@ -305,16 +320,13 @@ impl Graph {
         writeln!(out, "Wrote graph file: {}", self.file)?;
         Ok(0)
     }
-    fn plot(&self, mut series: Vec<Vec<Value>>, out: &mut impl Write) -> io::Result<i32> {
+    fn plot(&self, series: Vec<&[Value]>, out: &mut impl Write) -> io::Result<i32> {
         use crate::raster::{Image, LARGE, SMALL, TINY};
         use crate::value::decimal;
-        let n = series.first().map_or(0, Vec::len);
+        let n = series.first().map_or(0, |column| column.len());
         if n == 0 {
             writeln!(out, "could not plot data")?;
             return Ok(0);
-        }
-        if series.len() == 1 {
-            series.insert(0, (1..=n).map(|i| Value::from(i as i64)).collect())
         }
         let mut image = Image::new(self.width, self.height)?;
         let setting = |name: &str| {
@@ -340,7 +352,12 @@ impl Graph {
         let ticks = int("y_tick_number", 5).max(1);
         let mut low = f64::INFINITY;
         let mut high = f64::NEG_INFINITY;
-        for v in series[1..].iter().flatten().filter(|v| !v.is_null()) {
+        for v in series[1..]
+            .iter()
+            .copied()
+            .flatten()
+            .filter(|v| !v.is_null())
+        {
             let f = v.num().float();
             low = low.min(f);
             high = high.max(f);

@@ -89,6 +89,11 @@ $|=1;
             ($ENV{RECS_JSON_BACKEND}||'') !~ /^(?:PP|JSONXS)$/ &&
             !UNIVERSAL::can($v,'TO_JSON')) {
             require overload;
+            # For a blessed scalar XS uses Perl string context, including
+            # fallback overloading, even if the method returns an integer.
+            if (Scalar::Util::reftype($v) =~ /^(?:SCALAR|REF)$/ && overload::Overloaded($v)) {
+                return $self->SUPER::value_to_json("$v");
+            }
             if (my $method=overload::Method($v,'""')) {
                 require B;
                 my $str=$method->($v,undef,'');

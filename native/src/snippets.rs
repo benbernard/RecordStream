@@ -1690,7 +1690,7 @@ impl Runner {
                     return match crate::generate::generate(
                         &value.unwrap_or_default().text(),
                         &o.key,
-                        row,
+                        &mutated,
                         out,
                     )? {
                         0 => Ok(()),
