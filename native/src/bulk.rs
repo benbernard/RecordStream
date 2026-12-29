@@ -311,7 +311,8 @@ impl Bulk {
             }
             return Ok(());
         }
-        let row = decode(line, false).ok_or_else(|| io::Error::other("invalid JSON record"))?;
+        let row = decode(line, false)
+            .ok_or_else(|| crate::status_error(crate::json::invalid(line, false)))?;
         self.push_row(&row, out)
     }
     pub fn push_row(&mut self, row: &Row, out: &mut Vec<u8>) -> io::Result<()> {
