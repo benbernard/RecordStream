@@ -998,6 +998,7 @@ fn decollate(args: &[String]) -> Option<Operation> {
         Split(crate::collate::Input, regex::Regex, String),
         Array(crate::collate::Input, String),
         Hash(crate::collate::Input, String, Option<String>),
+        Unpivot(Vec<String>),
     }
     let mut steps = vec![];
     let mut only = false;
@@ -1072,6 +1073,18 @@ fn decollate(args: &[String]) -> Option<Operation> {
             } else {
                 name
             };
+            if name == "unpivot" && !dl {
+                let skip = raw.first() == Some(&"--skip-missing");
+                let fields = &raw[usize::from(skip)..];
+                let mut seen = std::collections::HashSet::new();
+                if fields.is_empty() || fields.iter().any(|k| k.is_empty() || !seen.insert(k)) {
+                    return None;
+                }
+                steps.push(Step::Unpivot(
+                    fields.iter().map(|s| s.to_string()).collect(),
+                ));
+                continue;
+            }
             let args = raw
                 .iter()
                 .map(|x| x.trim_matches(['\'', '"']))
@@ -1146,18 +1159,21 @@ fn decollate(args: &[String]) -> Option<Operation> {
             apply(rest, &child, out, only)
         };
         let source = match op {
-            Step::Array(src, _) | Step::Hash(src, ..) | Step::Split(src, ..) => src,
-        };
-        if let crate::collate::Input::Key(key) = source {
-            if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
-                if let Some(spec) = key.strip_prefix('@') {
-                    let resolved = crate::expr::fuzzy(row, spec);
-                    crate::expr::bind_chain_key(spec, &resolved);
-                    *key = resolved;
+            Step::Array(src, _) | Step::Hash(src, ..) | Step::Split(src, ..) => {
+                if let crate::collate::Input::Key(key) = src {
+                    if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+                        if let Some(spec) = key.strip_prefix('@') {
+                            let resolved = crate::expr::fuzzy(row, spec);
+                            crate::expr::bind_chain_key(spec, &resolved);
+                            *key = resolved;
+                        }
+                    }
                 }
+                src.get(row)
             }
-        }
-        let value = match source.get(row) {
+            Step::Unpivot(..) => Ok(std::borrow::Cow::Borrowed(&Value::Null)),
+        };
+        let value = match source {
             Ok(value) => value,
             Err(err) => {
                 if crate::exit_code(&err).is_none() {
@@ -1167,6 +1183,27 @@ fn decollate(args: &[String]) -> Option<Operation> {
             }
         };
         match op {
+            Step::Unpivot(fields) => {
+                if row.contains_key("key") || row.contains_key("value") {
+                    eprintln!("unpivot: record already contains key or value");
+                    return Some(Flow::Exit(1));
+                }
+                let mut child = if only { Row::new() } else { row.clone() };
+                for field in fields.iter() {
+                    child.remove(field);
+                }
+                for field in fields.iter() {
+                    if let Some(value) = row.get(field) {
+                        child.insert("value".into(), value.clone());
+                    } else {
+                        continue;
+                    }
+                    child.insert("key".into(), field.clone().into());
+                    if let exit @ Flow::Exit(_) = apply(rest, &child, out, only)? {
+                        return Some(exit);
+                    }
+                }
+            }
             Step::Array(_, dst) => {
                 if !value.is_null() {
                     let Some(a) = value.as_array() else {

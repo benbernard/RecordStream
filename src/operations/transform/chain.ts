@@ -1,3 +1,4 @@
+import { FatalRecordError } from "../../FatalRecordError.ts";
 import { Operation } from "../../Operation.ts";
 import type { RecordReceiver } from "../../Operation.ts";
 import { Record } from "../../Record.ts";
@@ -401,7 +402,8 @@ export class ChainOperation extends Operation {
     try {
       const record = Record.fromJSON(line);
       return first.acceptRecord(record);
-    } catch {
+    } catch (error) {
+      if (error instanceof FatalRecordError) throw error;
       return true;
     }
   }

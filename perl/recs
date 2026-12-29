@@ -303,7 +303,7 @@ $fatpacked{"App/RecordStream/Aggregator/Variance.pm"} = '#line '.(1+__LINE__).' 
 APP_RECORDSTREAM_AGGREGATOR_VARIANCE
 
 $fatpacked{"App/RecordStream/BaseRegistry.pm"} = '#line '.(1+__LINE__).' "'.__FILE__."\"\n".<<'APP_RECORDSTREAM_BASEREGISTRY';
-  package App::RecordStream::BaseRegistry;use App::RecordStream::Site;use strict;use warnings;use Module::Pluggable::Object;sub load_implementations {my$registry_class=shift;my$subtree=$registry_class->subtree();App::RecordStream::Site::bootstrap();my@sites=sort {$a->{'priority'}<=> $b->{'priority'}}App::RecordStream::Site::list_sites();Module::Pluggable::Object->new(require=>1,search_path=>["App::RecordStream::$subtree",map {"$_->{path}::$subtree"}@sites ],)->plugins}{my%class_registry;sub register_implementation {my$registry_class=shift;my$name=shift;my$class=shift;$class_registry{$registry_class}->{$name}=$class}sub parse_single_nameless_implementation {my$registry_class=shift;my$spec=shift;my@spec=split(/,/,$spec);if(!@spec){die "Bad " .$registry_class->typename()." spec: " .$spec ."\n"}my$aggr_name=shift(@spec);my$class=$class_registry{$registry_class}->{$aggr_name};if(!$class){die "Bad " .$registry_class->typename().": " .$aggr_name ."\n"}my$argct=$class->argct();if(!ref($argct)){$argct=[$argct]}if(!(grep {$_==@spec}@$argct)){print$class->long_usage();exit 1}return$class->new(@spec)}sub list_implementations {my$registry_class=shift;my$prefix=shift || '';my%reverse;my@classes;for my$name (sort(keys(%{$class_registry{$registry_class}}))){my$class=$class_registry{$registry_class}->{$name};my$ar=$reverse{$class};if(!$ar){$reverse{$class}=$ar=[];push@classes,$class}push @$ar,$name}my$ret="";for my$class (@classes){my$usage=$class->short_usage();$ret .= $prefix .join(", ",@{$reverse{$class}}).": " .$usage ."\n"}return$ret}sub show_implementation {my$registry_class=shift;my$name=shift;my$class=$class_registry{$registry_class}->{$name};if(!$class){print "Bad " .$registry_class->typename().": " .$name ."\n";exit 1}print$class->long_usage()}}sub subtree {my$registry_class=shift;return$registry_class->begin_sentence_typename()}sub begin_sentence_typename {my$registry_class=shift;my$t=$registry_class->typename();return uc(substr($t,0,1)).substr($t,1)}sub typename {my$registry_class=shift;die "BaseRegistry subclass $registry_class did not implement typename()"}1;
+  package App::RecordStream::BaseRegistry;use App::RecordStream::Site;use strict;use warnings;use Module::Pluggable::Object;sub load_implementations {my$registry_class=shift;my$subtree=$registry_class->subtree();App::RecordStream::Site::bootstrap();my@sites=sort {$a->{'priority'}<=> $b->{'priority'}}App::RecordStream::Site::list_sites();Module::Pluggable::Object->new(require=>1,search_path=>["App::RecordStream::$subtree",map {"$_->{path}::$subtree"}@sites ],)->plugins}{my%class_registry;sub register_implementation {my$registry_class=shift;my$name=shift;my$class=shift;$class_registry{$registry_class}->{$name}=$class}sub parse_single_nameless_implementation {my$registry_class=shift;my$spec=shift;my@spec=split(/,/,$spec);if(!@spec){die "Bad " .$registry_class->typename()." spec: " .$spec ."\n"}my$aggr_name=shift(@spec);my$class=$class_registry{$registry_class}->{$aggr_name};if(!$class){die "Bad " .$registry_class->typename().": " .$aggr_name ."\n"}my$argct=$class->argct();if(!defined($argct)){my(undef,@args)=split(/,/,$spec,-1);return$class->new(@args)}if(!ref($argct)){$argct=[$argct]}if(!(grep {$_==@spec}@$argct)){print$class->long_usage();exit 1}return$class->new(@spec)}sub list_implementations {my$registry_class=shift;my$prefix=shift || '';my%reverse;my@classes;for my$name (sort(keys(%{$class_registry{$registry_class}}))){my$class=$class_registry{$registry_class}->{$name};my$ar=$reverse{$class};if(!$ar){$reverse{$class}=$ar=[];push@classes,$class}push @$ar,$name}my$ret="";for my$class (@classes){my$usage=$class->short_usage();$ret .= $prefix .join(", ",@{$reverse{$class}}).": " .$usage ."\n"}return$ret}sub show_implementation {my$registry_class=shift;my$name=shift;my$class=$class_registry{$registry_class}->{$name};if(!$class){print "Bad " .$registry_class->typename().": " .$name ."\n";exit 1}print$class->long_usage()}}sub subtree {my$registry_class=shift;return$registry_class->begin_sentence_typename()}sub begin_sentence_typename {my$registry_class=shift;my$t=$registry_class->typename();return uc(substr($t,0,1)).substr($t,1)}sub typename {my$registry_class=shift;die "BaseRegistry subclass $registry_class did not implement typename()"}1;
 APP_RECORDSTREAM_BASEREGISTRY
 
 $fatpacked{"App/RecordStream/Clumper.pm"} = '#line '.(1+__LINE__).' "'.__FILE__."\"\n".<<'APP_RECORDSTREAM_CLUMPER';
@@ -411,6 +411,59 @@ $fatpacked{"App/RecordStream/Deaggregator/Unarray.pm"} = '#line '.(1+__LINE__).'
      Split the array into individual \"element\" records
   EOF
 APP_RECORDSTREAM_DEAGGREGATOR_UNARRAY
+
+$fatpacked{"App/RecordStream/Deaggregator/Unpivot.pm"} = '#line '.(1+__LINE__).' "'.__FILE__."\"\n".<<'APP_RECORDSTREAM_DEAGGREGATOR_UNPIVOT';
+  package App::RecordStream::Deaggregator::Unpivot;
+
+  use strict;
+  use warnings;
+  use App::RecordStream::Deaggregator;
+
+  sub argct { return undef }
+
+  sub new
+  {
+    my ($class, @fields) = @_;
+    my $skip = @fields && $fields[0] eq '--skip-missing';
+    shift @fields if $skip;
+    my %seen;
+    die long_usage() if !@fields || grep { !length || $seen{$_}++ } @fields;
+    return bless {fields => \@fields}, $class;
+  }
+
+  sub omit_fields { return ('key', 'value', @{$_[0]->{fields}}) }
+
+  sub deaggregate
+  {
+    my ($this, $record) = @_;
+    die "unpivot: record already contains key or value\n"
+      if exists $record->{key} || exists $record->{value};
+    my @rows;
+    for my $name (@{$this->{fields}})
+    {
+      if (exists $record->{$name})
+      {
+        push @rows, {key => $name, value => $record->{$name}};
+      }
+    }
+    return \@rows;
+  }
+
+  sub short_usage { return 'expand selected top-level columns in order' }
+
+  sub long_usage
+  {
+    return <<'HELP';
+  Usage: unpivot,[--skip-missing,]<field>[,<field>...]
+     Emit key/value rows in field order, removing all selected columns.
+     Skip absent columns. Existing key or value fields are an error.
+  HELP
+  }
+
+  App::RecordStream::Deaggregator->register_implementation('unpivot', __PACKAGE__);
+
+  1;
+APP_RECORDSTREAM_DEAGGREGATOR_UNPIVOT
 
 $fatpacked{"App/RecordStream/Deaggregator/Unhash.pm"} = '#line '.(1+__LINE__).' "'.__FILE__."\"\n".<<'APP_RECORDSTREAM_DEAGGREGATOR_UNHASH';
   package App::RecordStream::Deaggregator::Unhash;use strict;use warnings;use App::RecordStream::Deaggregator::Field;use App::RecordStream::Deaggregator;use App::RecordStream::DomainLanguage::Registry;use base 'App::RecordStream::Deaggregator::Field';sub new {my$class=shift;my$old_field=shift;my$new_key_field=shift;my$new_value_field=shift;my$this=$class->SUPER::new($old_field);$this->{'new_key_field'}=$new_key_field;$this->{'new_value_field'}=$new_value_field;return$this}sub new_from_valuation {my$class=shift;my$valuation=shift;my$new_key_field=shift;my$new_value_field=shift;my$this=$class->SUPER::new_from_valuation($valuation);$this->{'new_key_field'}=$new_key_field;$this->{'new_value_field'}=$new_value_field;return$this}sub deaggregate_field {my$this=shift;my$hashref=shift;my@ret;for my$key (sort(keys(%$hashref))){my$record={};$record->{$this->{'new_key_field'}}=$key;if(defined($this->{'new_value_field'})){$record->{$this->{'new_value_field'}}=$hashref->{$key}}push@ret,$record}return \@ret}sub long_usage {return <<EOF}sub short_usage {return "split the provided hash"}sub argct {return [2,3]}App::RecordStream::Deaggregator->register_implementation('unhash',__PACKAGE__);App::RecordStream::DomainLanguage::Registry::register_vfn(__PACKAGE__,'new_from_valuation','unhash','VALUATION','SCALAR');App::RecordStream::DomainLanguage::Registry::register_vfn(__PACKAGE__,'new_from_valuation','unhash','VALUATION','SCALAR','SCALAR');1;
@@ -1306,7 +1359,7 @@ $fatpacked{"App/RecordStream/Operation/collate/BaseClumperCallback.pm"} = '#line
 APP_RECORDSTREAM_OPERATION_COLLATE_BASECLUMPERCALLBACK
 
 $fatpacked{"App/RecordStream/Operation/decollate.pm"} = '#line '.(1+__LINE__).' "'.__FILE__."\"\n".<<'APP_RECORDSTREAM_OPERATION_DECOLLATE';
-  package App::RecordStream::Operation::decollate;use strict;use warnings;use App::RecordStream::Deaggregator;use App::RecordStream::DomainLanguage::Library;use App::RecordStream::DomainLanguage;use App::RecordStream::Operation;use App::RecordStream::Record;use base 'App::RecordStream::Operation';sub init {my$this=shift;my$args=shift;App::RecordStream::Deaggregator->load_implementations();my@deaggregators;my@dldeaggregators;my$list_deaggregators=0;my$deaggregator=0;my$spec={"deaggregator|d=s"=>sub {push@deaggregators,split(/:/,$_[1])},"dldeaggregator=s"=>sub {push@dldeaggregators,build_dldeaggregator($_[1])},"list-deaggregators"=>\$list_deaggregators,"show-deaggregator=s"=>\$deaggregator,};$this->parse_options($args,$spec);if($list_deaggregators){die sub {print App::RecordStream::Deaggregator->list_implementations()}}if($deaggregator){die sub {App::RecordStream::Deaggregator->show_implementation($deaggregator)}}my@deaggregator_objects;for my$spec (@deaggregators){push@deaggregator_objects,App::RecordStream::Deaggregator->make_deaggregator($spec)}@deaggregator_objects=(@deaggregator_objects,@dldeaggregators);$this->{'DEAGGREGATORS'}=\@deaggregator_objects}sub build_dldeaggregator {my$string=shift;return App::RecordStream::DomainLanguage::Snippet->new($string)->evaluate_as('DEAGGREGATOR')}sub accept_record {my$this=shift;my$record=shift;$this->accept_record_aux(0,$record);return 1}sub accept_record_aux {my$this=shift;my$depth=shift;my$record=shift;if($depth < @{$this->{'DEAGGREGATORS'}}){my$deaggregator=$this->{'DEAGGREGATORS'}->[$depth];for my$deaggregated_record (@{$deaggregator->deaggregate($record)}){$this->accept_record_aux($depth + 1,App::RecordStream::Record->new({%$record,%$deaggregated_record}))}}else {$this->push_record($record)}}sub print_usage {my$this=shift;my$message=shift;if($message && UNIVERSAL::isa($message,'CODE')){$message->();exit(1)}$this->SUPER::print_usage($message)}sub add_help_types {my$this=shift;$this->use_help_type('domainlanguage');$this->add_help_type('deaggregators',sub {print App::RecordStream::Deaggregator->list_implementations()},'List the deaggregators')}sub usage {my$this=shift;my$options=[['dldeaggregator ...','Specify a domain language aggregate.  See "Domain Language Integration" below.'],['deaggregator|-d <deaggregators>','Colon separated list of aggregate field specifiers.  See "Deaggregates" section below.'],['list-deaggregators','Bail and output a list of deaggregators.'],['show-deaggregator <deaggregator>','Bail and output this deaggregator\'s detailed usage.'],];my$args_string=$this->options_string($options);return <<USAGE .App::RecordStream::DomainLanguage::short_usage().<<USAGE }1;
+  package App::RecordStream::Operation::decollate;use strict;use warnings;use App::RecordStream::Deaggregator;use App::RecordStream::DomainLanguage::Library;use App::RecordStream::DomainLanguage;use App::RecordStream::Operation;use App::RecordStream::Record;use base 'App::RecordStream::Operation';sub init {my$this=shift;my$args=shift;App::RecordStream::Deaggregator->load_implementations();my@deaggregators;my@dldeaggregators;my$list_deaggregators=0;my$deaggregator=0;my$spec={"deaggregator|d=s"=>sub {push@deaggregators,split(/:/,$_[1])},"dldeaggregator=s"=>sub {push@dldeaggregators,build_dldeaggregator($_[1])},"list-deaggregators"=>\$list_deaggregators,"show-deaggregator=s"=>\$deaggregator,};$this->parse_options($args,$spec);if($list_deaggregators){die sub {print App::RecordStream::Deaggregator->list_implementations()}}if($deaggregator){die sub {App::RecordStream::Deaggregator->show_implementation($deaggregator)}}my@deaggregator_objects;for my$spec (@deaggregators){push@deaggregator_objects,App::RecordStream::Deaggregator->make_deaggregator($spec)}@deaggregator_objects=(@deaggregator_objects,@dldeaggregators);$this->{'DEAGGREGATORS'}=\@deaggregator_objects}sub build_dldeaggregator {my$string=shift;return App::RecordStream::DomainLanguage::Snippet->new($string)->evaluate_as('DEAGGREGATOR')}sub accept_record {my$this=shift;my$record=shift;$this->accept_record_aux(0,$record);return 1}sub accept_record_aux {my$this=shift;my$depth=shift;my$record=shift;if($depth < @{$this->{'DEAGGREGATORS'}}){my$deaggregator=$this->{'DEAGGREGATORS'}->[$depth];my$base=$record;if($deaggregator->can('omit_fields')){$base={%$record};delete @$base{$deaggregator->omit_fields()}}for my$deaggregated_record (@{$deaggregator->deaggregate($record)}){$this->accept_record_aux($depth + 1,App::RecordStream::Record->new({%$base,%$deaggregated_record}))}}else {$this->push_record($record)}}sub print_usage {my$this=shift;my$message=shift;if($message && UNIVERSAL::isa($message,'CODE')){$message->();exit(1)}$this->SUPER::print_usage($message)}sub add_help_types {my$this=shift;$this->use_help_type('domainlanguage');$this->add_help_type('deaggregators',sub {print App::RecordStream::Deaggregator->list_implementations()},'List the deaggregators')}sub usage {my$this=shift;my$options=[['dldeaggregator ...','Specify a domain language aggregate.  See "Domain Language Integration" below.'],['deaggregator|-d <deaggregators>','Colon separated list of aggregate field specifiers.  See "Deaggregates" section below.'],['list-deaggregators','Bail and output a list of deaggregators.'],['show-deaggregator <deaggregator>','Bail and output this deaggregator\'s detailed usage.'],];my$args_string=$this->options_string($options);return <<USAGE .App::RecordStream::DomainLanguage::short_usage().<<USAGE }1;
   Usage: recs-decollate <args> [<files>]
      __FORMAT_TEXT__
      Decollate records of input (or records from <files>) into output records.

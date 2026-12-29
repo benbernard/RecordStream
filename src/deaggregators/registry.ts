@@ -9,3 +9,4 @@
 import "./Split.ts";
 import "./Unarray.ts";
 import "./Unhash.ts";
+import "./Unpivot.ts";

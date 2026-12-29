@@ -57,6 +57,12 @@ sub load_implementations
     }
 
     my $argct = $class->argct();
+    # Variadic implementations check their own arguments, including empty ones.
+    if(!defined($argct))
+    {
+      my (undef, @args) = split(/,/, $spec, -1);
+      return $class->new(@args);
+    }
     if(!ref($argct))
     {
       $argct = [$argct];
