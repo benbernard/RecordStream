@@ -51,6 +51,13 @@ def main():
             if case["id"] != args.id:
                 continue
             stream = case.get("stream")
+            if stream == "multiplex" and (args.stdin or args.file):
+                from exploratory_streams import review_ten
+
+                if args.file and args.file != "in.j":
+                    parser.error("input file is absent from this case")
+                sys.stdout.buffer.write(review_ten(case["seed"], case["rows"]))
+                return
             if stream == "messages" and (args.stdin or args.file):
                 from exploratory_streams import review_nine
 

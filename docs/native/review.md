@@ -115,7 +115,7 @@ field names.
 | `var,x` | −1.8014398509482e+16 | 18014398509481984 | 5 |
 | `cov,x,y` | −1.8014398509482e+16 | 18014398509481984 | −5 |
 | `corr,x,y` | −1.0 | 1 | −1.0 |
-| `linreg,x,y` slope | 1 | 1 | −1.0 |
+| `linreg,x,y` slope | 1 | 1 | −1 |
 | `linreg,x,y` intercept | 0 | 0 | 2e+16 |
 
 The mean offset is 3. The squared deviations sum to 20, so the population
@@ -123,6 +123,8 @@ variance is 5. The line is decreasing with slope −1 and zero residuals.
 Forming the second moment at the original scale and subtracting the square
 of the mean loses the small difference. Keep the native centered result for
 these exact integers. This is part of the deliberate arithmetic exception.
+The translated inputs also run directly against Perl. For the same
+slope XS emits `-1` for the regression and `-1.0` for the correlation.
 The underlying statistics still use binary64, and the printed intercept
 has 15 significant digits.
 
@@ -532,6 +534,52 @@ no valid streaming `multiplex` comparison was made in this round.
 The reviewer did not test real graph generation, remote databases or
 other operating systems.
 
+### Tenth independent review
+
+A new read-only reviewer compared the release executable from
+[0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf)
+(SHA-256 `17b7430405e5a3b2bcbbe8e00a47367fddb8bfa1cd513b040b5f4156f7764165`)
+with Perl on 852 cases. The verdict was no high issues and **two medium
+issues**. Both produced wrong results with a successful exit status.
+
+The common example had five rows with `cpu_total` values 50, 10, 70,
+30 and 20. Only the last also contained `cpu`, with value 9.
+
+* After `recs-grep '{{cpu}}||1'`, a downstream numeric sort on `cpu`
+  incorrectly used 9 on the last row. Perl had already bound the
+  abbreviation to `cpu_total`, so the last row belongs second. Sort now
+  resolves the shared binding before selecting its flat-key optimization.
+* After `recs-xform 'my $v={{cpu}}; {{x}}=$v'`, a downstream
+  `recs-collate -a sum,cpu` returned 9 instead of 180. The persistent
+  Perl helper now reports bindings acquired by executed field accesses
+  to the enclosing chain. An external program still ends the shared scope.
+
+Replaying the 13 sort and 22 helper examples on
+[a4bb344](https://github.com/benbernard/RecordStream/tree/a4bb344ee47b90fe51535ba0fbf5b5178d00e9f5)
+matched stdout, status, files and diagnostic category on all 35. One
+uninitialized-value warning differed in wording. The reviewer also
+reproduced 25 examples with two additional hash seeds. Invalid-seed
+repeats were excluded. Other fixes reject bare or missing multiplex
+child names, check extra operands and ignore downstream file arguments
+to flatten. The new focused cases run with all four decoder profiles.
+
+Of 107 output, status or file disagreements, the reviewer classified
+35 as medium, 35 as low and 37 as intentional. Another 232 differed only
+on stderr. The ledger includes all 339, including the remaining 241
+stderr text differences where both sides printed a diagnostic. It counts
+the two TypeScript-only `expandjson` invocations as intended extensions.
+Of 745 cases with matching output, status and files, 106 included a
+Perl failure. TypeScript differed from Perl in 526 of 600 comparisons.
+Its empty output on many chains provides limited evidence there.
+
+Stream probes used 3,000 mixed records, seed 31337. Nine valid multiplex
+forms matched on redirection and pipes, including four also tested
+with a pause. A trailing filename is a child argument and was rejected
+by both. The other 13 commands matched across files, redirection and
+pipes. The reviewer exceeded the suggested sample count and did not
+test inputs over about 1 MB, graph rendering, packet capture, database
+servers or other platforms.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -548,6 +596,7 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
+Review ten was replayed on `a4bb344`.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -563,6 +612,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 7 | 72 | 159 | 17 |
 | 8 | 74 | 87 | 43 |
 | 9 | 136 | 171 | 425 |
+| 10 | 35 | 39 | 265 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes

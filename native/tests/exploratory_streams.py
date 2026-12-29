@@ -459,3 +459,35 @@ def review_nine(seed, rows, kind):
             for _ in range(rows)
         ]
     return ("\n".join(lines) + "\n").encode()
+
+
+def review_ten(seed, rows):
+    """Recreate the multiplex input shared by file and pipe probes."""
+    rng = random.Random(seed)
+    hosts = [f"web{i}" for i in range(7)]
+    lines = []
+    for i in range(rows):
+        row = {
+            "h": rng.choice(hosts),
+            "id": i,
+            "ms": rng.randint(1, 5000),
+            "lvl": rng.choice(["info", "warn", "error"]),
+            "msg": "m" * rng.randint(0, 60) + str(i),
+        }
+        if rng.random() < 0.3:
+            row["ms_max"] = rng.randint(1, 9999)
+        if rng.random() < 0.5:
+            row["net"] = {
+                "rx": rng.randint(0, 9**6),
+                "rx_err": rng.randint(0, 5),
+                "if": [
+                    {"n": f"eth{j}", "b": rng.random()}
+                    for j in range(rng.randint(0, 3))
+                ],
+            }
+        if rng.random() < 0.05:
+            del row["h"]
+        if rng.random() < 0.05:
+            row["ms"] = None
+        lines.append(json.dumps(row) + "\n")
+    return "".join(lines).encode()

@@ -10331,3 +10331,342 @@ id,command,at_review,replay,classification,reason
 9/g5150a/45,shell,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
 9/g5150a/46,shell,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
 9/g5150a/47,shell,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/a/34,sort,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/a/35,decollate,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/a/36,fromjsonarray,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/a/37,fromjsonarray,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/a/38,fromjsonarray,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/a/40,fromjsonarray,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/a/41,fromjsonarray,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/a/42,fromjsonarray,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/a/43,fromjsonarray,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/a/51,normalizetime,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/a/52,normalizetime,rc+err,rc+err,open bug,fatal diagnostic exits 25 in Perl and 255 in native
+10/a/54,eval,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/a/60,assert,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/a/61,grep,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/a/62,collate,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/a/63,join,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/a/64,eval,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/a/65,eval,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/b/8,collate,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/b/9,collate,out,out,intended,Perl hash iteration order breaks a tie for the most frequent value
+10/b/19,collate,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/b/22,collate,out,out,open bug,whole number emitted with different decimal spelling
+10/b/27,collate,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/b/34,collate,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/b/37,collate,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/b/38,collate,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/b/39,collate,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/b/40,collate,out+err,out+err,open bug,whole number emitted with different decimal spelling
+10/b/41,collate,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/b/42,collate,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/b/43,collate,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/b/45,collate,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/b/55,collate,rc+err,rc+err,open bug,invalid key group status or usage differs
+10/b/57,collate,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/b/66,collate,out+rc+err,out+rc+err,open bug,domain expression doing arithmetic on object addresses rejected
+10/b/67,collate,out+rc+err,out+rc+err,open bug,domain expression doing arithmetic on object addresses rejected
+10/b/69,collate,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/b/78,sort,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/b/80,sort,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/b/81,sort,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/b/82,sort,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/b/83,sort,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/b/85,sort,out,out,intended,numeric sort on hash references uses process-dependent memory addresses
+10/b/86,sort,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/b/87,sort,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/b/88,topn,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/b/90,topn,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/b/91,topn,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/b/108,tocsv,out,out,intended,reference in scalar context contains process-specific memory address
+10/b/109,tocsv,out+rc,out+rc,open bug,invalid key group status or usage differs
+10/b/111,toptable,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/b/113,toptable,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/b/114,toptable,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/b/117,toptable,err,err,open bug,numeric table sort warning absent
+10/b/118,toptable,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/b/119,tohtml,out,out,intended,reference in scalar context contains process-specific memory address
+10/b/120,tohtml,out+rc+err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/b/122,toprettyprint,out+rc+err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/b/123,todb,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/b/128,decollate,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/b/129,decollate,out+rc+err,out+rc+err,open bug,invalid deaggregator arguments produce usage instead of a fatal error
+10/b/136,decollate,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/b/137,decollate,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/b/138,xform,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/b/139,generate,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/b/140,generate,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/b/141,generate,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/b/146,expandjson,out+rc+err,out+rc+err,intended,TypeScript-only command is available as a native extension
+10/b/147,expandjson,out+rc+err,out+rc+err,intended,TypeScript-only command is available as a native extension
+10/d/7,fromcsv,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/d/11,fromcsv,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/d/35,frommultire,out+rc+err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/d/46,fromxml,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/d/52,fromapache,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/d/55,fromjsonarray,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/d/56,fromjsonarray,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/d/63,fromtcpdump,out+rc+err,out+rc+err,open bug,invalid capture file prints usage instead of an open error
+10/d/64,fromdb,err+files,err+files,open bug,Perl creates an empty SQLite file even on an invalid request
+10/d/65,frommongo,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/d/66,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/d/67,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/d/73,join,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/d/75,join,out,out,intended,Perl hash iteration order of remaining join groups
+10/d/76,join,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/d/77,join,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/d/84,substream,out+err,out+err,open bug,unknown option treated as usage instead of a filename
+10/d/85,substream,out+err,out+err,open bug,unknown option treated as usage instead of a filename
+10/d/86,eval,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/d/94,xform,rc+err,rc+err,open bug,fatal diagnostic exits 25 in Perl and 255 in native
+10/d/95,collate,rc+err,rc+err,open bug,fatal diagnostic exits 25 in Perl and 255 in native
+10/d/96,xform,rc+err,rc+err,open bug,fatal diagnostic exits 25 in Perl and 255 in native
+10/d/97,collate,rc+err,rc+err,open bug,fatal diagnostic exits 25 in Perl and 255 in native
+10/d/98,xform,out+err,out+err,intended,reference in scalar context contains process-specific memory address
+10/d/99,collate,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/d/100,xform,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/d/101,collate,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/d/102,xform,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/d/103,collate,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/d/106,generate,out+rc+err,out+rc+err,open bug,unknown option treated as usage instead of a filename
+10/d/112,chain,out+err,out+err,open bug,chain description and external program diagnostics differ
+10/d/118,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/f1010/2,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/f1010/4,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/f1010/7,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/f1010/8,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/f1010/9,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/f1010/10,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/f1010/11,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/f1010/13,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/f1010/15,topn,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/f1010/17,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/f1010/18,topn,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/f1010/21,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/f1010/22,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/f1010/25,topn,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/f1010/27,sort,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/f1010/28,collate,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/f1010/29,chain,out+err,out+err,open bug,usage printed after invalid delete in chain snippet
+10/f1010/30,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/f1010/31,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/f1010/35,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/f1010/39,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/f1010/41,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/f1010/42,chain,out+err,out+err,open bug,whole number emitted with different decimal spelling
+10/f1010/43,topn,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/f88231/3,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/f88231/8,sort,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/f88231/9,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/f88231/11,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/f88231/14,collate,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/f88231/15,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/f88231/18,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/f88231/20,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/f88231/25,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/f88231/28,collate,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/f88231/29,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/f88231/30,topn,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/f88231/32,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/f88231/33,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/f88231/34,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/f88231/35,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/f88231/38,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/f88231/39,sort,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/f88231/40,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/g31337/1,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/g31337/4,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/g31337/7,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/g31337/10,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/g31337/11,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/g31337/12,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/g31337/13,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/g31337/16,SH,out+rc+err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/g31337/19,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/g31337/22,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/g31337/25,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/g31337/26,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/g31337/27,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/g31337/28,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/g31337/29,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/g31337/30,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/g31337/34,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/g31337/35,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/g31337/36,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/g31337/37,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/g31337/38,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/g31337/39,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/g31337/70,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k/5,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k/6,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k/7,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k/8,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k/21,chain,out,match,fixed,matches on replay
+10/k/22,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k/29,chain,out,match,fixed,matches on replay
+10/k/33,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k/34,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k/35,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k/36,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k/37,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k/38,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k/39,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k/40,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k/41,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k/42,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k/43,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k/44,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k/45,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k/46,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k/47,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k/48,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k/49,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k/50,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k/51,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k/52,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k/69,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k/70,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k/71,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k/72,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k/73,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k/74,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k/75,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k/76,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k/81,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k/82,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k/83,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k/84,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k/91,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k/92,SH,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k/95,chain,out,out,intended,reference in scalar context contains process-specific memory address
+10/k/96,SH,out,out,intended,reference in scalar context contains process-specific memory address
+10/k2/1,chain,out,match,fixed,matches on replay
+10/k2/2,chain,out,match,fixed,matches on replay
+10/k2/3,chain,out,match,fixed,matches on replay
+10/k2/4,chain,out+err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k2/5,chain,out,match,fixed,matches on replay
+10/k2/6,chain,out,match,fixed,matches on replay
+10/k2/8,chain,out,match,fixed,matches on replay
+10/k2/9,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k2/10,chain,out,match,fixed,matches on replay
+10/k2/12,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k2/13,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k2/16,chain,out+rc+err,match,fixed,matches on replay
+10/k2/18,chain,out+err,out+err,open bug,chain shows usage for the wrong stage on invalid deaggregator
+10/k2/19,chain,out,match,fixed,matches on replay
+10/k2/21,chain,out+err,match,fixed,matches on replay
+10/k2/22,chain,out,match,fixed,matches on replay
+10/k2/24,chain,out+err,match,fixed,matches on replay
+10/k2/25,chain,out,match,fixed,matches on replay
+10/k2/27,chain,out+err,match,fixed,matches on replay
+10/k2/28,chain,out,match,fixed,matches on replay
+10/k2/30,chain,out+err,match,fixed,matches on replay
+10/k2/31,chain,out,match,fixed,matches on replay
+10/k2/33,chain,out+err,match,fixed,matches on replay
+10/k2/34,chain,out,match,fixed,matches on replay
+10/k2/36,chain,out+err,match,fixed,matches on replay
+10/k2/37,chain,out,match,fixed,matches on replay
+10/k2/39,chain,out+err,match,fixed,matches on replay
+10/k2/44,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k2/45,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k2/46,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k2/47,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k2/49,chain,out,match,fixed,matches on replay
+10/k2/51,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k3/4,chain,out+err,match,fixed,matches on replay
+10/k3/5,chain,out,match,fixed,matches on replay
+10/k3/7,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k3/16,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k3/17,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k3/18,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k3/34,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k3/35,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k3/36,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k3/37,chain,out,match,fixed,matches on replay
+10/k3/40,chain,out+err,match,fixed,matches on replay
+10/k3/41,chain,out,match,fixed,matches on replay
+10/k3/43,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k3/46,chain,out,match,fixed,matches on replay
+10/k3/49,chain,out,match,fixed,matches on replay
+10/k3/52,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k3/53,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k3/54,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k3/55,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k3/58,chain,out,match,fixed,matches on replay
+10/k3/67,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k3/70,chain,out+err,match,fixed,matches on replay
+10/k3/78,chain,out,match,fixed,matches on replay
+10/k3/79,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k3/82,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k3/83,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k3/86,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k3/87,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/k3/90,chain,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/m/6,multiplex,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/m/12,multiplex,out+rc+err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/m/13,multiplex,out+rc+err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/m/14,multiplex,rc+err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/m/15,multiplex,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/m/16,multiplex,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/m/17,multiplex,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/m/18,multiplex,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/m/19,multiplex,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/m/20,multiplex,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/m/21,multiplex,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/m/22,multiplex,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/m/24,multiplex,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/m/26,multiplex,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/m/28,multiplex,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/m/30,multiplex,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/m/31,multiplex,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/m/32,multiplex,out+rc+err,out+rc+err,open bug,invalid domain key and child delimiter errors in different order
+10/m/34,multiplex,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/m/36,multiplex,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/m/38,multiplex,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/m/40,multiplex,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/m/42,multiplex,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/m/44,multiplex,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/m/45,multiplex,rc+err,rc+err,open bug,invalid scalar input from a line key exits with different status
+10/m/46,multiplex,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/m/48,multiplex,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/m/50,multiplex,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/m/51,multiplex,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/m/52,multiplex,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/m/54,multiplex,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/m/56,multiplex,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/m/58,multiplex,out+rc+err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/m/59,multiplex,out+rc+err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/u/1,grep,out+rc+err,out+rc+err,intended,reject malformed UTF-8 instead of processing invalid bytes
+10/u/2,grep,out+rc+err,out+rc+err,intended,reject malformed UTF-8 instead of processing invalid bytes
+10/u/3,grep,out+rc+err,out+rc+err,intended,reject malformed UTF-8 instead of processing invalid bytes
+10/u/4,grep,out+rc+err,out+rc+err,intended,reject malformed UTF-8 instead of processing invalid bytes
+10/u/5,grep,out+rc+err,out+rc+err,intended,reject malformed UTF-8 instead of processing invalid bytes
+10/u/6,grep,out+rc+err,out+rc+err,intended,reject malformed UTF-8 instead of processing invalid bytes
+10/u/7,grep,out+rc+err,out+rc+err,intended,reject malformed UTF-8 instead of processing invalid bytes
+10/u/8,xform,out+rc+err,out+rc+err,intended,reject malformed UTF-8 instead of processing invalid bytes
+10/u/9,collate,out+rc+err,out+rc+err,intended,reject malformed UTF-8 instead of processing invalid bytes
+10/u/10,sort,out+rc+err,out+rc+err,intended,reject malformed UTF-8 instead of processing invalid bytes
+10/u/11,topn,rc+err,rc+err,intended,reject malformed UTF-8 instead of processing invalid bytes
+10/u/12,totable,out+rc+err,out+rc+err,intended,reject malformed UTF-8 instead of processing invalid bytes
+10/u/13,tocsv,out+rc+err,out+rc+err,intended,reject malformed UTF-8 instead of processing invalid bytes
+10/u/14,tojsonarray,out+rc+err,out+rc+err,intended,reject malformed UTF-8 instead of processing invalid bytes
+10/u/17,multiplex,out+rc+err,out+rc+err,intended,reject malformed UTF-8 instead of processing invalid bytes
+10/u/18,chain,out+rc+err,out+rc+err,intended,reject malformed UTF-8 instead of processing invalid bytes
+10/u/19,chain,out+rc+err,out+rc+err,intended,reject malformed UTF-8 instead of processing invalid bytes
+10/u/20,grep,out+rc+err,out+rc+err,intended,reject malformed UTF-8 instead of processing invalid bytes
+10/u/21,SH,out+rc+err,out+rc+err,intended,reject malformed UTF-8 instead of processing invalid bytes
+10/u/22,SH,out+rc+err,out+rc+err,intended,reject malformed UTF-8 instead of processing invalid bytes
+10/u/23,SH,out+rc+err,out+rc+err,intended,reject malformed UTF-8 instead of processing invalid bytes
+10/u/24,SH,out+err,out+err,intended,reject malformed UTF-8 instead of processing invalid bytes
+10/u/25,fromcsv,out+rc+err,out+rc+err,intended,reject malformed UTF-8 instead of processing invalid bytes
+10/u/26,fromsplit,out+rc+err,out+rc+err,intended,reject malformed UTF-8 instead of processing invalid bytes
+10/u/27,fromjsonarray,out+rc+err,out+rc+err,intended,reject malformed UTF-8 instead of processing invalid bytes
+10/u/28,join,out+rc+err,out+rc+err,intended,reject malformed UTF-8 instead of processing invalid bytes
+10/u/32,eval,out,out,intended,Unicode character operations and display width rather than UTF-8 bytes
+10/u/33,totable,out,out,intended,Unicode character operations and display width rather than UTF-8 bytes
+10/u/34,xform,out,out,intended,Unicode character operations and display width rather than UTF-8 bytes
+10/u/49,xform,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/u/50,xform,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/u/51,eval,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+10/u/54,generate,err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
