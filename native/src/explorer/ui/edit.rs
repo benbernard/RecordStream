@@ -360,7 +360,7 @@ impl View {
 
     pub(super) fn quick(&mut self, key: char, value: V) -> io::Result<()> {
         let field = self
-            .field()
+            .spotlight_field()
             .ok_or_else(|| command::invalid("Highlight a column with h or l first"))?
             .to_owned();
         if matches!(key, 's' | 'c') {

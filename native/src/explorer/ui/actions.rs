@@ -859,11 +859,27 @@ impl View {
                     self.stopped(&stage, "Cancelled · press r to run again", true);
                 }
             }
+            K::Enter | K::Char('F')
+                if inspecting && (code != K::Enter || self.mode() == "schema") =>
+            {
+                let field = self
+                    .spotlight_field()
+                    .ok_or_else(|| {
+                        command::invalid(if self.mode() == "schema" {
+                            "No fields to inspect"
+                        } else {
+                            "Highlight a column with h or l first"
+                        })
+                    })?
+                    .to_owned();
+                let file = self.file()?;
+                self.open(Spotlight);
+                self.spotlight = V::Null;
+                self.auxiliary = Some(jobs::spotlight(file, field));
+            }
             K::Enter if inspecting => {
                 self.sync_page();
-                if self.mode() == "schema" {
-                    self.message = "Schema lists fields · t switches to records".into();
-                } else if self.record().is_some() {
+                if self.record().is_some() {
                     self.open(Detail);
                 } else {
                     self.message = "No record to inspect".into();
@@ -912,13 +928,6 @@ impl View {
                 if inspecting =>
             {
                 self.scroll(code)
-            }
-            K::Char('F') if self.field().is_some() => {
-                let file = self.file()?;
-                let field = self.field().unwrap().to_owned();
-                self.open(Spotlight);
-                self.spotlight = V::Null;
-                self.auxiliary = Some(jobs::spotlight(file, field));
             }
             K::Char(k @ ('g' | 's' | 'c')) if self.field().is_some() => {
                 self.sync_page();

@@ -386,12 +386,20 @@ impl View {
     fn text_lines(&self, h: usize) -> Vec<String> {
         let mut result = Vec::new();
         if self.mode() == "schema" {
-            result.push("Field             Filled  Types · Sample".to_owned());
-            for field in list(&self.meta()["schema"])
+            let schema = list(&self.meta()["schema"]);
+            let visible = schema
                 .iter()
                 .skip(self.viewport_start())
-                .take(h.saturating_sub(1))
-            {
+                .take(h.saturating_sub(1));
+            let max = self.width.saturating_sub(self.left_width() + 25).max(17);
+            let column = visible
+                .clone()
+                .map(|field| width(text(&field["name"])))
+                .max()
+                .unwrap_or_default()
+                .clamp(17, max);
+            result.push(format!("{} Filled  Types · Sample", pad("Field", column)));
+            for field in visible {
                 let name = text(&field["name"]);
                 let types = list(&field["types"])
                     .iter()
@@ -403,11 +411,18 @@ impl View {
                     .map(text)
                     .collect::<Vec<_>>()
                     .join(", ");
-                result.push(format!(
+                let mut line = format!(
                     "{} {:>3}%    {types} · {samples}",
-                    pad(name, width(name).max(17)),
-                    field["populatedPct"]
-                ));
+                    pad(name, column),
+                    num(&field["populatedPct"])
+                );
+                // A long name must not displace the percentages. Leave its
+                // full spelling available by panning the schema or pressing Enter.
+                if width(name) > column {
+                    line.push_str(" · ");
+                    line.push_str(name);
+                }
+                result.push(line);
             }
             return result;
         }
@@ -1018,11 +1033,12 @@ impl View {
                 }
                 Spotlight => {
                     let stats = &self.spotlight;
+                    let heading = format!(
+                        " Field Spotlight · {}",
+                        self.spotlight_field().unwrap_or_default()
+                    );
                     if !stats["items"].is_array() {
-                        lines.push(format!(
-                            " Field Spotlight · {}",
-                            self.field().unwrap_or_default()
-                        ));
+                        lines.push(heading);
                         let progress = stats["scanned"]
                             .as_u64()
                             .map(|n| format!(" {n} records scanned"))
@@ -1032,12 +1048,24 @@ impl View {
                     }
                     let items = list(&stats["items"]);
                     let total = num(&stats["total"]);
-                    lines.push(format!(
-                        " Field Spotlight · {}   {total} record{} · {} unique",
-                        self.field().unwrap_or_default(),
+                    let counts = format!(
+                        "{total} record{} · {} unique",
                         if total == 1 { "" } else { "s" },
                         items.len()
-                    ));
+                    );
+                    if width(&heading) + 3 + width(&counts) <= w {
+                        lines.push(format!("{heading}   {counts}"));
+                    } else {
+                        let mut title = screen::notice(&heading, w);
+                        let allowed = h.saturating_sub(9).clamp(1, 4);
+                        if title.len() > allowed {
+                            title.truncate(allowed);
+                            title[allowed - 1] =
+                                format!("{}…", slice(&title[allowed - 1], 0, w - 1));
+                        }
+                        lines.extend(title);
+                        lines.push(format!(" {counts}"));
+                    }
                     if num(&stats["numeric"]) > 0 {
                         lines.push(format!(
                             " Min {}    Mean {:.3}    Max {}",
@@ -1112,6 +1140,9 @@ impl View {
             return " j/k field   h/l record   [ ] pan   Space fold   y copy   q/Esc back";
         }
         match self.modal {
+            Main if self.inspecting() && self.mode() == "schema" => {
+                " j/k field   [ ] pan   Enter or F spotlight   t table   Esc back   ? help"
+            }
             Main if self.inspecting() => {
                 " j/k scroll  h/l column or pan  [ ] pan  t view  Enter detail  Esc back  ? help"
             }

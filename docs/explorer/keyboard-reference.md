@@ -37,7 +37,7 @@ With **pipeline focus**, press `k`, `h`, `↑` or `←` for the previous stage a
 | `t` | Cycle table → prettyprint → JSON → schema. Rendered text stays in text mode |
 | `h` / `l`, `←` / `→` | Highlight table columns or pan other views. From no highlight, `h` chooses the last column and `l` the first |
 | `[` / `]` | Pan left / right. With a table column highlighted, use `h` / `l` or clear the selection first |
-| `Enter` | Inspect the current record or text line in detail |
+| `Enter` | Inspect the current record or text line in detail. In schema view, `Enter` or `F` opens Field Spotlight on the selected field |
 | `Esc` | Clear the column selection, then return to the pipeline |
 
 For a **highlighted column**, `g` drafts a filter matching the current record’s value, `s` drafts a sort, and `c` drafts a group with a count. `F` opens Field Spotlight. Use `j`/`k` or `↓`/`↑` to select a value. `Enter` drafts a filter on that value. `s` and `c` sort or group by the field. `q` or `Esc` goes back.

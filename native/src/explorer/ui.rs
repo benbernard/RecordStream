@@ -64,6 +64,7 @@ const HELP: &[(&str, &str)] = &[
     ("r p", "Rerun from here, pin/unpin for selective cache"),
     ("Tab Enter Esc", "Switch focus, open details, go back"),
     ("t", "Table / prettyprint / JSON / schema"),
+    ("Enter F", "In schema, explore values for this field"),
     ("j k  ↓ ↑", "Scroll records, fields or rendered lines"),
     ("h l  ← →", "Highlight a column or scroll text sideways"),
     ("[ ]", "Pan horizontally · PgUp/PgDn, Home/End scroll"),
@@ -330,6 +331,13 @@ impl View {
         }
         let i = self.s["inspector"]["highlightedColumn"].as_u64()? as usize;
         self.meta()["fieldNames"][i].as_str()
+    }
+    fn spotlight_field(&self) -> Option<&str> {
+        if self.inspecting() && self.mode() == "schema" {
+            self.meta()["schema"][self.row()]["name"].as_str()
+        } else {
+            self.field()
+        }
     }
     fn record(&self) -> Option<&V> {
         self.page.get(if self.mode() == "schema" {

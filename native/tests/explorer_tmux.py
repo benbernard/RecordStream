@@ -2990,6 +2990,61 @@ class Explorer(unittest.TestCase):
         self.see("ran", "events.jsonl", "totable.*4L cached", "Paris")
 
 
+    def test_schema_alignment_and_spotlight(self):
+        # Three different percentage widths, a wide field name and a key
+        # longer than the space available at 80x24.
+        rare = "probe_operator_label_0"
+        long_key = "outlet_primary_inlet_voltage_reading_2026"
+        rows = [{"区": i % 4, "location": None, "plug": i if i < 10 else None,
+                 long_key: "high" if i < 3 else "low"}
+                for i in range(20)]
+        rows[1][rare] = 42
+        (self.d / "readings.jsonl").write_text(jsonlines(rows))
+        self.start("readings.jsonl")
+        self.see("loaded", "20 records")
+        self.keys("Tab", "t", "t", "t")
+        for cols in (80, 148):
+            if cols != 80:
+                self.resize(cols, 38)
+            frame = self.see("schema-" + str(cols), "Filled", "100%", "50%", " 0%", " 5%", rare)
+            columns = []
+            for line in frame.splitlines():
+                row = line.partition("│")[2]
+                if "%" in row:
+                    # Count cells up to and including the percent sign.
+                    columns.append(len(row.split("%")[0]) + row.split("%")[0].count("区"))
+            self.assertEqual(len(columns), 5)
+            self.assertEqual(len(set(columns)), 1, frame)
+        self.resize(80, 24)
+        self.keys("End", "Enter")
+        self.see("rare", "Field Spotlight", rare, "20 records", "42", "5.0%")
+        self.keys("q", "k", "F")
+        self.see("long", "Field Spotlight", long_key, "20 records", "2 unique", "85.0%")
+        self.keys("j", "Enter")
+        self.see("draft", "Edit: grep", "high", long_key)
+        self.keys("Enter")
+        self.see("subset", "grep.*3 cached", "3 records")
+        self.keys("u", "Tab")
+        self.see("undone", "20 records", "schema", "field 1/5")
+        self.keys("Enter", "c", "Enter")
+        self.see("groups", "collate.*4 cached", "4 records")
+
+
+    def test_real_50k_js_filter(self):
+        data = self.d / "readings.jsonl"
+        data.write_text(jsonlines([{"x": i} for i in range(50000)]))
+        start = time.monotonic()
+        self.start("-p", "grep --lang js '{{x}} >= 25000'", data.name)
+        self.see("start", "grep", "running|25000 cached")
+        self.keys("?")
+        self.see("responsive", "Help", "Move", "Esc")
+        self.keys("q")
+        self.see("first-value", "grep.*25000 cached", "25000 records", r"1\s+25000\b", timeout=45)
+        self.log("seconds including help and autosave", round(time.monotonic() - start, 3))
+        self.keys("Tab", "End", "Enter")
+        self.see("last-value", "Record #25000 of 25000", "49999")
+
+
 if __name__ == "__main__":
     tests = unittest.TestSuite(Explorer(n) for n in unittest.defaultTestLoader.getTestCaseNames(Explorer)
                                if re.search(ARGS.filter, n))

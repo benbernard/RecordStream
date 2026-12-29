@@ -73,6 +73,8 @@ Press `Enter` on a row to explore the full record. Fold nested arrays or objects
 
 In a table, use `l` to highlight the first column or `h` for the last. `g` prepares a filter on the selected row’s value. `s` prepares a sort. `c` prepares a `collate` with a count. You can adjust any of these drafts before applying it.
 
+In schema view, move to a field with `j` or `k` and press `Enter` or `F` for Field Spotlight. This also works when the selected field is absent from the first record. Long names have an ellipsis in the name column to keep percentages aligned. Pan right with `]` to see the full spelling.
+
 Quick filters run natively. Simple string and boolean filters use `grep --lang fast`. Numbers, objects, arrays, mixed types and literal keys that the expression parser cannot represent use `explorer --match-json KEY JSON`. This is a streaming filter, so exporting a filter such as `recs explorer --match-json 'a/b' '[1,2]'` does not start another terminal UI. It looks for a field named `a/b` containing the array `[1,2]`. Quick sorts and groups escape slashes. Rename fields containing reserved key syntax such as commas before sorting or grouping.
 
 `F` opens Field Spotlight. It counts values across the whole stage, including rows outside the viewport. On large inputs you can see the number of records scanned as it works. It reports frequencies, percentages and, for numeric values, minimum, mean and maximum. Select a value to filter, or sort or group by the field.

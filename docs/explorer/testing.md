@@ -110,7 +110,11 @@ In a two-window test, opening the same session twice and moving the cursor in th
 
 Another manual test started with a small CSV, opened an archive and switched back after the first file grew. Esc at the cache prompt used to return to Welcome. `growing_input` checks cancellation and acceptance during input changes, removal, undo, editing and rerunning. `large_vanishes_at_prompt`, `large_prompt_long_path` and `large_resume_declined` check file removal while the dialog is open, path scrolling and retrying a saved session.
 
-`real_10k_js_group` runs the original 10,000-record JavaScript transform and count exercise through the shipped UI. Its key log records elapsed time from process start to the saved, visible result. It checks the last transformed value and all five groups. The original timing limits remain in the compatibility suite.
+`real_10k_js_group` runs the original 10,000-record JavaScript transform and count exercise through the shipped UI. Its key log records elapsed time from process start to the saved, visible result. It checks the last transformed value and all five groups. The original timing limits remain in the compatibility suite. With a release build present, `native/tests/explorer.py` also uses the Explorer job runner for snippet executions in the upstream tests. Use `--binary PATH` to test a particular build. A units-only checkout keeps the in-process test adapter.
+
+`real_50k_js_filter` runs the 50,000-row filter in the actual terminal with an explicit JavaScript snippet. It opens and closes Help, then checks the count and the first and last matching values. The elapsed time includes launching, using Help and saving the result.
+
+`schema_alignment_and_spotlight` checks one-, two- and three-digit percentages, long names and wide characters. It opens Field Spotlight directly from the schema, then filters and groups records.
 
 ## Compatibility choices
 
