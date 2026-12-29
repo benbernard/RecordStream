@@ -34,3 +34,7 @@ one or more ASCII digits after removing space and tab padding, including
 under `--no-trim`. Integers outside ±9007199254740991 are errors so that
 the TypeScript result is exact. Empty strings are valid. Empty integers
 are errors.
+
+An external shell stage within a TypeScript chain buffers its input.
+If a later malformed row stops that chain before the stage runs, earlier
+rows may not reach the shell command. Use a shell pipeline for streaming.
