@@ -26,7 +26,7 @@ Options:
   --pipeline, -p <cmd>   Start with an initial pipeline command
   --list                 List saved sessions
   --clean                Remove sessions older than 7 days
-  --render OP [args]     Render tocsv, tohtml or toprettyprint in an export
+  --render OP [args]     Run a native text formatter for an export
   --match-json KEY JSON  Filter stdin by a literal field and JSON value
   --match-missing KEY    Filter stdin for records without that field
 

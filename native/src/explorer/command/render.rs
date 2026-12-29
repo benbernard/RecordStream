@@ -4,14 +4,26 @@ use super::*;
 use crate::ordered::{self, Flow};
 use std::io::Write;
 
-fn renderer(op: &str) -> bool {
-    matches!(op, "tocsv" | "tohtml" | "toprettyprint")
+fn renderer(op: &str, args: &[V]) -> bool {
+    match op {
+        "tocsv" | "tohtml" | "toprettyprint" => true,
+        "totable" => {
+            let mut words = vec![op.to_owned()];
+            words.extend(args.iter().map(|a| text(a).to_owned()));
+            crate::arguments::normalize(&mut words);
+            let opts = crate::arguments::sources(&words)
+                .map(|(opts, _, _)| opts)
+                .unwrap_or(words);
+            crate::text::InferredTable::parse(&opts[1..]).is_some()
+        }
+        _ => false,
+    }
 }
 
 fn leaf_index(cfg: &V) -> Option<usize> {
     let mut index = 0;
-    let (op, _) = leaf_operation(cfg, |prefix, _| index += prefix.len() + 1);
-    (cfg["external"] != true && renderer(op)).then_some(index)
+    let (op, args) = leaf_operation(cfg, |prefix, _| index += prefix.len() + 1);
+    (cfg["external"] != true && renderer(op, args)).then_some(index)
 }
 
 pub(super) fn config_from_args(args: &[String]) -> io::Result<V> {
@@ -20,7 +32,9 @@ pub(super) fn config_from_args(args: &[String]) -> io::Result<V> {
         .ok_or_else(|| invalid("Expected an output operation"))?;
     let cfg = config(op, args);
     if leaf_index(&cfg).is_none() {
-        return Err(invalid("Expected tocsv, tohtml or toprettyprint"));
+        return Err(invalid(
+            "Expected tocsv, tohtml, toprettyprint or totable without a key list",
+        ));
     }
     Ok(cfg)
 }
@@ -66,8 +80,28 @@ pub fn run(args: &[String]) -> io::Result<i32> {
     }
     let mut args = args.to_vec();
     crate::arguments::normalize(&mut args);
-    let (options, mut paths, _) = crate::arguments::sources(&args).unwrap_or((args, vec![], None));
-    let mut op = crate::text::render(&options).ok_or_else(bad)?;
+    let (options, paths, _) = crate::arguments::sources(&args).unwrap_or((args, vec![], None));
+    let status = if options[0] == "totable" {
+        let mut table = crate::text::InferredTable::parse(&options[1..]).ok_or_else(bad)?;
+        let status = feed(&options, paths, |line, _| table.push(line), &mut out)?;
+        if status == 0 {
+            table.finish(&mut out)?;
+        }
+        status
+    } else {
+        let op = crate::text::render(&options).ok_or_else(bad)?;
+        feed(&options, paths, op, &mut out)?
+    };
+    out.flush()?;
+    Ok(status)
+}
+
+fn feed(
+    options: &[String],
+    mut paths: Vec<String>,
+    mut op: impl FnMut(Option<&[u8]>, &mut Vec<u8>) -> Option<Flow>,
+    out: &mut impl Write,
+) -> io::Result<i32> {
     if paths.is_empty() {
         paths.push("-".into());
     }
@@ -92,16 +126,14 @@ pub fn run(args: &[String]) -> io::Result<i32> {
                 stopped = matches!(flow, Flow::Exit(_));
                 Some(flow)
             },
-            &options,
-            &mut out,
+            options,
+            out,
             input,
             path,
         )?;
         if stopped || status != 0 {
-            out.flush()?;
             return Ok(status);
         }
     }
-    out.flush()?;
     Ok(0)
 }

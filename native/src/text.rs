@@ -391,6 +391,9 @@ fn table(args: &[String], format: TableFormat) -> Option<Operation> {
             _ => return None,
         }
     }
+    // Auto-detected headings are literal JSON keys, including @station,
+    // profile/team and #0. Only a user's -k expression is a KeySpec.
+    let inferred = literal && fields.is_empty();
     let mut first = true;
     Some(Box::new(move |data, out| {
         let Some(data) = data else {
@@ -450,17 +453,22 @@ fn table(args: &[String], format: TableFormat) -> Option<Operation> {
             return Some(Flow::Exit(255));
         }
         for (i, k) in fields.iter().enumerate() {
-            if let Err(error) = crate::groups::check_index(k, &row) {
-                eprintln!("{error}");
-                return Some(Flow::Exit(255));
-            }
-            if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
-                if let Err(error) = crate::groups::container_exists(&row, k) {
+            let v = if inferred {
+                row.get(k)
+            } else {
+                if let Err(error) = crate::groups::check_index(k, &row) {
                     eprintln!("{error}");
                     return Some(Flow::Exit(255));
                 }
+                if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+                    if let Err(error) = crate::groups::container_exists(&row, k) {
+                        eprintln!("{error}");
+                        return Some(Flow::Exit(255));
+                    }
+                }
+                crate::expr::lookup(&row, k)
             }
-            let v = crate::expr::lookup(&row, k).unwrap_or(&Value::Null);
+            .unwrap_or(&Value::Null);
             if csv {
                 if i > 0 {
                     write!(out, "{sep}").ok()?;
@@ -647,24 +655,28 @@ fn pretty(args: &[String], literal: bool) -> Option<Operation> {
         }
         writeln!(out, "{:-<70}", "").ok()?;
         for k in &names {
-            if let Err(error) = crate::groups::check_index(k, &row) {
-                eprintln!("{error}");
-                return Some(Flow::Exit(255));
-            }
-            fmt.print(
-                out,
-                0,
-                k,
-                crate::expr::lookup(&row, k).unwrap_or(&Value::Null),
-            )?;
+            let v = if literal && fields.is_empty() {
+                row.get(k)
+            } else {
+                if let Err(error) = crate::groups::check_index(k, &row) {
+                    eprintln!("{error}");
+                    return Some(Flow::Exit(255));
+                }
+                crate::expr::lookup(&row, k)
+            };
+            fmt.print(out, 0, k, v.unwrap_or(&Value::Null))?;
         }
         Some(Flow::Next)
     }))
 }
 
+mod inferred;
+pub(crate) use inferred::InferredTable;
+
 pub(crate) fn render(args: &[String]) -> Option<Operation> {
     let (name, opts) = args.split_first()?;
     match name.as_str() {
+        "totable" => Some(InferredTable::parse(opts)?.operation()),
         "tocsv" => table(opts, TableFormat::JsonCsv),
         "tohtml" => table(opts, TableFormat::JsonHtml),
         "toprettyprint" => pretty(opts, true),

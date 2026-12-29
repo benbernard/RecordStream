@@ -2780,6 +2780,54 @@ class Explorer(unittest.TestCase):
         script = self.compare_exports(chain=False)
         self.assertEqual(json.loads(self.run_export(script)), {"id": n, "item": {"sku": "67"}})
 
+    def test_inferred_literal_column_names(self):
+        # The field list is inferred from the input. It has not been
+        # supplied as KeySpecs, so every name must be read literally.
+        rows = [
+            {"@station": "east", "station": "west", "a/b": "flat", "a": {"b":"deep"},
+             "#0": "platform", "": "unnamed", "0": "gate"},
+            {"@station": "south", "station": "north", "a/b": "street", "0": "arrival"},
+        ]
+        (self.d / "counters.jsonl").write_text(jsonlines(rows))
+        for command in ["tocsv", "tohtml", "toprettyprint", "totable"]:
+            with self.subTest(command=command):
+                self.start("-p", command, "counters.jsonl", size=(152, 43))
+                self.see(command, "flat", "east", "west", "platform", "unnamed", "gate",
+                         "south", "street", "arrival", "north", absent=("ERROR",))
+                script = self.compare_exports()
+                if command == "tocsv":
+                    first, second = csv.DictReader(self.run_export(script).decode().splitlines())
+                    self.assertEqual(first["a/b"], "flat")
+                    self.assertEqual(json.loads(first["a"]), rows[0]["a"])
+                    self.assertEqual(second["@station"], "south")
+                    self.assertEqual(second["#0"], "")
+                self.quit()
+
+    def test_inferred_column_path_and_alias(self):
+        (self.d / "paths.jsonl").write_text(jsonlines([{"profile": {"team": "ops"},
+                "profile/team": "catering", "@crew": "shift-b", "crew": "chief"}]))
+        self.start("-p", "tocsv", "paths.jsonl", size=(143, 27))
+        self.see("inferred", "shift-b", "chief", "ops", "catering")
+        self.compare_exports()
+        self.keys("e", "-k profile/team,crew", "Enter")
+        self.see("explicit", "ops,chief", absent=("catering", "shift-b"))
+        self.compare_exports()
+
+    def test_inferred_sparse_table(self):
+        rows = [{"flag":"first","0":"青","tags":["a","b"]},
+                {"flag":"first","0":"青","tags":["b","c"],"@state":"new"},
+                {"flag":"last","0":"青","tags":["b","c"],"@state":"done"}]
+        (self.d / "sparse.jsonl").write_text(jsonlines(rows))
+        self.start("-p", "totable --clear --spreadsheet --delim=';'", "sparse.jsonl", size=(133,30))
+        self.see("all", "0;flag;tags;@state", "first", "青", "new", "done")
+        script = self.compare_exports()
+        self.assertEqual(self.run_export(script).decode().splitlines(),
+                         ['0;flag;tags;@state', '青;first;["a","b"];', ';;["b","c"];new',
+                          ';last;["b","c"];done'])
+        self.keys("e","C-u", "-n","Enter")
+        self.see("noheader", "3 lines", "new", "done", absent=("@state",))
+        self.compare_exports()
+
     def test_nested_csv_cells(self):
         # A row may select a whole object, its array and an element of it.
         # They must be resolved before converting any selection into text.
