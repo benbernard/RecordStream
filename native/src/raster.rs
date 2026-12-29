@@ -79,6 +79,53 @@ impl Image {
             self.line(x2, y, x2, y2, c)
         }
     }
+    /// GD::Graph cycles through eight point shapes, one per data set.
+    pub fn marker(&mut self, x: i32, y: i32, r: i32, series: usize, ink: u8) {
+        let style = series % 8;
+        match style {
+            0 | 1 => self.rect(x - r, y - r, x + r, y + r, ink, style == 0),
+            2 => {
+                self.line(x - r, y, x + r, y, ink);
+                self.line(x, y - r, x, y + r, ink);
+            }
+            3 => {
+                self.line(x - r, y - r, x + r, y + r, ink);
+                self.line(x - r, y + r, x + r, y - r, ink);
+            }
+            4 | 5 => {
+                for dy in -r..=r {
+                    let dx = r - dy.abs();
+                    if style == 4 {
+                        self.line(x - dx, y + dy, x + dx, y + dy, ink);
+                    } else {
+                        self.pixel(x - dx, y + dy, ink);
+                        self.pixel(x + dx, y + dy, ink);
+                    }
+                }
+            }
+            _ => {
+                // Match GD's arc grid. Sample integer degrees once and
+                // connect adjacent points when the radius exceeds 57px.
+                static ARC: std::sync::LazyLock<Vec<(i32, i32)>> = std::sync::LazyLock::new(|| {
+                    (0..=360)
+                        .map(|i| {
+                            let (s, c) = f64::from(i).to_radians().sin_cos();
+                            ((c * 1024.) as i32, (s * 1024.) as i32)
+                        })
+                        .collect()
+                });
+                let mut last = (x + r, y);
+                for &(cos, sin) in ARC.iter() {
+                    let point = (x + cos * r / 1024, y + sin * r / 1024);
+                    if style == 6 {
+                        self.line(x, y, point.0, point.1, ink);
+                    }
+                    self.line(last.0, last.1, point.0, point.1, ink);
+                    last = point;
+                }
+            }
+        }
+    }
     pub fn text(&mut self, font: Font, x: i32, y: i32, s: &str, c: u8, up: bool) {
         let Font(w, h, bits) = font;
         for (i, ch) in s.chars().enumerate() {
@@ -172,5 +219,24 @@ impl Image {
             chunk(out, b"IDAT", bytes)?
         }
         chunk(out, b"IEND", &[])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scatter_series_use_distinct_markers() {
+        let mut seen = std::collections::HashSet::new();
+        for series in 0..8 {
+            let mut image = Image::new(11, 11).unwrap();
+            image.marker(5, 5, 4, series, 1);
+            assert_eq!(image.pixels[60], u8::from(!matches!(series, 1 | 5 | 7)));
+            assert!(seen.insert(image.pixels.clone()));
+            let mut repeated = Image::new(11, 11).unwrap();
+            repeated.marker(5, 5, 4, series + 8, 1);
+            assert_eq!(image.pixels, repeated.pixels);
+        }
     }
 }

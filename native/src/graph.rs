@@ -602,7 +602,7 @@ impl Graph {
                     }
                     _ => {
                         let r = int("marker_size", 4).clamp(0, 256);
-                        image.rect(x - r, y - r, x + r, y + r, color, true);
+                        image.marker(x, y, r, j, color);
                     }
                 }
                 last = Some((x, y))
