@@ -82,6 +82,11 @@ def generated(case,perl):
         return (re.sub(token,rb"\1",perl[0]),*perl[1:])
     if not case.name.startswith("generated ") or case.args[0] not in ("grep","xform","eval"):
         return None
+    # Plain eval stringifies its operand. XS uses the reference NV
+    # spelling. PP emits integers, where we preserve the exact digits
+    # instead of first rounding the decimal input through binary64.
+    if case.args == ["eval", "{{x}}"] and os.environ.get("RECS_JSON_BACKEND") != "PP":
+        return None
     fields={}
     for blob in case.data.splitlines():
         row=json.loads(blob,parse_float=Decimal)
@@ -109,6 +114,11 @@ def generated(case,perl):
                     if abs(x)>=2**53:spelling=wide_json(x,token)
                     blob=re.sub(rb'("x":)[^,}]+',lambda m:m[1]+spelling.encode(),blob)
                 if cmd=="xform" and abs(x)>=2**53 and -2**63<=value<2**64:
-                    blob=re.sub(rb'("result":)[^,}]+',lambda m:m[1]+str(value).encode(),blob)
+                    # Retain XS float notation for an integral decimal
+                    # operand only if it recovers every digit of the result.
+                    output=str(value)
+                    if type(x)==Decimal and abs(value)>=2**53:
+                        output=wide_json(Decimal(value), output)
+                    blob=re.sub(rb'("result":)[^,}]+',lambda m:m[1]+output.encode(),blob)
         result.append(blob)
     return (b"".join(result),*perl[1:])
