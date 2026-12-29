@@ -617,6 +617,54 @@ gnuplot script text. They did not test rendered gnuplot images, database
 servers, packet capture, process snapshots, feeds, multi-gigabyte files
 or other platforms.
 
+### Twelfth independent review
+
+A new read-only reviewer tested
+[101edf1](https://github.com/benbernard/RecordStream/tree/101edf16b11283dde584ed8b88a336d170da9682)
+(SHA-256 `a05b8466e7f02f92bf436c8ed0f1477085fb603535ea630db822ae3332eb363b`)
+with 408 main comparisons and 62 follow-ups. This exceeded the suggested
+400 main cases by eight. No high issues were found. **Three medium issues**
+accounted for 20 of 80 differences in output, files, status or diagnostic
+presence. The reviewer rated another 31 low and 29 intentional. A further
+66 differed only in stderr wording. TypeScript ran in all 470 comparisons
+and differed from Perl in 439. Perl failed in 39, including invalid probes.
+
+| Medium finding | Cases | Change |
+|---|---:|---|
+| `substream` passed `-` as the current filename, so predicates silently selected the wrong records. | 6 | Pass the actual filename to the persistent interpreter for both begin and end, including after empty files. |
+| `normalizetime` rejected valid dates. | 9 | Parse slash dates, named weekdays, 24-hour midnight, fixed zone abbreviations, reordered fields, ISO week dates and compact timestamps. This does not implement all of Date::Manip. |
+| `togdgraph` ignored plot and label colors and misread GD color names. | 5 | Match the palette, layer order, filled box, text colors, whole-pixel bar spacing and rounding. Compare the PNG bytes as well as stdout. |
+
+All 20 medium examples matched exactly in the replay of the 146 saved
+differences on [72326c7](https://github.com/benbernard/RecordStream/tree/72326c7407a98d8902f215a3068fd5c5cfa509ca).
+The other fixes cover fractional divisors above the unsigned range,
+`eval --chomp` on undef, missing plot keys, probing the renderer before
+input, plot title handling and the reserved Perl word `last`. The CLI
+rejects `last('x')` in a domain language expression. Use `_last('x')`.
+The operation fixtures test the literal CLI rejection before using that
+spelling to verify the aggregator itself.
+
+There are 70 open diagnostic text differences, nine different usage
+messages on invalid input and one SQLite file with different page bytes
+despite equal rows. Of the 40 intended differences, eight involve a Perl
+lookup cache indexed by path components joined with hyphens. Reading
+`a-b` can make a later `a/b` access the wrong value. Rust keeps these
+paths distinct in either order. Three preserve the input number `219.0`
+instead of narrowing it after snippet evaluation. The remaining cases
+involve Unicode, malformed UTF-8, exact integers, process addresses and
+hash order. On two Linux systems a Perl die hook observed errno 2 and 25
+for the same malformed dates. The tests preserve the measured status and
+require an empty stdout, a diagnostic and a stable native exit of 25.
+
+All saved probes ran at reduced priority. Preliminary checks and unsaved
+follow-ups on file predicates, flattening and join order did not. The
+reviewer compared six stream commands across redirects, pipes and paced
+pipes with up to 2,500 rows. They did not test database servers, process
+snapshots, packet captures, feeds, rendered gnuplot images or other
+platforms. For the saved stream comparisons, `--stdin` on the archive
+reader recreates the original input. A shell command with `$GEN` in its
+arguments used a generator for that input.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -633,7 +681,8 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Review ten was replayed on `a4bb344` and review eleven on `101edf1`.
+Reviews ten, eleven and twelve were replayed on `a4bb344`, `101edf1` and
+`72326c7` respectively.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -651,6 +700,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 9 | 136 | 171 | 425 |
 | 10 | 35 | 39 | 265 |
 | 11 | 47 | 27 | 119 |
+| 12 | 26 | 40 | 80 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes

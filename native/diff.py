@@ -565,6 +565,15 @@ def check(case):
     elif case.reference == "utf8":
         expected = case.expected
         reason = "UTF-8 contract, code point length and terminal cell width"
+    elif case.reference == "date-error":
+        # Date::Manip leaves the OS error code in $! on failure. A Perl
+        # die hook observed ENOENT and ENOTTY on two Linux installations.
+        # Require a diagnostic, no output and the chosen stable native
+        # status. Preserve any original mismatch in the per-case report.
+        assert perl in ((b"", "diagnostic", 2), (b"", "diagnostic", 25)), perl
+        expected = (b"", "diagnostic", 25)
+        if perl != expected:
+            reason = "Date::Manip failure inherits errno 2 or 25. Native consistently exits 25."
     elif case.name == "offline packet payload":
         expected = (perl[0].decode("latin1").encode(), *perl[1:])
         reason = "Encode packet payload octets as Unicode U+0000 to U+00FF"
@@ -642,7 +651,7 @@ def check(case):
         native_diffs = ["address"]
     result = (case.name, expected == native, differences, reason, case.backend, case.args[0] if case.args else "(bare)",
               case.group, native[2], native_diffs)
-    if case.reference in ("utf8","integer"):
+    if case.reference in ("utf8","integer","date-error"):
         result += ({k: [v[0].decode("utf-8", "backslashreplace"), *v[1:]]
                     for k, v in zip(["perl", "ts", "native"], (perl, ts, native))},)
     return result

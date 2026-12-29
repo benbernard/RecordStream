@@ -518,3 +518,31 @@ def review_eleven(seed, rows, kind):
             text = json.dumps(row, ensure_ascii=False, separators=(",", ":"))
         data.extend((text + "\n").encode())
     return bytes(data)
+
+
+def review_twelve(seed, rows, kind):
+    """Review 12 used the same JSON records in pipes and redirects."""
+    rng = random.Random(seed)
+    data = bytearray()
+    for i in range(1, rows + 1):
+        if kind == "uniform":
+            row = {
+                "seq": i,
+                "svc": rng.choice(["api", "auth", "img"]),
+                "ms": round(rng.random() * 500, 3),
+                "st": rng.choice([200, 200, 404, 500]),
+            }
+        elif kind == "mixed":
+            row = {"id": i, "host": rng.choice(["web1", "web2", "db1", "cache"])}
+            if rng.random() < 0.7:
+                row["mem_used"] = rng.randint(1, 9999)
+            if rng.random() < 0.4:
+                row["mem"] = rng.randint(1, 99)
+            if rng.random() < 0.5:
+                row["lat"] = {"p50": rng.randint(1, 50), "p99": rng.randint(50, 900)}
+            if rng.random() < 0.3:
+                row["tags"] = [rng.choice("abc") for _ in range(rng.randint(0, 3))]
+        else:
+            raise ValueError(kind)
+        data.extend((json.dumps(row, separators=(",", ":")) + "\n").encode())
+    return bytes(data)

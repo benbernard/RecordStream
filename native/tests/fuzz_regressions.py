@@ -681,10 +681,14 @@ def cases(Case, tmp):
         "2025/02/28 04:05:06", "02/28/2025 5pm", "Friday, February 28, 2025",
         "2024-02-29 24:00:00", "2025-02-28 01:02:03 EST", "Feb 28 13:05:01 2025",
         "1:02:03 28 Feb 2025", "2025-W09-5", "20250228T010203", "20250228T010203Z",
-        "2025-02-28 24:01:00", "garbage",
     ]):
         yield case(["normalizetime", "-s", "-k", "t", "-n", "1"],
                    json.dumps({"t": stamp})+"\n", f"review twelve date {n}")
+
+    for stamp in ("2025-02-28 24:01:00", "garbage"):
+        yield Case("review replay review twelve invalid date " + stamp,
+                   ["normalizetime", "-s", "-k", "t", "-n", "1"],
+                   (json.dumps({"t": stamp})+"\n").encode(), reference="date-error")
 
     for n, opts in enumerate([
         ["-b", '$filename =~ /plot-two$/'],
