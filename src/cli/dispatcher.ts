@@ -2,6 +2,7 @@
  * CLI dispatcher: looks up operations by name, wires I/O, and runs the pipeline.
  */
 
+import { FatalRecordError } from "../FatalRecordError.ts";
 import { Operation, HelpExit, PrinterReceiver } from "../Operation.ts";
 import type { RecordReceiver } from "../Operation.ts";
 import { Record } from "../Record.ts";
@@ -348,7 +349,8 @@ async function feedOperation(command: string, op: Operation): Promise<void> {
           try {
             const record = Record.fromJSON(line);
             return op.acceptRecord(record);
-          } catch {
+          } catch (error) {
+            if (error instanceof FatalRecordError) throw error;
             return true;
           }
         });
@@ -364,7 +366,8 @@ async function feedOperation(command: string, op: Operation): Promise<void> {
         try {
           const record = Record.fromJSON(line);
           return op.acceptRecord(record);
-        } catch {
+        } catch (error) {
+          if (error instanceof FatalRecordError) throw error;
           return true;
         }
       });

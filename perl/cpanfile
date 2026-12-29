@@ -3,6 +3,7 @@
 requires 'Carp';
 requires 'Cwd';
 requires 'Data::Dumper';
+suggests 'DB_File';                 # exact dedup spill files
 requires 'Date::Manip';             # recs-normalizetime (historically)
 requires 'File::Basename';
 requires 'File::Glob';

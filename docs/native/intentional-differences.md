@@ -11,8 +11,16 @@ show what each program produced.
   successive values `1e18, 3e18, 5e18, 7e18` and joining to `2e18`
   returns three matches. Perl 5.38 can drop the first. Ordering the same
   four values differently can also change how Perl prints a sum and mean.
+  A comparison keeps all the digits of integer microseconds. For example,
+  `1700000000123456` and `1700000000123458` remain distinct in JSON even
+  if Perl prints both as `1.70000000012346e+15`.
   [The arithmetic tests](../../native/tests/arithmetic.py) use exact decimal
   calculations for these cases.
+* **[Dedup keys](dedup.md).** A comparison has the same key as the
+  corresponding JSON boolean. It never matches the strings `"1"` or `""`.
+  Distinct decoded numbers stay distinct even when a Perl decoder or
+  formatter rounds both to the same decimal. Equivalent numeric spellings
+  such as `1` and `1.0` still match.
 * **Arithmetic operands.** Reading a quoted number in a native arithmetic
   expression keeps the original field a string. For example,
   `xform '{{x}}={{v}}/2'` on `{"v":"12"}` leaves `v` quoted and sets

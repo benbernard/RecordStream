@@ -7,6 +7,7 @@ mod collate;
 mod database;
 mod dates;
 mod delimited;
+mod dedup;
 mod domain;
 mod explorer;
 mod expr;

@@ -465,7 +465,7 @@ pub fn path_mut<'a>(row: &'a mut Row, k: &str) -> Option<&'a mut Value> {
     }
     Some(v)
 }
-fn path<'a>(row: &'a Row, k: &str) -> Option<&'a Value> {
+pub(crate) fn path<'a>(row: &'a Row, k: &str) -> Option<&'a Value> {
     let mut parts = components(k);
     let mut v = row.get(parts.next()?.as_ref())?;
     for part in parts {
