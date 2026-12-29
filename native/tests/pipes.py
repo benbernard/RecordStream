@@ -1,6 +1,7 @@
 """Linux stream contracts including a writer that cannot seek or be reopened."""
 
 import errno
+import json
 import os
 from pathlib import Path
 import select
@@ -63,6 +64,22 @@ def main():
             PERL_HASH_SEED="0",
             PERL_PERTURB_KEYS="0",
         )
+        # Perl may mangle a Unicode filename before opening it. Check
+        # the filesystem and byte-oriented imports independently.
+        for filename, content, encoded in [
+            ("é.txt", "café crème", "Y2Fmw6kgY3LDqG1l"),
+            ("日本.txt", "日本", "5pel5pys"),
+        ]:
+            (d / filename).write_text(content + "\n", encoding="utf-8")
+            record = {"f": filename, "s": content}
+            result = sp.run(
+                [binary, "xform", "-MMIME::Base64",
+                 """open(my $h,'<',{{f}}) or die $!; {{l}}=<$h>; {{m}}=encode_base64({{s}},'')"""],
+                cwd=d, env=old, input=json.dumps(record).encode() + b"\n",
+                capture_output=True, timeout=5,
+            )
+            assert result.returncode == 0 and not result.stderr, result
+            assert json.loads(result.stdout) == dict(record, l=content + "\n", m=encoded), result
         # Raw file descriptor writes can look like protocol messages.
         # Keep all three rows, including the ones after a JSON-looking line.
         for language, runtime, code in [

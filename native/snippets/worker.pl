@@ -297,6 +297,10 @@ sub octet_functions {
             for my $arg (@args) {utf8::encode($arg) if utf8::is_utf8($arg)}
             return $fn->(@args);
         };
+        if (defined(my $prototype=prototype($fn))) {
+            require Sub::Util;
+            Sub::Util::set_prototype($prototype, $wrap);
+        }
         $wrapped{$fq}=$wrap;
         *{$fq}=$wrap;
     }
