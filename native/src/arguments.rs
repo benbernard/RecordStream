@@ -436,11 +436,11 @@ pub(crate) fn multiplex_error(flags: &[String]) -> Option<i32> {
         // arguments are an error before the first group is opened.
         let name = nested[0].trim_start_matches("recs-");
         let has_files = match name {
-            "sort" | "xform" | "grep" | "assert" | "eval" | "annotate" => {
+            "sort" | "delta" | "xform" | "grep" | "assert" | "eval" | "annotate" => {
                 let mut args = nested.to_vec();
                 args[0] = name.into();
                 normalize(&mut args);
-                if name == "sort" {
+                if matches!(name, "sort" | "delta") {
                     sources(&args).is_some_and(|(_, files, _)| !files.is_empty())
                 } else {
                     crate::snippets::Runner::stage_files(&args)
@@ -464,7 +464,13 @@ pub(crate) fn multiplex_error(flags: &[String]) -> Option<i32> {
                     .any(|a| matches!(a.as_str(), "--header" | "--no-header")))
         {
             eprintln!("Extra options to multiplex operation.");
-            return Some(255);
+            // A nested pipeline with a separator has already tried to
+            // resolve its stages before Perl reports the extra arguments.
+            return Some(if name == "chain" && nested.iter().any(|arg| arg == "|") {
+                2
+            } else {
+                255
+            });
         }
     }
     // Unknown options become the child script name under Perl's
@@ -485,7 +491,7 @@ pub(crate) fn multiplex_error(flags: &[String]) -> Option<i32> {
                     return Some(255);
                 };
                 if entries(name).next().is_none() && crate::snippets::plugin_path(name).is_none() {
-                    eprintln!("Could not find operation {name}");
+                    eprintln!("Could not find operation {name}: Can't locate App/RecordStream/Operation/{name}.pm");
                     return Some(2);
                 }
                 return None;
@@ -495,6 +501,7 @@ pub(crate) fn multiplex_error(flags: &[String]) -> Option<i32> {
             }
         }
     }
+    eprintln!("Use of uninitialized value $script in substitution (s///)");
     eprintln!("Script not named recs-*: ");
     Some(255)
 }

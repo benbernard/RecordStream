@@ -389,7 +389,11 @@ def cases(Case, tmp):
                        f"review ten chain binding {n} {child[0]}")
     yield case(["chain", "recs-grep", "{{net}}||1", "|", "recs-flatten", "net"],
                aliases, "review ten flatten ignores downstream file")
-    for n, child in enumerate([["grep", "a"], ["wc", "-l"], [], ["recs-nosuch"]]):
+    for n, child in enumerate([
+        ["grep", "a"], ["wc", "-l"], [], ["recs-nosuch"],
+        ["recs-delta", "--key", "a", "unused.json"],
+        ["recs-chain", "recs-grep", "1", "|", "recs-collate", "-a", "ct"],
+    ]):
         yield case(["multiplex", "-k", "s", *child], pair, f"review ten invalid child {n}")
     for args in [["tohtml", "--keys", "a", "--pretty", "--rowattributes", "class=x"],
                  ["toprettyprint", "--1", "--nested", "-k", "a"],
