@@ -183,9 +183,11 @@ pub fn run(args: &[String]) -> io::Result<i32> {
         // phantom keypresses that can accidentally remove the only input.
         s["undoStack"] = json!([]);
     }
-    let launch = if key.is_some() && pipeline.is_none() && file.is_none() {
+    // Appending a pipeline or choosing another input does not constitute
+    // permission to run an uncached command from the saved session.
+    let launch = if key.is_some() {
         ui::Launch::Resume
-    } else if key.is_none() && pipeline.is_none() {
+    } else if pipeline.is_none() {
         if let Some(file) = file {
             ui::Launch::File(session::matches(&base, file))
         } else {

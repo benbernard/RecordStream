@@ -179,6 +179,31 @@ pub fn independent(cfg: &V) -> bool {
         )
 }
 
+// Collate's domain-language keys, clumpers and aggregators can evaluate
+// snippets while parsing the command. Permit only the ordinary options
+// whose operands are field names, native aggregators or numeric settings.
+fn simple_collate(args: &[V]) -> bool {
+    let mut it = args.iter().map(text);
+    while let Some(arg) = it.next() {
+        let (flag, inline) = arg
+            .split_once('=')
+            .map_or((arg, None), |(k, v)| (k, Some(v)));
+        match flag {
+            "--adjacent" | "-1" | "--cube" | "-i" | "--incremental" | "--bucket" | "--nobucket"
+            | "--no-bucket" | "--perfect"
+                if inline.is_none() => {}
+            "-k" | "--key" | "--k" | "-a" | "--a" | "--aggregator" | "-c" | "--clumper"
+            | "--size" | "--sz" | "-n" | "--fk" | "--filename-key" | "--lang" | "-l" => {
+                if inline.is_none() {
+                    it.next();
+                }
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+
 pub fn previewable(cfg: &V) -> bool {
     if cfg["external"] == true {
         return false;
@@ -207,9 +232,7 @@ pub fn previewable(cfg: &V) -> bool {
     match name {
         "explorer" => valid(cfg).is_ok(),
         "grep" | "xform" | "eval" => crate::arguments::fast_options(&argv(cfg)[1..]).is_some(),
-        "collate" => !args
-            .iter()
-            .any(|a| text(a).contains("code") || text(a).contains("mapreduce")),
+        "collate" => simple_collate(args),
         "sort" | "totable" | "toprettyprint" | "tojsonarray" | "tocsv" | "tohtml" | "tochart"
         | "topn" | "fromcsv" | "fromsplit" | "fromre" | "fromkv" | "fromapache"
         | "fromjsonarray" | "frommultire" | "delta" | "expandjson" | "flatten"

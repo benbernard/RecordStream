@@ -1514,6 +1514,54 @@ class Explorer(unittest.TestCase):
         self.keys("b")
         self.see("single", r"main\s+1 stage\b")
 
+    def test_guard_collate_code(self):
+        # A key expression or custom fold can start the snippet runtime at
+        # parse time. Merely typing the arguments must not do this.
+        runtime = self.d / "fake-runtime"
+        runtime.write_text("#!/bin/sh\necho started >> runtime-starts\nexit 1\n")
+        runtime.chmod(0o700)
+        self.start("orders.csv", env=dict(RECS_SNIPPET_NODE=str(runtime)))
+        self.see("ready", "3 records", "東京")
+        for index, args in enumerate((
+            "--mr-agg total 1 '$a + $b' '$a'",
+            "--ii-agg total 0 '$a + 1' '$a'",
+            "-K 'bucket=<<1>>' -a count",
+            "-A 'total=sum(<<1>>)'",
+            "-C 'key(<<1>>)' -a count",
+        )):
+            self.keys("a", "collate", "Enter")
+            self.type(args)
+            self.see(f"guard-{index}", "Edit: collate", r"Ctrl\+E to run")
+            self.assertFalse((self.d / "runtime-starts").exists())
+            self.keys("Escape", "Escape")
+            self.see(f"abort-{index}", "fromcsv.*3 cached", "東京")
+        self.keys("a", "collate", "Enter", "-k name -a count")
+        self.see("count", "Output preview · 2 rows", "Paris")
+
+    def test_filename_newline_and_tab(self):
+        name = "product's\norders\t2026.csv"
+        (self.d / name).write_text(ORDERS)
+        self.start("-p", "tocsv -k name,price", name)
+        self.see("render", "name,price", "Paris,3", "東京")
+        self.compare_exports()
+
+    def test_saved_plus_pipeline_needs_opt_in(self):
+        stage = self.d / "observe"
+        stage.write_text('#!/bin/sh\necho ran >> calls\ncat\n')
+        stage.chmod(0o700)
+        self.start("-p", "!observe", "orders.csv")
+        self.see("completed", "observe.*3 cached", "Paris")
+        self.quit()
+        saved = self.active()
+        token = self.tokens()[self.active_stages()[-1]["id"]]
+        (self.sessions / saved["sessionId"] / "cache" / token).unlink()
+        self.start("--session=" + saved["sessionId"], "--pipeline=totable")
+        self.see("deferred", "fromcsv.*3 cached", "observe.*stale", "totable", "press r")
+        self.assertEqual((self.d / "calls").read_text(), "ran\n")
+        self.keys("r")
+        self.see("run", "5 lines", "東京")
+        self.assertEqual((self.d / "calls").read_text(), "ran\nran\n")
+
 
 if __name__ == "__main__":
     tests = unittest.TestSuite(Explorer(n) for n in unittest.defaultTestLoader.getTestCaseNames(Explorer)

@@ -442,10 +442,16 @@ pub fn escape(arg: &str) -> String {
     {
         return arg.into();
     }
-    if !arg.contains('\'') {
+    if !arg.contains(['\'', '\n', '\r', '\t']) {
         return format!("'{arg}'");
     }
-    format!("$'{}'", arg.replace('\\', "\\\\").replace('\'', "\\'"))
+    let escaped = arg
+        .replace('\\', "\\\\")
+        .replace('\'', "\\'")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r")
+        .replace('\t', "\\t");
+    format!("$'{escaped}'")
 }
 pub fn export(s: &V, input: &V, mode: &str) -> String {
     let input = if input.is_null() {
