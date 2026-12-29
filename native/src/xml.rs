@@ -23,7 +23,8 @@ impl Element {
             if self.values.is_empty() && !self.mixed_text {
                 return self.text.into();
             }
-            self.values.insert("content".into(), self.text.into());
+            // XML::Twig stores attributes last, even an attribute named content.
+            self.values.entry("content").or_insert(self.text.into());
         }
         if self.values.is_empty() {
             Value::Null
@@ -46,11 +47,15 @@ impl Element {
             } // An attribute wins over a child of the same name.
             *v = Value::Array(vec![v.take()]);
         }
-        v.as_array_mut().unwrap().push(if item.is_null() && !atom {
-            Value::Object(Row::new())
+        let items = v.as_array_mut().unwrap();
+        if !atom && (item.is_null() || item.as_str() == Some("")) {
+            // In forcearray mode an empty element resets earlier
+            // siblings of the same name to one empty object.
+            items.clear();
+            items.push(Value::Object(Row::new()));
         } else {
-            item
-        });
+            items.push(item);
+        }
     }
 }
 
@@ -186,6 +191,7 @@ impl Xml {
         reader.config_mut().expand_empty_elements = true;
         let mut stack: Vec<Element> = vec![];
         let mut depth = 0usize;
+        let mut root = false;
         let mut attributes = Vec::new();
         let mut buf = vec![];
         let declaration =
@@ -201,6 +207,9 @@ impl Xml {
                     }
                 }
                 Event::Start(tag) => {
+                    if depth == 0 && std::mem::replace(&mut root, true) {
+                        return Err(invalid("junk after document element"));
+                    }
                     depth += 1;
                     if depth > 256 {
                         return Err(invalid("nesting exceeds 256 levels"));
@@ -247,11 +256,17 @@ impl Xml {
                     }
                 }
                 Event::Text(text) => {
+                    if depth == 0 && !text.xml_content(version).trim().is_empty() {
+                        return Err(invalid("text outside document element"));
+                    }
                     if let Some(node) = stack.last_mut() {
                         let value = text.xml_content(version);
                         // XML::Twig discards indentation with a line break,
                         // while spaces alone remain meaningful mixed content.
-                        if !value.contains('\n') || !value.trim().is_empty() {
+                        if !value.contains('\n')
+                            || !value.trim().is_empty()
+                            || (node.direct_text && !node.cdata && !node.text.trim().is_empty())
+                        {
                             node.mixed_text |= node.cdata;
                             node.direct_text = true;
                             node.text.push_str(&value);
@@ -332,7 +347,10 @@ impl Xml {
                         entities.insert(c[1].to_owned(), text.to_owned());
                     }
                 }
-                Event::Eof if depth == 0 => break,
+                // The Perl reader skips a completely empty input. Even a
+                // whitespace-only document is passed to the XML parser.
+                Event::Eof if depth == 0 && (root || reader.buffer_position() == 0) => break,
+                Event::Eof if !root => return Err(invalid("no element found")),
                 Event::Eof => return Err(invalid("unclosed element")),
                 _ => {}
             }

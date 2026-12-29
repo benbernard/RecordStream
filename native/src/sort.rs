@@ -345,6 +345,18 @@ impl Sort {
             // has an equal neighbour in the final merge order, even
             // if that neighbour was spilled to another temporary file.
             let fields = std::mem::take(&mut self.fields);
+            // A type error in a later tie group must fail the sort before
+            // it emits anything. Stage only potentially fallible paths,
+            // spilling the staged output as well as the sorted runs.
+            let mut staged = fields
+                .iter()
+                .skip(1)
+                .any(|f| f.name.contains('/') || f.name.starts_with('@'))
+                .then(|| tempfile::spooled_tempfile(1024 * 1024));
+            let mut sink: &mut dyn Write = match staged.as_mut() {
+                Some(file) => file,
+                None => out,
+            };
             let mut previous: Option<Row> = None;
             let mut visit = |entry: &Entry| -> io::Result<()> {
                 let mut row = crate::json::decode(&entry.2, false)
@@ -379,8 +391,8 @@ impl Sort {
                             break;
                         }
                     }
-                    crate::value::write_row(out, &last)?;
-                    writeln!(out)?;
+                    crate::value::write_row(&mut sink, &last)?;
+                    writeln!(sink)?;
                 }
                 previous = Some(row);
                 Ok(())
@@ -395,8 +407,12 @@ impl Sort {
                 self.merge(&mut visit)?;
             }
             if let Some(last) = previous {
-                crate::value::write_row(out, &last)?;
-                writeln!(out)?;
+                crate::value::write_row(&mut sink, &last)?;
+                writeln!(sink)?;
+            }
+            if let Some(mut file) = staged {
+                file.rewind()?;
+                io::copy(&mut file, out)?;
             }
             return Ok(());
         }

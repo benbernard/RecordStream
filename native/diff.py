@@ -597,14 +597,6 @@ def check(case):
     elif case.name == "offline packet payload":
         expected = (perl[0].decode("latin1").encode(), *perl[1:])
         reason = "Encode packet payload octets as Unicode U+0000 to U+00FF"
-    elif case.args == ["fromcsv", "--header"] and case.data == b'id,name\n1,"two\nlines"\n':
-        # Text::CSV_PP's permissive parser treats the two physical lines
-        # as separate rows. Its strict mode agrees with Text::CSV_XS.
-        strict = invoke(PERL, Case("", [*case.args, "--strict"], case.data))
-        assert strict == (b'{"id":"1","name":"two\\nlines"}\n', "silent", 0)
-        expected = strict
-        if perl != expected:
-            reason = "Use Perl XS and Perl strict mode for multiline CSV"
     elif (xs := xs_result(case, perl)) is not None:
         if HAVE_XS:
             assert perl == xs, case.name

@@ -1307,14 +1307,31 @@ def cases(Case, tmp):
         'my $k=7; for_field(qr/^a/,<<k|_sum($f)>>)',
     ]):
         yield case(["collate", "-A", "r="+code], pair, f"review twenty nine registry alias {i}")
+    yield case(["sort", "-k", "a,b/#0"], '{"a":1}\n{"a":2}\n{"a":3,"b":true}\n{"a":3,"b":[2]}\n',
+               "review twenty nine late invalid sort key")
     yield case(["toprettyprint", "--keys", "!!f"], '{"k":{"x":1,"y":[1,2]}}\n',
                "review twenty nine pretty prefix")
-    for i, xml in enumerate([
-        '<b><![CDATA[text]]></b>', '<b> <![CDATA[ a<b ]]> </b>', '<b> <![CDATA[x]]></b>',
-        '<b><![CDATA[a]]><![CDATA[b]]></b>', '<b>x<![CDATA[a]]>y</b>',
-        '<b><q>t<![CDATA[hi]]></q></b>', '<b><![CDATA[x]]> </b>',
+    for i, code in enumerate([
+        '(ct(),subset_agg(<<{{a}}>0>>,ii_agg(<<7>>,<<$a+{{a}}>>,<<$a*2>>)))[1]',
+        'undef // subset_agg(<<{{a}}<9>>,ii_agg(<<0>>,<<$a+{{a}}>>,<<$a*2>>))',
+        'LBL: for (1) { next LBL } # {{a}} "x\n my $str="a;b"; 1 ? sum("a") : ct()',
+        'undef // _first(<<({{a}}>1?1:0)>>)',
     ]):
-        yield case(["fromxml", "--element", "b"], "<r>"+xml+"</r>\n", f"review twenty nine CDATA {i}")
+        yield case(["collate", "-A", "r="+code], pair, f"review twenty nine computed fallback {i}")
+    if perl and subprocess.run(
+        [perl, "-MHTTP::Request", "-MLWP::UserAgent", "-MList::MoreUtils", "-MXML::Twig", "-e", "1"],
+        capture_output=True
+    ).returncode == 0:
+        for i, xml in enumerate([
+            '<b><![CDATA[text]]></b>', '<b> <![CDATA[ a<b ]]> </b>', '<b> <![CDATA[x]]></b>',
+            '<b><![CDATA[a]]><![CDATA[b]]></b>', '<b>x<![CDATA[a]]>y</b>',
+            '<b><q>t<![CDATA[hi]]></q></b>', '<b><![CDATA[x]]> </b>',
+            '<b content="a">x</b>', '<b><q>one</q><q/></b>',
+            '<b><![CDATA[ e ]]>&#65;a b</b>',
+        ]):
+            yield case(["fromxml", "--element", "b"], "<r>"+xml+"</r>\n", f"review twenty nine CDATA {i}")
+        for i, xml in enumerate(["", "\n", "<r><b>1</b></r><x/>", "<r/>extra"]):
+            yield case(["fromxml", "--element", "b"], xml, f"review twenty nine XML document {i}")
     for i, (pattern, data) in enumerate([("(a", "a\n"), ("(a", ""), ("", "x\n0\n")]):
         yield case(["fromre", pattern], data, f"review twenty one fromre {i}")
     for i, data in enumerate(['a,""', 'a, """"', 'a,"""', 'a","', 'a""', 'a",x', 'a",x\n']):

@@ -325,8 +325,11 @@ pub(crate) fn setup_key(text: &str, factory: bool) -> bool {
     let mut quote = None;
     let mut escaped = false;
     let mut paired = None;
+    let mut comment = false;
     for (i, ch) in text.char_indices() {
-        if escaped {
+        if comment {
+            comment = ch != '\n';
+        } else if escaped {
             escaped = false;
         } else if ch == '\\' {
             escaped = true;
@@ -346,7 +349,9 @@ pub(crate) fn setup_key(text: &str, factory: bool) -> bool {
             // A double-quoted key interpolates before a factory has a row.
             return true;
         } else if quote.is_none() {
-            if text[..i].ends_with('q') && matches!(ch, '(' | '{' | '[' | '/' | '!') {
+            if ch == '#' && (i == 0 || text[..i].ends_with(char::is_whitespace)) {
+                comment = true;
+            } else if text[..i].ends_with('q') && matches!(ch, '(' | '{' | '[' | '/' | '!') {
                 let close = match ch {
                     '(' => ')',
                     '{' => '}',
