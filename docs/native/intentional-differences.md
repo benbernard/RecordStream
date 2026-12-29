@@ -5,6 +5,10 @@ When Perl versions disagree or a result depends on unrelated earlier rows,
 the tests check the correct result directly. The differential reports still
 show what each program produced.
 
+* **Version line.** `recs --version` keeps Perl's leading `recs/4.0.25`
+  and then names this executable, for example
+  `recs/4.0.25 (native, commit 0123456789ab)`. Perl prints its packaging
+  there, `(fatpacked)`. A build outside CI prints `(native, local build)`.
 * **Numbers and joins.** Whole values within the supported integer range
   keep their digits. Adding 1 to `1e18` yields `1000000000000000001`.
   Equal computed decimal keys keep a consistent spelling. Subtracting

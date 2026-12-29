@@ -103,13 +103,52 @@ pull request uses its push checks to avoid duplicate builds. Linux x64
 also runs the three-CLI checks, optional driver tests, native coverage
 check and a short benchmark.
 
-For an opt-in native install, use an authenticated GitHub CLI and the
-run ID of a successful Native recs **push to `fast-recs`**. The installer
-checks that branch and event before downloading the artifact.
+### Installing the native recs
+
+The native recs is opt-in. On each push to `master` the workflow attaches
+five archives and `recs-native-SHA256SUMS` to the release that the
+[release workflow](../../.github/workflows/release.yml) creates for that
+commit: `recs-native-linux-x64.tar.gz`, `recs-native-linux-arm64.tar.gz`,
+`recs-native-darwin-arm64.tar.gz`, `recs-native-darwin-x64.tar.gz` and
+`recs-native-windows-x64.tar.gz`. Each holds the executable and its licenses.
+
+On Linux and macOS, `NATIVE=1` selects the native archive of the latest
+release, or of `VERSION`. It needs `curl` or `wget` and `tar`.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/benbernard/RecordStream/master/install.sh | NATIVE=1 bash
+```
+
+The installer checks the archive against the published SHA-256, runs the
+binary, keeps it in `INSTALL_DIR/.recs-native-TAG-PLATFORM` and points
+`INSTALL_DIR/recs` at it. `INSTALL_DIR` defaults to `/usr/local/bin` when
+writable, otherwise `~/.local/bin`. A `recs` that was already there is
+kept as `recs.previous`. The installer prints the command that switches
+back, and `RESTORE=1` runs it:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/benbernard/RecordStream/master/install.sh | RESTORE=1 bash
+```
+
+On Windows x64, run this in PowerShell. It installs `recs.exe` in
+`%LOCALAPPDATA%\Programs\recs`, adds that directory to the user `PATH`,
+keeps an earlier `recs.exe` as `recs.previous.exe` and honors `VERSION`,
+`INSTALL_DIR` and `RESTORE=1` the same way.
+
+```powershell
+irm https://raw.githubusercontent.com/benbernard/RecordStream/master/install.ps1 | iex
+```
+
+To try an unreleased build, use an authenticated GitHub CLI and the
+run ID of a successful Native recs **push to `master` or `fast-recs`**.
+The installer checks that branch and event before downloading the artifact.
 
 ```sh
 NATIVE_RUN=RUN_ID INSTALL_DIR="$PWD/.native-bin" bash install.sh
 ```
+
+`recs --version` prints `recs/4.0.25 (native, commit COMMIT)` for these
+builds.
 
 ## What changes for existing installations
 
@@ -119,7 +158,9 @@ If its checks and builds succeed, that workflow tags the next patch
 version and publishes four **Bun-compiled TypeScript** binaries on GitHub.
 The [documentation workflow](../../.github/workflows/docs.yml) also
 runs on these documentation changes. Native CI builds artifacts on
-pushes to `fast-recs` and `master`. It does not publish a Rust release.
+pushes to `fast-recs` and `master`. On `master` it then attaches the
+five native archives to that release. Nothing is published to npm, CPAN
+or crates.io.
 
 * **Perl** keeps the CPAN distribution `App-RecordStream`, its
   `App::RecordStream` modules, `perl/recs` and its installed `recs` and
@@ -136,14 +177,15 @@ pushes to `fast-recs` and `master`. It does not publish a Rust release.
   does not auto-update. Neither the npm nor the CPAN package changes
   ownership or names. This repository does not install a package on merge.
 
-Without `NATIVE_RUN`, `install.sh` keeps downloading a TS release, latest
-unless `VERSION` is specified. Both paths target `INSTALL_DIR/recs`, or
-`/usr/local/bin/recs` when writable, otherwise `~/.local/bin/recs`.
-**Using the same directory replaces the existing command.** The native
-installer creates a symlink to a versioned directory inside that target.
-Use a separate directory as above, then call `.native-bin/recs` explicitly
-to leave the existing command and shell search order alone. The shell
-installer covers Linux and macOS. Windows users extract the CI archive.
+Without `NATIVE` or `NATIVE_RUN`, `install.sh` keeps downloading a TS
+release, latest unless `VERSION` is specified. All paths target
+`INSTALL_DIR/recs`, or `/usr/local/bin/recs` when writable, otherwise
+`~/.local/bin/recs`. **Using the same directory replaces the existing
+command.** The native installer creates a symlink to a versioned directory
+inside that target and keeps the replaced command as `recs.previous`.
+Use a separate `INSTALL_DIR`, then call that `recs` explicitly, to leave
+the existing command and shell search order alone. The shell installer
+covers Linux and macOS. `install.ps1` covers Windows x64.
 
 ## Database verification
 

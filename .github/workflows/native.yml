@@ -3,7 +3,7 @@ on:
   push:
     branches: [fast-recs, master]
   pull_request:
-    paths: ['native/**', '.github/workflows/native.yml', 'install.sh']
+    paths: ['native/**', '.github/workflows/native.yml', 'install.sh', 'install.ps1']
 permissions:
   contents: read
 
@@ -39,11 +39,16 @@ jobs:
         with:
           python-version: '3.12'
       - name: Build both executables
+        env:
+          # recs --version names the commit. A pull request builds its head.
+          RECS_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           bun install --frozen-lockfile --ignore-scripts
           bun run build
           cargo build --release --locked --manifest-path native/Cargo.toml
       - name: Unit tests
+        env:
+          RECS_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           cargo test --release --locked --manifest-path native/Cargo.toml
       - name: Drive the native Explorer in tmux
@@ -75,7 +80,6 @@ jobs:
           python native/tests/fromarchive.py
           python -m pip install --only-binary=:all: pyarrow==27.0.0
           python native/tests/arrow.py
-          python -m pip install --only-binary=:all: pyarrow==27.0.0
           python native/tests/parquet.py
           python native/tests/standalone.py --report standalone.json
           python native/tests/perl_api.py --report perl-api.json
@@ -150,3 +154,45 @@ jobs:
           path: recs-${{ matrix.platform }}.tar.gz
           if-no-files-found: error
           compression-level: 0
+
+  release-assets:
+    # The Release workflow tags each master commit and publishes the
+    # TypeScript binaries. Attach the five native archives to that release.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: recs-*
+          path: artifacts
+      - name: Attach native archives to the release for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=""
+          for attempt in $(seq 1 60); do
+            tag=$(git ls-remote --tags "https://github.com/$GH_REPO" 'v*' \
+              | awk -v sha="$GITHUB_SHA" '$1 == sha { sub("refs/tags/", "", $2); print $2 }' \
+              | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
+            if [ -n "$tag" ] && gh release view "$tag" > /dev/null 2>&1; then
+              break
+            fi
+            tag=""
+            sleep 30
+          done
+          if [ -z "$tag" ]; then
+            echo "No release tags $GITHUB_SHA. Rerun this job after the Release workflow succeeds." >&2
+            exit 1
+          fi
+          for platform in linux-x64 linux-arm64 darwin-arm64 darwin-x64 windows-x64; do
+            cp "artifacts/recs-$platform/recs-$platform.tar.gz" "recs-native-$platform.tar.gz"
+          done
+          sha256sum recs-native-*.tar.gz > recs-native-SHA256SUMS
+          gh release upload "$tag" recs-native-*.tar.gz recs-native-SHA256SUMS --clobber
+          gh release view "$tag" --json assets --jq '.assets[].name'

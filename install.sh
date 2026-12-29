@@ -7,7 +7,9 @@
 # Environment variables:
 #   INSTALL_DIR — custom install directory (default: /usr/local/bin or ~/.local/bin)
 #   VERSION     — specific version to install (default: latest)
-#   NATIVE_RUN  — opt into a successful fast-recs Actions run ID (requires gh)
+#   NATIVE      — set to 1 to opt into the native (Rust) recs from that release
+#   NATIVE_RUN  — opt into a successful Native recs Actions run ID (requires gh)
+#   RESTORE     — set to 1 to put back the recs that a native install replaced
 
 set -euo pipefail
 
@@ -106,6 +108,78 @@ get_latest_version() {
 
 # ── Main ─────────────────────────────────────────────────────────
 
+# Run the staged binary, keep it in a versioned directory beside its
+# licenses and point INSTALL_DIR/recs at it. The first native install keeps
+# the command it replaces as recs.previous.
+activate_native() {
+  local label="$1"
+  tar -xzf "$STAGE/recs-archive.tar.gz" -C "$STAGE"
+  rm "$STAGE/recs-archive.tar.gz"
+  chmod +x "$STAGE/recs"
+  "$STAGE/recs" --version
+  "$STAGE/recs" --ts --version
+  local dest="$TARGET_DIR/.recs-native-$label-$PLATFORM"
+  if [[ ! -e "$dest" ]]; then
+    mv "$STAGE" "$dest"
+    trap - EXIT
+  fi
+  local current="$TARGET_DIR/$BINARY_NAME" previous="$TARGET_DIR/$BINARY_NAME.previous"
+  if [[ -e "$current" || -L "$current" ]]; then
+    case "$(readlink "$current" 2>/dev/null || true)" in
+      .recs-native-*/recs) ;;
+      *) mv -f "$current" "$previous" ;;
+    esac
+  fi
+  ln -s "$(basename "$dest")/recs" "$dest/.link-$$"
+  mv -f "$dest/.link-$$" "$current"
+  echo "Installed native recs $label in $TARGET_DIR"
+  if [[ -e "$previous" || -L "$previous" ]]; then
+    echo "To switch back:  mv -f \"$previous\" \"$current\""
+  else
+    echo "To remove it:  rm \"$current\""
+  fi
+  case ":${PATH}:" in
+    *":${TARGET_DIR}:"*) ;;
+    *) echo "Note: ${TARGET_DIR} is not in your PATH." ;;
+  esac
+}
+
+stage_native() {
+  mkdir -p "$TARGET_DIR"
+  STAGE=$(mktemp -d "$TARGET_DIR/.recs-install.XXXXXXXX")
+  trap 'rm -rf "$STAGE"' EXIT
+}
+
+# Opt into the native archive that the Native recs workflow attaches to a
+# release. Needs only curl or wget and tar.
+install_native_release() {
+  local tag asset base sums expected actual
+  tag=$(get_latest_version)
+  asset="recs-native-$PLATFORM.tar.gz"
+  base="https://github.com/${REPO}/releases/download/${tag}"
+  stage_native
+  echo "  Downloading ${asset} from ${tag}..."
+  download "$base/$asset" "$STAGE/recs-archive.tar.gz" || {
+    echo "Error: ${tag} has no native archive for ${PLATFORM}." >&2
+    exit 1
+  }
+  sums=$(fetch_json "$base/recs-native-SHA256SUMS") || {
+    echo "Error: ${tag} has no native checksums." >&2
+    exit 1
+  }
+  expected=$(printf '%s\n' "$sums" | awk -v name="$asset" '$2 == name { print $1 }')
+  if command -v sha256sum >/dev/null 2>&1; then
+    actual=$(sha256sum "$STAGE/recs-archive.tar.gz" | awk '{ print $1 }')
+  else
+    actual=$(shasum -a 256 "$STAGE/recs-archive.tar.gz" | awk '{ print $1 }')
+  fi
+  [[ -n "$expected" && "$expected" == "$actual" ]] || {
+    echo "Error: checksum mismatch for ${asset}." >&2
+    exit 1
+  }
+  activate_native "$tag"
+}
+
 install_native() {
   [[ "$NATIVE_RUN" =~ ^[0-9]+$ ]] || { echo "Expected an Actions run ID" >&2; exit 1; }
   command -v gh >/dev/null || { echo "Native artifacts require gh" >&2; exit 1; }
@@ -114,29 +188,27 @@ install_native() {
   metadata=$(gh run view "$NATIVE_RUN" --repo "$REPO" \
     --json workflowName,headBranch,event,conclusion \
     --jq '[.workflowName,.headBranch,.event,.conclusion] | join("/")')
-  [[ "$metadata" == "Native recs/fast-recs/push/success" ]] || {
-    echo "Expected a successful Native recs push on fast-recs" >&2
+  case "$metadata" in
+    "Native recs/fast-recs/push/success"|"Native recs/master/push/success") ;;
+    *)
+      echo "Expected a successful Native recs push on master or fast-recs" >&2
+      exit 1
+      ;;
+  esac
+  stage_native
+  gh run download "$NATIVE_RUN" --repo "$REPO" -n "recs-$PLATFORM" -D "$STAGE"
+  mv "$STAGE/recs-$PLATFORM.tar.gz" "$STAGE/recs-archive.tar.gz"
+  activate_native "$NATIVE_RUN"
+}
+
+restore_previous() {
+  local current="$TARGET_DIR/$BINARY_NAME" previous="$TARGET_DIR/$BINARY_NAME.previous"
+  [[ -e "$previous" || -L "$previous" ]] || {
+    echo "Error: $previous does not exist." >&2
     exit 1
   }
-  mkdir -p "$TARGET_DIR"
-  STAGE=$(mktemp -d "$TARGET_DIR/.recs-install.XXXXXXXX")
-  trap 'rm -rf "$STAGE"' EXIT
-  gh run download "$NATIVE_RUN" --repo "$REPO" -n "recs-$PLATFORM" -D "$STAGE"
-  tar -xzf "$STAGE/recs-$PLATFORM.tar.gz" -C "$STAGE"
-  chmod +x "$STAGE/recs"
-  "$STAGE/recs" --version
-  "$STAGE/recs" --ts --version
-  # Keep each binary paired with its license. An existing installation
-  # keeps working until the symlink is replaced.
-  local dest="$TARGET_DIR/.recs-native-$NATIVE_RUN-$PLATFORM"
-  if [[ ! -e "$dest" ]]; then
-    rm "$STAGE/recs-$PLATFORM.tar.gz"
-    mv "$STAGE" "$dest"
-    trap - EXIT
-  fi
-  ln -s "$(basename "$dest")/recs" "$dest/.link-$$"
-  mv -f "$dest/.link-$$" "$TARGET_DIR/recs"
-  echo "Installed native recs from run $NATIVE_RUN in $TARGET_DIR"
+  mv -f "$previous" "$current"
+  echo "Restored $current"
 }
 
 main() {
@@ -145,8 +217,18 @@ main() {
   detect_platform
   determine_install_dir
 
+  if [[ "${RESTORE:-}" == 1 ]]; then
+    restore_previous
+    return
+  fi
+
   if [[ -n "${NATIVE_RUN:-}" ]]; then
     install_native
+    return
+  fi
+
+  if [[ "${NATIVE:-}" == 1 ]]; then
+    install_native_release
     return
   fi
 

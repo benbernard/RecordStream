@@ -153,7 +153,7 @@ The TS and new CLI columns name the comparisons that differed from Perl. A dash 
 | `global help with argument` | stdout | — | rust |  |
 | `global --help` | stdout | — | rust |  |
 | `global -h` | stdout | — | rust |  |
-| `global --version` | stdout | — | rust |  |
+| `global --version` | stdout | stdout | rust | Names the native build where Perl prints (fatpacked) |
 | `global -l` | stdout | — | rust |  |
 | `global --list-commands` | stdout, stderr, exit | — | rust |  |
 | `help` | stdout, exit | — | rust |  |

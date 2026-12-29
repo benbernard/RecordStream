@@ -42,11 +42,7 @@ def invoke(cmd, case):
     if case.artifact:
         case.artifact.unlink(missing_ok=True)
     env = NATIVE_ENV if cmd == NATIVE else None
-    if cmd != NATIVE and case.args and case.args[0] in {"fromarrow","toarrow"}:
-        env = dict(os.environ, RECS_NATIVE=str(Path(NATIVE[0]).resolve()))
-        env.pop("RECS_TRACE_BACKEND", None)
-    prefix = ["--ts"] if cmd == NATIVE and case.namespace else []
-    if cmd != NATIVE and case.args and case.args[0] in {"fromparquet","toparquet"}:
+    if cmd != NATIVE and case.args and case.args[0] in {"fromarrow","toarrow","fromparquet","toparquet"}:
         env = dict(os.environ, RECS_NATIVE=str(Path(NATIVE[0]).resolve()))
         env.pop("RECS_TRACE_BACKEND", None)
     prefix = ["--ts"] if cmd == NATIVE and case.namespace else []
@@ -64,9 +60,7 @@ def invoke(cmd, case):
         elif case.args[0] == "toindex":
             with sqlite3.connect(case.artifact) as db:
                 data += repr(db.execute("select kind,key,record from records order by kind,key").fetchall()).encode()
-        elif case.args[0] == "toarrow":
-            data += case.artifact.read_bytes()
-        elif case.args[0] == "toparquet":
+        elif case.args[0] in ("toarrow", "toparquet"):
             data += case.artifact.read_bytes()
         elif case.args[0] == "todb" or (case.args[0] == "chain" and "recs-todb" in case.args):
             with sqlite3.connect(case.artifact) as db:
@@ -165,7 +159,6 @@ def data_cases(tmp):
     yield Case("read arrow projection", ["fromarrow", "-k", "id", str(source)])
     yield Case("write arrow", ["toarrow", "--replace", str(tmp / "out.arrow")],
                records, artifact=tmp / "out.arrow")
-    # The Perl and TS entry points share the native file codec.
     source = tmp / "sample.parquet"
     records = b'{"id":7,"ms":1.5}\n'
     sp.run(NATIVE + ["toparquet", "--replace", str(source)], input=records, check=True)
@@ -679,6 +672,15 @@ def check(case):
         expected = (b"", "diagnostic", 25)
         if perl != expected:
             reason = "Date::Manip failure inherits errno 2 or 25. Native consistently exits 25."
+    elif case.name == "global --version":
+        # Perl names its packaging after the version number. The native
+        # executable names its own build. Require the same leading number.
+        number = re.fullmatch(rb"(recs/[0-9.]+) \(fatpacked\)\n", perl[0])
+        assert number and perl[1:] == ("silent", 0), perl
+        build = rb" \(native, (commit [0-9a-f]{7,12}|local build)\)\n"
+        if re.fullmatch(re.escape(number[1]) + build, native[0]):
+            expected = (native[0], *perl[1:])
+            reason = "Names the native build where Perl prints (fatpacked)"
     elif case.name == "offline packet payload":
         expected = (perl[0].decode("latin1").encode(), *perl[1:])
         reason = "Encode packet payload octets as Unicode U+0000 to U+00FF"

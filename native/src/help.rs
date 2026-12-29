@@ -58,6 +58,26 @@ fn render(key: &str, width: usize) -> io::Result<Option<(i32, String)>> {
     }
     Ok(Some((*status, out)))
 }
+/// Perl's version number followed by what this executable is. Perl prints
+/// its packaging there, such as `(fatpacked)`. CI records the built commit.
+pub fn version() -> String {
+    let number = include_str!("../version.txt")
+        .split_whitespace()
+        .next()
+        .unwrap_or("recs");
+    let commit: String = option_env!("RECS_COMMIT")
+        .unwrap_or_default()
+        .chars()
+        .filter(char::is_ascii_hexdigit)
+        .take(12)
+        .collect();
+    if commit.is_empty() {
+        format!("{number} (native, local build)\n")
+    } else {
+        format!("{number} (native, commit {commit})\n")
+    }
+}
+
 pub fn show(args: &[String]) -> io::Result<Option<i32>> {
     let command = args[0].as_str();
     if !(matches!(
@@ -81,7 +101,7 @@ pub fn show(args: &[String]) -> io::Result<Option<i32>> {
     }
     if args.len() == 1 {
         if command == "--version" {
-            io::stdout().write_all(include_bytes!("../version.txt"))?;
+            io::stdout().write_all(version().as_bytes())?;
             return Ok(Some(0));
         }
         if matches!(command, "-l" | "--list-commands") {

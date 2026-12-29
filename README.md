@@ -38,7 +38,14 @@ INSTALL_DIR=~/bin curl -fsSL https://raw.githubusercontent.com/benbernard/Record
 
 # Specific version
 VERSION=v1.0.0 curl -fsSL https://raw.githubusercontent.com/benbernard/RecordStream/master/install.sh | bash
+
+# Opt into the native Rust recs (keeps an existing recs as recs.previous)
+curl -fsSL https://raw.githubusercontent.com/benbernard/RecordStream/master/install.sh | NATIVE=1 bash
 ```
+
+On Windows x64, PowerShell installs the native recs with
+`irm https://raw.githubusercontent.com/benbernard/RecordStream/master/install.ps1 | iex`.
+See [installing the native recs](docs/native/README.md#installing-the-native-recs).
 
 ### Auto-update
 

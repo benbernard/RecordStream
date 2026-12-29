@@ -96,7 +96,9 @@ def main():
         results.append(dict(source=BASE+"Operation/fromps.t",case="MockTable and UID converter",
                             command="fromps",unit=name,error="" if passed else "mock table failed"))
         source='recs-fatpack'
-        check(source,'fatpacked version reports fatpacked',['--version'],patterns=[('fatpacked',True)])
+        # The native executable names its own build after Perl's version number.
+        check(source,'fatpacked version reports fatpacked',['--version'],
+              patterns=[(r'\Arecs/[0-9.]+ \(native, (commit [0-9a-f]{7,12}|local build)\)\n\Z',True),('fatpacked',False)])
         check(source,'CSV json matches',['fromcsv'],'foo,bar,baz\n',records=[{'0':'foo','1':'bar','2':'baz'}])
         ops=(ROOT/'perl/lib/App/RecordStream/Operation').glob('*.pm')
         check(source,'-l outputs all the core ops',['-l'],patterns=[(f'(?m)^{x.stem}$',True) for x in ops])
