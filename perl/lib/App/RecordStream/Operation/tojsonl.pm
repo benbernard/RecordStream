@@ -21,12 +21,14 @@ sub init {
   die "Expected a directory and valid options\n" unless @$args == 1 && length $args->[0]
     && $self->{rows} =~ /\A[0-9]+\z/ && $self->{rows} > 0 && $self->{rows} <= 2147483647
     && (!defined($self->{id}) || $self->{id} =~ /\A[0-9A-Za-z._-]{1,128}\z/);
-  my $dir = $self->{dir} = shift @$args;
+  my $dir = shift @$args;
+  $dir =~ s{/+\z}{} unless $dir =~ m{\A/+\z};
+  $self->{dir} = $dir;
   make_path($dir);
   die "Expected a real directory\n" if -l $dir || !-d $dir;
   sysopen(my $lock, "$dir/.recs-lock", O_CREAT|O_EXCL|O_WRONLY) or die "Cannot acquire batch lock: $!\n";
   $self->{locked} = 1;
-  $self->{json} = JSON::PP->new->utf8;
+  $self->{json} = JSON::PP->new->utf8->max_depth(127);
   $self->{sha} = Digest::SHA->new(256);
   $self->{manifest} = {version => 1, batches => []};
   $self->{shards} = [];
@@ -65,6 +67,7 @@ sub close_shard {
 sub accept_line {
   my ($self, $line) = @_;
   $line =~ s/\r\z//;
+  die "Invalid JSON whitespace\n" if $line =~ /[\x00-\x08\x0b\x0c\x0e-\x1f]/;
   die "Expected a JSON object\n" unless ref($self->{json}->decode($line)) eq 'HASH';
   $line .= "\n";
   $self->{sha}->add($line);
@@ -72,7 +75,7 @@ sub accept_line {
   if ($self->{count}++ % $self->{rows} == 0) {
     $self->close_shard();
     my $name = sprintf('%04d.jsonl', ++$self->{index}) . ($self->{gzip} ? '.gz' : '');
-    sysopen(my $fh, "$self->{dir}/$name", O_CREAT|O_EXCL|O_WRONLY) or die "$name: $!\n";
+    sysopen(my $fh, "$self->{dir}/$name", O_CREAT|O_EXCL|O_WRONLY, 0600) or die "$name: $!\n";
     push @{$self->{shards}}, {name => $name, rows => 0};
     $self->{fh} = $fh;
     binmode $fh;

@@ -40,7 +40,11 @@ def exercise(engine, d):
         write(other, d, "--batch-id", "day7", "--gzip", raw=normalized)
         assert snapshot(d) == before
     write(engine, d, "--batch-id", "day7", raw=b"{}\n", fail=True)
-    for bad in [b"bad", b"[]", b"\n", b'{"x":"\xff"}']:
+    if os.name == "posix":
+        assert all(f.stat().st_mode & 0o077 == 0 for f in d.iterdir())
+    for other in engines:
+        write(other, d, "--batch-id", "day7", raw=normalized[:-1] + b"\r")
+    for bad in [b"\f{}", br'{"a":"\ud800"}', b'{"a":' + b'[' * 127 + b']' * 127 + b'}', b"bad", b"[]", b"\n", b'{"x":"\xff"}']:
         write(engine, d, "--rows", "1", raw=normalized + bad, fail=True)
         assert snapshot(d) == before, (engine, list(d.iterdir()))
     for name in [".recs-lock", "0003.jsonl"]:
@@ -65,5 +69,16 @@ def exercise(engine, d):
 
 for engine in engines:
     with tempfile.TemporaryDirectory() as temp:
+        real = Path(temp) / "real"
+        real.mkdir()
+        link = Path(temp) / "link"
+        link.symlink_to(real)
+        write(engine, str(link) + "/", fail=True)
+        assert not list(real.iterdir())
+        if engine[0] != "perl":
+            name = "recs-tojsonl" if engine == [native] else "tojsonl"
+            for command in [["chain", name], ["multiplex", "-k", "i", "--", name]]:
+                result = subprocess.run([*engine, *command, real], input=data, capture_output=True, timeout=15)
+                assert result.returncode and not list(real.iterdir()), (engine, command, result)
         exercise(engine, Path(temp) / "out")
         print("Passed", *engine)

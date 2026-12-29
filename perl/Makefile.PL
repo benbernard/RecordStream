@@ -53,6 +53,7 @@ my %WriteMakefileArgs = (
     "bin/recs-tognuplot",
     "bin/recs-tohtml",
     "bin/recs-topn",
+    "bin/recs-tojsonl",
     "bin/recs-toprettyprint",
     "bin/recs-toptable",
     "bin/recs-totable",

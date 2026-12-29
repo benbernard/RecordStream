@@ -1,3 +1,4 @@
+import { expectedCommands } from "./commands.ts";
 import { describe, test, expect } from "bun:test";
 import {
   loadAllDocs,
@@ -8,9 +9,9 @@ import {
 import type { CommandDoc } from "../../src/types/CommandDoc.ts";
 
 describe("loadAllDocs", () => {
-  test("loads documentation for all 45 operations", async () => {
+  test("loads documentation for all registered operations", async () => {
     const docs = await loadAllDocs();
-    expect(docs.length).toBe(45);
+    expect(docs.map(d => d.name).sort()).toEqual([...expectedCommands].sort());
   });
 
   test("every doc has required fields", async () => {

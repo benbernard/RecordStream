@@ -15,7 +15,11 @@ recs tojsonl --batch-id day7 --gzip events/
 ```
 
 Read one UTF-8 JSON object per physical line from stdin. Store the original
-bytes, normalizing CRLF and a missing final newline to LF. Preserve key
+bytes, normalizing CRLF, a final bare CR and a missing final newline to LF.
+Use the command directly on stdin. In TypeScript and native recs use a shell
+pipe to feed this sink, since chain and multiplex cannot preserve raw bytes.
+Input must contain Unicode scalar values and at most 127 nested containers.
+Preserve key
 order and number spelling. Blank lines and invalid records fail. Print
 nothing on success. Row limits range from 1 to 2147483647. Batch IDs
 are 1–128 ASCII letters, digits, periods, underscores or hyphens and never
@@ -23,6 +27,8 @@ form paths. Empty input creates no shards. An explicitly named empty batch
 is committed so that its ID cannot later identify different data.
 
 The directory is local and dedicated to this writer. Use a trusted parent.
+On Unix both the manifest and shards are private to the writer (mode 0600
+subject to umask). The final directory must not be a symbolic link.
 New files are numbered from 0001, padding to at least four digits.
 `manifest.json` contains a version and an ordered list of batches. Each
 batch has a nullable id, the SHA-256 of the normalized uncompressed input

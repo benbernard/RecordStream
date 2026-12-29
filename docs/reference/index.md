@@ -61,6 +61,7 @@ These commands render records into human-readable or machine-readable formats.
 | [tognuplot](./tognuplot) | Create a graph of points from a record stream using GNU Plot |
 | [tohtml](./tohtml) | Prints out an HTML table for the records from input or from files. |
 | [tojsonarray](./tojsonarray) | Outputs the record stream as a single JSON array |
+| [tojsonl](./tojsonl) | Write rotated JSONL shards with a manifest |
 | [toprettyprint](./toprettyprint) | Pretty print records, one key to a line, with a line of dashes separating records |
 | [toptable](./toptable) | Creates a multi-dimensional pivot table with any number of x and y axes |
 | [totable](./totable) | Pretty prints a table of records to the screen |

@@ -52,7 +52,23 @@ async function* lines(): AsyncGenerator<Buffer> {
     }
     if (start < bytes.length) pending.push(bytes.subarray(start));
   }
-  if (pending.length) yield Buffer.concat(pending);
+  if (pending.length) {
+    const line = Buffer.concat(pending);
+    yield line.at(-1) === 13 ? line.subarray(0, -1) : line;
+  }
+}
+
+// Keep the same nesting limit as serde_json, and reject escaped lone
+// surrogates which JSON.parse otherwise accepts as JavaScript strings.
+function validate(value: unknown, depth = 0): void {
+  if (typeof value === "string" && /[\ud800-\udfff]/u.test(value)) throw new Error("Invalid Unicode");
+  if (value && typeof value === "object") {
+    if (depth >= 127) throw new Error("JSON record too deep");
+    for (const [key, child] of Object.entries(value)) {
+      validate(key, depth + 1);
+      validate(child, depth + 1);
+    }
+  }
 }
 
 export class ToJsonl extends Operation {
@@ -78,7 +94,7 @@ export class ToJsonl extends Operation {
       } },
     ]);
     if (paths.length !== 1 || !paths[0]) throw new Error("Expected one output directory");
-    this.dir = paths[0];
+    this.dir = paths[0].replace(/\/+$/, "") || "/";
   }
 
   override async finish(): Promise<void> {
@@ -105,13 +121,14 @@ export class ToJsonl extends Operation {
       for await (const line of lines()) {
         const value: unknown = JSON.parse(decoder.decode(line));
         if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected a JSON object");
+        validate(value);
         hash.update(line).update("\n");
         if (previous) continue;
         if (!writer || shards.at(-1)!.rows === this.rows) {
           await close();
           const name = String(++index).padStart(4, "0") + (this.gzip ? ".jsonl.gz" : ".jsonl");
           const path = join(dir, name);
-          const fd = openSync(path, "wx");
+          const fd = openSync(path, "wx", 0o600);
           pending.push(path);
           shards.push({ name, rows: 0 });
           writer = new PassThrough();

@@ -85,6 +85,9 @@ pub fn run(args: &[String]) -> io::Result<i32> {
         }
     }
     let dir = dir.ok_or_else(usage)?;
+    // A trailing separator makes lstat follow the final symlink on Unix.
+    let normalized: PathBuf = dir.components().collect();
+    let dir = &normalized;
     fs::create_dir_all(dir)?;
     if !fs::symlink_metadata(dir)?.is_dir() {
         return Err(io::Error::other("expected a real directory"));
@@ -145,9 +148,9 @@ pub fn run(args: &[String]) -> io::Result<i32> {
         }
         if line.last() == Some(&b'\n') {
             line.pop();
-            if line.last() == Some(&b'\r') {
-                line.pop();
-            }
+        }
+        if line.last() == Some(&b'\r') {
+            line.pop();
         }
         if !serde_json::from_slice::<Value>(&line).is_ok_and(|v| v.is_object()) {
             return Err(io::Error::other(format!(
@@ -165,7 +168,14 @@ pub fn run(args: &[String]) -> io::Result<i32> {
                 index += 1;
                 let name = format!("{index:04}.jsonl{}", if gzip { ".gz" } else { "" });
                 let file = dir.join(&name);
-                let writer = BufWriter::new(File::create_new(&file)?);
+                let mut options = File::options();
+                options.write(true).create_new(true);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    options.mode(0o600);
+                }
+                let writer = BufWriter::new(options.open(&file)?);
                 pending.shards.push(file);
                 output = Some(if gzip {
                     Output::Gzip(GzEncoder::new(writer, Compression::default()))
