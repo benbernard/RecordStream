@@ -538,6 +538,17 @@ def xs_result(case, perl):
     return None
 
 
+def ordered_tied_alias(case, data):
+    # JSON::XS iterates a tied hash in Perl hash order even with canonical
+    # encoding. In these fixtures only hh is tied and has multiple keys.
+    # Compare the original bytes of all members, including number spelling.
+    if (os.environ.get("RECS_JSON_BACKEND") == "JSONXS" and
+            case.name.startswith("review replay review forty four shared field ")):
+        return re.sub(rb'"hh":\{("[qwx]":[0-9]+(?:,"[qwx]":[0-9]+){1,2})\}',
+                      lambda m: b'"hh":{' + b','.join(sorted(m[1].split(b','))) + b'}', data)
+    return data
+
+
 def check(case):
     perl, ts, native = (invoke(c, case) for c in [PERL, TS, NATIVE])
     if case.name == "Linux stable process fields":
@@ -651,6 +662,11 @@ def check(case):
         if ordered != perl[0]:
             expected = (ordered, *perl[1:])
             reason = "JSON::XS tied hash enumeration order in annotate"
+    if case.group == "fuzz" and expected == perl and perl[0] != native[0]:
+        ordered = ordered_tied_alias(case, perl[0])
+        if ordered != perl[0]:
+            expected = (ordered, *perl[1:])
+            reason = "JSON::XS tied hash enumeration order in a chain"
     if expected != native:
         first = next((i for i, (a, b) in enumerate(zip(expected[0], native[0])) if a != b),
                      min(len(expected[0]), len(native[0])))
