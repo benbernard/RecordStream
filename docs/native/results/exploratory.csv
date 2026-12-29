@@ -16480,3 +16480,172 @@ id,command,at_review,replay,classification,reason
 43/kc/9,chain,out,match,fixed,matches on replay
 43/kc/10,chain,out,match,fixed,matches on replay
 43/kc/19,chain,out,match,fixed,matches on replay
+44/a/1,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/a/2,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/a/3,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/a/4,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/a/5,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/a/6,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/a/7,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/a/8,chain,out,match,fixed,matches on replay
+44/a/11,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/a/14,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/a/22,eval,out,out,intended,same output except process addresses in reference labels
+44/a/26,chain,out,match,fixed,matches on replay
+44/a/27,chain,out,match,fixed,matches on replay
+44/a/31,chain,out,match,fixed,matches on replay
+44/a/32,chain,out,match,fixed,matches on replay
+44/a/34,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/a/35,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/a/36,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/a/37,chain,out,match,fixed,matches on replay
+44/a/40,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/a/42,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/a/43,xform,out,out,intended,keep a floating-point input type after arithmetic on an integral float
+44/a/47,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/a/49,chain,out+err,out+err,open bug,show-chain did not report the Perl diagnostic before a shell stage
+44/b/1,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/b/3,chain,out,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/b/7,chain,out,out,intended,same output except process addresses in reference labels
+44/b/16,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/b/17,chain,out,out,intended,same output except process addresses in reference labels
+44/b/18,chain,out,out,open bug,a maximum printed as 3 instead of 3.0
+44/b/20,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/b/23,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/b/30,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/b/38,chain,out,match,fixed,matches on replay
+44/b/39,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/b/43,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/b/47,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/b/49,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/b/54,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/b/59,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/b/71,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/b/73,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/b/75,chain,out,out,open bug,a missing parent stayed null instead of becoming an object with a null child after sort
+44/b/76,chain,out+err,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/b/81,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/b/89,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/c/1,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/c/3,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/c/6,collate,out,out,intended,"a and c both occurred four times, Perl selects either depending on the hash seed"
+44/c/8,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/c/17,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/c/18,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/c/28,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/c/30,collate,out,out,intended,Perl hash order determines unsorted field order
+44/c/32,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/c/34,collate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/c/42,decollate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/c/43,decollate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/c/44,decollate,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/d/1,fromcsv,out,out,intended,emit Unicode text as UTF-8
+44/d/2,fromcsv,out,out,intended,emit Unicode text as UTF-8
+44/d/3,fromcsv,out,out,intended,emit Unicode text as UTF-8
+44/d/4,fromcsv,out,out,intended,emit Unicode text as UTF-8
+44/d/5,fromcsv,out,out,intended,emit Unicode text as UTF-8
+44/d/6,fromcsv,out,out,intended,emit Unicode text as UTF-8
+44/d/19,fromre,out,out,intended,"read and write characters as UTF-8, including text stored in SQLite"
+44/d/20,fromre,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/d/28,fromjsonarray,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/d/29,fromjsonarray,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/d/31,fromxml,out,out,intended,emit Unicode text as UTF-8
+44/d/33,fromxml,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/d/37,tocsv,out,out,intended,same output except process addresses in reference labels
+44/d/38,tocsv,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/d/39,tocsv,out,out,intended,Perl hash order determines unsorted field order
+44/d/40,totable,out,out,intended,"read and write characters as UTF-8, including text stored in SQLite"
+44/d/43,totable,out,out,intended,"read and write characters as UTF-8, including text stored in SQLite"
+44/d/44,tohtml,out,out,intended,same output except process addresses in reference labels
+44/d/45,tohtml,out,out,intended,same output except process addresses in reference labels
+44/d/53,toptable,err,err,open bug,missing numeric warning on a toptable sort involving ALL
+44/d/64,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/d/69,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/d/71,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/d/74,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/d/75,flatten,out+rc,out+rc,open bug,non-integral flatten depth prints usage with status 1 instead of file warnings with status 0
+44/e/3,xform,out,out,intended,same output except process addresses in reference labels
+44/e/8,xform,out,out,intended,same output except process addresses in reference labels
+44/e/16,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/e/33,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/e/38,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/e/40,xform,out+err,out+err,intended,"read and write characters as UTF-8, including text stored in SQLite"
+44/e/42,xform,out,out,intended,"read and write characters as UTF-8, including text stored in SQLite"
+44/e/44,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/e/51,assert,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/e/65,xform,out,out,intended,reference addresses and arithmetic on them vary by process
+44/e/66,xform,out,out,intended,reference addresses and arithmetic on them vary by process
+44/e/72,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/e/74,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/e/76,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/f/1,xform,out+rc+err,out+rc+err,intended,"stop on malformed UTF-8 with status 2, including the failing shell stage"
+44/f/2,sort,out+rc+err,out+rc+err,intended,"stop on malformed UTF-8 with status 2, including the failing shell stage"
+44/f/3,grep,out+rc+err,out+rc+err,intended,"stop on malformed UTF-8 with status 2, including the failing shell stage"
+44/f/4,tojsonarray,out+rc+err,out+rc+err,intended,"stop on malformed UTF-8 with status 2, including the failing shell stage"
+44/f/5,topn,rc+err,rc+err,intended,"stop on malformed UTF-8 with status 2, including the failing shell stage"
+44/f/6,collate,rc,rc,intended,"stop on malformed UTF-8 with status 2, including the failing shell stage"
+44/f/7,fromcsv,out+rc+err,out+rc+err,intended,"stop on malformed UTF-8 with status 2, including the failing shell stage"
+44/f/8,fromsplit,out+rc+err,out+rc+err,intended,"stop on malformed UTF-8 with status 2, including the failing shell stage"
+44/f/9,totable,out+rc+err,out+rc+err,intended,"stop on malformed UTF-8 with status 2, including the failing shell stage"
+44/f/10,chain,out+rc+err,out+rc+err,intended,"stop on malformed UTF-8 with status 2, including the failing shell stage"
+44/f/11,SH,out+err,out+err,intended,"stop on malformed UTF-8 with status 2, including the failing shell stage"
+44/f/12,SH,out+err+files,out+err+files,intended,"stop on malformed UTF-8 with status 2, including the failing shell stage"
+44/f/15,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/f/16,SH,out+files,out+files,intended,"read and write characters as UTF-8, including text stored in SQLite"
+44/f/17,SH,out+files,out+files,intended,"read and write characters as UTF-8, including text stored in SQLite"
+44/f/18,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/f/19,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/f/20,SH,files,files,intended,"read and write characters as UTF-8, including text stored in SQLite"
+44/f/22,multiplex,out+rc,out+rc,open bug,bad aggregator passed to multiplex prints usage with status 1 instead of 2
+44/f/27,multiplex,out,out,open bug,overlapping multiplex windows do not share edits made by delta
+44/f/30,SH,out,out,intended,"shell reader closes early, identical data but exit depends on SIGPIPE timing"
+44/f/32,xform,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/f/33,sort,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/g/8,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/g/15,chain,out+rc+err,match,fixed,matches on replay
+44/g/17,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/g/21,chain,out,match,fixed,matches on replay
+44/g/24,chain,out,match,fixed,matches on replay
+44/ka/1,chain,out,match,fixed,matches on replay
+44/ka/5,chain,out,match,fixed,matches on replay
+44/ka/7,chain,out,match,fixed,matches on replay
+44/ka/8,chain,out,match,fixed,matches on replay
+44/ka/11,chain,out,match,fixed,matches on replay
+44/ka/14,chain,out,match,fixed,matches on replay
+44/ka/15,chain,out,match,fixed,matches on replay
+44/ka/17,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/ka/18,chain,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/ka/21,chain,out+rc+err,match,fixed,matches on replay
+44/ka/29,SH,errtext,errtext,open bug,"same diagnostic presence but stderr text, location or repetition differs"
+44/ka/30,SH,out,out,intended,Perl hash order determines unsorted field order
+44/ka/31,SH,out,out,intended,Perl hash order determines unsorted field order
+44/kb/1,chain,out,match,fixed,matches on replay
+44/kb/3,chain,out,match,fixed,matches on replay
+44/kb/4,chain,out,match,fixed,matches on replay
+44/kb/5,chain,out,match,fixed,matches on replay
+44/kb/6,chain,out,match,fixed,matches on replay
+44/kb/8,chain,out,match,fixed,matches on replay
+44/kb/9,chain,out,match,fixed,matches on replay
+44/kb/10,chain,out,match,fixed,matches on replay
+44/kb/12,chain,out,match,fixed,matches on replay
+44/kb/13,chain,out+rc+err,match,fixed,matches on replay
+44/kb/14,chain,out+rc+err,match,fixed,matches on replay
+44/kb/15,chain,out+rc+err,match,fixed,matches on replay
+44/kb/20,SH,out,out,intended,"a and c both occurred four times, Perl selects either depending on the hash seed"
+44/kb/21,chain,out,match,fixed,matches on replay
+44/kb/22,chain,out,match,fixed,matches on replay
+44/kb/23,chain,out,match,fixed,matches on replay
+44/kc/1,SH,out,out,intended,"a and c both occurred four times, Perl selects either depending on the hash seed"
+44/kc/2,chain,out,match,fixed,matches on replay
+44/kc/4,chain,out,match,fixed,matches on replay
+44/kc/9,chain,out,match,fixed,matches on replay
+44/kc/10,chain,out,match,fixed,matches on replay
+44/kc/11,chain,out,match,fixed,matches on replay
+44/kc/15,chain,out,match,fixed,matches on replay
+44/kc/16,chain,out,match,fixed,matches on replay
+44/kc/17,chain,out,match,fixed,matches on replay
+44/kc/18,chain,out,match,fixed,matches on replay
+44/kc/19,chain,out,match,fixed,matches on replay
+44/kd/1,SH,out,out,intended,"a and c both occurred four times, Perl selects either depending on the hash seed"
+44/kd/3,chain,out,match,fixed,matches on replay
+44/kd/6,chain,out,match,fixed,matches on replay

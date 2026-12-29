@@ -2208,6 +2208,71 @@ The eleven malformed UTF-8 probes stopped the native reader with status
 count returned 2 instead of Perl's 4. Without `pipefail` the pipeline
 returned 0.
 
+### Forty-fourth independent review
+
+A new reviewer tested
+[8c1d696](https://github.com/benbernard/RecordStream/tree/8c1d696e52ec6cdc3ecb63b52b766990e9476681)
+(SHA-256 `8db10010e334d29408da7397eeb7e0162d4c553e8e01ee5e9ac8ddc3de7c12b4`,
+generator seed 71440923) with 399 initial cases and 80 follow-ups.
+The reviewer had the prior report and five recent commit subjects, and
+used black-box probes. All 479 native traces reported Rust, including
+254 with a Perl snippet interpreter. Perl and native differed on output,
+files or status in 100 cases and on stderr alone in 69. TypeScript
+differed from Perl in 416, including diagnostics. Both native and Perl
+failed on 69 inputs, including 24 with quoting mistakes. Those failures
+provide little evidence about valid invocations.
+
+The reviewer reported **one high and three medium findings**. All four
+involved connected stages in `chain`.
+
+* In 12 cases a `substream` predicate editing a nested field after
+  `annotate` could replace the entire object with one from an earlier
+  record. This changed a downstream sum. The interpreter now sees
+  the tied record itself. The end predicate runs after downstream
+  consumers receive the current row.
+* Fifteen cases exposed two names for the same nested value. Perl
+  copies plain hashes and arrays independently when it ties the first
+  member of a group. Later members retain their aliases. The native
+  stages now distinguish the two and track nested writes through
+  shallow copies such as `decollate`. Where Perl code stores through
+  two paths to one array slot, replay follows that interpreter's
+  hash iteration order. Changing the hash seed changed which value won.
+* Five cases created cyclic Perl references, including storing
+  `$A->[0]` on an annotated record with `xform -A 1`. A private
+  handle now carries the back reference between stages. A later
+  stage can remove it or count rows without serializing the cycle.
+  Public JSON still cannot represent a cycle.
+* Three cases mutated a nested `first` or `last` result from
+  `collate --incremental`. The next emission now sees the edit.
+  A new non-null sample supersedes the previous `last` value.
+
+On [6e0119f](https://github.com/benbernard/RecordStream/tree/6e0119f967b9caa3d4bc111a3807e6cb32ba4a21)
+all 35 examples matched on bytes, diagnostics, files and status. The
+differential suite gained 21 focused cases. On JSON::XS, six produced
+the same values in a different key order inside a tied `hh` object.
+The test records that exception and checks the bytes of each member,
+the surrounding output, stderr class and exit status separately.
+
+Of 169 disagreements, **45 matched exactly, 47 were intended differences
+and 77 remain open**. Seventy concern warning text, location or repetition.
+One numeric warning was missing on a table sort. A maximum printed as
+`3` instead of `3.0`, a missing parent stayed null instead of becoming
+an object with a null child after sorting, and an overlapping
+`multiplex` window missed the previous window's `delta` edit. Invalid
+`flatten` depth and a bad aggregator under `multiplex` each gave a
+different status. The `--show-chain` shell diagnostic still differed.
+The intended differences cover Unicode, malformed input, numeric
+representation after arithmetic, reference addresses, hash order and
+a closed pipe's timing-dependent exit status.
+
+The reviewer saw the same winning mode on 14 short hash seeds. A
+follow-up on the same input used a full 32-byte Perl hash seed.
+Repeating byte 00 selected `a` and repeating byte 02 selected `c`.
+The counts were four each, so the tied winner is an intentional
+hash-order exception. Twelve malformed UTF-8 examples returned 2
+from the reader, including two shell examples that exposed the stage
+status separately from the final command.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -2224,9 +2289,9 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Reviews ten through forty-three were replayed on `a4bb344`, `101edf1`,
+Reviews ten through forty-four were replayed on `a4bb344`, `101edf1`,
 `72326c7`, `a592fda`, `78bd2a7`, `33aa15a`, `c30d2a6`, `a0248a8`, `14fec1b`,
-`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5`, `aedd513`, `0cfb7eb`, `34f135c`, `aa6fd4d`, `8376d97`, `732465a`, `001f91f`, `35a9749`, `f564133`, `b9e0c60` and `8c1d696` respectively.
+`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5`, `aedd513`, `0cfb7eb`, `34f135c`, `aa6fd4d`, `8376d97`, `732465a`, `001f91f`, `35a9749`, `f564133`, `b9e0c60`, `8c1d696` and `6e0119f` respectively.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -2276,6 +2341,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 41 | 59 | 37 | 96 |
 | 42 | 45 | 41 | 93 |
 | 43 | 34 | 34 | 49 |
+| 44 | 45 | 47 | 77 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes
