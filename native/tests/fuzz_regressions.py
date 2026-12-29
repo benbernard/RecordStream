@@ -92,6 +92,9 @@ def cases(Case):
     yield case(["multiplex", "-k", "x", "recs-tojsonarray"], grouped, "multiplex arrays")
     yield case(["decollate", "--dldeaggregator", "unarray(<<$r->{l}>>,'x')"], grouped, "deaggregation snippet")
     yield case(["flatten", "-1", "h", "-k", "!.!rr"], '{"a":1,"h":{"x":{"y":{"z":3}}}}\n', "sequential flatten groups")
+    for table in ("totable", "tohtml"):
+        yield case([table, "-k", "h/a,x"], '{"x":1}\n{"x":2,"h":{"a":1}}\n', table + " late nested key")
+    yield case(["fromcsv", "--header"], 'x,y\na,"b"\nc,"d"', "quoted field at physical EOF")
     yield case(["fromjsonarray"], '[1,"k",null,{"x":1}]', "mixed array entries")
     yield case(["decollate", "-d", "unarray,l,x:unhash,x,k"], '{"l":[1]}\n', "nested error")
     yield case(["sort", "-k", "a=n,b=n"], '{"a":2}\n{"a":1}\n{"a":1,"b":3}\n', "lazy comparator")

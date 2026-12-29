@@ -50,6 +50,8 @@ pub fn resume(
         // Text::CSV_XS needs a record terminator after a closing
         // quote. Keep an unterminated physical line distinct from LF.
         let unterminated = args[0] == "fromcsv"
+            && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default()
+            && !*crate::value::PURE
             && !eof
             && !line.ends_with(b"\n")
             && (line.ends_with(b"\r")
