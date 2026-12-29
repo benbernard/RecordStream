@@ -5,6 +5,9 @@ use Scalar::Util qw(reftype);
 use utf8;
 no strict;
 no warnings;
+# Compile domain callbacks outside the lexical scope of the protocol and
+# compiler variables. The user's captures can have any of those names.
+sub compile_domain_source { eval $_[0] }
 binmode STDIN, ':raw';
 binmode STDOUT, ':raw';
 $|=1;
@@ -418,6 +421,7 @@ sub compile_snippet {
     }
     # A domain expression has no database record. A lexical $d here
     # would hide an explicitly captured variable of the same name.
+    $bindings='my ($r)=@_;' if $mode eq 'aggregate';
     my $src='sub { '.$bindings.($mode eq 'aggregate' ? '' : ' my $d=$r; ').
             ($mode eq "join" ? 'my $i=$_[5]; $r=undef;' : "").
             ($mode eq "aggregate" ? 'local ($a,$b)=@_[6,7];' : "").
@@ -447,7 +451,7 @@ sub compile_snippet {
         $src="no utf8; $src";
         utf8::encode($src);
     }
-    my $fn=eval $src;
+    my $fn=$mode eq 'aggregate' ? compile_domain_source($src) : eval $src;
     if ($@) {
         my $error=$@;
         send_result({error=>"Compilation error: $error"});
@@ -514,7 +518,7 @@ while(1){
         next;
     }
     if(exists $q->{initialize} && $mode eq 'aggregate'){
-        eval $q->{initialize};
+        compile_domain_source($q->{initialize});
         die $@ if $@;
         send_result({});
         next;

@@ -1163,6 +1163,24 @@ def cases(Case, tmp):
     ]):
         yield case(["collate", "-A", "r="+code], '{"n":3}\n{"n":5}\n{"n":1}\n',
                    f"review twenty seven operand bindings {i}")
+    for i, code in enumerate([
+        *(f'my ${key}=4; sum(<<{key}|{{{{n}}}}*${key}>>)'
+          for key in ("code", "line", "args", "filename", "A", "B", "init", "mode")),
+        'my $code=4; ii_agg(<<0>>,<<code|$a+$code>>)',
+        'my $agg; foreach my $w (1..3) { $agg=sum(<<w|{{n}}*$w>>) } $agg',
+        'my $x; if(1) { my $w=2; $x=sum(<<w|{{n}}*$w>>) } $x',
+        'my $i=0; my $s; while($i<2){ $i++; $s=sum(<<i|{{n}}*$i>>) } $s',
+        'BEGIN { $w=3 } sum(<<w|{{n}}*$w>>)',
+        'for_field(qr/^n/,<<xform(sum($f),snip(q($r*2)))>>)',
+        'for_field(qr/^n/,<<subset_agg(snip(q({{g}}==1)),sum($f))>>)',
+        "for_field(qr/^n/,'xform(max($f),q($r+1))')",
+        "for_field(qr/^n/,'ii_agg(q(0),q($a+1))')",
+        "xform(sum('n'),snip(q($r*2)))",
+    ]):
+        yield case(["collate", "-A", "r="+code], '{"n":3,"g":1}\n{"n":5,"g":2}\n{"n":1,"g":1}\n',
+                   f"review twenty seven setup scope {i}")
+    yield case(["decollate", "-D", 'my ($a,$b)=("-",1); _split(<<a,b|{{k}}.$a.$b>>,$a,"v")'],
+               '{"k":"p-q"}\n', "review twenty seven captured delimiter")
     for i, (pattern, data) in enumerate([("(a", "a\n"), ("(a", ""), ("", "x\n0\n")]):
         yield case(["fromre", pattern], data, f"review twenty one fromre {i}")
     for i, data in enumerate(['a,""', 'a, """"', 'a,"""', 'a","', 'a""', 'a",x', 'a",x\n']):

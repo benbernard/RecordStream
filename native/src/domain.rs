@@ -204,6 +204,7 @@ pub fn expression(body: &str) -> Option<Cow<'_, str>> {
         .unwrap()
     });
     if DEFERRED.is_match(&syntax)
+        || (syntax.contains("q(") && (syntax.contains("snip(") || syntax.starts_with("xform(")))
         || literal(&syntax, 0)
         || syntax.starts_with("type_")
         || syntax.contains(" #")
@@ -280,8 +281,9 @@ pub(crate) fn window(body: &str) -> Option<usize> {
 // in the plan instead of rendering their source with unresolved variables.
 pub(crate) fn deferred_plan(body: &str) -> Option<String> {
     static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<<(.+?)>>").unwrap());
+    let block = body.starts_with("BEGIN");
     if !body.contains("<<")
-        || !body.contains(';')
+        || (!block && !body.contains(';'))
         || ["for_field", "subset_agg", "xform(", "snip("]
             .iter()
             .any(|s| body.contains(s))
@@ -292,7 +294,14 @@ pub(crate) fn deferred_plan(body: &str) -> Option<String> {
     // scalar parameters and aggregate factories returned by Perl code.
     let setup = crate::collate::split_terms(body, ';');
     let result = setup.last()?.trim();
-    if !result.starts_with(['$', '{'])
+    static CONTROL: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^(?:for|foreach|while|until|if|unless|do)\b").unwrap());
+    if !block
+        && !CONTROL.is_match(result)
+        && !result.starts_with(['$', '{'])
+        && !["_split(", "unarray(", "unhash("]
+            .iter()
+            .any(|op| result.starts_with(op))
         && !body.starts_with("$::")
         && !body.contains("sub ")
         && !body.contains("sub{")

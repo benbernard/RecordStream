@@ -667,7 +667,12 @@ fn decollate(args: &[String]) -> Option<Operation> {
             } else {
                 s
             };
-            let factory = if perl && crate::domain::has_valuation(s) {
+            // Resolve the delimiter and destination in the same setup
+            // scope as the deferred input, including captured variables.
+            let plan = perl.then(|| crate::domain::deferred_plan(s)).flatten();
+            let factory = if let Some(source) = plan {
+                Some(crate::domain::FieldFactory::new(&source)?)
+            } else if perl && crate::domain::has_valuation(s) {
                 Some(crate::domain::FieldFactory::new(s)?)
             } else {
                 None

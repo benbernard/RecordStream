@@ -279,19 +279,24 @@ fn fold_phase<'a>(
     Some(code)
 }
 
+fn quoted_code(s: &str) -> bool {
+    (s.starts_with('"') && s.ends_with('"'))
+        || s.strip_prefix('q')
+            .is_some_and(|tail| tail.len() >= 2 && tail.as_bytes()[0].is_ascii_punctuation())
+}
 fn deferred_snippet(s: &str, js: bool) -> Option<std::borrow::Cow<'_, str>> {
     // snip(...) is the explicit constructor for a deferred
     // expression. A quoted Perl argument is evaluated once at
     // setup, including escapes for the fold variables.
     if !js {
-        if s.starts_with('"') && s.ends_with('"') {
+        if quoted_code(s) {
             return Some(crate::domain::interpolate(s)?.into());
         }
         if let Some(("snip", params)) = call(s, true) {
             let [arg] = params.as_slice() else {
                 return None;
             };
-            if arg.starts_with('"') && arg.ends_with('"') {
+            if quoted_code(arg) {
                 let code = crate::domain::interpolate(arg)?;
                 return Some(captured_body(&code).to_owned().into());
             }
@@ -312,17 +317,38 @@ fn unquoted_key(text: &str) -> bool {
     if !text.contains("{{") || text.contains("<<") {
         return false;
     }
+    // q(...) and q{...} can carry a key to a nested snippet. Match
+    // balanced delimiters, including the braces of the key itself.
     let mut quote = None;
     let mut escaped = false;
+    let mut paired = None;
     for (i, ch) in text.char_indices() {
         if escaped {
             escaped = false;
         } else if ch == '\\' {
             escaped = true;
+        } else if let Some((open, close, depth)) = paired {
+            paired = if ch == close && depth == 1 {
+                None
+            } else {
+                Some((
+                    open,
+                    close,
+                    depth + i32::from(ch == open) - i32::from(ch == close),
+                ))
+            };
         } else if quote == Some(ch) {
             quote = None;
         } else if quote.is_none() {
-            if matches!(ch, '\'' | '"') {
+            if text[..i].ends_with('q') && matches!(ch, '(' | '{' | '[' | '/' | '!') {
+                let close = match ch {
+                    '(' => ')',
+                    '{' => '}',
+                    '[' => ']',
+                    other => other,
+                };
+                paired = Some((ch, close, 1));
+            } else if matches!(ch, '\'' | '"') {
                 quote = Some(ch);
             } else if text[i..].starts_with("{{") {
                 return true;
@@ -687,6 +713,8 @@ impl Function {
                 || s.trim_start().starts_with("my ")
                 || s.trim_start().starts_with("our ")
                 || s.trim_start().starts_with("local ")
+                || s.trim_start().starts_with("use ")
+                || s.trim_start().starts_with("state ")
                 || s.trim_start().starts_with("($"))
         {
             let program = s.trim().trim_end_matches(';').trim_end();
@@ -863,7 +891,7 @@ impl Function {
                         // A preconstructed aggregate is not a factory.
                         return None;
                     };
-                    let child = if !js && body.contains("{{") {
+                    let child = if !js && unquoted_key(body) {
                         // There is no record until the factory returns an aggregate.
                         Child::NeedsRecord
                     } else if !js
