@@ -336,6 +336,28 @@ impl Worker {
         err.rewind()?;
         let mut bytes = Vec::new();
         err.take(8192).read_to_end(&mut bytes)?;
+        // Some native readers only know the line within a chunk. A JSON
+        // array can even be counted as an object with a warning. Check the
+        // actual records only after a diagnostic, before committing output.
+        let diagnostic = String::from_utf8_lossy(&bytes);
+        if cfg["external"] != true
+            && !command::is_reader(cfg)
+            && ["JSON", "UTF-8", "invalid record", "Odd number of elements"]
+                .iter()
+                .any(|msg| diagnostic.contains(msg))
+        {
+            let reads_source = files.is_empty()
+                || files.iter().any(|f| f == "-")
+                || (matches!(mode, RunMode::File | RunMode::PreviewFile)
+                    && command::file_argument(cfg));
+            if let Some(path) = source.filter(|_| reads_source) {
+                data::check_records(path, || self.check())?;
+            }
+            for file in files.iter().filter(|f| f.as_str() != "-") {
+                data::check_records(Path::new(file), || self.check())
+                    .map_err(|e| io::Error::other(format!("{e}\nInput file {file}")))?;
+            }
+        }
         if !status.success() {
             // The standalone grep uses status 1 for a successful search
             // with no matches. Do not collapse real diagnostics or a failed

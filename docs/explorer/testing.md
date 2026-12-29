@@ -146,6 +146,8 @@ Run `--filter 'stage_input'` to check files named inside the pipeline. The cases
 
 `repeated_stage_input` reads a file twice in the same pipeline. While the file is offline, retrying its second use must preserve the last saved output. Replacing the file must refresh both uses and keep the preceding CSV reader cached.
 
+`bad_record_location_with_initial_pipeline` starts a transform on 49 valid records followed by malformed JSON, invalid UTF-8, an array, a scalar or an empty line. The message must identify line 50 and the next stage must stay blocked until the input is repaired. `named_record_error_and_array_reader` repeats the array case in a second file and checks a valid `fromjsonarray` import.
+
 `review_filter_float_and_mixed`, `spotlight_typed_values_and_median` and `spotlight_wide_integers` check [numeric and typed value behavior](intentional-differences.md) using source records and the actual output. They cover repeated values, even and odd sample sizes, large adjacent IDs, decimal and integer spellings, strings, booleans, nulls and absent fields. `quick_filter_types_survive_input_switch` builds filters on a single type, then adds a second file containing values that look alike. Only the selected type should match.
 
 `timestamp_spread_across_inputs` switches the same `collate` stage between elapsed times and timestamps with a large epoch offset. The cached variance and standard deviation must agree with Python’s population statistics at both epoch offsets. The driver runs the exports and compares them with each stage result.

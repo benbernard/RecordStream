@@ -14,6 +14,8 @@ Run `recs explorer` to pick earlier work, open a file with `o` or start empty wi
 
 For a JSON array, specify `-p 'fromjsonarray'`. Use a regular file for the data. The terminal supplies keyboard input. File arguments with spaces need quoting in the shell. Type the path itself in the file dialog.
 
+The JSON Lines inspector skips empty lines. Commands such as `sort`, `grep` and `collate` expect one object per line, so remove blank lines before running them. If a command reports a record problem, Explorer checks the file for the offending line. An array inside an object is fine. An array in place of a record can give a misleading count, so Explorer stops that stage and keeps earlier results.
+
 `i` opens the input list. Each input has its own cached results for the pipeline. A switch keeps the stage definitions, so use inputs with compatible formats or edit the reader. Removing an input leaves the original file intact. A file change detected on resume or rerun invalidates its old results. Press `r` on the first stage to reload a changed source.
 
 If a source goes offline, you can still inspect, fork and extend saved stage output. Explorer refuses edits that would discard the last usable result for that input on the current fork. Restore the file before moving, editing or rerunning the reader.

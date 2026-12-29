@@ -168,8 +168,20 @@ fn decode(line: &[u8], number: usize) -> io::Result<Option<V>> {
         return Ok(None);
     }
     let row: V = serde_json::from_slice(line).map_err(|e| {
+        if let Err(utf8) = std::str::from_utf8(line) {
+            return io::Error::other(format!(
+                "Invalid UTF-8 on line {number}, byte {}",
+                utf8.valid_up_to() + 1
+            ));
+        }
+        // serde_json sees a one-line buffer. Keep the physical line in the
+        // file and omit the contradictory local "at line 1" suffix.
+        let detail = e.to_string();
+        let detail = detail
+            .split_once(" at line ")
+            .map_or(detail.as_str(), |p| p.0);
         io::Error::other(format!(
-            "Invalid JSON on line {number}, column {}: {e}",
+            "Invalid JSON on line {number}, column {}: {detail}",
             e.column()
         ))
     })?;
@@ -179,6 +191,27 @@ fn decode(line: &[u8], number: usize) -> io::Result<Option<V>> {
         )));
     }
     Ok(Some(row))
+}
+
+/// Locate a bad record when a native command only reported a chunk-local
+/// error or accepted an array as a record. Never reopen a stream or FIFO.
+pub fn check_records(path: &Path, mut check: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+    if !path.is_file() {
+        return Ok(());
+    }
+    let mut reader = BufReader::with_capacity(128 * 1024, File::open(path)?);
+    let mut bytes = Vec::new();
+    let mut line = 0;
+    while read_line(&mut reader, &mut bytes)? > 0 {
+        line += 1;
+        check()?;
+        if decode(&bytes, line)?.is_none() {
+            return Err(io::Error::other(format!(
+                "Blank record on line {line}. This operation expects one JSON object per line."
+            )));
+        }
+    }
+    Ok(())
 }
 
 // Compare by JSON value, independently of numeric spelling. Preserve integer
@@ -518,6 +551,11 @@ mod tests {
         write!(f, "{{}}\n\nbad json\n").unwrap();
         let err = scan(f.path(), false, Instant::now(), |_| Ok(())).unwrap_err();
         assert!(err.to_string().contains("line 3"));
+        assert!(!err.to_string().contains("line 1"));
+        let err = check_records(f.path(), || Ok(())).unwrap_err();
+        assert!(err.to_string().contains("Blank record on line 2"));
+        let err = decode(b"{\"x\":\"\xff\"}", 50).unwrap_err();
+        assert!(err.to_string().contains("UTF-8 on line 50, byte 7"));
     }
 
     #[test]

@@ -651,6 +651,34 @@ class Explorer(unittest.TestCase):
         self.keys("tocsv", "Enter", "-k path,code", "Enter")
         self.see("incident-report", "3 lines", "path,code", "/old,301", "/oops,500", absent=("index.html",))
 
+    def test_bad_record_location_with_initial_pipeline(self):
+        for label, command, invalid, message in [
+            ("json", "grep --lang fast '{{id}} > 0'", b'{"id":bad}', "Invalid JSON"),
+            ("utf8", "sort -k id", b'{"id":"\xff"}', "UTF-8"),
+            ("array", "collate -a count", b'[1]', "Expected a JSON object"),
+            ("scalar", "sort -k id", b'42', "Expected a JSON object"),
+            ("blank", "grep --lang fast '{{id}} > 0'", b'', "Blank record"),
+        ]:
+            with self.subTest(input=label):
+                file = self.d / f"{label}.jsonl"
+                file.write_bytes(b'{"id":1}\n' * 49 + invalid + b'\n')
+                self.start("-p", command + " | totable", file.name)
+                self.see(label, "ERROR at stage 1", "totable.*blocked", message, r"line 50\b",
+                         absent=(r"\bline 1\b", "49 cached", "50 cached"))
+                file.write_bytes(b'{"id":3}\n')
+                self.keys("Home", "r", "End")
+                self.see("fixed-" + label, "totable.*3L cached", absent=("ERROR", "blocked"))
+
+    def test_named_record_error_and_array_reader(self):
+        (self.d / "second.jsonl").write_text('{"name":"Mika"}\n[1,2]\n')
+        self.start("-p", "sort -k name - second.jsonl | totable", "orders.csv")
+        self.see("bad-file", "ERROR at stage 2", "Expected a JSON object", "line 2",
+                 "second.jsonl", "totable.*blocked")
+        (self.d / "array.json").write_text('[{"name":"Athens"},{"name":"Toronto"}]')
+        self.start("-p", "fromjsonarray | totable", "array.json")
+        self.see("reader", "fromjsonarray.*2 cached", "4 lines", "Athens", "Toronto")
+        self.compare_exports(chain=False)
+
     def test_auto_readers(self):
         (self.d / "cities.tsv").write_text(ORDERS.replace(",", "\t"))
         self.start("cities.tsv")
