@@ -287,13 +287,18 @@ pub fn cache_read(dir: &Path, entry: &V) -> io::Result<V> {
     Ok(item)
 }
 fn file_paths(s: &V) -> Vec<&str> {
-    s["inputs"]
+    let mut paths: Vec<_> = s["inputs"]
         .as_object()
         .into_iter()
         .flat_map(|m| m.values())
         .filter(|v| v["source"]["kind"] == "file")
         .filter_map(|v| v["source"]["path"].as_str())
-        .collect()
+        .collect();
+    // Welcome shows the first filename. Match every input when reopening
+    // a file, but show which one the selected session will actually open.
+    let active = s["inputs"][text(&s["activeInputId"])]["source"]["path"].as_str();
+    paths.sort_by_key(|p| Some(*p) != active);
+    paths
 }
 fn metadata(s: &V, session: &V) -> V {
     let mut meta = json!({"sessionId":session["sessionId"],"createdAt":session["createdAt"],"lastAccessedAt":session["lastAccessedAt"]});

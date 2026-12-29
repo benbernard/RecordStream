@@ -469,10 +469,15 @@ impl View {
                 let first = num(&output(&self.s, &path_first(&self.s))["recordCount"]);
                 let n = num(&m["recordCount"]);
                 let ratio = if first > 0 && n != first && !data::is_text(m) {
-                    format!(
-                        "{n}/{first} ({}%) · ",
-                        (100.0 * n as f64 / first as f64).round()
-                    )
+                    let percent = 100.0 * n as f64 / first as f64;
+                    let value = if n > 0 && percent < 1.0 {
+                        "<1".into()
+                    } else if n < first && percent >= 99.5 {
+                        ">99".into()
+                    } else {
+                        percent.round().to_string()
+                    };
+                    format!("{n}/{first} ({value}%) · ")
                 } else {
                     String::new()
                 };

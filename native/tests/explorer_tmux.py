@@ -1967,6 +1967,33 @@ class Explorer(unittest.TestCase):
         self.see("approved", "observe.*3 cached", "totable.*5L cached")
         self.assertEqual((self.d / "calls").read_text(), "started\n" * 2)
 
+    def test_active_file_in_session_picker(self):
+        (self.d / "later.csv").write_text("name,price\nLondon,12\n")
+        self.csv()
+        self.keys("i", "a", "later.csv", "Enter")
+        self.see("other", "later.csv", "London")
+        self.keys("S", "sales", "Enter")
+        self.see("named", "Saved session sales")
+        self.quit()
+        self.start()
+        self.see("recent", "sales.*later.csv")
+        self.quit()
+        self.start("orders.csv")
+        self.see("matches", "Resume", "sales.*later.csv", "fresh")
+        self.keys("Enter")
+        self.see("resumed", "later.csv", "London")
+        self.keys("i", "Up", "Enter")
+        self.see("first", "orders.csv", "Paris", "東京")
+
+    def test_tiny_percentage(self):
+        (self.d / "units.csv").write_text("name,n\n" + "".join(f"crate,{i}\n" for i in range(675)))
+        self.start("-p", "collate -k name -a count", "units.csv")
+        self.see("nonzero", "1/675 \\(<1%\\)", "crate", "675")
+        self.keys("e", "C-u")
+        self.type("recs grep --lang fast '.n > 900'")
+        self.keys("Enter")
+        self.see("zero", "0/675 \\(0%\\)", "grep.*0 cached", "No records")
+
 
 if __name__ == "__main__":
     tests = unittest.TestSuite(Explorer(n) for n in unittest.defaultTestLoader.getTestCaseNames(Explorer)
