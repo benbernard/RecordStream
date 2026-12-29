@@ -266,6 +266,12 @@ $plan"#
             .borrow_mut()
             .apply("pre", &Row::new(), &first.into(), &Value::from(second))
             .ok()?;
+        // A valuation supplies an input to an operator. On its own it
+        // cannot aggregate or expand rows. Keep its handle out of output.
+        if matches!(&result, Value::Array(parts) if parts.first().and_then(Value::as_str) == Some("__closure"))
+        {
+            return None;
+        }
         render(&result, &[])
     }
     pub(crate) fn closure(&self, key: &str) -> Option<FieldClosure> {

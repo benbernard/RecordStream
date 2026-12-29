@@ -1105,6 +1105,7 @@ def cases(Case, tmp):
         'do { my $k="n"; sum(val(sub { $_[0]{$k} })) }',
         'sub mul { $_[0]*3 } sum(val(sub { mul($_[0]{n}) }))',
         '{a=>1,b=>[2,3]}', '[sum("n")]', '{n=>sum("n")}', '[]', '{}',
+        'valuation(sub { my $q=shift; $q->{n}+$q->{q} })',
     ]):
         yield case(["collate", "-k", "g", "-A", "r="+code],
                    '{"g":"a","n":4,"q":1}\n{"g":"b","n":7,"q":9}\n',
