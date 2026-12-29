@@ -328,7 +328,7 @@ async function feedOperation(command: string, op: Operation): Promise<void> {
   const first = op instanceof ChainOperation ? op.operations[0] : op;
   if (first instanceof FromFixed) {
     await first.readInput();
-    op.finish();
+    await op.finish();
     return;
   }
   const fileArgs = getFileArgs(op);

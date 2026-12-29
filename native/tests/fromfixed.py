@@ -56,4 +56,8 @@ for engine in engines:
             assert bool(p.returncode) == fail, (engine, raw, p)
             if not fail:
                 assert json.loads(p.stdout) == {"x": "a"}
+    if engine == ["bin/recs"]:
+        p = subprocess.run([*engine, "chain", "fromfixed", "-k", "a:2", "|", "cat"],
+                           input=b"ab\n", capture_output=True, timeout=15)
+        assert p.returncode == 0 and json.loads(p.stdout) == {"a": "ab"}, p
     print("Passed", *engine)
