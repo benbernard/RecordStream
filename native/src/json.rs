@@ -251,6 +251,23 @@ impl<'a> Parser<'a> {
         }
     }
 }
+// A worker can emit the same record twice. Only private frames
+// carry a whitespace suffix after the top-level closing brace.
+pub(crate) fn row_id(line: &[u8]) -> Option<u64> {
+    if !INTERNAL_INPUT.get() || line.last() != Some(&b'\t') {
+        return None;
+    }
+    let tag = &line[memchr::memrchr(b'}', line)? + 1..];
+    let bits = tag.strip_prefix(b"\t \t")?;
+    if bits.len() > 64 {
+        return None;
+    }
+    Some(
+        bits.iter()
+            .enumerate()
+            .fold(0, |id, (i, c)| id | (u64::from(*c == b'\t') << i)),
+    )
+}
 pub fn decode(line: &[u8], fast: bool) -> Option<Row> {
     // Cpanel::JSON::XS accepts a BOM at the start of each independently
     // decoded record. PP and JSON::XS reject one after the first line.

@@ -55,6 +55,9 @@ use Hash::Util::FieldHash qw(fieldhash);
 # A field hash forgets an identity as soon as the referent is freed.
 # Perl owns odd IDs. Rust may send a retained even ID for a lookup table.
 fieldhash my %identity;
+fieldhash my %published;
+our ($buffered,%revisions);
+my $message_number;
 my ($next_id,%retained,%batch,$batch_id);
 sub record_paths {
     my ($v,$path,$paths,$active,$aliases) = @_;
@@ -67,6 +70,13 @@ sub record_paths {
     if ($aliases) {
         my $tag=$identity{$v} //= 2 * ++$next_id + 1;
         push @$aliases,[$tag,@$path];
+        if ($buffered) {
+            # Only a value emitted in a previous reply can require a
+            # correction to a buffered record. Repeated paths in one
+            # response are already serialized from the same live value.
+            $revisions{$tag}=1 if exists $published{$v} && $published{$v} != $message_number;
+            $published{$v}=$message_number;
+        }
         $retained{$tag}=$v if $path->[0] eq 'changes' && @$path>1;
     }
     if ($kind eq 'ARRAY') {
@@ -783,7 +793,7 @@ while(1){
     # The reference implementation copies the window arrays, but shares
     # their records. A previous row contains edits from its own execution
     # and writes through $A survive until the affected row becomes current.
-    my $window;
+    my ($window,$history);
     if (exists $q->{window_before} && $q->{phase} eq 'code') {
         $window=$windows{$scope} //= {before=>[],after=>[]};
         my $current=shift @{$window->{after}};
@@ -793,6 +803,7 @@ while(1){
             $next->[$i] //= $q->{after}[$i];
         }
         $q->{before}=[@{$window->{before}}];
+        $history=[@{$window->{before}}] if $q->{buffered};
         $q->{after}=[@$next];
     }
     if (!$sdk && $mode eq 'xform') {
@@ -841,8 +852,14 @@ while(1){
     if ($window) {
         unshift @{$window->{before}},$r;
         pop @{$window->{before}} if @{$window->{before}} > $q->{window_before};
-        # push_input queues records ahead of the original lookahead.
-        unshift @{$window->{after}},@inputs if @inputs;
+        # The records already read for lookahead precede push_input.
+        push @{$window->{after}},@inputs if @inputs;
+        if (defined $q->{window_filename}) {
+            for my $v ($suppress ? () : ref($result) eq 'ARRAY' ? @$result : ($result), @outputs) {
+                next unless ref($v) eq 'HASH' || ref($v) eq 'App::RecordStream::Record';
+                ${App::RecordStream::KeySpec::find_key($v,$q->{window_filename})}=$q->{filename};
+            }
+        }
     }
     $printed=take_output();
     if(defined $failure){
@@ -871,20 +888,28 @@ while(1){
     $reply->{value}=$result if defined($result);
     $reply->{output}=\@outputs if @outputs;
     $reply->{input}=\@inputs if @inputs;
+    $reply->{history}=$history if $history && @$history;
     if (!$sdk && ($mode eq 'aggregate' || $init->{stage})) {
         # Keep record methods on values created or forwarded by any
         # snippet stage. Top-level input and output rows are reblessed
         # by the receiver. Only nested records need annotations there.
+        local $buffered=$q->{buffered};
+        local %revisions;
+        ++$message_number;
         my (@classes,@shared);
-        for my $field ($mode eq 'aggregate' ? ('value') : qw(value r output input changes)) {
+        for my $field ($mode eq 'aggregate' ? ('value') : qw(value r output input changes history)) {
             my $v=$reply->{$field};
             next unless ref $v;
             my (@paths,@aliases);
             record_paths($v, [$field], \@paths, {}, $q->{preserve_refs} ? \@aliases : undef);
             my $skip=$mode eq 'aggregate' ? 0 : ref($v) eq 'ARRAY' ? 2 : 1;
             push @classes,grep { @$_ > $skip } @paths;
-            push @shared,grep { @$_ > $skip+1 } @aliases;
+            # Preserve top-level xform identities as well. The input
+            # may be pushed twice, or edited by a later window.
+            my $root=$mode eq 'xform' && $field =~ /^(?:value|output|history)$/;
+            push @shared,grep { @$_ > $skip+1-($root ? 1 : 0) } @aliases;
         }
+        $reply->{revisions}=[keys %revisions] if %revisions;
         $reply->{shared_paths}=\@shared if @shared;
         $reply->{record_paths}=\@classes if @classes;
     }

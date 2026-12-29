@@ -2012,6 +2012,7 @@ impl Bucket {
                     *slot = value.clone();
                 }
             }
+            crate::snippets::refresh_row(&mut row, None);
             write_row(out, &row)?;
             writeln!(out)
         };
@@ -2307,6 +2308,14 @@ impl Aggregate {
         Some(a)
     }
     pub fn push(&mut self, row: &Row, out: &mut impl Write) -> io::Result<()> {
+        self.push_tagged(row, None, out)
+    }
+    pub fn push_tagged(
+        &mut self,
+        row: &Row,
+        source: Option<u64>,
+        out: &mut impl Write,
+    ) -> io::Result<()> {
         let mut record = std::borrow::Cow::Borrowed(row);
         if !self.bound {
             let retain = !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default()
@@ -2434,8 +2443,10 @@ impl Aggregate {
         }
         // One record can be selected by several aggregates or visited
         // through multiple cube levels. Retain its identity in a chain.
-        let id = if crate::value::is_intermediate() {
-            Value::new_id(false)
+        let id = if let Some(source) = source {
+            source
+        } else if crate::value::is_intermediate() {
+            Value::new_id(self.plan.originals || self.cube)
         } else {
             0
         };

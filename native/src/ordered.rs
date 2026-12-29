@@ -1156,6 +1156,11 @@ fn ordered_snippet(cmd: &str, opts: &[String]) -> Option<Operation> {
         number += 1;
         let mut row = decode(data, fast)?;
         let result = expr.run_at(&mut row, number)?;
+        if crate::json::is_internal() && data.contains(&b'\t') {
+            if let Some(dest) = expr.dest() {
+                crate::snippets::sync_assignment(&mut row, dest);
+            }
+        }
         match cmd.as_str() {
             "grep" if truth(&result) == invert => {
                 if forced > 0 {

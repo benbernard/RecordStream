@@ -831,6 +831,11 @@ impl Worker {
             })
             .ok_or_else(|| io::Error::other("invalid snippet response"))?;
             restore_record_classes(&mut response);
+            if let Some(Value::Array(ids)) = response.remove("revisions") {
+                let ids = ids.iter().filter_map(|id| id.text().parse().ok()).collect();
+                REVISIONS.with_borrow_mut(|map| remember(&response, &ids, map));
+            }
+            response.remove("history");
             if !printed.is_empty() {
                 if let Some(Value::String(text)) = response.remove("printed") {
                     printed.extend_from_slice(text.as_bytes());
@@ -938,7 +943,14 @@ impl Worker {
             }
         }
         context.insert("phase".into(), phase.into());
-        context.insert("r".into(), row.clone().into());
+        let mut record = Value::Object(row.clone());
+        if let Some(id) = context
+            .remove("root_id")
+            .and_then(|v| v.text().parse().ok())
+        {
+            record = Value::Shared(id, Box::new(record));
+        }
+        context.insert("r".into(), record);
         let mut reply = if self.outstanding > 0 {
             self.outstanding -= 1;
             self.receive()?
@@ -959,7 +971,7 @@ impl Worker {
         }
         if matches!(self.language, Language::Perl | Language::PerlSdk) {
             for key in ["r", "value"] {
-                if let Some(Value::Object(new)) = reply.get_mut(key) {
+                if let Some(new) = reply.get_mut(key).and_then(Value::as_object_mut) {
                     retain_numbers(row, new)
                 }
             }
@@ -1214,8 +1226,11 @@ fn emit_perl(
     filename: &str,
     field: &Option<String>,
 ) -> io::Result<()> {
-    if let Value::Object(row) = value {
-        emit(out, &row, filename, field)
+    if crate::value::is_intermediate() && matches!(value, Value::Shared(..)) && field.is_none() {
+        value.write_frame(out)?;
+        writeln!(out)
+    } else if let Some(row) = value.as_object() {
+        emit(out, row, filename, field)
     } else {
         value.write(out)?;
         writeln!(out)
@@ -1286,7 +1301,90 @@ type Interpreter = std::rc::Rc<std::cell::RefCell<Worker>>;
 /// but explicitly qualified variables and subroutines share one interpreter.
 #[derive(Default, Clone)]
 pub(crate) struct ChainPerl(std::rc::Rc<std::cell::RefCell<Option<Interpreter>>>);
+// A streaming stage must emit the current value immediately. A
+// collector can still see edits made through a reference after that
+// emission. Index only references observed in multiple worker replies.
+type Revisions = HashMap<u64, Value>;
+fn remember(row: &Row, ids: &std::collections::HashSet<u64>, map: &mut Revisions) {
+    fn visit(v: &Value, ids: &std::collections::HashSet<u64>, map: &mut Revisions) {
+        if let Value::Shared(id, inner) = v {
+            if ids.contains(id) {
+                map.insert(*id, inner.as_ref().clone());
+            }
+        }
+        if let Some(fields) = v.as_object() {
+            remember(fields, ids, map)
+        }
+        if let Some(list) = v.as_array() {
+            for item in list {
+                visit(item, ids, map)
+            }
+        }
+    }
+    for field in row.values() {
+        visit(field, ids, map)
+    }
+}
+fn refresh(v: &mut Value, map: &Revisions, active: &mut Vec<u64>) {
+    if let Value::Shared(id, inner) = v {
+        if active.contains(id) {
+            return;
+        }
+        if let Some(latest) = map.get(id) {
+            let record = matches!(**inner, Value::Record(_));
+            **inner = latest.clone();
+            if record {
+                if let Value::Object(row) = &mut **inner {
+                    **inner = Value::Record(std::mem::take(row));
+                }
+            }
+        }
+        active.push(*id);
+        refresh(inner, map, active);
+        active.pop();
+    } else if let Some(fields) = v.as_object_mut() {
+        for field in fields.values_mut() {
+            refresh(field, map, active)
+        }
+    } else if let Some(list) = v.as_array_mut() {
+        for item in list {
+            refresh(item, map, active)
+        }
+    }
+}
+pub(crate) fn refresh_row(row: &mut Row, id: Option<u64>) {
+    REVISIONS.with_borrow(|map| {
+        if map.is_empty() {
+            return;
+        }
+        if let Some(latest) = id.and_then(|id| map.get(&id)).and_then(Value::as_object) {
+            row.clone_from(latest);
+        }
+        let mut active = Vec::new();
+        for value in row.values_mut() {
+            refresh(value, map, &mut active)
+        }
+    });
+}
+pub(crate) fn has_revisions() -> bool {
+    REVISIONS.with_borrow(|m| !m.is_empty())
+}
+pub(crate) fn sync_assignment(row: &mut Row, dest: &str) {
+    let mut updates = HashMap::new();
+    for (end, _) in dest.match_indices('/') {
+        if let Some(Value::Shared(id, inner)) = crate::expr::lookup(row, &dest[..end]) {
+            updates.insert(*id, inner.as_ref().clone());
+        }
+    }
+    if !updates.is_empty() {
+        let mut active = vec![];
+        for value in row.values_mut() {
+            refresh(value, &updates, &mut active)
+        }
+    }
+}
 thread_local! {
+    static REVISIONS:std::cell::RefCell<Revisions>=std::cell::RefCell::new(HashMap::new());
     static EPOCH:std::cell::Cell<u64>=const {std::cell::Cell::new(0)};
     static RUNNING: std::cell::RefCell<VecDeque<ChainPerl>>=const {std::cell::RefCell::new(VecDeque::new())};
     static SEGMENT: std::cell::RefCell<Option<ChainPerl>>=const { std::cell::RefCell::new(None) };
@@ -1295,11 +1393,14 @@ impl ChainPerl {
     pub(crate) fn running<T>(segments: VecDeque<Self>, run: impl FnOnce() -> T) -> T {
         crate::value::RESOLVE.get_or_init(|| Self::operand);
         let prior = RUNNING.replace(segments);
+        let revisions = REVISIONS.take();
         let result = run();
+        REVISIONS.set(revisions);
         drop(RUNNING.replace(prior));
         result
     }
     pub(crate) fn next_segment() {
+        REVISIONS.with_borrow_mut(HashMap::clear);
         drop(RUNNING.with_borrow_mut(VecDeque::pop_front));
     }
     pub(crate) fn has_interpreter() -> bool {
@@ -1371,6 +1472,8 @@ pub struct Runner {
     vm: Interpreter,
     scope: u64,
     linked: bool,
+    buffered: bool,
+    input_id: Option<u64>,
     pub(crate) rejected: Option<Row>,
     before: VecDeque<Row>,
     pending: VecDeque<(Row, String)>,
@@ -1414,6 +1517,8 @@ impl Runner {
             vm,
             scope,
             linked: false,
+            buffered: false,
+            input_id: None,
             rejected: None,
             source: None,
             before: VecDeque::new(),
@@ -1438,7 +1543,10 @@ impl Runner {
             id,
         ))
     }
-    pub fn link(&mut self, next: bool) -> bool {
+    pub fn link(&mut self, next: bool, buffered: bool) -> bool {
+        self.buffered =
+            buffered && self.options.language == Language::Perl && self.options.mode == "xform";
+
         let perl = self.options.language == Language::Perl
             && !self.options.typescript
             && self.options.filename.is_none()
@@ -1477,6 +1585,12 @@ impl Runner {
         let result = self.push(row, out);
         self.options.pass = true;
         result
+    }
+    pub fn push_frame(&mut self, row: Row, id: Option<u64>, out: &mut Vec<u8>) -> io::Result<()> {
+        if self.options.language == Language::Perl && self.options.after == 0 {
+            self.input_id = id;
+        }
+        self.push(row, out)
     }
     pub fn push(&mut self, row: Row, out: &mut Vec<u8>) -> io::Result<()> {
         if self.stopped {
@@ -1581,6 +1695,14 @@ impl Runner {
             ("filename".into(), filename.into()),
             ("line".into(), self.line.into()),
         ]);
+        if phase == "code" {
+            if let Some(id) = self.input_id.take() {
+                context.insert("root_id".into(), id.into());
+            }
+            if self.buffered {
+                context.insert("buffered".into(), true.into());
+            }
+        }
         if self.linked {
             context.insert("linked".into(), true.into());
         }
@@ -1588,6 +1710,9 @@ impl Runner {
         if o.mode == "xform" && (o.language != Language::Perl || o.before > 0 || o.after > 0) {
             if o.language == Language::Perl && !o.typescript && phase == "code" {
                 context.insert("window_before".into(), o.before.into());
+                if let Some(key) = &o.filename {
+                    context.insert("window_filename".into(), key.clone().into());
+                }
             } else {
                 context.insert(
                     "before".into(),
@@ -1839,8 +1964,14 @@ impl Runner {
                 }
             }
         }
-        for r in objects(result.remove("input")).into_iter().rev() {
-            self.pending.push_front((r, filename.into()));
+        let inserted = objects(result.remove("input"));
+        if o.mode == "xform" && o.language == Language::Perl && o.after > 0 && phase == "code" {
+            self.pending
+                .extend(inserted.into_iter().map(|r| (r, filename.into())));
+        } else {
+            for r in inserted.into_iter().rev() {
+                self.pending.push_front((r, filename.into()));
+            }
         }
         Ok(())
     }

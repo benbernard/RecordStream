@@ -281,6 +281,9 @@ impl Value {
             Self::Object(_) => format!("HASH(0x{:x})", self.identity()),
         }
     }
+    pub fn write_frame(&self, out: &mut impl Write) -> io::Result<()> {
+        self.encode::<true>(out)
+    }
     pub fn write(&self, out: &mut impl Write) -> io::Result<()> {
         self.encode::<false>(out)
     }

@@ -1387,6 +1387,35 @@ def cases(Case, tmp):
     ]):
         yield case(["chain", *steps], shared if i != 12 else history, f"review thirty seven shared containers {i}")
     yield case(["collate", "-k", r"a\/b", "-a", "records"], history, "review thirty seven literal group probe")
+    yield case(["xform", "-A", "1", 'push_input({n=>9}) if {{n}}==2; {{nx}}=$A->[0]{n}'], history,
+               "review thirty eight inserted after lookahead")
+    yield case(["xform", "-B", "1", "--fk", "src", "{{prev}}=$B->[0]{src}", str(fk_data)], history,
+               "review thirty eight buffered filename")
+    edit = ["recs-xform", "-B", "1", "$B->[0]{next}={{n}} if @$B"]
+    duplicate = ["recs-xform", "push_output($r,$r)", "|", "recs-xform", "{{n}}++"]
+    collect = ["recs-xform", "our $S||=[]; push @$S,{{n}}; {{all}}=$S"]
+    for i, steps in enumerate([
+        [*edit, "|", "recs-sort", "-k", "n=n"],
+        [*edit, "|", "recs-collate", "-a", "recs"],
+        [*edit, "|", "recs-collate", "-a", "s=sum,next", "-a", "ct"],
+        duplicate,
+        [*duplicate, "|", "recs-sort", "-k", "n=n"],
+        [*collect, "|", "recs-collate", "-a", "last,all", "-a", "first,all"],
+        [*collect, "|", "recs-sort", "-k", "n=n"],
+        [*collect, "|", "recs-totable", "-k", "n,all"],
+        ["recs-xform", "$r=[$r,$r,$r]", "|", "recs-xform", "{{c}}=$line", "|", "recs-collate", "-a", "recs"],
+        ["recs-sort", "-k", "n", "|", "recs-xform", "-B", "1", "{{b}}=$B->[0]", "|",
+         "recs-xform", "{{b/n}}=0 if {{b}}", "|", "recs-sort", "-k", "n=n"],
+    ]):
+        yield case(["chain", *steps], history, f"review thirty eight late edits {i}")
+    for i, steps in enumerate([
+        [*db_join, "|", "recs-xform", "push @{$r->{m}{tags}},$line", "|", "recs-sort", "-k", "g"],
+        ["recs-collate", "--no-bucket", "-k", "g", "-a", "firstrec", "-a", "ct", "|", "recs-xform", "{{firstrec/u}}++"],
+        ["recs-collate", "-n", "2", "-k", "g", "-a", "lastrec", "-a", "recs", "|", "recs-xform", "{{lastrec/u}}=1"],
+        ["recs-collate", "--cube", "-k", "g,h/v", "-a", "recs", "|", "recs-xform",
+         "$_->{t}++ for @{{recs}}", "|", "recs-sort", "-k", "g,h/v"],
+    ]):
+        yield case(["chain", *steps], shared, f"review thirty eight aggregate aliases {i}")
     for i, tail in enumerate([
         ["recs-collate", "-k", "lastrec", "-a", "ct"],
         ["recs-topn", "-k", "lastrec", "-n", "1"],

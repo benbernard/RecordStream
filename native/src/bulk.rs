@@ -386,6 +386,9 @@ impl Bulk {
         }
         let row = decode(line, false)
             .ok_or_else(|| crate::status_error(crate::json::invalid(line, false)))?;
+        if let Kind::Group(a) = &mut self.kind {
+            return a.push_tagged(&row, crate::json::row_id(line), out);
+        }
         self.push_row(&row, out)
     }
     pub fn push_row(&mut self, row: &Row, out: &mut Vec<u8>) -> io::Result<()> {

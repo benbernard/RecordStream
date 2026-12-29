@@ -83,9 +83,10 @@ impl Stage {
                 input.write_all(line)?;
                 writeln!(input)
             }
-            Self::Script(r) => r.push(
+            Self::Script(r) => r.push_frame(
                 decode(line, false)
                     .ok_or_else(|| crate::status_error(crate::json::invalid(line, false)))?,
+                crate::json::row_id(line),
                 out,
             ),
             Self::Program(_, f, _) => {
@@ -121,7 +122,15 @@ impl Stage {
                 let mut line = Vec::new();
                 while reader.read_until(b'\n', &mut line)? != 0 {
                     line.pop();
-                    crate::json::internal_input(true, || b.push(&line, &mut buf))?;
+                    crate::json::internal_input(true, || {
+                        if crate::snippets::has_revisions() && line.contains(&b'\t') {
+                            let mut row = decode(&line, false).ok_or_else(invalid)?;
+                            crate::snippets::refresh_row(&mut row, crate::json::row_id(&line));
+                            b.push_row(&row, &mut buf)
+                        } else {
+                            b.push(&line, &mut buf)
+                        }
+                    })?;
                     line.clear();
                 }
                 return b.finish(out).map(|()| 0);
@@ -749,12 +758,14 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
     // An adjacent Perl stage can use the original nested references.
     // A flat sort can rearrange these records without opening a container.
     let mut linked = false;
+    let mut buffered = false;
     for stage in stages.iter_mut().rev() {
         linked = match stage {
-            Stage::Script(r) => r.link(linked),
+            Stage::Script(r) => r.link(linked, buffered),
             Stage::Deferred(b, _) if b.flat_sort() => linked,
             _ => false,
         };
+        buffered = matches!(stage, Stage::Deferred(..) | Stage::Bulk(_));
     }
     // In a row-at-a-time chain the last consumer has returned before
     // the next input row. Other operators can retain handles past EOF
