@@ -152,7 +152,6 @@ sub record_method {
     return $octets ? transport_text({},1,$reply->{result}) : $reply->{result};
 }
 my $init=$codec->decode(read_request());
-my $public_codec=$codec;
 @ARGV=@{$init->{files}||[]};
 # A chained Perl result may be used as another stage's operand. The
 # standard encoders stringify NVs at display precision. Preserve their
@@ -188,6 +187,16 @@ my $public_codec=$codec;
             my $id=$ids{$addr} //= ++$serial;
             $held{$id}=$v;
             return qq{"$id"\t};
+        }
+        # Cpanel::JSON::XS accepts the string result of bstr but
+        # encodes a numeric scalar returned by bstr as null. This also
+        # depends on the active big-number backend. Inspect the result,
+        # without requiring XS in a standalone snippet installation.
+        if (!$carry && ref($v) =~ /^Math::Big(?:Int|Float)$/ &&
+            ($ENV{RECS_JSON_BACKEND}||'') !~ /^(?:PP|JSONXS)$/) {
+            my $str=$v->bstr;
+            return 'null' unless B::svref_2object(\$str)->FLAGS & B::SVf_POK();
+            return $self->SUPER::value_to_json($str);
         }
         return $self->SUPER::object_to_json($v);
     }
@@ -682,7 +691,6 @@ while(1){
             elsif ($op eq 'subtract') { $a-$b }
             elsif ($op eq 'divide') { $a/$b }
             elsif ($op eq 'truth') { $a ? 1 : 0 }
-            elsif ($op eq 'json') { $public_codec->decode($public_codec->encode([$a]))->[0] }
             elsif ($op eq 'text') { "$a" }
             elsif ($op eq 'number') { my $n=0+$a; "$n" }
             else { $a }
