@@ -165,3 +165,41 @@ def wide_decimal_cases(Case, tmp):
         yield check("review fifty two delta join" + suffix,
                     ["chain", "recs-delta", "-k", "v", "|", "recs-join", "v", "v", str(lookup)],
                     records(values), "".join(rows))
+
+
+def restore_strings(rows, output, key):
+    """Preserve only a read-only numeric string, checking all other bytes as before."""
+    token = re.compile(rb'("' + key.encode() + rb'":)(-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)(?=[,}])')
+    result = []
+    for row, line in zip(rows, output.splitlines(keepends=True), strict=True):
+        original = row.get(key)
+        if isinstance(original, str) and (match := token.search(line)):
+            assert Decimal(match[2].decode()) == Decimal(original)
+            line = line[:match.start(2)] + json.dumps(original).encode() + line[match.end(2):]
+        result.append(line)
+    return b"".join(result)
+
+
+def arithmetic_sources(case, output):
+    """These fixtures use arithmetic to set a different field."""
+    keys = {
+        "generated xform {{result}} = {{x}} + 1": "x",
+        "generated xform {{result}} = {{x}} * 2": "x",
+        "numeric string xform {{n}} = {{x}} + 1": "x",
+        "numeric maybe": "maybe",
+        "review replay float operand {{v}} + 1.5": "v",
+        "review replay review forty three connected edits 9": "n",
+        "review replay review forty five repeated tied fetch": "v",
+    }
+    key = keys.get(case.name)
+    if not key:
+        return output
+    if "recs-fromcsv" in case.args:
+        import csv
+        rows = csv.DictReader(case.data.decode().splitlines())
+    else:
+        rows = list(map(json.loads, case.data.splitlines()))
+        if "recs-topn" in case.args:
+            by_id = {row["id"]: row for row in rows}
+            rows = [by_id[json.loads(line)["id"]] for line in output.splitlines()]
+    return restore_strings(rows, output, key)

@@ -16,8 +16,8 @@ are required for the differential tests.
 * [Parser research](parsing.md) compares Rust and handwritten SIMD.
   [Performance and reproduction](performance.md) tracks small invocations,
   the 1 GB and 10 GB corpora, memory use and the separate integer control.
-* The local suite passed 1,073 comparisons with JSON::PP and 734 data cases
-  with each XS decoder. Those totals include 12 intentional arithmetic
+* The local run recorded at `73e0610b` passed 1,073 comparisons with
+  JSON::PP and 734 data cases with each XS decoder. Those totals include 12 intentional arithmetic
   differences with PP, 30 with Cpanel::JSON::XS and 20 with JSON::XS.
   All 66 optional driver cases passed.
   The [isolated mixed-input checks](../../native/tests/mixed.py) passed
@@ -32,8 +32,9 @@ are required for the differential tests.
 
 ## What passed
 
-Of the 1,139 main and driver comparisons, **997 matched Perl** on stdout,
-diagnostic category and exit status. The other **142** passed a specific
+The [recorded run](coverage.md) at `73e0610b` covered 1,139 main and driver
+cases. **997 matched Perl** on stdout, diagnostic category and exit
+status. The other **142** passed a specific
 exception check. They include 70 TS extensions, 24 help differences,
 29 Unicode and packet encoding cases, 12 arithmetic cases, three
 decoder differences and four checks involving changing addresses.
@@ -180,6 +181,8 @@ comparison encoding. See [decoder differences](review.md#comparison-results).
 
 The default snippet syntax is Perl. Common comparisons, assignments and
 arithmetic such as `{{fee}} = {{price}} * 2` compile to native operations.
+In that expression a quoted price stays a string, and the computed fee
+is numeric. Assigning the result to `price` itself changes its type.
 The [fast language](../../native/fast.txt) supports nested paths,
 arithmetic, logical operations, string functions and regular expressions.
 Use `recs help --fast` for examples. It never invokes an interpreter.
@@ -436,12 +439,12 @@ JSON encoders locally. Each variant passed all 734 data cases.
 examples, five sources and five transformation ideas, including extensions
 to existing commands. These are proposals only.
 
-The [independent reviews](review.md#independent-review) found cases
-of silent data loss in earlier builds. In the [latest review](review.md#fifty-seventh-independent-review),
-50 fresh `annotate` and `substream` chains showed no recurrence of the
-record overwrite. Of 475 probes, none exposed a high or medium issue.
-Five low-severity findings remain, including changes in JSON quoting after
-numeric reads. The [exploratory ledger](results/exploratory.csv)
+[Review 58](review.md#fifty-eighth-independent-review) found inaccurate
+statistics at moderate offsets and changes in numeric string types. The
+follow-up uses online central moments and preserves source strings in
+native arithmetic. **Error locations remain incomplete.** Some diagnostics
+omit the file or record number, and bad JSON may say line 1 for a later
+record. The [exploratory ledger](results/exploratory.csv)
 distinguishes fixed cases, intended differences and open bugs. The passing
 regression suites cover selected examples. They do not establish compatibility
 on every input. Open discrepancies include coercion and undefined-value

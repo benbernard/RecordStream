@@ -61,6 +61,7 @@ jobs:
           python native/tests/pipes.py
           python native/tests/exports.py
           python native/tests/literals.py --report literals.json
+          python native/tests/moments.py
           python native/diff.py --report differences.json
           python native/diff.py --group fuzz --report fuzz.json
           python native/tests/exploratory.py

@@ -577,7 +577,8 @@ def check(case):
         perl, ts, native = map(projection, (perl, ts, native))
     expected = perl if case.reference == "perl" else ts
     reason = ""
-    from tests.arithmetic import generated, REASON
+    from tests.arithmetic import generated, arithmetic_sources, REASON
+    from tests.moments import generated_statistic
     if case.reference == "integer":
         expected = case.expected
         reason = REASON
@@ -630,6 +631,15 @@ def check(case):
             expected = invoke(PERL, Case("", [str(Path("native/help.pl").resolve()), cmd, flag]))
             reason = ("Perl static Linux and OS X process fields instead of host-specific fields"
                       if cmd == "fromps" else "Perl help without optional drivers")
+    restored = arithmetic_sources(case, expected[0])
+    if restored != expected[0]:
+        expected = (restored, *expected[1:])
+        reason = (reason + ". " if reason else "") + "Preserve quoted arithmetic operands"
+    # Check every field in the two generated fits against exact fractions.
+    # Continue to compare status and diagnostics with Perl in those cases.
+    checked_moments = generated_statistic(case, native[0])
+    if checked_moments and native[0] != perl[0]:
+        reason = "Centered statistics checked against exact fractions"
     # Numeric conversion of a Perl reference returns its process-local
     # address. Only mask n in these two cases, after proving it varies.
     if case.name in ("deep xform {{n}} = {{x}} + 1", "array xform {{n}} = {{x}} + 1"):
@@ -670,7 +680,8 @@ def check(case):
         if ordered != perl[0]:
             expected = (ordered, *perl[1:])
             reason = "JSON::XS tied hash enumeration order in a chain"
-    if expected != native:
+    passed = expected[1:] == native[1:] and (expected[0] == native[0] or checked_moments)
+    if not passed:
         first = next((i for i, (a, b) in enumerate(zip(expected[0], native[0])) if a != b),
                      min(len(expected[0]), len(native[0])))
         sample = slice(max(first - 35, 0), first + 95)
@@ -680,7 +691,7 @@ def check(case):
     native_diffs = [k for k, a, b in zip(["stdout","stderr","exit"], perl, native) if a != b]
     if "address in n" in reason:
         native_diffs = ["address"]
-    result = (case.name, expected == native, differences, reason, case.backend, case.args[0] if case.args else "(bare)",
+    result = (case.name, passed, differences, reason, case.backend, case.args[0] if case.args else "(bare)",
               case.group, native[2], native_diffs)
     if case.reference in ("utf8","integer","timestamp-variance","date-error","reference-columns"):
         result += ({k: [v[0].decode("utf-8", "backslashreplace"), *v[1:]]

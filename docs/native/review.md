@@ -6,8 +6,9 @@ time of each review, including changes that were later superseded.
 
 ## Independent review
 
-The [latest review](#fifty-seventh-independent-review) found **no high
-or medium issue in 475 probes**. Five low-severity issues remain.
+[Round 58](#fifty-eighth-independent-review) found one medium and two
+low issues in 460 probes. The follow-up below covers the statistics and
+string fixes and the remaining diagnostic limitation.
 The [historical ledger](#reading-the-exploratory-ledger) classifies
 18,539 comparisons across 57 reviews. Of these, 8,036 matched on replay,
 4,188 differed intentionally and 6,315 were open at their recorded replay
@@ -2926,6 +2927,51 @@ original type before sending a wide exponent as a number. This leaves
 the quoted value alone. A 100-record regression exercises positive and
 negative numbers beside their text equivalents across worker batches.
 The check compares the full output directly with Perl.
+
+### Fifty-eighth independent review
+
+A fresh read-only review tested the Linux x86-64 artifact from
+[run 52579133032](https://github.com/benbernard/RecordStream/actions/runs/52579133032)
+at `1fe49876` against Perl, TypeScript and exact arithmetic. It found
+**zero high, one medium and two low issues**. Seed 580417231 produced
+410 initial cases and 50 follow-ups, including invalid invocations.
+Of 460 comparisons, 88 differed from Perl on output, status or files,
+and 67 more differed only on diagnostics. Thirteen new chains did not
+reproduce the earlier record overwrite. The review did not exercise
+remote services or other platforms.
+
+* **Medium, statistics.** With seven values in eighths added to
+  60,000,000, `var` reported 3.918367 instead of 4.244898. Covariance
+  was 1.5 instead of 1.384566. The previous origin shift only applied
+  beyond a cutoff. The new [accumulator](../../native/src/collate/moments.rs)
+  works relative to the first observation in each group and updates
+  central moments at every step. It updates the regression residual
+  directly and retains the exact direction of a straight line. This
+  avoids amplifying slope rounding in the intercept of a translated fit.
+* **Low, operand type.** A native expression such as
+  `{{x}}={{v}}/2` could turn `"9007199254740993"` in `v` into a JSON
+  number. Native arithmetic now reads a temporary operand. The
+  [literal tests](../../native/tests/literals.py) check nested and flat
+  input, both operands, filters and explicit reassignment.
+* **Low, open, error locations.** An arithmetic error or invalid UTF-8
+  can lack the input position. A malformed JSON record on line 50 can
+  say line 1. The parallel reader reports a chunk error without a
+  global line count. Fixing this requires tracking positions across
+  buffered and parallel reads.
+
+Two ungraded observations also remain open. Both Perl and native can
+apply a downstream edit to a cached annotation twice, and a top-level
+array such as `[1]` can become an object with an address-like key.
+
+The [independent arithmetic checks](../../native/tests/moments.py) use
+fractions for the original 18 bases, negative and opposite-sign bases,
+values straddling zero and integers above 2⁵³. Run
+`python3 native/tests/moments.py` after building. It checks 3,014
+outputs across 137 groups with both input orders, prefix results and
+sliding windows, including standard errors. A one-row prefix has no
+correlation or fitted line. The CLI checks require the existing error
+exit for both under `--incremental`. See the
+[paired throughput comparison](performance.md#streaming-statistics).
 
 ### Reading the exploratory ledger
 

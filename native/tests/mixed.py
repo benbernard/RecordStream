@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
 """Compare the benchmark workloads and core options with a physically isolated executable."""
 import argparse
+from fractions import Fraction
 import json
+import math
 import os
 from pathlib import Path
 import shutil
+import statistics
 import subprocess as sp
 import sys
 import tempfile
+
+from arithmetic import restore_strings
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'bench'))
 from run import BINS, CASES, FORMATS, SIZES, command, generate
@@ -52,7 +57,16 @@ def main():
         def compare(name,perl,native,blob):
             p=run(perl,blob,ref,False)
             n=run(native,blob,isolated,True)
-            ok=p==n and all(status==0 for status in n[1]) and not any(n[2])
+            expected = p[0]
+            if name == "xform":
+                expected = restore_strings(map(json.loads, blob.splitlines()), p[0], "value")
+            output_ok = expected == n[0]
+            if name == "collate -a var,value":
+                values = [Fraction(str(r["value"])) for r in map(json.loads, blob.splitlines())]
+                actual = json.loads(n[0])
+                assert list(actual) == ["var_value"] and len(n[0].splitlines()) == 1
+                output_ok = math.isclose(actual["var_value"], statistics.pvariance(values), rel_tol=2e-14)
+            ok=output_ok and p[1:]==n[1:] and not any(n[1]) and not any(n[2])
             results.append({'case':name,'engine':'rust','passed':ok})
             if not ok:
                 print('FAIL',name, p[1:],n[1:],len(p[0]),len(n[0]),flush=True)

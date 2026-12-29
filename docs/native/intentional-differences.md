@@ -13,12 +13,18 @@ show what each program produced.
   four values differently can also change how Perl prints a sum and mean.
   [The arithmetic tests](../../native/tests/arithmetic.py) use exact decimal
   calculations for these cases.
-* **Variance and standard deviation.** Adding an epoch offset must not
-  change a population variance. For seconds `1700000001, 1700000002,
-  1700000004`, the variance is `14/9`, about `1.55556`. Perl can return
-  `512` or `512.0` by subtracting rounded squares. Native recenters large
-  inputs before squaring. The [tests](../../native/tests/fuzz_regressions.py)
-  use independent population statistics, reversed rows and two epochs.
+* **Arithmetic operands.** Reading a quoted number in a native arithmetic
+  expression keeps the original field a string. For example,
+  `xform '{{x}}={{v}}/2'` on `{"v":"12"}` leaves `v` quoted and sets
+  `x` to a number. Some Perl JSON encoders change the source type.
+  An explicit assignment to `v` can still change its type.
+* **Statistics.** Adding a common offset must preserve population variance,
+  standard deviation, covariance, correlation and regression slope.
+  For seconds `1700000001, 1700000002, 1700000004`, variance is `14/9`,
+  about `1.55556`. Perl can return `512` from rounded squares. Native
+  updates central moments at every offset. The
+  [tests](../../native/tests/moments.py) use exact fractions to check the
+  result, including regression intercepts and standard errors.
 * **Text.** Text operations use Unicode characters and emit valid UTF-8.
   The main text readers stop at malformed UTF-8 with status 2. Earlier
   output can already have been written. In Bash use `set -o pipefail` and

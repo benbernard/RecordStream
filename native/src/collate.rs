@@ -1,5 +1,6 @@
 //! Nested clumpers. The insertion order of one level and recency of another
 //! are independent, including when evicting a parent with active children.
+mod moments;
 use crate::expr::{lookup, path_mut, Expr};
 use crate::snippets::Evaluator;
 use crate::value::{Number, Row, Value, PURE};
@@ -1246,12 +1247,10 @@ struct Cell {
     incremental_last: Option<u64>,
     shared_array: Option<u64>,
     counts: Row,
-    sums: [f64; 5],
-    integer_sum: Option<i128>,
+    moments: Option<Box<moments::Moments>>,
     decimal_operand: bool,
     quoted_extremum: bool,
     overloaded_moments: Option<Box<Value>>,
-    origin: [i128; 2],
     observations: u64,
     nested: Option<Box<Cell>>,
     fields: std::collections::BTreeMap<String, FieldState>,
@@ -1278,45 +1277,6 @@ fn exact(x: f64) -> Value {
         .into()
 }
 impl Cell {
-    // Shift large coordinates before squaring. Even second-resolution
-    // timestamps fit exactly in a double while their squares do not.
-    // Subtract integer coordinates before conversion so adjacent counters
-    // beyond 2^53 remain distinct.
-    fn sample(&mut self, n: u64, x: Number, y: Number) -> [f64; 2] {
-        self.integer_sum = if n == 1 { Some(0) } else { self.integer_sum }
-            .zip(x.integral())
-            .and_then(|(sum, value)| sum.checked_add(value));
-        let mut pair = [0.; 2];
-        for (i, v) in [x, y].into_iter().enumerate() {
-            if n == 1 {
-                let anchor = v.integral().unwrap_or_else(|| v.float().trunc() as i128);
-                if anchor.unsigned_abs() >= 1 << 26 && anchor.unsigned_abs() <= u64::MAX as u128 {
-                    self.origin[i] = anchor;
-                }
-            }
-            pair[i] = if self.origin[i] == 0 {
-                v.float()
-            } else if let Some(k) = v.integral() {
-                (k - self.origin[i]) as f64
-            } else {
-                v.float() - self.origin[i] as f64
-            };
-        }
-        pair
-    }
-    fn mean(&self, n: u64) -> Value {
-        if let Some(sum) = self.integer_sum {
-            if sum.unsigned_abs() >= 1 << 53 || self.origin[0] != 0 {
-                if sum % i128::from(n) == 0 {
-                    if let Some(mean) = Number::integer(sum / i128::from(n)) {
-                        return Value::arithmetic_result(mean, self.decimal_operand);
-                    }
-                }
-                return (sum as f64 / n as f64).into();
-            }
-        }
-        (self.sums[0] / n as f64 + self.origin[0] as f64).into()
-    }
     // A map or injection sees the same input object as every other
     // aggregate in this bucket. A reducer has no current record.
     fn script_update(
@@ -1630,15 +1590,12 @@ impl Cell {
                     return Ok(());
                 }
                 self.observations += 1;
-                let [x, y] = self.sample(self.observations, x.num(), y.num());
-                let values = if f.op == Uni {
-                    [x, x * x, x * x * x, x * x * x * x, 0.]
-                } else {
-                    [x, y, x * x, y * y, x * y]
-                };
-                for (s, v) in self.sums.iter_mut().zip(values) {
-                    *s += v;
-                }
+                self.moments.get_or_insert_with(Default::default).push(
+                    f.op,
+                    self.observations,
+                    x.num(),
+                    y.num(),
+                );
             }
             Mean | Variance | Stddev
                 if matches!(x.as_ref(), Value::PerlRef(_)) || self.overloaded_moments.is_some() =>
@@ -1653,11 +1610,7 @@ impl Cell {
                         if n == 1 {
                             return Value::Null;
                         }
-                        let offset = self.origin[0] as f64;
-                        let count = (n - 1) as f64;
-                        let sum = self.sums[0] + offset * count;
-                        let squares = self.sums[2] + offset * (2. * self.sums[0] + offset * count);
-                        Value::Array(vec![exact(sum), exact(squares)])
+                        self.moments.as_ref().unwrap().perl_sums(n - 1)
                     });
                 self.overloaded_moments = Some(Box::new(crate::snippets::ChainPerl::operand(
                     "moments", &prior, &x,
@@ -1674,10 +1627,9 @@ impl Cell {
                     eprintln!("Use of uninitialized value $y in multiplication (*)");
                 }
                 self.decimal_operand |= x.wide_decimal();
-                let [x, y] = self.sample(n, x.num(), y.num());
-                for (s, v) in self.sums.iter_mut().zip([x, y, x * x, y * y, x * y]) {
-                    *s += v;
-                }
+                self.moments
+                    .get_or_insert_with(Default::default)
+                    .push(f.op, n, x.num(), y.num());
             }
             Reduce | Inject => {
                 if n == 1 && f.op == Reduce {
@@ -1870,54 +1822,11 @@ impl Cell {
                 }
             }
             Uni | Biv if self.observations == 0 => Value::Null,
-            Uni => {
-                let n = self.observations as f64;
-                let [x, xx, xxx, xxxx, _] = self.sums;
-                let mean = x / n;
-                let variance = xx / n - mean * mean;
-                let stddev = variance.sqrt();
-                let mut stats = Row::from([
-                    ("count".into(), self.observations.into()),
-                    ("mean".into(), self.mean(self.observations)),
-                    ("variance".into(), variance.into()),
-                    ("stddev".into(), stddev.into()),
-                ]);
-                if variance > 0. {
-                    let m3 = xxx / n - 3. * mean * (xx / n) + 2. * mean * mean * mean;
-                    let m4 = xxxx / n - 4. * mean * (xxx / n) + 6. * mean * mean * (xx / n)
-                        - 3. * mean * mean * mean * mean;
-                    stats.insert("skewness".into(), (m3 / (stddev * stddev * stddev)).into());
-                    stats.insert("kurtosis".into(), (m4 / (variance * variance)).into());
-                }
-                stats.into()
-            }
-            Biv => {
-                let n = self.observations as f64;
-                let [x, y, xx, yy, xy] = self.sums;
-                let sx = xx * n - x * x;
-                let sy = yy * n - y * y;
-                let sxy = xy * n - x * y;
-                let corr = if sx * sy > 0. {
-                    (sxy / (sx * sy).sqrt()).into()
-                } else {
-                    Value::Null
-                };
-                let mut stats = Row::from([
-                    ("count".into(), self.observations.into()),
-                    ("covariance".into(), (xy / n - (x / n) * (y / n)).into()),
-                    ("correlation".into(), corr),
-                ]);
-                if sx != 0. {
-                    let b = sxy / sx;
-                    stats.insert("beta".into(), b.into());
-                    stats.insert(
-                        "alpha".into(),
-                        ((y - b * x) / n + self.origin[1] as f64 - b * self.origin[0] as f64)
-                            .into(),
-                    );
-                }
-                stats.into()
-            }
+            Uni | Biv => self.moments.as_ref().unwrap().result(
+                f.op,
+                self.observations,
+                self.decimal_operand,
+            )?,
             Mean | Variance | Stddev if self.overloaded_moments.is_some() => {
                 let moments = self.overloaded_moments.as_deref().unwrap();
                 let Value::Array(values) = moments else {
@@ -1930,64 +1839,11 @@ impl Cell {
                 };
                 crate::snippets::ChainPerl::operand(op, argument, &n.into())?
             }
-            Mean => self.mean(n),
-            Variance | Stddev | Covariance | Correlation | Regression => {
-                let [x, y, xx, yy, xy] = self.sums;
-                let n = n as f64;
-                // Integer offsets keep both sums exact for ordinary timestamps.
-                // Divide only after subtracting so a fractional mean is
-                // not rounded twice. A variance cannot be negative.
-                let sx = xx * n - x * x;
-                let var = if sx < 0.0 && sx.is_finite() {
-                    0.0
-                } else {
-                    sx / (n * n)
-                };
-                let sy = yy * n - y * y;
-                let sxy = xy * n - x * y;
-                match f.op {
-                    // Fractional means of squares retain the floating
-                    // slot even if subtracting the squared mean gives 0.
-                    Variance if (xx / n).fract() != 0.0 => var.into(),
-                    Variance => exact(var),
-                    Stddev => var.sqrt().into(),
-                    Covariance => {
-                        let mean_product = xy / n;
-                        let covariance = mean_product - (x / n) * (y / n);
-                        // A fractional first term keeps the result in Perl's
-                        // floating representation even when fractions cancel.
-                        if mean_product.fract() != 0.0 {
-                            covariance.into()
-                        } else {
-                            exact(covariance)
-                        }
-                    }
-                    Correlation if sx * sy != 0. => (sxy / (sx * sy).sqrt()).into(),
-                    Regression if sx != 0. && n != 2. => {
-                        let b = sxy / sx;
-                        let a = (y - b * x) / n;
-                        let se = ((yy + a * a * n + b * b * xx - 2. * a * y + 2. * a * b * x
-                            - 2. * b * xy)
-                            / (n - 2.)
-                            / (xx - x * x / n))
-                            .sqrt();
-                        Row::from([
-                            (
-                                "alpha".into(),
-                                exact(a + self.origin[1] as f64 - b * self.origin[0] as f64),
-                            ),
-                            ("beta".into(), exact(b)),
-                            ("beta_se".into(), se.into()),
-                            ("alpha_se".into(), {
-                                let base = self.origin[0] as f64;
-                                (se * (xx / n + 2. * base * x / n + base * base).sqrt()).into()
-                            }),
-                        ])
-                        .into()
-                    }
-                    _ => return Err(io::Error::other("Illegal division by zero")),
-                }
-            }
+            Mean | Variance | Stddev | Covariance | Correlation | Regression => self
+                .moments
+                .as_ref()
+                .unwrap()
+                .result(f.op, n, self.decimal_operand)?,
             Reduce | Inject => f.reduce.as_ref().unwrap()[1]
                 .run(&mut Row::from([(
                     "__accumulator".into(),

@@ -22,6 +22,31 @@ def run(cmd,data,env,trace=False):
     if trace:assert r.stderr==b"recs-backend=rust\n",r.stderr[:100]
     return r.stdout.decode().splitlines()
 
+def check_read_only_arithmetic(exe, env):
+    # Exercise both the flat scanner and ordinary path lookup. An operation
+    # can coerce its operand without changing an unrelated JSON field.
+    values = ["0", "12", "007", "1.25", "1.10", "1e3", "4503599627370497",
+              "9007199254740993", "-9007199254740993", "18446744073709551615"]
+    for key in ("v", "a/#0"):
+        records = [dict(v=v, d="2") if key == "v" else dict(a=[v], d="2") for v in values]
+        data = "".join(json.dumps(row)+"\n" for row in records)
+        field = "{{" + key + "}}"
+        for op in ["+", "-", "*", "/", "%"]:
+            expr = "{{x}} = " + field + " " + op + " {{d}}"
+            out = run([exe, "xform", expr], data, env, True)
+            for source, result in zip(records, map(json.loads, out), strict=True):
+                answer = result.pop("x")
+                assert result == source, (expr, source, result)
+                assert type(answer) in (int, float), (expr, answer)
+                if op == "%" and source == records[7]:
+                    assert answer == 1, answer
+        out = run([exe, "grep", field + " / 2 > 5"], data, env, True)
+        assert list(map(json.loads, out)) == [
+            row for row, v in zip(records, values) if Decimal(v)/2 > 5]
+    # Assignment to the source itself still changes its type.
+    assert run([exe, "xform", "{{v}}={{v}}+1"], '{"v":"12"}\n', env, True) == ['{"v":13}']
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--report",type=Path)
@@ -37,6 +62,7 @@ def main():
         exe=str(Path(d)/"recs")
         shutil.copy2(args.binary,exe)
         isolated=dict(PATH=d,HOME=d,RECS_TRACE_BACKEND="1",RECS_JSON_BACKEND=kind)
+        check_read_only_arithmetic(exe, isolated)
         rng=random.Random(20261228)
         stress=TOKENS+[f'{rng.randrange(-10**20,10**20)}.{rng.randrange(10**8):08d}E{rng.randrange(-100,100):+04d}' for _ in range(256)]
         data="".join('{"a":[%s,{"x":%s}],"v":%s}\n'%(t,t,t) for t in stress)

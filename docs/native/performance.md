@@ -278,6 +278,39 @@ The cold trial used a private test file and checked page residency with
 mincore after POSIX_FADV_DONTNEED. Its 10 GB integer control took 2.94 s
 for a cold read and 7.63 s including synchronization of the 5 GB output.
 
+## Streaming statistics
+
+I compared local release builds before (`1fe49876`) and after the
+[round 58 corrections](review.md#fifty-eighth-independent-review).
+The [benchmark](../../native/bench/moments.py) interleaves builds, swaps
+their order on each pair and discards a warm-up pair. Each command saw
+300,000 JSON records grouped by six offsets from −1.7 billion to +1.7
+billion. The two fields vary in eighths and quarters, and their offsets
+have opposite signs. All executions traced only Rust.
+
+The table uses records per **CPU second** from the median of 11 runs on
+logical CPU 3 of a six-core Intel Core i5-9500, Linux x86-64. The machine
+was shared, so elapsed time includes unrelated scheduling delays. The
+[CSV](results/moments.csv) includes elapsed time, CPU deviations and
+peak RSS. The five individual rates and the combined rate were all
+within the 5% regression budget. Small positive changes may be noise.
+
+| Aggregate | Before | After | Change |
+|---|---:|---:|---:|
+| var | 1,049,869 | 1,068,110 | +1.7% |
+| stddev | 1,058,011 | 1,068,087 | +1.0% |
+| cov | 1,023,842 | 1,036,062 | +1.2% |
+| corr | 1,008,583 | 1,033,656 | +2.5% |
+| linreg | 1,019,226 | 1,025,946 | +0.7% |
+| all | 749,635 | 767,831 | +2.4% |
+
+To reproduce, save the first release executable as `before`, build the
+second from the same locked dependencies and run
+
+```sh
+python3 native/bench/moments.py ./before native/target/release/recs --cpu 3 --runs 11
+```
+
 ## Rust and assembly
 
 The [first probe](results/probe-initial.txt) and [repeat](results/probe.txt)

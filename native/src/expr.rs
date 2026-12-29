@@ -499,23 +499,19 @@ pub fn numeric(v: &Value) -> Number {
 #[derive(Clone, Copy, PartialEq)]
 enum Context {
     Scalar,
-    Numeric,
-    // XS leaves a floating field in NV form when its counterpart is an NV.
-    FloatOperand,
-    FractionalOperand,
-    // The left operand forced floating arithmetic. A right-hand numeric
-    // string keeps its integer form when XS can encode it losslessly.
-    FloatingLeft,
     Text,
+    Numeric(Operand),
+    Arithmetic(Operand),
 }
-impl Context {
-    fn numeric(self) -> bool {
-        matches!(
-            self,
-            Self::Numeric | Self::FloatOperand | Self::FractionalOperand | Self::FloatingLeft
-        )
-    }
+
+#[derive(Clone, Copy, PartialEq)]
+enum Operand {
+    Whole,
+    Float,
+    Fractional,
+    FloatingLeft,
 }
+
 impl Atom {
     fn eval(
         &self,
@@ -533,7 +529,7 @@ impl Atom {
             )),
             Self::Function(name, args) => {
                 let context = match name.as_str() {
-                    "abs" | "int" => Context::Numeric,
+                    "abs" | "int" => Context::Arithmetic(Operand::Whole),
                     "defined" => Context::Scalar,
                     _ => Context::Text,
                 };
@@ -596,12 +592,18 @@ impl Atom {
                         .into(),
                     "substr" => {
                         let len = s.chars().count() as i64;
-                        let mut start = args[1].eval(read, Context::Numeric)?.num().float() as i64;
+                        let mut start = args[1]
+                            .eval(read, Context::Numeric(Operand::Whole))?
+                            .num()
+                            .float() as i64;
                         if start < 0 {
                             start += len;
                         }
                         let end = if let Some(n) = args.get(2) {
-                            let n = n.eval(read, Context::Numeric)?.num().float() as i64;
+                            let n = n
+                                .eval(read, Context::Numeric(Operand::Whole))?
+                                .num()
+                                .float() as i64;
                             if n < 0 {
                                 len + n
                             } else {
@@ -627,8 +629,16 @@ impl Atom {
                     op.as_str(),
                     "+" | "-" | "*" | "/" | "%" | ">" | "<" | ">=" | "<=" | "==" | "!="
                 );
+                let arithmetic = matches!(op.as_str(), "+" | "-" | "*" | "/" | "%");
+                let numeric_context = |kind| {
+                    if arithmetic {
+                        Context::Arithmetic(kind)
+                    } else {
+                        Context::Numeric(kind)
+                    }
+                };
                 let context = if num {
-                    Context::Numeric
+                    numeric_context(Operand::Whole)
                 } else if matches!(op.as_str(), "&&" | "||") {
                     Context::Scalar
                 } else {
@@ -656,14 +666,14 @@ impl Atom {
                         };
                     if floating {
                         if left {
-                            Context::FloatingLeft
+                            numeric_context(Operand::FloatingLeft)
                         } else {
-                            Context::FractionalOperand
+                            numeric_context(Operand::Fractional)
                         }
                     } else if matches!(v, Value::Number(Number::Float(_)))
                         && !matches!(op.as_str(), "*" | "/")
                     {
-                        Context::FloatOperand
+                        numeric_context(Operand::Float)
                     } else {
                         context
                     }
@@ -697,7 +707,7 @@ impl Atom {
                 if op == "." {
                     return Some((x.text() + &y.text()).into());
                 }
-                if matches!(op.as_str(), "+" | "-" | "*" | "/" | "%") {
+                if arithmetic {
                     let rhs = numeric(&y);
                     // Division is floating point for zero. Integer
                     // normalization would erase the sign of -0.0.
@@ -717,7 +727,7 @@ impl Atom {
                                 (atom, value)
                             {
                                 if i.unsigned_abs() >= 1_000_000_000_000_000 {
-                                    read(k, *create, Context::FloatingLeft)?;
+                                    read(k, *create, numeric_context(Operand::FloatingLeft))?;
                                 }
                             }
                         }
@@ -932,7 +942,7 @@ impl Expr {
         let v = self.result(&mut |k, fuzzy, context| {
             let v = get(if fuzzy { self.resolution(k) } else { k })?;
             if !self.fast
-                && ((context.numeric() && v.as_str().is_some() && !*PURE)
+                && ((matches!(context, Context::Numeric(_)) && v.as_str().is_some() && !*PURE)
                     || (context == Context::Text
                         && *PURE
                         && matches!(v, Value::Number(Number::Int(_)))))
@@ -1016,7 +1026,14 @@ impl Expr {
             if context == Context::Text && *PURE && matches!(v, Value::Number(Number::Int(_))) {
                 *v = v.text().into();
             }
-            if context == Context::Numeric {
+            // Arithmetic reads a number from a temporary operand. Only
+            // assignment may change the source string's JSON type.
+            let context = match context {
+                Context::Arithmetic(_) if matches!(v, Value::String(_)) => return Some(v.clone()),
+                Context::Arithmetic(kind) | Context::Numeric(kind) => kind,
+                _ => return Some(v.clone()),
+            };
+            if context == Operand::Whole {
                 if let Value::Number(n @ Number::Float(_)) = v {
                     // These whole NVs still fit into binary64, but %.15g
                     // can conflate distinct microsecond keys. JSON::PP
@@ -1032,21 +1049,20 @@ impl Expr {
             }
             // A fractional operand adds an NV to a wide IV without
             // changing its exact integer key. Both XS codecs observe it.
-            if matches!(context, Context::FractionalOperand | Context::FloatingLeft)
+            if matches!(context, Operand::Fractional | Operand::FloatingLeft)
                 && (!*PURE || *crate::value::JSON_XS)
             {
                 v.cache_float();
             }
-            if context.numeric() && !*PURE {
+            if !*PURE {
                 match v {
                     Value::String(s) => {
                         let n = Number::coerce(s);
                         let wide_string =
-                            matches!(context, Context::FractionalOperand | Context::FloatingLeft)
+                            matches!(context, Operand::Fractional | Operand::FloatingLeft)
                                 && n.float().abs() >= 1e15;
                         if !wide_string && n.float().is_finite() && n.to_string() == *s {
-                            *v = if context == Context::FractionalOperand && n.float().abs() < 1e15
-                            {
+                            *v = if context == Operand::Fractional && n.float().abs() < 1e15 {
                                 n.float().into()
                             } else {
                                 n.into()
@@ -1055,7 +1071,7 @@ impl Expr {
                     }
                     // Coercion depends on this operand only. Never let
                     // a previous record change an expression's type.
-                    Value::Number(n @ Number::Float(_)) if context == Context::Numeric => {
+                    Value::Number(n @ Number::Float(_)) if context == Operand::Whole => {
                         if let Some(i) = n.integral() {
                             *n = if n.float().is_sign_negative() && i == 0 {
                                 Number::NegativeZero

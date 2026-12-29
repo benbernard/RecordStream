@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
+from moments import captured_statistic
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -109,6 +110,7 @@ def run(case, exe, work, env):
             expected=''.join(f'creating comp for {args[args.index(a)+1]}\n' for a in ['--x','--y'])+expected
         if case['records']:
             actual, expected = records(actual), records(expected)
+            captured_statistic(case, expected)
         if actual != expected:
             return f'got {str(actual)[:110]!r}, expected {str(expected)[:110]!r}'
     except (ValueError, subprocess.TimeoutExpired) as e:
