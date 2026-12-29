@@ -119,10 +119,10 @@ impl Input {
                 // Missing values are already represented by Value::Null.
                 // None signals a failed evaluation, e.g. a path through
                 // a scalar. Coercing that failure to zero corrupts totals.
-                Owned(e.json_result(&mut row.clone()).ok_or_else(|| {
-                    eprintln!("Invalid field path or operation in aggregate expression");
-                    crate::status_error(255)
-                })?)
+                Owned(
+                    e.json_result(&mut row.clone())
+                        .ok_or_else(expression_error)?,
+                )
             }
             Input::Record => Owned(row.clone().into()),
             Input::Constant(v) => Owned(v.clone()),
@@ -306,6 +306,10 @@ struct Function {
     reduce: Option<Box<[Expr; 2]>>,
     script: Option<Box<RefCell<Evaluator>>>,
     inner: Option<Box<(Composite, Function)>>,
+}
+fn expression_error() -> io::Error {
+    eprintln!("Invalid field path or operation in aggregate expression");
+    crate::status_error(255)
 }
 fn fold_expr(code: &str) -> Option<Expr> {
     Expr::parse(
@@ -593,6 +597,21 @@ impl Function {
         };
         let mut param = String::new();
         let mut y = Input::Empty;
+        let argument = |raw: &str| {
+            // Perl treats a bare CODE reference in an aggregate argument
+            // as a field name. Only val(sub {...}) supplies the input row.
+            // A dlkey, in contrast, accepts a subroutine directly.
+            if dl
+                && !js
+                && raw
+                    .trim()
+                    .strip_prefix("sub")
+                    .is_some_and(|body| body.trim_start().starts_with('{') && body.ends_with('}'))
+            {
+                return Some(Input::Empty);
+            }
+            Input::parse(raw, dl, js)
+        };
         let x = match kind {
             Count if args.is_empty() => Input::Empty,
             Count => return None,
@@ -616,13 +635,13 @@ impl Function {
                 } else {
                     unquote(args[0]).into()
                 };
-                Input::parse(args[1], dl, js)?
+                argument(args[1])?
             }
             Biv | Correlation | Covariance | Regression | ToKeys if args.len() == 2 => {
-                y = Input::parse(args[1], dl, js)?;
-                Input::parse(args[0], dl, js)?
+                y = argument(args[1])?;
+                argument(args[0])?
             }
-            _ if args.len() == 1 => Input::parse(args[0], dl, js)?,
+            _ if args.len() == 1 => argument(args[0])?,
             _ => return None,
         };
         Some(Self {
@@ -889,7 +908,7 @@ impl Cell {
                 input.insert("__mapped".into(), x.into_owned());
                 self.value = f.reduce.as_ref().unwrap()[0]
                     .run(&mut input)
-                    .unwrap_or_default();
+                    .ok_or_else(expression_error)?;
             }
             _ => {}
         }
@@ -1091,7 +1110,7 @@ impl Cell {
                     "__accumulator".into(),
                     self.value.clone(),
                 )]))
-                .unwrap_or_default(),
+                .ok_or_else(expression_error)?,
             _ => self.value.clone(),
         })
     }

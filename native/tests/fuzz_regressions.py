@@ -241,6 +241,15 @@ def cases(Case, tmp):
     ]:
         data = '{"list":[1,2]}\n{"list":42}\n' if "array" in description else mixed
         yield case(args, data, "late container " + description)
+    for opts in (
+        ["--ii-agg", "t", "0", "$a+{{nest/p}}", "$a"],
+        ["--ii-agg", "t", "0", "$a.{{nest/p}}", "$a"],
+        ["--mr-agg", "t", "{{nest/p}}", "$a+$b", "$a"],
+        ["-K", "k=snip(<<{{nest/p}}>>)", "-a", "ct"],
+        ["-A", "x=array(sub{$_[0]->{v}})"],
+        ["-A", "x=array(val(sub{$_[0]->{v}}))"],
+    ):
+        yield case(["collate", *opts], mixed, "late container fold " + " ".join(opts))
     for parent in ("[]", "null", "{}"):
         yield case(["collate", "-A", "x=sum(snip(<<{{nest/p}}*2>>))"],
                    mixed.replace("100", parent), "late container valuation " + parent)
