@@ -286,7 +286,7 @@ sub App::RecordStream::KeySpec::find_key {
 # at the record boundary so qualified calls, methods and imports agree.
 my %installed;
 my $program=join "\n",map {$_//''} @{$init}{qw(imports pre code post)};
-my $octets=!$sdk && $program=~/(?:\b(?:Digest|MIME|Compress|Crypt|IO|IPC|File)::|\b(?:syswrite|sysread|decode_json|open|qx)\b|`)/;
+my $octets=!$sdk && $program=~/(?:\b(?:Digest|MIME|Compress|Crypt|IO|IPC|File)::|\b(?:syswrite|sysread|decode_json|unpack|open|qx)\b|`)/;
 $octets=0 if $program=~/:(?:utf8|encoding)\b/;
 my $external=!$sdk && ($octets || $program=~/(?:\b(?:glob|readdir|readlink|ENV|getcwd|ARGV|open|require|use)\b|<[^>]*\*[^>]*>)/);
 binmode STDOUT,':raw' if $octets;
@@ -349,6 +349,13 @@ sub compile_snippet {
             }
         }
         $src="package $pkg; $src";
+    }
+    if ($octets) {
+        # Command-line literals arrive as UTF-8 on the Perl CLI too.
+        # Give "é" and a field containing é the same octets when they
+        # meet at a byte API or are interpolated into a binary handle.
+        $src="no utf8; $src";
+        utf8::encode($src);
     }
     my $fn=eval $src;
     if ($@) {

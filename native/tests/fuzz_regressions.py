@@ -1019,3 +1019,10 @@ def cases(Case, tmp):
         yield case(["xform",code], pair, f"review nineteen scalar queue {i}")
     yield case(["delta","-k","q"], '{"a":1}\n\ufeff{"a":1}\n{"a":true,"b":null}\n',
                "review nineteen inner byte order mark")
+    for i, code in enumerate([
+        'unpack("H*",{{s}})', 'unpack("%32C*",{{s}})',
+        'my $n=""; open my $f,">",\\$n; print $f "é-",{{s}}; close $f; $n',
+        'open my $f,">","/dev/null"; my $n=syswrite($f,"é"); close $f; $n',
+    ]):
+        yield case(["eval",code], '{"s":"Zürich"}\n{"s":"plain"}\n',
+                   f"review twenty byte literals {i}")
