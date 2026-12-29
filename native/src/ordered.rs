@@ -772,16 +772,26 @@ fn join(args: &[String]) -> Option<Operation> {
     // Perl fetches a reference for each join key, which leaves a null
     // in both records when a field does not exist. TS reads without writing.
     let ts = js || crate::groups::TYPESCRIPT.get().copied().unwrap_or_default();
-    let group = move |row: &mut Row, fields: &[String]| -> Option<String> {
+    let mut bindings = HashMap::<String, String>::new();
+    let mut group = move |row: &mut Row, fields: &[String]| -> Option<String> {
         fields
             .iter()
             .map(|key| {
-                if let Some(value) = crate::expr::lookup(row, key) {
+                // Perl compiles a fuzzy join spec on its first lookup.
+                // If a later row lacks the bound field it gets a null
+                // at that path, not a new field using the short prefix.
+                let name = match key.strip_prefix('@') {
+                    Some(spec) if !ts => bindings
+                        .entry(key.clone())
+                        .or_insert_with(|| crate::expr::fuzzy(row, spec))
+                        .as_str(),
+                    _ => key.as_str(),
+                };
+                if let Some(value) = crate::expr::lookup(row, name) {
                     return scalar(value);
                 }
                 if !ts {
-                    let name = key.strip_prefix('@').map(|k| crate::expr::fuzzy(row, k));
-                    crate::expr::path_mut(row, name.as_deref().unwrap_or(key))?;
+                    crate::expr::path_mut(row, name)?;
                 }
                 Some(String::new())
             })

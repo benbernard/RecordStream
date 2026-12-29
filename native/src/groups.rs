@@ -1,9 +1,8 @@
 //! Expand key groups only when their binding record becomes available.
 use crate::expr::fuzzy;
+pub use crate::value::TYPESCRIPT;
 use crate::value::{Row, Value};
-use std::{cell::RefCell, collections::HashMap, io, rc::Rc, sync::OnceLock};
-// Set once at dispatch, before any workers bind a pattern to the first row.
-pub static TYPESCRIPT: OnceLock<bool> = OnceLock::new();
+use std::{cell::RefCell, collections::HashMap, io, rc::Rc};
 
 pub fn check_index(name: &str, row: &Row) -> io::Result<()> {
     if !TYPESCRIPT.get().copied().unwrap_or_default()

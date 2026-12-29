@@ -65,6 +65,7 @@ pub fn normalize(args: &mut Vec<String>) {
         if perl
             && ((cmd == "decollate" && matches!(word.as_str(), "-D" | "-o" | "--only"))
                 || (cmd == "collate" && word == "--perfect")
+                || (cmd == "frommultire" && matches!(word.as_str(), "--post-re" | "--pre-re"))
                 || (cmd == "tocsv" && matches!(word.as_str(), "--header" | "--no-header"))
                 || (cmd == "flatten" && word == "--all")
                 || (cmd == "delta" && word == "--no-verbose"))

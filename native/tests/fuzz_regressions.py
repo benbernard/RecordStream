@@ -249,3 +249,10 @@ def cases(Case, tmp):
         yield case(["collate", "-a", aggregate], data, "numeric warning " + aggregate)
     yield case(["sort", "-k", "v=n"], data, "numeric warning sort")
     yield case(["sort", "-k", "v=n"], '{"v":"x"}\n', "numeric warning singleton")
+
+    lookup = tmp / "join-bound.jsonl"
+    lookup.write_text('{"id":1}\n{"id":null}\n')
+    yield case(["join", "@ui", "id", str(lookup)], '{"uid":1}\n{"v":2}\n',
+               "first fuzzy join key")
+    yield case(["frommultire", "--re", "x=x=(.*)", "--post-re", "end"],
+               'x=a\nend\n', "first unknown multire operand")

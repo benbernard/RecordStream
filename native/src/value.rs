@@ -5,9 +5,12 @@ use std::{
     collections::BTreeMap,
     fmt,
     io::{self, Write},
-    sync::LazyLock,
+    sync::{LazyLock, OnceLock},
 };
 pub type Row = BTreeMap<String, Value>;
+
+// Set once at dispatch, before any workers bind a pattern to the first row.
+pub static TYPESCRIPT: OnceLock<bool> = OnceLock::new();
 
 pub static PURE: LazyLock<bool> = LazyLock::new(|| {
     matches!(
@@ -125,7 +128,7 @@ impl Value {
         let Self::String(text) = self else {
             return false;
         };
-        if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default()
+        if !TYPESCRIPT.get().copied().unwrap_or_default()
             && text != "0 but true"
             && text.trim_ascii().parse::<f64>().is_err()
         {
