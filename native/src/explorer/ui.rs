@@ -28,7 +28,7 @@ use std::{
 pub enum Launch {
     Welcome,
     File(Vec<V>),
-    Resume,
+    Resume(fs::File),
     Fresh,
 }
 
@@ -144,6 +144,14 @@ impl Approval {
     }
 }
 
+// Defer mutations until the cache choice is confirmed. An input may
+// cross the size threshold long after it was first opened.
+enum Pending {
+    Add(String),
+    Edit(V),
+    Rerun,
+}
+
 struct View {
     base: PathBuf,
     dir: PathBuf,
@@ -162,7 +170,7 @@ struct View {
     deferred: bool,
     sessions: Vec<V>,
     from_welcome: bool,
-    pending_file: Option<String>,
+    pending: Option<Pending>,
     estimated_rows: Option<u64>,
     message: String,
     dirty: bool,
@@ -180,6 +188,7 @@ struct View {
     width: usize,
     height: usize,
     redraw: bool,
+    writer: Option<fs::File>,
 }
 
 impl View {
@@ -204,7 +213,7 @@ impl View {
             deferred: false,
             sessions: vec![],
             from_welcome: false,
-            pending_file: None,
+            pending: None,
             estimated_rows: None,
             message: String::new(),
             dirty: false,
@@ -222,6 +231,7 @@ impl View {
             width: 80,
             height: 24,
             redraw: true,
+            writer: None,
         })
     }
 
@@ -243,11 +253,9 @@ impl View {
         if modal == Welcome {
             self.sessions = session::sessions(&self.base);
         } else if modal == Large {
-            let path = self
-                .pending_file
-                .as_deref()
-                .unwrap_or(text(&self.input()["source"]["path"]));
-            self.estimated_rows = data::estimated_rows(Path::new(path));
+            self.estimated_rows = data::estimated_rows(Path::new(self.large_path()));
+            // Show the filename on entry. The full path can be panned.
+            self.modal_pan = screen::width(&screen::clean(self.large_path()));
         }
     }
 
@@ -412,7 +420,53 @@ impl View {
         }
     }
 
+    // Resolve the destination without changing the active pipeline, cursor,
+    // undo history, cache files or currently running job.
+    fn edit_input(&self, action: &V) -> &V {
+        let inputs = &self.s["inputs"];
+        match text(&action["type"]) {
+            "SWITCH_INPUT" => &inputs[text(&action["inputId"])],
+            "REMOVE_INPUT" if self.s["activeInputId"] == action["inputId"] => inputs
+                .as_object()
+                .and_then(|m| m.iter().find(|(id, _)| **id != action["inputId"]))
+                .map_or(self.input(), |(_, v)| v),
+            op @ ("UNDO" | "REDO") => {
+                let history = if op == "UNDO" {
+                    "undoStack"
+                } else {
+                    "redoStack"
+                };
+                list(&self.s[history]).last().map_or(self.input(), |entry| {
+                    let state = &entry["snapshot"];
+                    &state["inputs"][text(&state["activeInputId"])]
+                })
+            }
+            _ => self.input(),
+        }
+    }
+    fn large_path(&self) -> &str {
+        match &self.pending {
+            Some(Pending::Add(file)) => file,
+            Some(Pending::Edit(action)) => text(&self.edit_input(action)["source"]["path"]),
+            _ => text(&self.input()["source"]["path"]),
+        }
+    }
+    fn needs_choice(input: &V) -> bool {
+        let Some(file) = input["source"]["path"].as_str() else {
+            return false;
+        };
+        fs::metadata(file).is_ok_and(|m| m.len() > 100 * 1024 * 1024)
+            && data::stamp(Path::new(file)).is_ok_and(|stamp| input["approved"] != stamp)
+    }
     fn edit(&mut self, action: V) -> io::Result<()> {
+        if Self::needs_choice(self.edit_input(&action)) {
+            self.pending = Some(Pending::Edit(action));
+            self.open(Large);
+            return Ok(());
+        }
+        self.apply_edit(action, None)
+    }
+    fn apply_edit(&mut self, action: V, approved: Option<V>) -> io::Result<()> {
         let forked = action["type"] == "CREATE_FORK";
         let history = matches!(text(&action["type"]), "UNDO" | "REDO");
         let committed = matches!(
@@ -439,6 +493,9 @@ impl View {
                         "Source unavailable · restore the file before changing the saved input",
                     ));
                 }
+            }
+            if let Some(stamp) = approved {
+                self.approve_size(stamp);
             }
             if forked {
                 self.inherit_pauses();
@@ -749,6 +806,12 @@ impl View {
         if !self.dirty {
             return Ok(());
         }
+        if self.writer.is_none() {
+            // A fresh Welcome screen has no session directory until there
+            // is a change worth saving.
+            fs::create_dir_all(&self.dir)?;
+            self.writer = Some(session::writer(&self.dir)?);
+        }
         session::save(&self.base, &self.s)?;
         self.dirty = false;
         // New manifests are published atomically before older files go away.
@@ -764,8 +827,9 @@ impl View {
     }
 
     fn resume(&mut self, key: &str) -> io::Result<()> {
-        let s = session::restore(&self.base, key)?;
+        let (s, guard) = session::restore(&self.base, key)?;
         let mut next = View::new(&self.base, s)?;
+        next.writer = Some(guard);
         next.refresh(true)?;
         *self = next;
         Ok(())
@@ -824,7 +888,11 @@ pub fn run(s: V, base: &Path, launch: Launch) -> io::Result<i32> {
             view.sessions = matches;
             view.open(Resume);
         }
-        _ => view.refresh(matches!(launch, Launch::Resume))?,
+        Launch::Resume(guard) => {
+            view.writer = Some(guard);
+            view.refresh(true)?;
+        }
+        _ => view.refresh(false)?,
     }
     // Coalesce a burst into one draw and atomic save. A frame acknowledging
     // a structural change is never shown before its recovery point is written.

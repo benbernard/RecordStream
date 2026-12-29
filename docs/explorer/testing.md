@@ -106,6 +106,10 @@ The fifth review and a manual pass over 1,409,024 generated HTTP requests uncove
 
 The sixth review found that a space inside a quoted program name could advance the picker. `external_quoted_name`, `external_escaped_name` and `external_quoted_paste` exercise program names containing spaces, Japanese text and a literal pipe. The checks cover editing, explicit execution, multi-stage paste and exported scripts.
 
+In a two-window test, opening the same session twice and moving the cursor in the second window overwrote a stage added in the first. `second_session_writer` now checks contention by name and ID, retries from the picker, and verifies the last saved branch after a forced exit. `clean_skips_open_session` checks the same lock during cleanup.
+
+Another manual test started with a small CSV, opened an archive and switched back after the first file grew. Esc at the cache prompt used to return to Welcome. `growing_input` checks cancellation and acceptance during input changes, removal, undo, editing and rerunning. `large_vanishes_at_prompt`, `large_prompt_long_path` and `large_resume_declined` check file removal while the dialog is open, path scrolling and retrying a saved session.
+
 `real_10k_js_group` runs the original 10,000-record JavaScript transform and count exercise through the shipped UI. Its key log records elapsed time from process start to the saved, visible result. It checks the last transformed value and all five groups. The original timing limits remain in the compatibility suite.
 
 ## Compatibility choices

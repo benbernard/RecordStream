@@ -1332,7 +1332,9 @@ class Explorer(unittest.TestCase):
         while time.monotonic() < until:
             try:
                 state = Path(f"/proc/{child}/stat").read_text().split(") ")[1].split()[0]
-            except FileNotFoundError:
+            except (FileNotFoundError, ProcessLookupError):
+                # Linux reports ENOENT if /proc lost the entry before open,
+                # ESRCH if the process exits between open and read.
                 break
             if state == "Z":
                 break
@@ -2806,6 +2808,186 @@ class Explorer(unittest.TestCase):
         self.keys("Escape", "Tab", "j")
         self.see("totals", *(rf"2000\s+g{i}\b" for i in range(5)))
 
+
+
+    def test_growing_input_cancel(self):
+        # The file was small when we opened it. Another writer appended to
+        # it while we were looking at the second input.
+        self.pipeline()
+        (self.d / "archive.csv").write_text("name,price\nBergen,4\n")
+        self.keys("i", "a", "archive.csv", "Enter")
+        self.see("second", "archive.csv", "totable.*3L cached", "Bergen")
+        original = self.active()
+        with (self.d / "orders.csv").open("ab") as f:
+            f.truncate(101 * 1024**2)
+        for name, keys in [("switch", ("i", "Home", "Enter")), ("remove", ("i", "d")),
+                           ("undo", ("u",))]:
+            self.keys(*keys)
+            self.see(name, "Large file", "orders.csv", "101.0 MiB")
+            self.keys("Escape")
+            if name != "undo":
+                self.see(name + "-list", "Inputs", "orders.csv", "archive.csv")
+                self.keys("Escape")
+            self.see(name + "-back", "archive.csv", "3/3", "Bergen", "undo 1  redo 0")
+            for key in ["pipeline", "cacheManifest", "undoStack"]:
+                self.assertEqual(self.active()[key], original[key])
+        (self.d / "orders.csv").write_text(ORDERS)
+        self.keys("i", "Home", "Enter")
+        self.see("available", "orders.csv", "totable.*5L cached", "東京")
+
+    def test_growing_input_rerun_and_edit(self):
+        self.start("-p", "!head -n 2 | totable", "events.jsonl")
+        self.see("table", "events.jsonl", "totable.*4L cached", "Paris")
+        before = self.tokens()
+        with (self.d / "events.jsonl").open("w") as f:
+            f.write(jsonlines([{"city": "Bergen"}, {"city": "Oslo"}]))
+            f.truncate(101 * 1024**2)
+        self.keys("r")
+        self.see("rerun", "Large file", "events.jsonl")
+        self.keys("C-c")
+        self.see("retained", "events.jsonl", "totable.*4L cached", "Paris")
+        self.assertEqual(self.tokens(), before)
+        self.keys("A", "sort", "Enter", "-k city", "Enter")
+        self.see("edit", "Large file", "events.jsonl")
+        self.keys("Escape")
+        self.see("unchanged", "2/2", "Paris", "undo 0", absent=("sort",))
+        self.assertEqual(self.tokens(), before)
+        self.keys("r", "Enter")
+        self.see("rerun-confirmed", "Bergen", "Oslo", "totable.*4L cached", absent=("Paris",))
+        self.assertNotEqual(self.tokens(), before)
+
+    def test_large_vanishes_at_prompt(self):
+        self.pipeline()
+        before = self.active()
+        big = self.d / "gone.csv"
+        with big.open("wb") as f:
+            f.truncate(101 * 1024**2)
+        self.keys("i", "a", "gone.csv", "Enter")
+        self.see("prompt", "Large file", "gone.csv")
+        big.unlink()
+        self.keys("Enter")
+        self.see("missing", "gone.csv", "No such file")
+        self.keys("Escape")
+        self.see("list", "Inputs", "orders.csv", absent=("gone.csv",))
+        self.keys("Escape")
+        self.see("retained", "orders.csv", "totable.*5L cached", "Paris")
+        self.assertEqual(self.active()["pipeline"], before["pipeline"])
+
+
+    def test_growing_input_accept(self):
+        self.start("-p", "!head -n 2 | totable", "events.jsonl")
+        self.see("first", "totable.*4L cached", "Paris")
+        (self.d / "may.jsonl").write_text(jsonlines([{"city": "Berlin"}]))
+        self.keys("i", "a", "may.jsonl", "Enter")
+        self.see("second", "may.jsonl", "totable.*3L cached", "Berlin")
+        with (self.d / "events.jsonl").open("w") as f:
+            f.write(jsonlines([{"city": "Newport"}, {"city": "Bristol"}]))
+            f.truncate(101 * 1024**2)
+        self.keys("u")
+        self.see("history", "Large file", "events.jsonl", "selective")
+        self.keys("Enter")
+        self.see("applied", "events.jsonl", "Newport", "Bristol", "undo 0  redo 1",
+                 "totable.*4L cached", absent=("Berlin", "Paris"))
+        self.keys("A", "sort", "Enter", "-k city", "Enter")
+        self.see("next-edit", "2 sort.*2 cached", "3 totable.*4L cached", "2/3",
+                 "Bristol", "Newport", absent=("Large file",))
+        self.keys("u")
+        self.see("back", "2/2", "Newport", "Bristol", absent=("Large file",))
+
+    def test_second_session_writer(self):
+        self.pipeline()
+        self.keys("S", "Monthly sales", "Enter")
+        self.see("named", "Saved session Monthly sales")
+        key = self.active()["sessionId"]
+        self.log("open concurrent tmux window", key)
+        self.tmux("new-session", "-ds", "second", "-x", "80", "-y", "24", "exec ./recs explorer")
+
+        def second(label, *contains):
+            end = time.monotonic() + ARGS.timeout
+            while True:
+                frame = self.tmux("capture-pane", "-p", "-t", "second")
+                if all(re.search(p, frame, re.I) for p in contains):
+                    return self.capture(label, frame)
+                if time.monotonic() > end:
+                    self.capture("failed-" + label, frame)
+                    self.fail(frame)
+                time.sleep(.035)
+
+        second("second-welcome", "Welcome", "Monthly sales")
+        self.tmux("send-keys", "-t", "second", "Enter")
+        second("busy", "already open", "Welcome", "Monthly sales")
+        result = subprocess.run(["./recs", "explorer", "-s", key], cwd=self.d, env=self.env,
+                                capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("already open", self.capture("busy-cli", result.stderr))
+        self.keys("k", "f", "a", "tocsv", "Enter", "Enter")
+        self.see("fork", "fork-1", "tocsv.*4L cached", "Paris")
+        before = self.tokens()
+        self.quit()
+        self.tmux("send-keys", "-t", "second", "Enter")
+        second("acquired", "fork-1", "tocsv.*4L cached", "Paris")
+        self.assertEqual(self.tokens(), before)
+        # Kill the second terminal. The lock should be released by the OS.
+        pid = int(self.tmux("display-message", "-p", "-t", "second", "#{pane_pid}"))
+        os.kill(pid, signal.SIGKILL)
+        deadline = time.monotonic() + ARGS.timeout
+        while "second" in self.tmux(
+                "list-sessions", "-F", "#{session_name}").splitlines():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(.04)
+        self.start("-s", "Monthly sales")
+        self.see("after-kill", "fork-1", "tocsv.*4L cached", "Paris")
+        self.assertEqual(self.tokens(), before)
+
+    def test_clean_skips_open_session(self):
+        self.pipeline()
+        before = self.tokens()
+        path = self.sessions / self.active()["sessionId"]
+        meta = json.loads((path / "meta.json").read_text())
+        meta["lastAccessedAt"] = 1
+        (path / "meta.json").write_text(json.dumps(meta))
+        cleaned = subprocess.check_output(["./recs", "explorer", "--clean"], cwd=self.d, env=self.env, text=True)
+        self.capture("clean", cleaned)
+        self.assertTrue(path.exists())
+        self.assertEqual(self.tokens(), before)
+        self.keys("k")
+        self.see("safe", "sort.*cached", "2/3", "Paris")
+
+
+    def test_large_prompt_long_path(self):
+        folder = self.d / ("東京 archive " * 8 + "west")
+        folder.mkdir()
+        name = folder / "final  日誌.jsonl"
+        with name.open("wb") as f:
+            f.truncate(101 * 1024**2)
+        self.start(str(name))
+        self.see("suffix", "Large file", r"west/final  日誌.jsonl", r"› Cache all")
+        self.keys("[", "[", "[", "[", "[", "[", "[", "[", "[", "[", "j")
+        self.see("prefix", re.escape(str(self.d)), r"› Cache selectively")
+        self.keys("]", "]", "]", "]", "]", "]", "]", "]", "]", "]", "j")
+        self.see("end", r"west/final  日誌.jsonl", "› No caching")
+        self.resize(68, 11)
+        self.see("short", "› No caching", "Enter")
+        self.resize(190, 40)
+        self.see("expanded", re.escape(str(name)), "› No caching")
+
+    def test_large_resume_declined_then_reopened(self):
+        self.start("-p", "!head -n 2 | totable", "events.jsonl")
+        self.see("initial", "events.jsonl", "Paris", "totable.*4L cached")
+        self.quit()
+        key = self.active()["sessionId"]
+        with (self.d / "events.jsonl").open("a") as f:
+            f.truncate(101 * 1024**2)
+        self.start("-s", key)
+        self.see("first", "Large file", "101.0 MiB")
+        self.keys("Escape")
+        self.see("cancel", "Welcome", "events.jsonl")
+        self.keys("Enter")
+        self.see("second", "Large file", "101.0 MiB", absent=("already open",))
+        self.keys("Enter")
+        self.see("guard", "head.*stale", "press r")
+        self.keys("r")
+        self.see("ran", "events.jsonl", "totable.*4L cached", "Paris")
 
 
 if __name__ == "__main__":

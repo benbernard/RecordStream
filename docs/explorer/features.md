@@ -126,11 +126,15 @@ recs explorer -s "paid orders"
 recs explorer --session SESSION_ID
 ```
 
-Use the ID when old sessions have duplicate names. `recs explorer --clean` **deletes saved sessions and their caches** if they were last accessed more than seven days ago. It leaves the source files alone. Session data can include records, paths and command arguments. Treat the directory and any exported scripts as private.
+Use the ID when old sessions have duplicate names. Only one native Explorer can edit a session at a time. If two windows open the same session, the second window asks you to close the first. After the first exits, press Enter again in the picker to read the latest changes. Killing the process also releases the lock. To work on two independent copies, choose **Save as new session** first.
+
+`recs explorer --clean` **deletes saved sessions and their caches** if they were last accessed more than seven days ago. It skips open sessions and leaves the source files alone. Session data can include records, paths and command arguments. Treat the directory and any exported scripts as private.
 
 ### Large files
 
 Files larger than 100 MiB prompt for a cache policy. The prompt shows a stronger warning from 1 GiB. The estimate uses complete lines in the first 128 KiB. Multiline records and variable line lengths can affect the estimate. An expanding stage can require considerably more disk than its input.
+
+If an input grows while you work, Explorer checks its size again before switching back to it, applying an edit or rerunning the pipeline. The notice shows the end of a long path. Press `[` to see the beginning. Press Esc to keep the current pipeline, history and cached results.
 
 | Policy | Results retained after exit |
 |---|---|

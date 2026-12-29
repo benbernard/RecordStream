@@ -11,15 +11,19 @@ impl View {
             Fork | DeleteFork => self.manager(Forks),
             FilePath if !self.from_welcome => self.manager(Inputs),
             FilePath => self.open(Welcome),
-            Large if self.pending_file.take().is_some() && !self.from_welcome => {
-                self.manager(Inputs)
-            }
-            Large => {
-                // Subsequent large inputs are staged in pending_file. Declining
-                // them must never erase the pipeline already being edited.
-                self.pending_file = None;
-                self.open(Welcome);
-            }
+            Large => match self.pending.take() {
+                Some(Pending::Add(_)) => self.manager(Inputs),
+                Some(Pending::Edit(action))
+                    if matches!(text(&action["type"]), "SWITCH_INPUT" | "REMOVE_INPUT") =>
+                {
+                    self.manager(Inputs)
+                }
+                Some(_) => self.open(Main),
+                None => {
+                    *self = Self::new(&self.base, initial())?;
+                    self.open(Welcome);
+                }
+            },
             _ => self.open(Main),
         }
         Ok(())
@@ -69,7 +73,7 @@ impl View {
             }
             *self = view;
         } else if meta.len() > 100 * 1024 * 1024 {
-            self.pending_file = Some(name.to_owned());
+            self.pending = Some(Pending::Add(name.to_owned()));
             self.open(Large);
         } else {
             self.add_input(name)?;
@@ -100,17 +104,29 @@ impl View {
         self.reset_scroll();
         Ok(())
     }
-    fn large(&mut self) -> io::Result<()> {
-        if let Some(name) = self.pending_file.take() {
-            self.add_input(&name)?;
-        }
-        let stamp = data::stamp(Path::new(text(&self.input()["source"]["path"])))?;
+    pub(super) fn approve_size(&mut self, stamp: V) {
         let id = text(&self.s["activeInputId"]).to_owned();
         self.s["inputs"][&id]["approved"] = stamp;
+    }
+    fn large(&mut self) -> io::Result<()> {
+        // The file may have been moved while the dialog was open. Check it
+        // before consuming the request, applying a policy or adding an input.
+        let stamp = data::stamp(Path::new(self.large_path()))?;
+        let pending = self.pending.take();
         self.action(
             json!({"type":"SET_CACHE_POLICY","policy":(["all","selective","none"][self.selected])}),
         );
         self.open(Main);
+        match pending {
+            Some(Pending::Edit(action)) => return self.apply_edit(action, Some(stamp)),
+            Some(Pending::Add(name)) => self.add_input(&name)?,
+            Some(Pending::Rerun) => {
+                self.approve_size(stamp);
+                return self.rerun();
+            }
+            None => {}
+        }
+        self.approve_size(stamp);
         self.refresh(false)
     }
 
@@ -818,6 +834,10 @@ impl View {
             K::Char('x') => self.export("script", false)?,
             K::Char('c') if self.field().is_none() => self.export("one", false)?,
             K::Char('v') => self.editor(screen)?,
+            K::Char('r') if Self::needs_choice(self.input()) => {
+                self.pending = Some(Pending::Rerun);
+                self.open(Large);
+            }
             K::Char('r') => self.rerun()?,
             K::Tab | K::BackTab | K::Enter if !inspecting || code != K::Enter => {
                 self.action(json!({"type":"TOGGLE_FOCUS"}));

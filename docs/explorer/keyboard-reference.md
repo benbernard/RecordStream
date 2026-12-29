@@ -73,7 +73,7 @@ In a sample, move with `j`/`k`, `↓`/`↑`, `Home` or `End`. `Enter` zooms into
 - When opening a known file, choose a session or select **Start fresh**. `n` and `Esc` also start fresh.
 - In the input list, `a` adds a path, `d` removes an input and `Enter` or `Space` switches. You must keep at least one input.
 - In the fork list, `n` creates a named fork and `Enter` or `Space` switches. `d` asks to remove a fork. Confirm with `y` or `Enter`, cancel with `n` or `Esc`. The main fork stays available.
-- In the large-file prompt, choose all, selective or no caching. `Esc` declines the file.
+- In the large-file prompt, choose all, selective or no caching. `[` and `]` pan the path. `Esc` declines the file or cancels the pending change.
 - In Export, select the pipe script, chain command or save-to-file option with `j`/`k`, arrows or repeated `x`/`X`. `[` and `]` pan the preview. `PgUp` and `PgDn` scroll it. `Enter` exports and `Esc` cancels.
 
 ## Vim text fields

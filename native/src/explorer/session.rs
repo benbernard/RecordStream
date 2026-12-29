@@ -123,6 +123,26 @@ fn safe(dir: &Path, key: &str) -> io::Result<PathBuf> {
     }
     Ok(path)
 }
+
+/// Hold a stable file open across atomic session.json replacements. The OS
+/// releases the lock on exit, including when the terminal dies mid-save.
+pub fn writer(dir: &Path) -> io::Result<fs::File> {
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(safe(dir, "session.lock")?)?;
+    file.try_lock().map_err(|e| match e {
+        fs::TryLockError::WouldBlock => io::Error::new(
+            io::ErrorKind::WouldBlock,
+            "Session already open in another terminal. Close it there and try again.",
+        ),
+        fs::TryLockError::Error(e) => e,
+    })?;
+    Ok(file)
+}
+
 fn put(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let parent = path.parent().unwrap();
     fs::create_dir_all(parent)?;
@@ -183,6 +203,24 @@ pub fn clean(base: &Path, age: i64) -> io::Result<usize> {
             .is_some_and(|t| now().saturating_sub(t) > age)
         {
             let dir = safe(base, text(&m["sessionId"]))?;
+            let _guard = match writer(&dir) {
+                Ok(guard) => guard,
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::NotFound
+                    ) =>
+                {
+                    continue
+                }
+                Err(e) => return Err(e),
+            };
+            // A writer may have finished between listing and locking.
+            if read(&safe(&dir, "meta.json")?)
+                .is_ok_and(|v| v["lastAccessedAt"] != m["lastAccessedAt"])
+            {
+                continue;
+            }
             fs::remove_dir_all(dir)?;
             removed += 1;
         }
@@ -491,8 +529,9 @@ fn upgrade_branches(s: &mut V) {
     }
 }
 
-pub fn restore(base: &Path, query: &str) -> io::Result<V> {
+pub fn restore(base: &Path, query: &str) -> io::Result<(V, fs::File)> {
     let key = resolve(base, query)?;
+    let guard = writer(&safe(base, &key)?)?;
     let data = read_session(base, &key)?;
     let mut s = hydrate(base, &data)?;
     validate(&s)?;
@@ -537,7 +576,7 @@ pub fn restore(base: &Path, query: &str) -> io::Result<V> {
         }
     }
     upgrade_branches(&mut s);
-    Ok(s)
+    Ok((s, guard))
 }
 
 pub fn legacy_file(dir: &Path, item: &V) -> io::Result<PathBuf> {

@@ -141,9 +141,12 @@ pub fn run(args: &[String]) -> io::Result<i32> {
         }
         return Ok(0);
     }
-    let mut s = match key {
-        Some(key) => session::restore(&base, key)?,
-        None => initial(),
+    let (mut s, guard) = match key {
+        Some(key) => {
+            let (state, guard) = session::restore(&base, key)?;
+            (state, Some(guard))
+        }
+        None => (initial(), None),
     };
     let mut stages = pipeline
         .map(command::parse)
@@ -186,8 +189,8 @@ pub fn run(args: &[String]) -> io::Result<i32> {
     }
     // Appending a pipeline or choosing another input does not constitute
     // permission to run an uncached command from the saved session.
-    let launch = if key.is_some() {
-        ui::Launch::Resume
+    let launch = if let Some(guard) = guard {
+        ui::Launch::Resume(guard)
     } else if pipeline.is_none() {
         if let Some(file) = file {
             ui::Launch::File(session::matches(&base, file))

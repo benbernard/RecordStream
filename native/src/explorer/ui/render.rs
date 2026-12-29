@@ -923,11 +923,11 @@ impl View {
                     }
                 }
                 Large => {
-                    let path = self
-                        .pending_file
-                        .as_deref()
-                        .unwrap_or(text(&self.input()["source"]["path"]));
+                    let path = self.large_path();
                     let size = fs::metadata(path).map(|m| m.len()).unwrap_or_default();
+                    let path = clean(path);
+                    let limit = width(&path).saturating_sub(w - 4);
+                    self.modal_pan = self.modal_pan.min(limit);
                     let tier = if size >= 1024 * 1024 * 1024 {
                         "warning"
                     } else {
@@ -937,15 +937,26 @@ impl View {
                         " Large file {tier} · {:.1} MiB",
                         size as f64 / 1048576.0
                     ));
-                    lines.push(format!(" {}", pad(path, w - 2)));
-                    lines.push(self.estimated_rows.map_or_else(
-                        || " Could not estimate rows from the first 128 KiB.".into(),
-                        |rows| format!(" About {rows} rows from a sample of the first 128 KiB."),
+                    lines.push(format!(
+                        " {}{}{}",
+                        if self.modal_pan > 0 { "…" } else { "" },
+                        slice(&path, self.modal_pan, w - 4),
+                        if self.modal_pan < limit { "…" } else { "" },
                     ));
-                    lines.push(" Each stage may need this much disk space.".into());
-                    lines.push(
-                        " Results are paged. Working files are used even with caching off.".into(),
-                    );
+                    if h >= 12 {
+                        lines.push(self.estimated_rows.map_or_else(
+                            || " Could not estimate rows from the first 128 KiB.".into(),
+                            |rows| {
+                                format!(" About {rows} rows from a sample of the first 128 KiB.")
+                            },
+                        ));
+                        lines.push(" Each stage may need this much disk space.".into());
+                        lines.push(
+                            " Results are paged. Working files are used even with caching off."
+                                .into(),
+                        );
+                    }
+                    lines.push("─".repeat(w));
                     options.extend(
                         [
                             "Cache all · keep all stage output",
@@ -1068,7 +1079,7 @@ impl View {
         }
         let available = h.saturating_sub(lines.len() + 2);
         let start = window(selected, options.len(), available);
-        if self.modal_pan > 0 && !options.is_empty() {
+        if self.modal != Large && self.modal_pan > 0 && !options.is_empty() {
             let widest = options
                 .iter()
                 .skip(start)
@@ -1078,11 +1089,16 @@ impl View {
                 .unwrap_or_default();
             self.modal_pan = self.modal_pan.min(widest.saturating_sub(w - 4));
         }
+        let pan = if self.modal == Large {
+            0
+        } else {
+            self.modal_pan
+        };
         for (i, item) in options.iter().enumerate().skip(start).take(available) {
             lines.push(format!(
                 " {} {}",
                 pointer(i == selected),
-                slice(&clean(item), self.modal_pan, w - 4)
+                slice(&clean(item), pan, w - 4)
             ));
         }
         lines
@@ -1114,6 +1130,7 @@ impl View {
             Help => " j/k scroll   PgUp/PgDn page   Esc, ? or q close",
             Name | CopyName | Fork | FilePath => " Enter confirm   Esc normal   Esc twice cancel",
             Export => " j/k choose   [ ] pan   PgUp/PgDn scroll   Enter export   Esc cancel",
+            Large => " ↑/↓ cache policy   [ ] pan path   Enter confirm   Esc cancel",
             _ => " ↑/↓ choose   Enter confirm   Esc back",
         }
     }
