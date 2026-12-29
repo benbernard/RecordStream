@@ -3225,6 +3225,33 @@ class Explorer(unittest.TestCase):
         verify("again", "tochart.*12L cached", 1)
 
 
+    def test_quick_count_column(self):
+        (self.d / "counts.jsonl").write_text(jsonlines([{"count": v} for v in (7, 7, 9)]))
+        self.start("counts.jsonl")
+        self.see("source", "3 records", "count")
+        self.keys("Tab", "l", "c", "Enter")
+        self.see("groups", "collate.*2 cached", "group_size", "count", "7", "9")
+        token = self.tokens()[self.active_stages()[0]["id"]]
+        data = (self.sessions / self.active()["sessionId"] / "cache" / token).read_text()
+        grouped = {r["count"]: r["group_size"] for r in map(json.loads, data.splitlines())}
+        self.assertEqual(grouped, {7: 2, 9: 1})
+        self.compare_exports()
+
+    def test_quick_fuzzy_column(self):
+        rows = [{"@name": v, "name": "other"} for v in ("north", "north", "south")]
+        (self.d / "fuzzy.jsonl").write_text(jsonlines(rows))
+        self.start("fuzzy.jsonl")
+        self.see("source", "3 records", "@name")
+        self.keys("Tab", "l")
+        for key in ("s", "c"):
+            self.keys(key)
+            self.see("reserved-" + key, "Rename", "reserved", absent=("Edit:",))
+            self.assertEqual(self.active_stages(), [])
+        self.keys("g", "Enter")
+        self.see("only-first", "2 cached", "north", absent=("south",))
+        self.compare_exports(chain=False)
+
+
 if __name__ == "__main__":
     tests = unittest.TestSuite(Explorer(n) for n in unittest.defaultTestLoader.getTestCaseNames(Explorer)
                                if re.search(ARGS.filter, n))

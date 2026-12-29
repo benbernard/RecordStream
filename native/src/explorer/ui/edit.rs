@@ -383,19 +383,28 @@ impl View {
                     "Rename this field first · comma separates native keys",
                 ));
             }
-            if field.is_empty() || field.starts_with('!') || field.contains(['=', '\\']) {
+            if field.is_empty() || field.starts_with(['!', '@']) || field.contains(['=', '\\']) {
                 return Err(command::invalid(
                     "Rename this field first · reserved native key syntax",
                 ));
             }
         }
-        let literal_key = || field.replace('/', "\\/");
         let (name, args) = match key {
-            's' => ("sort", vec!["-k".to_owned(), literal_key()]),
-            'c' => (
-                "collate",
-                vec!["-k".to_owned(), literal_key(), "-a".into(), "count".into()],
-            ),
+            's' => ("sort", vec!["-k".to_owned(), field.replace('/', r"\/")]),
+            'c' => {
+                // Collate resolves key groups before looking up the path.
+                // Each pass consumes one escape. Sort only parses the path.
+                let grouping = field.replace('/', r"\\/");
+                let count = if field == "count" {
+                    "group_size=count"
+                } else {
+                    "count"
+                };
+                (
+                    "collate",
+                    vec!["-k".to_owned(), grouping, "-a".into(), count.into()],
+                )
+            }
             _ => {
                 // Spotlight counts JSON types separately. A string comparison
                 // alone would merge true with "true", or 42 with "42".
@@ -410,7 +419,8 @@ impl View {
                 } else {
                     format!("{{{{{field}}}}} eq {}", json!(inspect::display(&value)))
                 };
-                if !field.contains(['/', '{', '}'])
+                if !field.starts_with('@')
+                    && !field.contains(['/', '{', '}'])
                     && !ambiguous
                     && !value.is_number()
                     && !value.is_object()
