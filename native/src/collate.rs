@@ -2403,7 +2403,14 @@ mod tests {
                     ("ta".into(), Value::from(expected)),
                     ("tb".into(), Value::from(4 - expected)),
                 ]);
-                assert_eq!(cell.value, Value::from(wanted));
+                // A subsequent transform must still be able to call
+                // record methods. At the CLI boundary the class is invisible.
+                assert_eq!(cell.value, Value::Record(wanted.clone()));
+                let mut actual = Vec::new();
+                let mut plain = Vec::new();
+                cell.value.write(&mut actual).unwrap();
+                Value::Object(wanted).write(&mut plain).unwrap();
+                assert_eq!(actual, plain);
             }
         }
     }
