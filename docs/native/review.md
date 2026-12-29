@@ -245,6 +245,44 @@ same field. Use distinct names to avoid relying on a particular order.
 | `g/z=sum,v` | `{"g":{"z":5}}` | `{"g":{"p":1,"z":5}}` |
 | `g=ct` | `{"g":2}` | Failure, status 255 |
 
+### Fourth independent review
+
+A new read-only review of [dcf16a7](https://github.com/benbernard/RecordStream/tree/dcf16a7537d2522e711224adbda3c24d2a792215)
+rejected the binary. It ran 1,230 probes including 27 repeated inputs.
+Of these, 726 were curated or reduced examples, 290 used seeds 77, 4301
+and 9917, 168 used mixed nested data at seeds 31 and 32, and 46 used
+20,000 rows each. The reviewer found 289 Perl/native discrepancies.
+TypeScript ran on every small input and 25 of the streams. The reviewer
+checked stderr presence and masked process addresses and local paths.
+
+| Finding | Reproduction | Follow-up on 6f2e918 |
+|---|---|---|
+| High, lost writes | With `{"id":1,"n":{}}` then `{"id":2,"n":100}`, run `xform '{{n/new}} = {{id}} if {{id}}'`. | The worker now rejects symbolic references. The first row survives and the second fails, including after 17,000 rows via file, redirect and pipe. |
+| High, false join matches | Join on `@user` after the first row establishes `user_id`. A subsequent row has only `session_user_id`. | Keep the first successful binding on each side, including with custom operations and outer joins. |
+| Medium, invalid reads | Feed `{"n":{"p":1}}` then `{"n":100}` to `collate -a sum,n/p`. | Fail on the second row. Check direct aggregate inputs, nested group keys, HTML and pretty output, flattening and interpreter reads. |
+
+The reviewer assigned 72 cases to those three findings. On replay
+70 matched. `4/b77/43` now fails at the same record as Perl but spells
+an earlier zero differently. `4/b77/103` fails with status 255 where
+Perl inherited errno 25. A proposed additional medium finding on
+`topn` and `annotate` was withdrawn after Perl grouped unrelated
+objects by recycled memory addresses. Native treats separate containers
+as distinct. Eight open-input tests emitted output before EOF.
+
+Malformed UTF-8 in `fromjsonarray` now returns 2. A complete preceding
+array survives. No part of the array containing the bad byte is emitted.
+This differs from Perl passing the invalid bytes through. Low-severity
+differences remain, including missing warnings, PNG bytes and the empty
+SQLite file Perl creates even after rejecting a late query. See the
+[ledger](results/exploratory.csv) for individual results.
+
+The ledger expands the fourth review to 276 small cases and 44 stream
+comparisons by transport. Six of those compare divergent argument layouts
+in the original stream harness. Repeating each with identical file
+arguments matched Perl. An operand at the end of a chain belongs to the
+last stage. An extra operand after a multiplex child can be rejected.
+The `latencies` generator recreates each stream, including any invalid byte.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -259,7 +297,7 @@ will always match. `at_review` and `replay` give the differing dimensions.
 `files` covers generated files. The second reviewer compared diagnostic
 classes. The first replay compared diagnostic presence.
 
-This snapshot replays the small fixtures on [ec51049](https://github.com/benbernard/RecordStream/tree/ec5104908dec6502f77f922fc8b6d86bbbf12ee8).
+This snapshot replays the small fixtures and fourth-review streams on [6f2e918](https://github.com/benbernard/RecordStream/tree/6f2e918cee9a84e2bfa8bc19805236bcdd1974e5).
 The second review's large streams were checked on `ba54700`, the third
 review's streams on `ef9bf47` and its live checks on `dcf16a7`. These counts
 include discrepancies found during replay, including byte differences
@@ -267,9 +305,10 @@ omitted by looser comparisons during the reviews.
 
 | Review | Fixed | Intended | Open bug |
 |---|---:|---:|---:|
-| 1 | 2,266 | 409 | 546 |
-| 2 | 3,058 | 551 | 1,041 |
-| 3 | 259 | 251 | 90 |
+| 1 | 2,275 | 409 | 537 |
+| 2 | 3,068 | 551 | 1,031 |
+| 3 | 260 | 251 | 89 |
+| 4 | 119 | 142 | 59 |
 
 The [input archive](results/exploratory.jsonl.gz) contains synthetic
 arguments and input fixtures without local paths or captured process data.
@@ -282,6 +321,7 @@ python3 native/tests/exploratory.py
 python3 native/tests/exploratory.py 1/xs1/782
 python3 native/tests/exploratory.py 1/xs1/782 --stdin
 python3 native/tests/exploratory.py 2/big/s1/0 --stdin > sample.jsonl
+python3 native/tests/exploratory.py 4/s/34/pipe --stdin > stream.jsonl
 ```
 
 

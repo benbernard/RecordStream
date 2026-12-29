@@ -34,6 +34,15 @@ def main():
             if case["id"] != args.id:
                 continue
             stream = case.get("stream")
+            if stream == "latencies" and (args.stdin or args.file):
+                from exploratory_streams import review_four
+
+                if args.file and args.file != "latencies":
+                    parser.error("input file is absent from this case")
+                sys.stdout.buffer.write(
+                    review_four(case["seed"], case["rows"], case["tail"])
+                )
+                return
             if stream and case["id"].startswith("3/") and (args.stdin or args.file):
                 from exploratory_streams import review_three
 

@@ -281,3 +281,36 @@ def review_three(name, mixed_escapes=True):
     if name in ("big", "nonl", "bad", "trunc"):
         return b"".join(lines)[: {"nonl": -1, "trunc": -40}.get(name)]
     raise ValueError(name)
+
+
+def review_four(seed, count, tail):
+    """Rebuild the mixed latency records and optional inserted bad record."""
+    rng = random.Random(seed)
+    rows = []
+    for i in range(count):
+        row = {
+            "i": i,
+            "host": rng.choice(["h1", "h2", "h3", 4]),
+            "ms": rng.choice(
+                [
+                    rng.randint(0, 999),
+                    round(rng.random() * 100, 3),
+                    str(rng.randint(0, 50)),
+                    None,
+                ]
+            ),
+            "ctx": {
+                "user": {"id": rng.randint(1, 40)},
+                "tags": ["a", "é"][: rng.randint(0, 2)],
+            },
+        }
+        if rng.random() < 0.1:
+            del row["ms"]
+        if rng.random() < 0.05:
+            del row["ctx"]
+        if rng.random() < 0.2:
+            row["pad"] = "x" * rng.randint(0, 300)
+        rows.append(json.dumps(row, ensure_ascii=False))
+    if tail:
+        rows.insert(tail[0], tail[1])
+    return ("\n".join(rows) + "\n").encode("utf-8", "surrogateescape")
