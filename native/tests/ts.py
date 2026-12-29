@@ -77,6 +77,8 @@ def adapt(c):
         # TS supports writing groups to separate files. Perl rejects these switches.
         if "--output-file-key" in args or "--output-file-eval" in args:
             args.insert(0, "--ts")
+    if k=="todb" and "--dbfile" in args:
+        args.insert(0,"--ts")
     # Second-moment accumulators are public registry aliases in TS
     # only. Perl's registry rejects the same command line with exit 255.
     if k=="collate" and "ord2" in " ".join(args):
@@ -117,7 +119,7 @@ def verify(c,work,exe,env):
     if isinstance(expected,list):
         try:actual=[json.loads(s) for s in actual.splitlines()]
         except ValueError:pass
-    if args[0]=="todb" and "--debug" in args:
+    if c["args"][0]=="todb" and "--debug" in args:
         # The upstream assertions inspect fragments, not the full SQL dialect.
         parts=["Running:", "CREATE TABLE","INSERT INTO","AUTOINCREMENT"]
         if "--drop" in args:parts.append("DROP TABLE")

@@ -13,7 +13,7 @@ def main():
         work = Path(tmp)
         exe = work/'recs'
         shutil.copy2('native/target/release/recs',exe)
-        def call(*args,rows=(),error=False):
+        def call(*args,rows=(),error=False,warn=False):
             p = subprocess.run([exe,*args],cwd=work,env={'PATH':tmp,'HOME':tmp,'RECS_TRACE_BACKEND':'1'},
                                input=''.join(json.dumps(v,ensure_ascii=False)+'\n' for v in rows).encode(),
                                capture_output=True,timeout=10)
@@ -21,7 +21,10 @@ def main():
             if error:
                 assert p.returncode!=0 and b'sqlite error:' in p.stderr,(args,p.stderr)
                 return p.stderr
-            assert p.returncode==0 and p.stderr==b'recs-backend=rust\n',(args,p.stderr)
+            if warn:
+                assert p.returncode == 0 and b"Can't open --table:" in p.stderr, (args,p.stderr)
+            else:
+                assert p.returncode==0 and p.stderr==b'recs-backend=rust\n',(args,p.stderr)
             return [json.loads(line) for line in p.stdout.splitlines()]
         sample={'id':7,'名':'Zoë 🌙','a/b':'001','n':3.25,'tags':['a',1,False],'child':{'x':1},'active':True,'empty':None}
         call('todb','sample.sqlite',rows=[sample])
@@ -48,6 +51,17 @@ def main():
         assert call('fromdb','--dbfile','legacy.sqlite','--table','recs')==[{'id':1,'s':text[:255]},{'id':2,'s':''}]
         with sqlite3.connect(work/'required.db') as db:
             db.execute('CREATE TABLE recs (id INTEGER PRIMARY KEY, field TEXT NOT NULL)')
+        # In the Perl CLI a late --drop is an input filename. Even a
+        # populated database must remain untouched in that case.
+        call('todb','--table','sample','--dbfile','guard.db',rows=[{'s':'keep'}])
+        call('todb','--dbfile','guard.db','--table','sample','--drop',rows=[{'s':'replace'}],warn=True)
+        with sqlite3.connect(work/'guard.db') as conn:
+            assert conn.execute('select s from sample').fetchall()==[('keep',)]
+        (work/'one.json').write_bytes(b'{"s":"first"}')
+        (work/'two.json').write_bytes(b'{"s":"second"}\n')
+        call('todb','--table','sample','--dbfile','guard.db','one.json','two.json')
+        with sqlite3.connect(work/'guard.db') as conn:
+            assert conn.execute('select s from sample order by id').fetchall()==[('keep',),('first',),('second',)]
         call('todb','required.db',rows=[{'id':1,'field':'ok'},{'id':2}],error=True)
         assert call('fromdb','required.db')==[] # rollback the first insert too
         call('todb','sample.sqlite','--drop',rows=[{'n':1.25}])

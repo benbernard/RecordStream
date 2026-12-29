@@ -15,6 +15,7 @@ mod server;
 #[derive(Default)]
 pub struct Database {
     path: String,
+    inputs: Vec<String>,
     ts: bool,
     sql: Option<String>,
     table: String,
@@ -101,7 +102,14 @@ impl Database {
                 "--sqlite" | "--dbfile" => {
                     d.path = next()?.into();
                     d.easy = k == "--sqlite";
-                    has_path = true
+                    has_path = true;
+                    // Perl parses the operation before DBHandle. Once
+                    // --dbfile consumes its value, trailing arguments belong
+                    // to ARGV, even if they look like --drop or --table.
+                    if insert && !ts && k == "--dbfile" && d.driver == "sqlite" {
+                        d.inputs.extend(it.map(str::to_owned));
+                        break;
+                    }
                 }
                 "--type" => d.driver = next()?.into(),
                 "--sql" if !insert => d.sql = Some(next()?.into()),
@@ -302,7 +310,10 @@ impl Database {
     }
     pub fn run(self, _args: &[String], out: &mut impl Write) -> io::Result<i32> {
         let mut input = io::stdin().lock();
-        if self.sql.is_none() && input.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
+        if self.sql.is_none()
+            && self.inputs.is_empty()
+            && input.fill_buf()?.starts_with(b"\xef\xbb\xbf")
+        {
             input.consume(3)
         }
         let name = self.driver.clone();
@@ -375,26 +386,47 @@ impl Database {
                 .map_err(io::Error::other)?;
         }
         let mut insert = None;
-        for line in input.split(10) {
-            let row =
-                driver(&line?).ok_or_else(|| io::Error::other("invalid JSON row for SQLite"))?;
-            if insert.is_none() {
-                self.infer(&row);
-                let create = self.create_sql();
-                self.trace(out, &create)?;
-                tx.execute(
-                    &create.replacen("CREATE TABLE", "CREATE TABLE IF NOT EXISTS", 1),
-                    [],
-                )
-                .map_err(io::Error::other)?;
-                let (prefix, sql) = self.insert_sql();
-                insert = Some((prefix, tx.prepare(&sql).map_err(io::Error::other)?));
+        let mut paths = std::mem::take(&mut self.inputs);
+        if paths.is_empty() {
+            paths.push("-".into());
+        }
+        for path in paths {
+            let mut file;
+            let reader: &mut dyn BufRead = if path == "-" {
+                &mut *input
+            } else {
+                match std::fs::File::open(&path) {
+                    Ok(f) => {
+                        file = io::BufReader::new(f);
+                        &mut file
+                    }
+                    Err(e) => {
+                        eprintln!("Can't open {path}: {e}");
+                        continue;
+                    }
+                }
+            };
+            for line in reader.split(10) {
+                let row = driver(&line?)
+                    .ok_or_else(|| io::Error::other("invalid JSON row for SQLite"))?;
+                if insert.is_none() {
+                    self.infer(&row);
+                    let create = self.create_sql();
+                    self.trace(out, &create)?;
+                    tx.execute(
+                        &create.replacen("CREATE TABLE", "CREATE TABLE IF NOT EXISTS", 1),
+                        [],
+                    )
+                    .map_err(io::Error::other)?;
+                    let (prefix, sql) = self.insert_sql();
+                    insert = Some((prefix, tx.prepare(&sql).map_err(io::Error::other)?));
+                }
+                let (prefix, stmt) = insert.as_mut().unwrap();
+                let values = self.values(&row)?;
+                self.trace_insert(out, prefix, &values)?;
+                stmt.execute(params_from_iter(values))
+                    .map_err(io::Error::other)?;
             }
-            let (prefix, stmt) = insert.as_mut().unwrap();
-            let values = self.values(&row)?;
-            self.trace_insert(out, prefix, &values)?;
-            stmt.execute(params_from_iter(values))
-                .map_err(io::Error::other)?;
         }
         drop(insert);
         tx.commit().map_err(io::Error::other)

@@ -34,11 +34,17 @@ Opening for reading with the shorthand never creates a missing file.
 ## Existing syntax
 
 ```sh
-recs todb --dbfile events.sqlite --table events -k 'name=TEXT,amount=REAL'
-recs fromdb --dbfile events.sqlite --table events
-recs fromdb --type pg --user analyst --db warehouse --host localhost --port 5432 --table orders
-recs fromdb --type mysql --user analyst --dbname warehouse --host localhost --sql 'SELECT * FROM orders'
+recs todb --table events -k 'name=TEXT,amount=REAL' --dbfile events.sqlite
+recs fromdb --table events --dbfile events.sqlite
+recs fromdb --table orders --type pg --user analyst --db warehouse --host localhost --port 5432
+recs fromdb --sql 'SELECT * FROM orders' --type mysql --user analyst --dbname warehouse --host localhost
 ```
+
+Place operation options before the connection options. Perl treats arguments
+following `todb --dbfile FILE` as input filenames. A late `--table` or
+`--drop` therefore produces a file warning and leaves the table alone when
+there are no readable input files. The `--ts` dialect and the SQLite
+shorthand accept the table option after the database path.
 
 With the Perl syntax the default SQLite file is `testDb`. Insertions infer
 the first record's keys, create an auto-increment id and default untyped

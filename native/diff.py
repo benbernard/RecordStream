@@ -51,7 +51,10 @@ def invoke(cmd, case):
             data += b"missing output"
         elif case.args[0] == "todb":
             with sqlite3.connect(case.artifact) as db:
-                cursor = db.execute("select * from sample order by id")
+                if case.name.startswith("SQLite late"):
+                    cursor = db.execute("select name from sqlite_master where type='table' order by name")
+                else:
+                    cursor = db.execute("select * from sample order by id")
                 if case.name == "SQLite insert inferred columns":
                     # Perl's inferred column order follows its randomized hash.
                     # Compare named values, preserving row order.
@@ -331,6 +334,10 @@ def driver_cases(tmp):
         path = tmp / (label + ".sqlite")
         yield Case("SQLite insert " + label, ["todb","--table","sample","--dbfile",str(path)],
                    rows, artifact=path)
+    for label, flags in [("drop", ["--drop", "--debug"]), ("fields", ["--fields", "g=TEXT,a=INT"])]:
+        path = tmp / ("late-" + label + ".sqlite")
+        yield Case("SQLite late " + label, ["todb", "--type", "sqlite", "--dbfile", str(path),
+                   "--table", "sample", *flags], b'{"a":1,"g":"x"}\n', artifact=path)
     yield Case("SQLite real", ["fromdb","--sql","select 0.1+0.2 as val, 1e-7 as tiny, cast(3 as real) as three",
                                 "--dbfile",":memory:"])
     yield Case("SQLite binary", ["fromdb","--sql","select x'FF01' as data","--dbfile",":memory:"],
