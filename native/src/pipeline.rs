@@ -400,6 +400,9 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
             continue;
         }
         let mut cmd = normal(stage).ok_or_else(invalid)?;
+        if !ts && cmd[0] == "multiplex" && crate::arguments::invalid_multiplex_child(&cmd[1..]) {
+            return Ok(255);
+        }
         if ts
             && !name.starts_with("recs-")
             && matches!(

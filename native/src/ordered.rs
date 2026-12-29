@@ -180,7 +180,17 @@ fn transform(args: &[String]) -> Option<Operation> {
             }
             for k in bound.as_ref()? {
                 let val = if let Some((parent, leaf)) = k.rsplit_once('/') {
-                    let Some(obj) = crate::expr::path_mut(&mut row, parent)?.as_object_mut() else {
+                    if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+                        if let Err(e) = crate::groups::container_exists(&row, k) {
+                            eprintln!("{e}");
+                            return Some(Flow::Exit(255));
+                        }
+                    }
+                    let node = crate::expr::path_mut(&mut row, parent)?;
+                    if node.is_null() {
+                        *node = Row::new().into();
+                    }
+                    let Some(obj) = node.as_object_mut() else {
                         eprintln!("Cannot flatten into non-hash reference, skipping spec {k}");
                         continue;
                     };

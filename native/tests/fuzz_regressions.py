@@ -261,3 +261,9 @@ def cases(Case, tmp):
                '{"uid":1}\n{"build":2}\n{"v":3}\n', "first fuzzy time key")
     yield case(["fromcsv", "--header", "--noheader"], 'a,b\n1,2\n',
                "first unknown csv operand")
+
+    for j, row in enumerate(['{}', '{"n":null}', '{"n":7}', '{"n":[]}']):
+        yield case(["flatten", "-k", "n/a"], '{"n":{"a":1}}\n' + row + '\n',
+                   f"flatten changed parent {j}")
+    yield case(["chain", "recs-multiplex", "-k", "a", "--", "grep", "1", "|", "recs-grep", "1"],
+               pair, "invalid chain child delimiter")

@@ -367,3 +367,43 @@ pub fn registry_error(cmd: &str, flags: &[String]) -> std::io::Result<Option<i32
     }
     Ok(None)
 }
+
+pub(crate) fn invalid_multiplex_child(flags: &[String]) -> bool {
+    if let Some(i) = flags.iter().position(|s| s.starts_with("recs-")) {
+        let nested = &flags[i..];
+        // A multiplex child has no input files of its own. Leftover
+        // arguments are an error before the first group is opened.
+        if (nested[0] == "recs-topn"
+            && nested[1..].chunks(2).any(|pair| {
+                !matches!(
+                    pair[0].as_str(),
+                    "--key" | "-k" | "--topn" | "-n" | "--delimiter"
+                )
+            }))
+            || (nested[0] == "recs-tocsv"
+                && nested[1..]
+                    .iter()
+                    .any(|a| matches!(a.as_str(), "--header" | "--no-header")))
+        {
+            eprintln!("Extra options to multiplex operation.");
+            return true;
+        }
+    }
+    // Unknown options become the child script name under Perl's
+    // pass_through parser. Output file switches belong to --ts.
+    let mut it = flags.iter();
+    while let Some(flag) = it.next() {
+        match flag.as_str() {
+            "-1" | "--adjacent" | "--cube" => continue,
+            "--" | "-o" | "-O" | "--output-file-key" | "--output-file-eval" | "--lru" => {
+                eprintln!("Script not named recs-*: {flag}");
+                return true;
+            }
+            arg if !arg.starts_with('-') => break,
+            _ => {
+                it.next();
+            }
+        }
+    }
+    false
+}
