@@ -226,6 +226,10 @@ def probe(command, name, flag, rows, d, ts):
             "precommand": "set grid",
         }.get(name)
         return [flag, *([val] if val else []), *args], data
+    if command == "tofiles":
+        if name in ("by", "key", "k"):
+            return [flag, "g", args[-1]], data
+        return [flag, *(["1"] if name == "max-open" else []), *args], data
     if command == "topn" and name == "topn":
         return replace("-n"), data
     if command == "toptable" and name.endswith("-field"):

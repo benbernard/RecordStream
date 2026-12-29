@@ -57,6 +57,7 @@ These commands render records into human-readable or machine-readable formats.
 |---------|-------------|
 | [tocsv](./tocsv) | Outputs records as CSV formatted lines |
 | [todb](./todb) | Dumps a stream of input records into a database |
+| [tofiles](./tofiles) | Route records to local files by key |
 | [togdgraph](./togdgraph) | Create a bar, scatter, or line graph |
 | [tognuplot](./tognuplot) | Create a graph of points from a record stream using GNU Plot |
 | [tohtml](./tohtml) | Prints out an HTML table for the records from input or from files. |

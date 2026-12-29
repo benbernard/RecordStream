@@ -33,6 +33,7 @@ stream2table	--filename-key|fk=s	field|f=s	help	help-all	help-keyspecs
 substream	--filename-key|fk=s	begin|b=s	end|e=s	help	help-all	help-snippet
 tocsv	--filename-key|fk=s	delim|d=s	help	help-all	help-keygroups	help-keys	help-keyspecs	key|k=s	noheader|nh
 todb	--filename-key|fk=s	debug	drop	help	help-all	help-keyspecs	key|k|fields|f=s	table=s
+tofiles	by|key|k=s	help	max-open=s	replace-document
 togdgraph	--filename-key|fk=s	dump-use-spec	graph-title=s	height=i	help	help-all	help-keygroups	help-keys	help-keyspecs	key|k|fields|f=s	label-x=s	label-y=s	option|o=s	png-file=s	type=s	width=i
 tognuplot	--filename-key|fk=s	bargraph	dump-to-screen	file=s	gnuplot-command=s	help	help-all	help-keygroups	help-keys	help-keyspecs	key|k|fields|f=s	label=s	lines	plot=s	precommand=s	title=s	using=s
 tohtml	--filename-key|fk=s	cellattributes=s	help	help-all	help-keygroups	help-keys	help-keyspecs	keys|k|fields|f=s	noheader	rowattributes=s
