@@ -14,7 +14,7 @@ use std::{
 pub(crate) enum Input {
     Key(String),
     Field(usize),
-    FieldValuation(Box<RefCell<Evaluator>>),
+    FieldValuation(Box<crate::domain::FieldClosure>),
     Expression(Box<Expr>),
     Snippet(Box<RefCell<Evaluator>>),
     Record,
@@ -168,12 +168,7 @@ impl Input {
                     .and_then(|key| row.get(key))
                     .unwrap_or(&Value::Null),
             ),
-            Input::FieldValuation(vm) => Owned(vm.borrow_mut().apply(
-                "code",
-                row,
-                &Value::from(names[0]),
-                &Value::from(names[1]),
-            )?),
+            Input::FieldValuation(callback) => Owned(callback.get(row)?),
             Input::Snippet(vm) => {
                 Owned(
                     vm.borrow_mut()
@@ -510,6 +505,20 @@ impl Function {
     fn parse(spec: &str, dl: bool, js: bool) -> Option<Self> {
         Self::parse_bound(spec, dl, js, false)
     }
+    fn bind_closures(&mut self, factory: &crate::domain::FieldFactory) {
+        for input in [&mut self.x, &mut self.y] {
+            if let Input::Key(key) = input {
+                if let Some(closure) = factory.closure(key) {
+                    *input = Input::FieldValuation(Box::new(closure));
+                }
+            }
+        }
+        if let Some(inner) = &mut self.inner {
+            if let Child::Fixed(child) = &mut inner.1 {
+                child.bind_closures(factory);
+            }
+        }
+    }
     fn parse_bound(spec: &str, dl: bool, js: bool, fields: bool) -> Option<Self> {
         use Op::*;
         // Perl split drops trailing empty operands before deriving the name.
@@ -709,9 +718,15 @@ impl Function {
                         // A preconstructed aggregate is not a factory.
                         return None;
                     };
-                    let child = if !js && body.contains("{{") && body.contains("$f") {
+                    let child = if !js && body.contains("{{") {
                         // There is no record until the factory returns an aggregate.
                         Child::NeedsRecord
+                    } else if !js
+                        && (body.contains("sub ")
+                            || body.contains("sub{")
+                            || body.starts_with("my "))
+                    {
+                        Child::Factory(Box::new(crate::domain::FieldFactory::new(body)?))
                     } else if let Some(child) = Self::parse_bound(body, true, js, true) {
                         Child::Fixed(Box::new(child))
                     } else if !js {
@@ -819,13 +834,6 @@ impl Function {
                     "$f" | "$f1" | "\"$f\"" | "\"$f1\"" => return Some(Input::Field(0)),
                     "$f2" | "\"$f2\"" => return Some(Input::Field(1)),
                     _ => {}
-                }
-                if !js && key.starts_with("sub") && key.contains("$f") {
-                    let code = format!(
-                        "my ($f,$f1,$f2) = @_[6,6,7]; local ($a,$b); my $fn = {key}; $fn->($r)"
-                    );
-                    let vm = Evaluator::aggregate("", &code, "", false, "code").ok()?;
-                    return Some(Input::FieldValuation(Box::new(RefCell::new(vm))));
                 }
             }
             // Perl treats a bare CODE reference in an aggregate argument
@@ -1052,10 +1060,10 @@ impl Cell {
                                     let plan = factory
                                         .instantiate(key, name)
                                         .ok_or_else(expression_error)?;
-                                    state.plan = Some(Box::new(
-                                        Function::parse(&plan, true, false)
-                                            .ok_or_else(expression_error)?,
-                                    ));
+                                    let mut child_plan = Function::parse(&plan, true, false)
+                                        .ok_or_else(expression_error)?;
+                                    child_plan.bind_closures(factory);
+                                    state.plan = Some(Box::new(child_plan));
                                 }
                             }
                             state.count += 1;

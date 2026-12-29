@@ -412,6 +412,7 @@ sub compile_snippet {
         my $pkg="__MY__SafeCompartment_".($scope||0);
         unless ($installed{$pkg}++) {
             for my $method (qw(push_input push_output push_record)){
+                next if !$sdk && $method eq "push_record";
                 *{"${pkg}::$method"}=\&{"main::$method"};
             }
         }

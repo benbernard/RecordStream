@@ -6,7 +6,7 @@ use crate::{
     value::{Row, Value},
 };
 use regex::Regex;
-use std::{borrow::Cow, sync::LazyLock};
+use std::{borrow::Cow, cell::RefCell, io, rc::Rc, sync::LazyLock};
 
 const CALLS: &str = "count ct sum ord2uni ord2univariate ord2biv ord2bivariate avg average var variance stddev correlation corr correl covariance cov covar linearregression linreg max maximum min minimum first firstrec firstrecord _last lastrec lastrecord recformax recordformax recformaximum recordformaximum recformin recordformin recforminimum recordforminimum array records recs uarray concat concatenate uconcat uconcatenate mode countby cb dcount dct distinctcount distinctct valuestokeys vk percentile perc percentilemap percmap xform subset_agg subset_aggregator val valuation snip key field rec record unarray unhash _split";
 
@@ -16,7 +16,10 @@ fn render(value: &Value, snippets: &[&str]) -> Option<String> {
             let (head, args) = call.split_first()?;
             // Arrays of literal percentile thresholds are ordinary data.
             // The worker tags calls so a list cannot be mistaken for one.
-            if !matches!(head.as_str(), Some("__call" | "__regexp" | "__snippet")) {
+            if !matches!(
+                head.as_str(),
+                Some("__call" | "__regexp" | "__snippet" | "__closure")
+            ) {
                 let items = call
                     .iter()
                     .map(|v| render(v, snippets))
@@ -24,6 +27,12 @@ fn render(value: &Value, snippets: &[&str]) -> Option<String> {
                 return Some(format!("[{}]", items.join(",")));
             }
             let op = head.as_str()?;
+            if op == "__closure" && args.len() == 1 {
+                // No CLI argument can contain NUL. Ordinary values are
+                // JSON-quoted, so even a NUL in a field name is escaped.
+                let id = args[0].text().parse::<u64>().ok()?;
+                return Some(format!("'\0{id}'"));
+            }
             if op == "__regexp" && args.len() == 2 {
                 let pattern = args[0].as_str()?;
                 let flags = args[1].as_str()?;
@@ -202,30 +211,84 @@ pub fn expression(body: &str) -> Option<Cow<'_, str>> {
     render(&value, &snippets).map(Cow::Owned)
 }
 
-fn plan_worker(program: &str) -> Option<Evaluator> {
+fn plan_source(program: &str) -> String {
     let mut code = String::from("package RecsPlan; use re ();\n");
     for op in CALLS.split_whitespace() {
         code.push_str(&format!("sub {op} {{ ['__call','{op}', map {{ ref($_) eq 'Regexp' ? ['__regexp', re::regexp_pattern($_)] : $_ }} @_] }}\n"));
     }
     code.push_str(program);
-    Evaluator::aggregate("", &code, "", false, "code").ok()
+    code
+}
+
+fn plan_worker(program: &str) -> Option<Evaluator> {
+    Evaluator::aggregate("", &plan_source(program), "", false, "code").ok()
 }
 
 // A for_field factory gets the names as values, never as interpolated
 // source. Its result is a plan. Only the plan runs on subsequent rows.
-pub(crate) struct FieldFactory(std::cell::RefCell<Evaluator>);
+pub(crate) struct FieldFactory(Rc<RefCell<Evaluator>>);
 impl FieldFactory {
     pub(crate) fn new(body: &str) -> Option<Self> {
-        let program = format!("my ($f, $f1, $f2) = @_[6,6,7]; {body}");
-        Some(Self(std::cell::RefCell::new(plan_worker(&program)?)))
+        // Only save closures actually returned in the plan. Lexical
+        // captures stay in Perl and each group owns its own callbacks.
+        let program = format!(
+            r#"
+my ($f, $f1, $f2) = @_[6,6,7];
+my $plan = (sub {{ {body}
+}})->();
+my @pending = ($plan);
+while (@pending) {{
+    my $node = pop @pending;
+    next unless ref($node) eq 'ARRAY';
+    if ($node->[0] eq '__call' && ($node->[1] eq 'val' || $node->[1] eq 'valuation')
+        && ref($node->[2]) eq 'CODE') {{
+        $RecsPlan::closures{{++$RecsPlan::next}} = $node->[2];
+        @$node = ('__closure', $RecsPlan::next);
+    }} else {{
+        push @pending, grep {{ ref($_) eq 'ARRAY' }} @$node;
+    }}
+}}
+$plan"#
+        );
+        let vm = Evaluator::aggregate(
+            &plan_source(&program),
+            "my $id=$_[6]; local ($a,$b); $RecsPlan::closures{$id}->($r)",
+            "delete $RecsPlan::closures{$_[6]}; 1",
+            false,
+            "code",
+        )
+        .ok()?;
+        Some(Self(Rc::new(RefCell::new(vm))))
     }
     pub(crate) fn instantiate(&self, first: &str, second: Option<&str>) -> Option<String> {
         let result = self
             .0
             .borrow_mut()
-            .apply("code", &Row::new(), &first.into(), &Value::from(second))
+            .apply("pre", &Row::new(), &first.into(), &Value::from(second))
             .ok()?;
         render(&result, &[])
+    }
+    pub(crate) fn closure(&self, key: &str) -> Option<FieldClosure> {
+        let id = key.strip_prefix('\0')?.parse::<u64>().ok()?;
+        Some(FieldClosure(Rc::clone(&self.0), id.into()))
+    }
+}
+
+pub(crate) struct FieldClosure(Rc<RefCell<Evaluator>>, Value);
+impl FieldClosure {
+    pub(crate) fn get(&self, row: &Row) -> io::Result<Value> {
+        self.0
+            .borrow_mut()
+            .apply("code", row, &self.1, &Value::Null)
+    }
+}
+impl Drop for FieldClosure {
+    fn drop(&mut self) {
+        // Streaming and LRU groups must release captured lexical state.
+        let _ = self
+            .0
+            .borrow_mut()
+            .apply("post", &Row::new(), &self.1, &Value::Null);
     }
 }
 

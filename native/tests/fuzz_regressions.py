@@ -1098,6 +1098,19 @@ def cases(Case, tmp):
     ]):
         yield case(["collate", "-A", f"r=for_field(qr/^t/, {template})"],
                    '{"tx":3,"ty":4}\n{"tx":5,"ty":1}\n', f"review twenty two field factory {i}")
+    yield case(["xform", "push_record({q=>1}); push_output({q=>2})"], '{"x":1}\n',
+               "review twenty four undefined push_record")
+    for i, factory in enumerate([
+        'my $g=$f; val(sub { $_[0]->{$g} }); sum(val(sub { $_[0]->{$g} * 3 }))',
+        'my $key=$f; my $k=2; sum(valuation(sub { $_[0]->{$key} + $k }))',
+        'my $g=$f; my $i=0; array(val(sub { $_[0]->{$g} + ++$i }))',
+        'max(snip("length {{tag}}"))',
+        r'mr_agg(snip("{{tx}}"), snip("\$a+\$b"))',
+    ]):
+        yield case(["collate", "-k", "group", "-A", f"w=for_field(qr/^t[xy]$/, <<{factory}>>)"],
+                   '{"group":"a","tx":3,"ty":4,"tag":"A"}\n{"group":"a","tx":5,"ty":1,"tag":"BC"}\n'
+                   '{"group":"b","tx":2,"ty":8,"tag":"DEF"}\n',
+                   f"review twenty four field closures {i}")
     field_rows = ('{"__field1":"mine","__field2":4,"rx":30,"tx":7}\n'
                   '{"__field1":"yours","rx":12,"tx":90}\n{"rx":25,"tx":8}\n')
     for i, template in enumerate([
