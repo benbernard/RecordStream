@@ -365,7 +365,15 @@ fn delta(args: &[String]) -> Option<Operation> {
                         .into()
                 };
             }
-            json(out, &last)?;
+            if let Some(id) = id.filter(|_| crate::value::is_intermediate()) {
+                crate::snippets::ChainPerl::patch(id, &last, fields.iter()).ok()?;
+                Value::Shared(id, Box::new(Value::Object(last)))
+                    .write_frame(out)
+                    .ok()?;
+                out.push(10);
+            } else {
+                json(out, &last)?;
+            }
         }
         previous = Some((row, crate::json::row_id(data)));
         Some(Flow::Next)

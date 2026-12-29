@@ -567,6 +567,7 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
     }
     let mut perl = ChainPerl::default();
     let mut segments = std::collections::VecDeque::new();
+    let mut annotations = vec![];
     for (i, stage) in args.split(|s| s == "|").enumerate() {
         let Some(name) = stage.first() else {
             if !ts && i > 0 {
@@ -840,6 +841,9 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
             Stage::Bulk(op) if defer => Stage::Deferred(op, spooled_tempfile(SPOOL)),
             stage => stage,
         };
+        if !ts && cmd[0] == "annotate" && key.is_none() && matches!(stage, Stage::Ordered(_)) {
+            annotations.push((stages.len(), perl.clone(), current.clone(), cmd.clone()));
+        }
         if !ts && cmd[0] == "topn" {
             forward.push(stages.len());
         }
@@ -850,6 +854,20 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
             Some(field) => Stage::Annotated(Box::new(stage), current.clone(), field),
             None => stage,
         });
+    }
+    // An annotation can be a simple assignment, yet a later Perl
+    // stage may mutate the tied first row. Reuse the segment interpreter
+    // in that case. Fully native segments still need no interpreter.
+    for (index, segment, source, cmd) in annotations {
+        ChainPerl::within(Some(segment), || -> io::Result<()> {
+            if ChainPerl::has_interpreter() {
+                if let Some(mut runner) = Runner::for_stage(&cmd)? {
+                    runner.source = Some(source);
+                    stages[index] = Stage::Script(Box::new(runner));
+                }
+            }
+            Ok(())
+        })?;
     }
     // An adjacent Perl stage can use the original nested references.
     // A flat sort can rearrange these records without opening a container.

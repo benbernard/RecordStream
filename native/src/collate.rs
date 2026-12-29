@@ -55,7 +55,13 @@ impl Input {
         let init = code.strip_suffix(body)?.trim();
         if init.is_empty() {
             // A literal scalar alone is not a valuation for -K.
-            if body.trim_start().starts_with(['\'', '"']) {
+            if body.trim_start().starts_with(['\'', '"'])
+                || (!matches!(body.trim(), "rec" | "record")
+                    && body
+                        .trim()
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '_'))
+            {
                 return None;
             }
             return Self::parse(body, true, false);
@@ -2556,14 +2562,22 @@ impl Aggregate {
                 });
             self.bound = true;
         }
+        let mut missing = vec![];
         for key in &self.record_keys {
             if lookup(&record, key).is_none() {
                 let name = key
                     .strip_prefix('@')
                     .map(|k| crate::expr::fuzzy(&record, k));
-                path_mut(record.to_mut(), name.as_deref().unwrap_or(key))
+                let path = name.as_deref().unwrap_or(key);
+                if source.is_some() {
+                    missing.push(path.to_owned());
+                }
+                path_mut(record.to_mut(), path)
                     .ok_or_else(|| io::Error::other(format!("Cannot look for {key} in scalar")))?;
             }
+        }
+        if let Some(id) = source.filter(|_| !missing.is_empty()) {
+            crate::snippets::ChainPerl::patch(id, &record, missing.iter())?;
         }
         // One record can be selected by several aggregates or visited
         // through multiple cube levels. Retain its identity in a chain.

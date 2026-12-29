@@ -427,6 +427,19 @@ fn retain_numbers(source: &Row, target: &mut Row) {
     }
 }
 
+fn wire_path(key: &str) -> Value {
+    let mut parts = vec![];
+    for part in crate::expr::components(key) {
+        parts.push(
+            match part.strip_prefix('#').and_then(|v| v.parse::<usize>().ok()) {
+                Some(i) => Value::Array(vec![i.into()]),
+                None => part.into_owned().into(),
+            },
+        );
+    }
+    Value::Array(parts)
+}
+
 fn restore_record_classes(response: &mut Row) {
     // Type metadata travels separately so a user key can never
     // be mistaken for a type annotation.
@@ -914,16 +927,7 @@ impl Worker {
                     Language::Javascript => fuzzy(row, name),
                     _ => name.clone(),
                 };
-                let mut parts = vec![];
-                for part in crate::expr::components(&k) {
-                    parts.push(
-                        match part.strip_prefix('#').and_then(|v| v.parse::<usize>().ok()) {
-                            Some(i) => Value::Array(vec![i.into()]),
-                            None => part.into_owned().into(),
-                        },
-                    );
-                }
-                paths.push(Value::Array(parts));
+                paths.push(wire_path(&k));
             }
             context.insert("paths".into(), Value::Array(paths));
             self.bound = phase == "code";
@@ -1430,6 +1434,35 @@ impl ChainPerl {
         REVISIONS.with_borrow_mut(HashMap::clear);
         drop(RUNNING.with_borrow_mut(VecDeque::pop_front));
     }
+    // Write only the fields touched by the native operation. Replacing
+    // the whole row could undo an unrelated edit to a shared reference.
+    pub(crate) fn patch<'a>(
+        id: u64,
+        row: &Row,
+        keys: impl Iterator<Item = &'a String>,
+    ) -> io::Result<()> {
+        let Some(vm) = RUNNING.with_borrow(|stages| stages.front()?.0.borrow().clone()) else {
+            return Ok(());
+        };
+        let mut changes = vec![];
+        for key in keys {
+            if let Some(value) = crate::expr::lookup(row, key) {
+                changes.push(Value::Array(vec![wire_path(key), value.clone()]));
+            }
+        }
+        if !changes.is_empty() {
+            vm.borrow_mut().exchange(&Row::from([
+                ("patch_id".into(), id.into()),
+                ("patches".into(), Value::Array(changes)),
+            ]))?;
+            REVISIONS.with_borrow_mut(|map| {
+                if let Some(prior) = map.get_mut(&id) {
+                    *prior = Value::Object(row.clone());
+                }
+            });
+        }
+        Ok(())
+    }
     // A Perl global can refer to a prior input that was never pushed
     // again. Read it at window emission, before the end-of-stream flush.
     pub(crate) fn refresh_window(rows: &VecDeque<(u64, Row)>) -> io::Result<()> {
@@ -1519,6 +1552,7 @@ pub struct Runner {
     scope: u64,
     linked: bool,
     buffered: bool,
+    downstream_retains: bool,
     downstream_after: usize,
     input_id: Option<u64>,
     pub(crate) rejected: Option<Row>,
@@ -1566,6 +1600,7 @@ impl Runner {
             scope,
             linked: false,
             buffered: false,
+            downstream_retains: false,
             downstream_after: 0,
             input_id: None,
             rejected: None,
@@ -1595,7 +1630,10 @@ impl Runner {
     }
     pub fn retains_input(&self, downstream: bool) -> bool {
         self.options.language == Language::Perl
-            && matches!(self.options.mode.as_str(), "grep" | "assert" | "xform")
+            && matches!(
+                self.options.mode.as_str(),
+                "grep" | "assert" | "xform" | "annotate"
+            )
             && ((self.options.mode == "grep" && self.options.before > 0) || downstream)
     }
     pub fn lookahead(&self) -> usize {
@@ -1609,6 +1647,7 @@ impl Runner {
         if self.options.language == Language::Perl && self.options.mode == "xform" {
             self.downstream_after = after;
         }
+        self.downstream_retains = buffered;
         self.buffered = buffered
             && self.options.language == Language::Perl
             && matches!(self.options.mode.as_str(), "xform" | "grep" | "assert");
@@ -1766,7 +1805,17 @@ impl Runner {
                 } else {
                     result.extend(changes.clone());
                 }
-                emit(out, &result, filename, &o.filename)?;
+                if let Some(id) = self
+                    .input_id
+                    .take()
+                    .filter(|_| crate::value::is_intermediate() && o.filename.is_none())
+                {
+                    ChainPerl::patch(id, &result, changes.keys())?;
+                    Value::Shared(id, Box::new(Value::Object(result))).write_frame(out)?;
+                    writeln!(out)?;
+                } else {
+                    emit(out, &result, filename, &o.filename)?;
+                }
                 return Ok(());
             }
         }
@@ -1914,7 +1963,9 @@ impl Runner {
                         self.forced = o.after;
                         for (mut prior, tag) in self.before.drain(..).zip(self.before_ids.drain(..))
                         {
-                            if tag.is_some() {
+                            if self.downstream_retains {
+                                refresh_row(&mut prior, tag);
+                            } else if tag.is_some() {
                                 consume_revision(&mut prior, tag);
                             }
                             output(&prior, tag)?;
@@ -1931,7 +1982,12 @@ impl Runner {
                             self.before_ids.push_back(id);
                             if self.before.len() > o.before {
                                 let mut discarded = self.before.pop_front().unwrap();
-                                if let Some(Some(tag)) = self.before_ids.pop_front() {
+                                if let Some(tag) = self
+                                    .before_ids
+                                    .pop_front()
+                                    .flatten()
+                                    .filter(|_| !self.downstream_retains)
+                                {
                                     consume_revision(&mut discarded, Some(tag));
                                 }
                             }

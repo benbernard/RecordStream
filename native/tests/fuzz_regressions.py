@@ -1468,6 +1468,23 @@ def cases(Case, tmp):
     yield case(["collate", "-k", "s", "-a", "recs", "--mr-agg", "t", "$r->{z}=1; {{n}}", "$a+$b", "$a"],
                series, "review thirty nine mapped record changes")
     yield case(["tohtml", "-k", "s,n", "--nh"], series, "review thirty nine unknown HTML switch")
+    grouped = ''.join(json.dumps({"id": i, "k": k, "v": i*2}) + "\n" for i, k in enumerate("aabab", 1))
+    touch = ["recs-xform", "-B", "1", "$B->[0]{nx}={{id}} if @$B"]
+    annotation = ["recs-annotate", "-k", "k", "{{an}}={{id}}"]
+    for i, steps in enumerate([
+        ["recs-xform", "push_output($r,$r)", "|", *annotation],
+        ["recs-xform", "push_output($r)", "|", *annotation, "|", "recs-xform", "{{w}}={{an}}*2"],
+        [*touch, "|", *annotation],
+        [*touch, "|", "recs-xform", "1", "|", "recs-annotate", "-k", "k", "{{an}}={{nx}}"],
+        [*touch, "|", "recs-annotate", "-k", "k", "{{an}}={{nx}}", "|", "recs-sort", "-k", "id=-n"],
+        [*annotation, "|", "recs-xform", "-B", "1", '$B->[0]{an}.="+" if @$B', "|", "recs-totable"],
+        [*touch, "|", "recs-xform", "1", "|", "recs-collate", "-k", "k", "--no-bucket", "-a", "sum,nx"],
+        [*touch, "|", "recs-grep", "-C", "1", "{{v}}==4", "|", "recs-collate", "-k", "k", "-n", "1", "-a", "recs"],
+        ["recs-xform", "-B", "2", "$_->{w}+=1 for @$B", "|", "recs-delta", "-k", "id", "|", "recs-sort", "-k", "id=n"],
+    ]):
+        yield case(["chain", *steps], grouped, f"review forty edits through connected stages {i}")
+    yield case(["collate", "-K", "group=k", "--adjacent", "-a", "array,id"], grouped,
+               "review forty bare valuation name")
     if subprocess.run(["perl", "-MDBD::SQLite", "-e1"], capture_output=True).returncode == 0:
         db = tmp / "chain.sqlite"
         for i, steps in enumerate([[], ["recs-xform", "{{n}}*=2", "|"], ["recs-sort", "-k", "n=-n", "|"]]):

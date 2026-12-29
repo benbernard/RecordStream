@@ -837,6 +837,20 @@ while(1){
             $identity{$$slot}=$id;
         }
     }
+    if (my $id=$q->{patch_id}) {
+        # An intervening native operation may have written to a row
+        # still reachable through a user variable or a window in Perl.
+        my $row=$retained{$id} // $live{$id};
+        if (defined $row) {
+            for my $change (@{$q->{patches}}) {
+                my ($parts,$new)=@$change;
+                my $field=slot($row,$parts,1,0);
+                $$field=$new;
+            }
+        }
+        send_result({});
+        next;
+    }
     # The reference implementation copies the window arrays, but shares
     # their records. A previous row contains edits from its own execution
     # and writes through $A survive until the affected row becomes current.
@@ -863,7 +877,9 @@ while(1){
     my $changes;
     if($mode eq 'annotate' && !$sdk){
         $changes={};
-        $q->{r}=record_writes($q->{r},$changes,'');
+        # annotate.pm copies the root with as_hash before tying it.
+        # An upstream stage may already have blessed the input record.
+        $q->{r}=record_writes({%{$q->{r}}},$changes,'');
         if (my $id=$q->{annotation_id}) {
             $annotations{$id}=$changes;
             $identity{$q->{r}}=$id;
