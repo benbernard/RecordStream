@@ -1975,6 +1975,63 @@ exception. The ten invalid UTF-8 probes still stop the reading stage
 with status 2. A downstream shell command can mask that status, and a
 failed SQLite import can leave an empty file.
 
+### Fortieth independent review
+
+A new read-only reviewer ran 396 initial probes and 80 follow-ups on
+[001f91f](https://github.com/benbernard/RecordStream/tree/001f91f6675d35ec004a26bccf707fa60b74873b)
+(SHA-256 `67bcc63b39f564194218b8e8cd1b78496289f18ac1b685fa65fd75a48a6e0878`,
+seed 547727625). The reviewer saw five commit subjects and the prior
+report. No implementation code was read. A temporary environment file
+and empty directory were briefly created outside the review directory
+and removed. No tracked files were changed.
+
+Of 476 comparisons, 73 differed on output, files or status and 83 more
+on stderr alone. Both commands failed in 65 cases. Fifteen probes with
+invalid computed-key syntax were followed by a corrected set. The
+reviewer confirmed the group limits and chain stages from review 39,
+including SQLite round trips. All 476 native traces selected Rust.
+266 also reported a Perl snippet interpreter. The TypeScript executable
+produced no output and returned zero for all 230 direct chain cases.
+
+The reviewer found **one high and three medium problems** in connected
+stages. All produced incorrect output with status zero.
+
+* In 21 cases `annotate` missed subsequent rows in a group. A record
+  already blessed by an upstream Perl snippet skipped the write
+  recorder. The first row is now copied before tying the hash, as in
+  Perl. One 1,500-row case showed the effect in a later aggregation.
+  The expected sum was 301 and the earlier build gave 1.
+* In three cases a later copy of an input record restored the key
+  that `stream2table` had removed from a nested cell.
+* Ten cases lost edits behind `grep -C`, `normalizetime` or `delta`.
+  The fix retains the row identifier for downstream collectors and
+  writes changed fields back to surviving Perl objects.
+* Five cases missed changes to the first row's saved annotation. A
+  connected Perl snippet can still affect that cache. When a segment
+  already has a Perl interpreter, it also handles the tied annotation.
+
+On [35a9749](https://github.com/benbernard/RecordStream/tree/35a9749970dea2a02d8414ed56fab6cc2c9c5061),
+all 39 high and medium cases matched exactly on replay. Across all
+156 disagreements, **40 matched exactly, 29 were intended differences
+and 87 remain open**. The other exact match concerns a missing key
+read by an aggregate. The key is now present with a null value. Two
+invalid computed-key probes now match on usage and status but still
+differ in the text of the diagnostic.
+
+Of the open cases, 84 concern diagnostic text, locations or
+repetition. Native omitted a warning for an uninitialized graph
+label. Two invalid nested key lookups in named files exited 255
+where the tested Perl exited 25. The intended differences cover
+Unicode, malformed UTF-8, reference addresses (including arithmetic
+on an address), and the original spelling of a percentile value.
+Perl emitted 15 and native kept the selected literal 15.0.
+
+Ten probes supplied malformed UTF-8. Native stopped the reader with
+status 2. In one pipeline the following collate command returned zero
+after counting one record out of three. Use `pipefail` to propagate
+the reader's error. An interrupted JSON array can lack its closing
+bracket and a rolled-back SQLite import can leave an empty file.
+
 ### Reading the exploratory ledger
 
 The ledger is separate from the passing regression suite. Each line is
@@ -1991,9 +2048,9 @@ classes. The first replay compared diagnostic presence.
 
 This snapshot replays the small fixtures and stream tests from
 reviews two and four through nine on [0daf28f](https://github.com/benbernard/RecordStream/tree/0daf28f5cf7b8b74bff9a140f327018c6de10adf).
-Reviews ten through thirty-nine were replayed on `a4bb344`, `101edf1`,
+Reviews ten through forty were replayed on `a4bb344`, `101edf1`,
 `72326c7`, `a592fda`, `78bd2a7`, `33aa15a`, `c30d2a6`, `a0248a8`, `14fec1b`,
-`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5`, `aedd513`, `0cfb7eb`, `34f135c`, `aa6fd4d`, `8376d97`, `732465a` and `001f91f` respectively.
+`6d80a3b`, `742fed3`, `e393de4`, `3d49b0c`, `d14984a`, `0836eab`, `3ded2e2`, `adf76ea`, `ca0592c`, `0c4b62c`, `bfaf314`, `b86da9a`, `a5c0929`, `c9e87f5`, `aedd513`, `0cfb7eb`, `34f135c`, `aa6fd4d`, `8376d97`, `732465a`, `001f91f` and `35a9749` respectively.
 The third review's streams were checked on `ef9bf47` and its live checks
 on `dcf16a7`. These counts include discrepancies found during replay,
 including byte differences omitted by looser comparisons during the reviews.
@@ -2039,6 +2096,7 @@ including byte differences omitted by looser comparisons during the reviews.
 | 37 | 43 | 92 | 76 |
 | 38 | 45 | 66 | 68 |
 | 39 | 48 | 27 | 86 |
+| 40 | 40 | 29 | 87 |
 
 The separate [TypeScript comparison index](results/exploratory-ts.csv.gz)
 lists saved differences between TypeScript and Perl, including probes
