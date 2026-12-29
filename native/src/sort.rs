@@ -189,7 +189,8 @@ impl Sort {
             let name = field
                 .name
                 .strip_prefix('@')
-                .map(|s| crate::expr::fuzzy(&row, s));
+                .map(|s| crate::expr::fuzzy(&row, s))
+                .or_else(|| crate::expr::chain_alias(&field.name));
             let name = name.as_deref().unwrap_or(&field.name);
             crate::groups::container_exists(&row, name)?;
             let Some(v) = path_mut(&mut row, name) else {
@@ -344,7 +345,8 @@ impl Sort {
                             let key = field
                                 .name
                                 .strip_prefix('@')
-                                .map(|s| crate::expr::fuzzy(row, s));
+                                .map(|s| crate::expr::fuzzy(row, s))
+                                .or_else(|| crate::expr::chain_alias(&field.name));
                             let name = key.as_deref().unwrap_or(&field.name);
                             crate::groups::container_exists(row, name)?;
                             let v = path_mut(row, name).cloned().unwrap_or_default();

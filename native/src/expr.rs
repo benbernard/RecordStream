@@ -25,7 +25,7 @@ enum Atom {
 pub struct Expr {
     dest: Option<String>,
     fuzzy_dest: bool,
-    resolved: std::sync::OnceLock<Vec<(String, String)>>,
+    resolved: Vec<(String, std::sync::OnceLock<String>)>,
     root: Atom,
     pub fast: bool,
 }
@@ -776,12 +776,37 @@ impl Expr {
         if !p.s.trim().is_empty() {
             return None;
         }
+        fn visit(atom: &Atom, keys: &mut Vec<String>) {
+            match atom {
+                Atom::Field(key, true) => keys.push(key.clone()),
+                Atom::Function(_, args) => {
+                    for arg in args {
+                        visit(arg, keys);
+                    }
+                }
+                Atom::Regex(arg, ..) | Atom::Not(arg) => visit(arg, keys),
+                Atom::Binary(x, _, y) => {
+                    visit(x, keys);
+                    visit(y, keys);
+                }
+                _ => {}
+            }
+        }
+        let mut keys = vec![];
+        if !fast {
+            visit(&root, &mut keys);
+            if let Some(key) = dest.as_ref().filter(|_| fuzzy_dest) {
+                keys.push(key.clone());
+            }
+            keys.sort_unstable();
+            keys.dedup();
+        }
         Some(Self {
             dest,
             root,
             fast,
             fuzzy_dest,
-            resolved: Default::default(),
+            resolved: keys.into_iter().map(|k| (k, Default::default())).collect(),
         })
     }
     pub fn dest(&self) -> Option<&str> {
@@ -800,95 +825,43 @@ impl Expr {
             self.root.eval(read, Context::Scalar)
         }
     }
-    // Like the Perl KeySpec registry, bind abbreviations to the first
-    // record. Resolve before entering parallel processing.
+    // A key binds on its first actual read or write. Earlier operands
+    // may create fields, and a short-circuited operand may bind on a
+    // later record. Once all slots are filled the plan is read-only.
     pub fn bound(&self) -> bool {
-        self.resolved.get().is_some()
+        self.resolved.iter().all(|(_, slot)| slot.get().is_some())
     }
-    pub fn bind(&self, row: &Row) {
-        self.bind_fields(row, false);
-    }
-    fn bind_fields(&self, row: &Row, tied: bool) {
-        self.resolved.get_or_init(|| {
-            let mut mappings = Vec::new();
-            if self.fast {
-                return mappings;
-            }
-            // A {{key}} read can create a missing source before Perl
-            // resolves the assignment target. Only visit operands that
-            // execute (not the skipped side of an && or ||). A tied
-            // annotation FETCH does not create an absent leaf.
-            let mut first = std::borrow::Cow::Borrowed(row);
-            if self.fuzzy_dest && !tied {
-                let previous = crate::json::take_operand_error();
-                self.result(&mut |key, create, _| {
-                    if key == "$line" {
-                        return Some(1.into());
+    fn resolve_at<'a>(&'a self, row: &Row, key: &'a str) -> &'a str {
+        let Some((_, slot)) = self.resolved.iter().find(|(k, _)| k == key) else {
+            return key;
+        };
+        slot.get_or_init(|| {
+            let name = chain_alias(key).unwrap_or_else(|| fuzzy(row, key));
+            if name != key {
+                CHAIN_KEYS.with_borrow_mut(|keys| {
+                    if let Some(keys) = keys {
+                        keys.entry(key.to_owned()).or_insert_with(|| name.clone());
                     }
-                    if !create {
-                        return Some(path(&first, key).cloned().unwrap_or_default());
-                    }
-                    let resolved = fuzzy(&first, key);
-                    if let Some(v) = path(&first, &resolved) {
-                        return Some(v.clone());
-                    }
-                    path_mut(first.to_mut(), &resolved).cloned()
                 });
-                // Binding does not report evaluation errors. The record
-                // reader will attach them to the actual failing line.
-                crate::json::take_operand_error();
-                if let Some(error) = previous {
-                    crate::json::operand_error(error);
-                }
             }
-            let mut resolve = |k: &str| {
-                let resolved = fuzzy(row, k);
-                if resolved != k {
-                    mappings.push((k.to_owned(), resolved))
-                }
-            };
-            fn visit(a: &Atom, resolve: &mut impl FnMut(&str)) {
-                match a {
-                    Atom::Field(k, true) => resolve(k),
-                    Atom::Function(_, args) => {
-                        for arg in args {
-                            visit(arg, resolve)
-                        }
-                    }
-                    Atom::Regex(arg, ..) | Atom::Not(arg) => visit(arg, resolve),
-                    Atom::Binary(x, _, y) => {
-                        visit(x, resolve);
-                        visit(y, resolve)
-                    }
-                    _ => {}
-                }
-            }
-            visit(&self.root, &mut resolve);
-            if let Some(k) = self.dest.as_ref().filter(|_| self.fuzzy_dest) {
-                let dest = fuzzy(&first, k);
-                if &dest != k {
-                    mappings.push((k.clone(), dest));
-                }
-            }
-            CHAIN_KEYS.with_borrow_mut(|keys| {
-                if let Some(keys) = keys {
-                    for (key, name) in &mappings {
-                        keys.entry(key.clone()).or_insert_with(|| name.clone());
-                    }
-                }
-            });
-            mappings
-        });
+            name
+        })
     }
     fn resolution<'a>(&'a self, k: &'a str) -> &'a str {
         self.resolved
-            .get()
-            .and_then(|m| m.iter().find(|(a, _)| a == k))
-            .map(|(_, v)| v.as_str())
+            .iter()
+            .find(|(key, _)| key == k)
+            .and_then(|(_, slot)| slot.get())
+            .map(String::as_str)
             .unwrap_or(k)
     }
+    fn bind_target(&self, row: &Row) {
+        if let Some(k) = self.dest.as_ref().filter(|_| self.fuzzy_dest) {
+            self.resolve_at(row, k);
+        }
+    }
     pub fn evaluate(&self, get: impl Fn(&str) -> Option<Value>) -> Option<Value> {
-        if self.dest().is_some_and(|s| s.contains('/')) {
+        if !self.bound() || self.dest().is_some_and(|s| s.contains('/')) {
             return None;
         }
         let v = self.result(&mut |k, fuzzy, context| {
@@ -909,9 +882,8 @@ impl Expr {
     // numeric read must not change the source field's JSON type or spelling.
     // Only an explicit STORE changes the row and is replayed on cache hits.
     pub fn annotation(&self, row: &mut Row, line: u64, stores: &mut Vec<String>) -> Option<Value> {
-        self.bind_fields(row, true);
         let value = self.result(&mut |k, create, _| {
-            let k = if create { self.resolution(k) } else { k };
+            let k = if create { self.resolve_at(row, k) } else { k };
             if k == "$line" {
                 return Some(line.into());
             }
@@ -925,6 +897,7 @@ impl Expr {
             }
             Some(path(row, k).cloned().unwrap_or_default())
         })?;
+        self.bind_target(row);
         Some(value)
     }
     pub fn run(&self, row: &mut Row) -> Option<Value> {
@@ -941,9 +914,8 @@ impl Expr {
     }
 
     fn run_in(&self, row: &mut Row, line: u64, json: bool) -> Option<Value> {
-        self.bind(row);
         let mut read = |k: &str, create: bool, context: Context| {
-            let k = if create { self.resolution(k) } else { k };
+            let k = if create { self.resolve_at(row, k) } else { k };
             if k == "$line" {
                 return Some(line.into());
             }
@@ -996,6 +968,7 @@ impl Expr {
         } else {
             self.result(&mut read)?
         };
+        self.bind_target(row);
         if let Some(name) = self.dest() {
             if !self.fast {
                 if let Atom::Field(k, fuzzy) = &self.root {
@@ -1136,6 +1109,10 @@ pub fn reset_chain_keys() {
             keys.clear();
         }
     });
+}
+
+pub fn chain_alias(k: &str) -> Option<String> {
+    CHAIN_KEYS.with_borrow(|keys| keys.as_ref()?.get(k).cloned())
 }
 
 pub fn lookup<'a>(row: &'a Row, k: &str) -> Option<&'a Value> {

@@ -63,6 +63,17 @@ impl Table {
 
     fn finish(mut self, out: &mut impl Write) -> io::Result<()> {
         let empty = self.lines.stream_position()? == 0;
+        // A late column can refer back to a field already spooled
+        // under another name by a preceding in-memory stage.
+        let mut aliases = vec![];
+        for (i, key) in self.names.iter().enumerate() {
+            if let Some(alias) = crate::expr::chain_alias(key) {
+                if let Some(j) = self.names[..i].iter().position(|n| n == &alias) {
+                    self.widths[i] = self.widths[i].max(self.widths[j]);
+                    aliases.push((i, j, Vec::new()));
+                }
+            }
+        }
         if let Some(delim) = &self.separator {
             if self.header {
                 if !empty {
@@ -104,6 +115,16 @@ impl Table {
                     buf.read_exact(&mut size)?;
                     storage.resize(u64::from_le_bytes(size) as usize, 0);
                     buf.read_exact(&mut storage)?;
+                    for (dest, src, cell) in &mut aliases {
+                        if *src == i && *dest >= count {
+                            cell.clone_from(&storage);
+                        }
+                    }
+                } else if let Some((_, _, cell)) = aliases
+                    .iter()
+                    .find(|(dest, src, _)| *dest == i && *src < count)
+                {
+                    storage.clone_from(cell)
                 } else {
                     storage.clear()
                 }

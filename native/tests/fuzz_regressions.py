@@ -378,6 +378,32 @@ def cases(Case, tmp):
     ]):
         yield case(args, '{"x":"p","y":2,"m":{"#1":"oops"}}\n',
                    f"review eight array index on object {n}")
+    short = '{"id":1}\n{"id":2,"cpu_sys":3,"cpu":10}\n{"id":3,"cpu_sys":4,"cpu":20}\n'
+    for n, args in enumerate([
+        ["xform", "{{sum}}={{cpu_sys}}+{{cpu}}"],
+        ["xform", "{{sum}}={{cpu}}+{{cpu_sys}}"],
+        ["xform", "{{x}}={{cpu_sys}}||{{cpu}}"],
+        ["grep", "{{cpu_sys}}+{{cpu}}>13"],
+        ["grep", "{{cpu_sys}}>1 && {{cpu}}>5"],
+        ["eval", "{{cpu_sys}}+{{cpu}}"],
+        ["substream", "-b", "{{cpu_sys}}+{{cpu}}>13"],
+        ["collate", "-a", "ct,,"],
+        ["collate", "-a", "sum,cpu,"],
+        ["collate", "-a", "concat,;,cpu,"],
+    ]):
+        yield case(args, short, f"review nine ordered reads {n}")
+    data = '{"id":1}\n{"id":2,"bytes_out":30}\n{"id":3,"bytes_out":12}\n{"id":4,"bytes":9}\n'
+    for n, stage in enumerate([
+        ["recs-sort", "-k", "bytes=-n"],
+        ["recs-xform", "{{q}}={{bytes}}", "|", "recs-totable"],
+        ["recs-collate", "-k", "bytes", "-a", "ct"],
+        ["recs-topn", "-n", "1", "-k", "bytes"],
+        ["recs-delta", "-k", "bytes"],
+        ["recs-stream2table", "-f", "bytes"],
+        ["recs-flatten", "-k", "bytes"],
+    ]):
+        yield case(["chain", "recs-xform", "{{bytes}}={{bytes_out}}*2", "|", *stage],
+                   data, f"review nine chain names {n}")
     sparse = '{"id":1}\n{"id":2,"hostname":"h2","cpu_total":3}\n'
     for n, code in enumerate([
         "{{host}}={{hostname}}", "{{cpu}}={{cpu_total}}*2",

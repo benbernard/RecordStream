@@ -375,6 +375,12 @@ impl Function {
     }
     fn parse(spec: &str, dl: bool, js: bool) -> Option<Self> {
         use Op::*;
+        // Perl split drops trailing empty operands before deriving the name.
+        let spec = if dl || js {
+            spec
+        } else {
+            spec.trim_end_matches(',')
+        };
         // make_aggregators uses a greedy name capture. The domain
         // language instead splits before code that may contain '='.
         let named = if !dl && !js {
@@ -1550,6 +1556,7 @@ impl Aggregate {
                             crate::groups::available(&spec, &record)?
                         };
                         for name in fields.into_iter().rev() {
+                            let name = crate::expr::chain_alias(&name).unwrap_or(name);
                             crate::groups::check_index(&name, row)?;
                             self.levels.push(Level::Key {
                                 source: Input::Key(name.clone()),

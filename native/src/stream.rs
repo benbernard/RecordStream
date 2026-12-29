@@ -307,29 +307,33 @@ impl Plan {
     }
 
     fn bound(&self) -> bool {
-        match self.actions.last() {
-            Some(Action::Grep(e, _) | Action::Eval(e) | Action::Xform(e)) => e.bound(),
+        self.actions.iter().all(|step| match step {
+            Action::Grep(e, _) | Action::Eval(e) | Action::Xform(e) => e.bound(),
             _ => true,
-        }
+        })
     }
-    // Before parallel execution, walk the ordered prefix only until the
-    // last stage binds its keys. Filters may skip rows and earlier xforms
-    // may create names. Pure expressions have no user side effects.
+    // Visit an ordered prefix before parallel execution. Only executed
+    // operands can bind, and a filtered row never reaches later stages.
     fn bind(&self, line: &[u8]) {
         if self.bound() || line.iter().find(|c| !c.is_ascii_whitespace()) != Some(&b'{') {
             return;
         }
+        let previous = crate::json::take_operand_error();
+        self.bind_row(line);
+        // The real reader reports any failure at the correct line.
+        crate::json::take_operand_error();
+        if let Some(error) = previous {
+            crate::json::operand_error(error);
+        }
+    }
+    fn bind_row(&self, line: &[u8]) {
         let Some(mut row) = decode(line, self.fast) else {
             return;
         };
-        for (index, step) in self.actions.iter().enumerate() {
+        for step in &self.actions {
             let (Action::Grep(expr, _) | Action::Eval(expr) | Action::Xform(expr)) = step else {
                 return;
             };
-            expr.bind(&row);
-            if index + 1 == self.actions.len() {
-                return;
-            }
             let Some(value) = expr.run(&mut row) else {
                 return;
             };

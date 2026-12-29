@@ -141,6 +141,7 @@ fn flatten(row: &mut Row, name: String, value: Value, depth: i32, sep: &str) -> 
             _ => {}
         }
     }
+    let name = crate::expr::chain_alias(&name).unwrap_or(name);
     *crate::expr::path_mut(row, &name)? = value;
     Some(())
 }
@@ -245,6 +246,7 @@ fn top(args: &[String]) -> Option<Operation> {
                 };
                 selected
             };
+            bind_group_names(&mut fields, &mut row)?;
             bound = true;
         }
         let mut group = String::new();
@@ -279,6 +281,18 @@ fn top(args: &[String]) -> Option<Operation> {
     }))
 }
 
+// KeyGroups probes a literal on the first row before returning
+// the path cached by an earlier in-memory snippet.
+fn bind_group_names(names: &mut [String], row: &mut Row) -> Option<()> {
+    for name in names {
+        if let Some(resolved) = crate::expr::chain_alias(name) {
+            crate::expr::path_mut(row, name)?;
+            *name = resolved;
+        }
+    }
+    Some(())
+}
+
 fn delta(args: &[String]) -> Option<Operation> {
     let mut fields = select(args)?;
     if fields.is_empty() {
@@ -288,6 +302,7 @@ fn delta(args: &[String]) -> Option<Operation> {
     Some(records(move |mut row, out| {
         if previous.is_none() {
             fields = crate::groups::select(&fields.join(","), &mut row).ok()?;
+            bind_group_names(&mut fields, &mut row)?;
         }
         if let Some(mut last) = previous.take() {
             for k in &fields {
@@ -616,7 +631,15 @@ fn pivot(args: &[String]) -> Option<Operation> {
                 let key = k.strip_prefix('@').map(|n| crate::expr::fuzzy(&row, n));
                 &*crate::expr::path_mut(&mut row, key.as_deref().unwrap_or(&k))?
             } else {
-                removed = row.remove(&k).unwrap_or(Value::Null);
+                removed = if let Some(alias) = crate::expr::chain_alias(&k) {
+                    let value = crate::expr::lookup(&row, &alias)
+                        .cloned()
+                        .unwrap_or_default();
+                    row.remove(&k);
+                    value
+                } else {
+                    row.remove(&k).unwrap_or(Value::Null)
+                };
                 &removed
             };
             if value.is_null() && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
