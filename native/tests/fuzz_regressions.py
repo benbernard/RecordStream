@@ -824,7 +824,7 @@ def cases(Case, tmp):
     ]):
         yield case(["collate", "-K", "k=" + code, "-a", "ct"], setup_data,
                    f"review fourteen computed key {i}")
-    yield case(["decollate", "-D", '$f="a"; unarray(<<{{v}}>>,$f)'],
+    yield case(["decollate", "--dldeaggregator", '$f="a"; unarray(<<{{v}}>>,$f)'],
                '{"v":[1,2]}\n', "review fourteen computed deaggregator")
 
     for n, inputs in enumerate(["", pair]):
@@ -849,3 +849,39 @@ def cases(Case, tmp):
                "review fourteen array on object")
     yield case(["generate", '"echo {}"', "--passthrough"], pair,
                "review fourteen generate option as file")
+
+    for i, code in enumerate([
+        'sum(qq{t})', 'perc(100-50,"t")', 'sum("t") if 1', 'foreach (1) {} sum("t")',
+        'sum(val(sub { $_[0]->{t} / 5 }))', 'sum(valuation(sub { my $r=shift; length $r->{g} }))',
+        'xform(recs(), <<scalar @{$_[0] || []}>>)', '$lim=3; subset_agg(<<lim|{{t}} > $lim>>, ct())',
+        'first("t") ; last("t")', 'first("t"); sum("t")',
+    ]):
+        yield case(["collate", "-k", "g", "-A", "m=" + code], setup_data,
+                   f"review fifteen aggregate {i}")
+    yield case(["collate", "-K", 'k="g"', "-a", "ct"], setup_data, "review fifteen scalar key")
+    for i, code in enumerate([
+        r'my $d=qr/\s*,\s*/; _split("hosts",$d,"host")',
+        r'_split("ho" . "sts",qr/[,\d]+/,"h");',
+    ]):
+        yield case(["decollate", "--dldeaggregator", code], '{"hosts":"a1, b2,c3"}\n',
+                   f"review fifteen computed regex {i}")
+    yield case(["totable", "-k", "h,!p!d=2"],
+               '{"h":"a","lat":{"p1":3}}\n{"h":"b","lat":"flat"}\n',
+               "review fifteen later scalar")
+    for i, clock in enumerate(["20191103T081500+01", "20191103T081500+0100"]):
+        yield case(["normalizetime", "-s", "-k", "d", "-n", "300"],
+                   json.dumps({"d":clock}) + "\n", f"review fifteen compact date {i}")
+    for mode in ["-lex*", "lex*", "-n*", "n*"]:
+        yield case(["toptable", "-x", "h", "-y", "g", "-v", "ct", "--sort", "h="+mode],
+                   ''.join(json.dumps(dict(h=h, g="g", ct=2))+"\n" for h in ["3","15","ALL"]),
+                   "review fifteen pivot " + mode)
+    for i, code in enumerate([
+        'perc(5**2,"t")', 'perc((90),"t")', 'perc(int(50.7),"t")',
+        'concat(chr(59),"g")', 'concat("," x 2,"g")', 'sum("t"),',
+        'my $lo=2; $hi=7; subset_agg(<<lo,hi|{{t}} > $lo && {{t}} < $hi>>, ct())',
+        '$s="-"; uconcat($s, <<s|{{g}} . $s>>)', '$c="t"; for_field(qr/^t$/, <<c|max($f)>>)',
+    ]):
+        yield case(["collate", "-k", "g", "-A", "m=" + code], setup_data,
+                   f"review fifteen argument {i}")
+    yield case(["assert", "0", "-d", "not-a-file"], pair, "review fifteen positional diagnostic")
+    yield case(["toprettyprint", "--n", "-k", "a,b"], pair, "review fifteen unknown nested")

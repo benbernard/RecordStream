@@ -132,10 +132,12 @@ impl Table {
             let row = if self.dynamic {
                 storage.clear();
                 buf.read_until(b'\n', &mut storage)?;
-                Some(
-                    crate::json::internal_input(true, || decode(&storage, false))
-                        .ok_or_else(|| io::Error::other("invalid table spool"))?,
-                )
+                let row = crate::json::internal_input(true, || decode(&storage, false))
+                    .ok_or_else(|| io::Error::other("invalid table spool"))?;
+                for name in &self.names {
+                    crate::groups::container_exists(&row, name)?;
+                }
+                Some(row)
             } else {
                 buf.read_exact(&mut size)?;
                 None

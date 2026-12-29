@@ -36,6 +36,10 @@ impl Input {
         let body = *split_terms(code, ';').last()?;
         let init = code.strip_suffix(body)?.trim();
         if init.is_empty() {
+            // A literal scalar alone is not a valuation for -K.
+            if body.trim_start().starts_with(['\'', '"']) {
+                return None;
+            }
             return Self::parse(body, true, false);
         }
         let body = body.trim();
@@ -121,6 +125,9 @@ impl Input {
             .and_then(|s| s.trim().strip_prefix('{'))
             .and_then(|s| s.strip_suffix('}'))
         {
+            if scalar && !js {
+                return Self::snippet(&format!("do {{ my $fn = {s}; $fn->($r) }}"), false);
+            }
             let access = regex::Regex::new(r#"(?:shift|\$_\[0\])->\{['"]?([\w/]+)['"]?\}"#).ok()?;
             let text = access.replace_all(code, "{{$1}}");
             return Self::snippet(&text, js);
@@ -173,6 +180,18 @@ fn unquote(s: &str) -> &str {
     } else {
         s
     }
+}
+
+fn captured_body(s: &str) -> &str {
+    s.split_once('|')
+        .filter(|(names, _)| {
+            names.split(',').all(|n| {
+                !n.is_empty()
+                    && !n.as_bytes()[0].is_ascii_digit()
+                    && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            })
+        })
+        .map_or(s, |(_, body)| body)
 }
 
 fn snippet_text(s: &str) -> &str {
@@ -467,6 +486,9 @@ impl Function {
             s.trim_end_matches(',')
         };
         if dl && !js {
+            if s.contains(';') {
+                s = *split_terms(s, ';').last()?;
+            }
             if unquoted_key(s) {
                 return None;
             }
@@ -543,7 +565,7 @@ impl Function {
                     let code = if js {
                         snippet_text(expr).replace("$a", "{{__result}}")
                     } else {
-                        let body = snippet_text(expr);
+                        let body = captured_body(snippet_text(expr));
                         // Binding the actual value keeps @$r, %$r, $#$r,
                         // string interpolation and lexical shadowing valid.
                         // Substituting a hash access for each occurrence of
@@ -552,16 +574,24 @@ impl Function {
                         if !body.contains("$r") && Expr::parse(&direct, false).is_some() {
                             direct
                         } else {
-                            format!("do {{ my $r = $r->{{__result}}; {body}\n }}")
+                            format!("do {{ my $r = $r->{{__result}}; local @_ = (); {body}\n }}")
                         }
                     };
                     (
-                        Composite::Transform(Input::snippet(&code, js)?),
+                        Composite::Transform(if !js && !init.is_empty() {
+                            Input::dlkey(&format!("{init} <<{code}>>"), false)?
+                        } else {
+                            Input::snippet(&code, js)?
+                        }),
                         Self::parse(child, true, js)?,
                     )
                 }
                 ("subset_aggregator" | "subset_agg", [pred, child]) => (
-                    Composite::Subset(Input::snippet(snippet_text(pred), js)?),
+                    Composite::Subset(if !js && !init.is_empty() {
+                        Input::dlkey(&format!("{init} {pred}"), false)?
+                    } else {
+                        Input::snippet(snippet_text(pred), js)?
+                    }),
                     Self::parse(child, true, js)?,
                 ),
                 ("for_field", [patterns @ .., template]) if (1..=2).contains(&patterns.len()) => {
@@ -584,7 +614,7 @@ impl Function {
                     } else {
                         template
                     };
-                    let code = snippet_text(template)
+                    let code = captured_body(snippet_text(template))
                         .replace("$f1", "__field1")
                         .replace("$f2", "__field2")
                         .replace("$f", "__field1");
@@ -740,6 +770,22 @@ impl Function {
                 }
                 param = if !dl {
                     args[0].into()
+                } else if !init.is_empty() && args[0].starts_with('$') {
+                    // A parameter and a deferred valuation can refer to the
+                    // same setup variable. Literal assignments need no second eval.
+                    let (_, value) = split_terms(init, ';')
+                        .into_iter()
+                        .rev()
+                        .filter_map(|term| term.split_once('='))
+                        .find(|(key, _)| key.trim().trim_start_matches("my ").trim() == args[0])?;
+                    let text = value.trim();
+                    if text.starts_with('"') {
+                        serde_json::from_str(text).ok()?
+                    } else if text.starts_with('\'') || text.parse::<f64>().is_ok() {
+                        unquote(text).into()
+                    } else {
+                        return None;
+                    }
                 } else if kind == Percentiles && args[0].starts_with('[') {
                     arguments(args[0].strip_prefix('[')?.strip_suffix(']')?).join(" ")
                 } else if args[0].starts_with('"') {

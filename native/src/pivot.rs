@@ -72,17 +72,21 @@ impl Axis {
             // A nested key spec sees no parent in those records, hence a tie.
             if let Some(mode) = sort.get(name).filter(|_| !name.contains('/')) {
                 values.sort_by(|(a, _), (b, _)| {
-                    if mode.contains('*') && (*a == "ALL" || *b == "ALL") {
-                        return (*a == "ALL").cmp(&(*b == "ALL"));
-                    }
-                    let order = match mode.trim_start_matches(['*', '+', '-']) {
-                        "n" | "num" | "numeric" => Number::coerce(a)
-                            .sort_key()
-                            .cmp(&Number::coerce(b).sort_key()),
-                        "nat" | "natural" => crate::pivot::natural(a, b),
-                        _ => a.cmp(b),
+                    let order = if mode.ends_with('*') && (*a == "ALL" || *b == "ALL") {
+                        (*a == "ALL").cmp(&(*b == "ALL"))
+                    } else {
+                        match mode
+                            .trim_end_matches('*')
+                            .trim_start_matches(['*', '+', '-'])
+                        {
+                            "n" | "num" | "numeric" => Number::coerce(a)
+                                .sort_key()
+                                .cmp(&Number::coerce(b).sort_key()),
+                            "nat" | "natural" => crate::pivot::natural(a, b),
+                            _ => a.cmp(b),
+                        }
                     };
-                    if mode.contains('-') {
+                    if mode.starts_with('-') {
                         order.reverse()
                     } else {
                         order

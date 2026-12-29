@@ -236,18 +236,28 @@ pub fn timestamp(text: &str) -> Option<i64> {
     let mut offset = None;
     let (date, h, m, sec) = if let Some(c) = ISO.captures(&iso) {
         if let Some(zone) = c.get(5) {
+            // DM5 parses a compact clock and an hour-only suffix as
+            // wall time. A four-digit offset is honored in either form.
+            let compact = !iso[c.get(2)?.start()..zone.start()].contains(':');
+            if compact && zone.as_str().contains(':') {
+                return None;
+            }
             let z = zone.as_str().replace(':', "");
-            offset = Some(if z.eq_ignore_ascii_case("z") {
-                0
+            offset = if compact && z.len() == 3 {
+                None
             } else {
-                let sign = if z.starts_with('-') { -1 } else { 1 };
-                sign * (z[1..3].parse::<i64>().ok()? * 3600
-                    + if z.len() == 3 {
-                        0
-                    } else {
-                        z[3..].parse::<i64>().ok()? * 60
-                    })
-            });
+                Some(if z.eq_ignore_ascii_case("z") {
+                    0
+                } else {
+                    let sign = if z.starts_with('-') { -1 } else { 1 };
+                    sign * (z[1..3].parse::<i64>().ok()? * 3600
+                        + if z.len() == 3 {
+                            0
+                        } else {
+                            z[3..].parse::<i64>().ok()? * 60
+                        })
+                })
+            };
         }
         (
             c[1].to_owned(),
