@@ -348,7 +348,12 @@ fn output(args: &[String]) -> Option<Operation> {
         match a.as_str() {
             "--noheader" | "--nh" => header = false,
             "-d" | "--delim" => sep = one(it.next()?)?,
-            "-k" | "--key" => fields.extend(it.next()?.split(',').map(str::to_owned)),
+            "-k" | "--key" => {
+                let spec = crate::groups::key_list(it.next()?);
+                if !spec.is_empty() || crate::value::TYPESCRIPT.get().copied().unwrap_or_default() {
+                    fields.extend(spec.split(',').map(str::to_owned));
+                }
+            }
             _ => return None,
         }
     }
@@ -374,7 +379,7 @@ fn output(args: &[String]) -> Option<Operation> {
                     Ok(f) => f,
                     Err(e) => {
                         eprintln!("{e}");
-                        return Some(Flow::Exit(255));
+                        return Some(Flow::Exit(crate::json::record_error()));
                     }
                 };
             }
@@ -437,7 +442,7 @@ fn output(args: &[String]) -> Option<Operation> {
             Ok::<(), std::io::Error>(())
         }) {
             eprintln!("{e}");
-            return Some(Flow::Exit(255));
+            return Some(Flow::Exit(crate::json::record_error()));
         }
         for (i, k) in fields.iter().enumerate() {
             if i > 0 {

@@ -1008,7 +1008,7 @@ fn plan_chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32
         if !ts
             && matches!(
                 cmd[0].as_str(),
-                "topn" | "normalizetime" | "substream" | "flatten" | "decollate"
+                "topn" | "normalizetime" | "substream" | "flatten" | "decollate" | "annotate"
             )
         {
             forward.push(stages.len());

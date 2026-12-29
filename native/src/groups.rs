@@ -4,6 +4,15 @@ pub use crate::value::TYPESCRIPT;
 use crate::value::{Row, Value};
 use std::{cell::RefCell, collections::HashMap, io, rc::Rc};
 
+// Perl split drops all trailing empty fields but preserves interior ones.
+pub(crate) fn key_list(spec: &str) -> &str {
+    if TYPESCRIPT.get().copied().unwrap_or_default() {
+        spec
+    } else {
+        spec.trim_end_matches(',')
+    }
+}
+
 pub fn check_index(name: &str, row: &Row) -> io::Result<()> {
     if !TYPESCRIPT.get().copied().unwrap_or_default()
         && name
@@ -12,7 +21,7 @@ pub fn check_index(name: &str, row: &Row) -> io::Result<()> {
             .and_then(|key| key.strip_prefix('#'))
             .is_some_and(|i| !i.is_empty() && i.bytes().all(|b| b.is_ascii_digit()))
     {
-        return Err(io::Error::other("Not an ARRAY reference"));
+        return Err(crate::key_error("Not an ARRAY reference"));
     }
     if name.split_once("/#index").is_some_and(|(before, after)| {
         (after.is_empty() || after.starts_with('/'))
@@ -20,7 +29,7 @@ pub fn check_index(name: &str, row: &Row) -> io::Result<()> {
                 .and_then(Value::as_array)
                 .is_some()
     }) {
-        return Err(io::Error::other("Cannot select non-numeric index: #index"));
+        return Err(crate::key_error("Cannot select non-numeric index: #index"));
     }
     Ok(())
 }
@@ -355,12 +364,12 @@ pub fn container_exists(row: &Row, spec: &str) -> io::Result<bool> {
                     .strip_prefix('#')
                     .is_some_and(|i| !i.is_empty() && i.bytes().all(|b| b.is_ascii_digit())) =>
             {
-                return Err(io::Error::other("Not an ARRAY reference"))
+                return Err(crate::key_error("Not an ARRAY reference"))
             }
             Some(Value::Object(map) | Value::Record(map)) => map.get(part.as_ref()),
             Some(Value::Array(arr)) => {
                 let Some(i) = part.strip_prefix('#').and_then(|i| i.parse::<usize>().ok()) else {
-                    return Err(io::Error::other(format!(
+                    return Err(crate::key_error(format!(
                         "Cannot select non-numeric index: {part}"
                     )));
                 };

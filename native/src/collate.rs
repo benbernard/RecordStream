@@ -216,6 +216,9 @@ impl Input {
                 )
             }
             Input::Key(k) => {
+                if k.starts_with('#') {
+                    crate::groups::check_index(k, row)?;
+                }
                 let value = lookup(row, k);
                 if value.is_none()
                     && k.contains('/')
@@ -2554,7 +2557,12 @@ impl Aggregate {
         while let Some(opt) = it.next() {
             match opt {
                 "-k" | "--key" | "--k" => {
-                    let spec = it.next()?;
+                    let spec = crate::groups::key_list(it.next()?);
+                    if spec.is_empty()
+                        && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default()
+                    {
+                        continue;
+                    }
                     for key in spec.split(',').filter(|k| !k.starts_with('!')) {
                         crate::expr::register_nested_key(key);
                     }
@@ -2658,6 +2666,11 @@ impl Aggregate {
                         };
                         crate::groups::annotation_keys(&record, &mut fields, source);
                         for name in fields.into_iter().rev() {
+                            if name.is_empty()
+                                && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default()
+                            {
+                                eprintln!("Use of uninitialized value $key in hash element");
+                            }
                             crate::expr::bind_chain_key(&name, &name);
                             let name = if self.plan.subcommand.is_some() {
                                 name

@@ -552,7 +552,11 @@ fn normalize(args: &[String]) -> Option<Operation> {
         let name = resolve_key(&row, &k, &mut bound);
         let key = name.as_deref().unwrap_or(&k);
         crate::expr::bind_chain_key(k.trim_start_matches('@'), key);
-        let v = crate::expr::path_mut(&mut row, key)?;
+        let v = if crate::groups::missing_tied(&row, key, id) {
+            &Value::Null
+        } else {
+            &*crate::expr::path_mut(&mut row, key)?
+        };
         let time = if epoch {
             v.num().float() as i64
         } else if let Some(n) = crate::dates::timestamp(&v.text()).filter(|n| *n != 0) {
@@ -581,6 +585,23 @@ fn normalize(args: &[String]) -> Option<Operation> {
         }
         forward(out, row, id)
     }))
+}
+
+// Annotation ties the first record in each group. A FETCH on that
+// record is a copy. Coercing the copy must never register a STORE
+// that would overwrite a later member's field.
+fn evaluate(expr: &Expr, row: &mut Row, line: u64, id: Option<u64>) -> Option<Value> {
+    if id.is_some_and(Value::is_annotation) {
+        expr.run_tied(row, line, |row, key| {
+            if key.contains('/') {
+                crate::groups::missing_tied(row, key, None)
+            } else {
+                !row.contains_key(key)
+            }
+        })
+    } else {
+        expr.run_at(row, line)
+    }
 }
 
 pub(crate) fn substream(
@@ -617,7 +638,7 @@ pub(crate) fn substream_stage(
             tied: Option<u64>,
         ) -> Option<bool> {
             match self {
-                Self::Native(e) => Some(truth(&e.run_at(row, line)?)),
+                Self::Native(e) => Some(truth(&evaluate(e, row, line, tied)?)),
                 Self::Script(vm) => vm.matches(row, line, filename, out, tied),
             }
         }
@@ -780,7 +801,11 @@ fn annotate(args: &[String]) -> Option<Operation> {
     }
     let mut cache: HashMap<String, Annotation> = HashMap::new();
     let mut line = 0;
-    Some(records(move |mut row, out| {
+    Some(Box::new(move |input, out| {
+        let Some(data) = input else {
+            return Some(Flow::Next);
+        };
+        let mut row = decode(data, false)?;
         let keys = groups.select(&fields, &mut row).ok()?;
         // Perl probes the literal before joining its path components.
         // A missing escaped leaf appears as null even when the regrouped
@@ -871,7 +896,14 @@ fn annotate(args: &[String]) -> Option<Operation> {
                 return forward(out, row, id);
             }
         }
-        json(out, &row)
+        // Only the first row was copied by the annotation recorder.
+        // A later member still belongs to an enclosing substream. Its
+        // end predicate runs after a downstream consumer saves the row.
+        let id = crate::json::row_id(data).filter(|tag| tag & SUBSTREAM_ROW != 0);
+        if let Some(tag) = id {
+            crate::snippets::revise(tag, &row);
+        }
+        forward(out, row, id)
     }))
 }
 
@@ -1481,17 +1513,7 @@ fn ordered_snippet(cmd: &str, opts: &[String]) -> Option<Operation> {
             crate::snippets::refresh_row(&mut row, None);
         }
         let tied = crate::json::row_id(data).filter(|id| Value::is_annotation(*id));
-        let result = if tied.is_some() {
-            expr.run_tied(&mut row, number, |row, key| {
-                if key.contains('/') {
-                    crate::groups::missing_tied(row, key, None)
-                } else {
-                    !row.contains_key(key)
-                }
-            })?
-        } else {
-            expr.run_at(&mut row, number)?
-        };
+        let result = evaluate(&expr, &mut row, number, tied)?;
         if (crate::json::is_internal() && data.contains(&b'\t')) || crate::value::is_intermediate()
         {
             if let Some(dest) = expr.dest() {

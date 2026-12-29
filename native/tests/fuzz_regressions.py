@@ -2015,6 +2015,35 @@ def cases(Case, tmp):
     for i, args in enumerate((["recs-xform", "1"], ["recs-totable"], ["recs-tocsv"])):
         yield case(["chain", *args, "|", "recs-unavailable-stage-55"], pair,
                    f"review fifty five missing program {i}")
+    # A numeric read of a tied annotation must never turn into an
+    # assignment to each later record with the same group key.
+    annotated = ["chain", "recs-annotate", "-k", "g", "{{label}} = uc({{g}})", "|"]
+    incoming = ('{"g":"a","n":"12"}\n{"g":"a","n":"250"}\n{"g":"b","n":"31"}\n'
+                '{"g":"a","n":"7.5"}\n{"g":"b","n":"900"}\n')
+    for i, clauses in enumerate((["-b", "{{n}} > 100"], ["-e", "{{n}} == 900"],
+                                 ["-b", "$r->{n} > 100"], ["-b", "{{n}} > 5", "-e", "{{n}} < 0"])):
+        sub = ["recs-substream", *clauses]
+        for j, between in enumerate(([], ["recs-grep", "1", "|"], ["recs-topn", "-k", "g", "-n", "2", "|"])):
+            yield case([*annotated, *between, *sub], incoming,
+                       f"review fifty six annotated boundary {i} {j}")
+    yield case([*annotated, "recs-substream", "-e", "{{n}} == 900", "|", "recs-collate",
+                "-k", "g", "-a", "sum,n"], incoming, "review fifty six annotated sum")
+    yield case(["chain", "recs-fromcsv", "--header", "|", *annotated[1:], "recs-substream",
+                "-e", "{{n}} >= 90", "|", "recs-collate", "-k", "g", "-a", "sum,n", "-a", "ct"],
+               "g,n\nred,10\nblue,20\nred,35\nblue,45\nred,60\n", "review fifty six annotated CSV")
+    yield case([*annotated, "recs-normalizetime", "-k", "t", "-e", "-n", "60"], incoming,
+               "review fifty six tied timestamp")
+    yield case(["chain", "recs-substream", "-b", "{{n}}>5", "-e", "{{n}}<0", "|",
+                *annotated[1:], "recs-stream2table", "--field", "g"], incoming,
+               "review fifty six delayed annotation")
+    for i, cmd in enumerate((["collate", "-k", "g,", "-a", "ct"], ["tocsv", "-k", "g,,"],
+                              ["collate", "-k", "g,,n", "-a", "ct"], ["tocsv", "-k", ","])):
+        yield case(cmd, incoming, f"review fifty six empty selector {i}")
+    malformed = tmp / "invalid-index.json"
+    malformed.write_text('{"h":[1,2]}\n')
+    for i, cmd in enumerate((["collate", "-a", "sum,h/p"], ["collate", "-a", "sum,#0"],
+                              ["tocsv", "-k", "h/p"])):
+        yield case([*cmd, str(malformed)], "", f"review fifty six named key error {i}")
     yield case(["tocsv", "--nope"], pair, "review forty two csv unknown operand")
     yield case(["chain", "recs-stream2table", "--field", "kind", "|", "recs-xform", "{{x}}=$r->{a}; {{y}}={{kind}}"],
                '{"kind":"a","q":1}\n{"kind":"kinder","q":2}\n', "review forty two pivot key")
