@@ -49,7 +49,7 @@ sub init_operations {
 }
 
 package RecsInput;
-sub TIEHANDLE { bless {source=>$_[1]||'stdin'},$_[0] }
+sub TIEHANDLE { bless {source=>$_[1]||'stdin',args=>\@main::ARGV},$_[0] }
 sub TELL { 0 }
 sub CLOSE {
     if ($_[0]{source} eq 'argv') { $main::closed_argv=1; return 1 }
@@ -79,10 +79,30 @@ sub OPEN {
     return @_==2 ? open(main::STDIN,$_[0],$_[1]) : open(main::STDIN,$_[0]);
 }
 sub FILENO { 0 }
+sub _next {
+    my ($self)=@_;
+    my $line=main::record_method(defined($/) ? 'read_line':'read_rest',{},$self->{source});
+    return $line if defined($line) || $self->{source} ne 'argv';
+    # A local @ARGV may supply its own file list. Never consume names
+    # already managed by the command's outer record loop.
+    return undef if $self->{args}==\@main::ARGV;
+    while (1) {
+        if (my $fh=$self->{local_file}) {
+            my $text=readline $fh;
+            return $text if defined $text;
+            delete $self->{local_file};
+        }
+        return undef unless @main::ARGV;
+        $main::ARGV=shift @main::ARGV;
+        open(my $fh,'<',$main::ARGV) or do { warn "Can't open $main::ARGV: $!\n"; next };
+        $self->{local_file}=$fh;
+    }
+}
 sub READLINE {
-    return main::record_method('read_line',{},$_[0]{source}) unless wantarray;
+    my ($self)=@_;
+    return $self->_next unless wantarray;
     my @lines;
-    while(defined(my $line=main::record_method('read_line',{},$_[0]{source}))){push @lines,$line}
+    while(defined(my $line=$self->_next)){push @lines,$line}
     return @lines;
 }
 package main;

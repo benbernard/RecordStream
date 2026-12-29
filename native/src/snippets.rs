@@ -738,6 +738,15 @@ impl Evaluator {
                 .as_mut()
                 .filter(|_| records || self.input_is_stdin);
             let result = match (op, source) {
+                ("read_rest", reader) => {
+                    let mut rest = String::new();
+                    let n = if let Some(reader) = reader {
+                        reader.read_to_string(&mut rest)?
+                    } else {
+                        io::stdin().lock().read_to_string(&mut rest)?
+                    };
+                    Ok(if n == 0 { Value::Null } else { rest.into() })
+                }
                 ("read_bytes", reader) => {
                     let size = response
                         .get("other")

@@ -97,6 +97,9 @@ impl Csv {
                 if self.state == State::Plain {
                     if let Some(next) = chars.next() {
                         self.value.push(next);
+                    } else if *crate::value::PURE && !*crate::value::JSON_XS {
+                        // Text::CSV_PP rejects a trailing unquoted escape.
+                        return None;
                     } else if end == "\r\n" {
                         // The escape consumes CR only. LF still ends this row.
                         self.value.push('\r');

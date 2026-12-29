@@ -282,48 +282,32 @@ sub App::RecordStream::KeySpec::find_key {
     $compiled_path{$spec}=1;
     return $value;
 }
-# Perl file and command I/O is byte-oriented unless a layer is chosen.
-# Use text I/O by default. Explicit decoders and :raw handles still receive
-# bytes. Imported byte functions consume UTF-8 without changing the record.
-my (%wrapped,%installed);
-sub octet_functions {
-    my $pkg=shift;
-    return unless $init->{imports}=~/\b(?:Digest::(?:MD5|SHA1?)|MIME::Base64)\b/;
-    my @names=qw(md5 md5_hex md5_base64 encode_base64 encode_base64url);
-    for my $size (qw(1 224 256 384 512 512224 512256)) {
-        push @names,map {("sha$size$_","hmac_sha$size$_")} ('','_hex','_base64');
-    }
-    for my $name (@names) {
-        my $fq="${pkg}::$name";
-        my $fn=*{$fq}{CODE} or next;
-        next if $wrapped{$fq} && $wrapped{$fq}==$fn;
-        my $wrap=sub {
-            my @args=@_;
-            for my $arg (@args) {utf8::encode($arg) if utf8::is_utf8($arg)}
-            return $fn->(@args);
-        };
-        if (defined(my $prototype=prototype($fn))) {
-            require Sub::Util;
-            Sub::Util::set_prototype($prototype, $wrap);
+# Perl file handles, qx and octet-oriented modules operate on bytes.
+# Keep their native layers. In particular, an implicit :utf8 layer would
+# expand binary output, prohibit sysread and corrupt packed data. Convert
+# at the record boundary so qualified calls, methods and imports agree.
+my %installed;
+my $program=join "\n",map {$_//''} @{$init}{qw(imports pre code post)};
+my $octets=!$sdk && $program=~/(?:\b(?:Digest|MIME|Compress|Crypt|IO|IPC|File)::|\b(?:syswrite|sysread|decode_json|open|qx)\b|`)/;
+$octets=0 if $program=~/:(?:utf8|encoding)\b/;
+my $external=!$sdk && ($octets || $program=~/(?:\b(?:glob|readdir|readlink|ENV|getcwd|ARGV|open|require|use)\b|<[^>]*\*[^>]*>)/);
+binmode STDOUT,':raw' if $octets;
+sub convert_text {
+    my ($seen,$encode)=@_;
+    if (!ref($_[2])) {
+        return unless defined($_[2]);
+        if ($encode) {
+            utf8::encode($_[2]) if utf8::is_utf8($_[2]);
+        } elsif (!utf8::is_utf8($_[2]) && $_[2]=~/[\xc2-\xf4]/) {
+            utf8::decode($_[2]);
         }
-        $wrapped{$fq}=$wrap;
-        *{$fq}=$wrap;
-    }
-}
-# Some builtins such as glob and environment lookups return byte strings
-# even under the lexical UTF-8 layer. Only upgrade well-formed byte text.
-sub external_text {
-    my ($seen)=@_;
-    if (!ref($_[1])) {
-        utf8::decode($_[1]) if defined($_[1]) && !utf8::is_utf8($_[1]) && $_[1]=~/[\xc2-\xf4]/;
         return;
     }
-    return if $seen->{Scalar::Util::refaddr($_[1])}++;
-    my $kind=reftype($_[1])||'';
-    if ($kind eq 'HASH') { external_text($seen,$_) for values %{$_[1]} }
-    if ($kind eq 'ARRAY') { external_text($seen,$_) for @{$_[1]} }
+    return if $seen->{Scalar::Util::refaddr($_[2])}++;
+    my $kind=reftype($_[2])||'';
+    if ($kind eq 'HASH') { convert_text($seen,$encode,$_) for values %{$_[2]} }
+    if ($kind eq 'ARRAY') { convert_text($seen,$encode,$_) for @{$_[2]} }
 }
-my $external=grep {defined && /(?:\b(?:glob|readdir|readlink|ENV)\b|\bopen\b[^;]*\\\$|<[^>]*\*[^>]*>)/} @{$init}{qw(pre code post)};
 my $check_directory=grep {defined && /\bchdir\b/} @{$init}{qw(pre code post)};
 require Cwd if $check_directory;
 my $method_number;
@@ -356,10 +340,6 @@ sub compile_snippet {
         $src =~ s/^sub /sub $name /;
         $src .= '; \\&'.$name;
     }
-    if (!$sdk) {
-        my $input = $code =~ /\b(?:decode|decode_utf8|decode_json|unpack)\b/ ? ':raw' : ':utf8';
-        $src="use open IN => '$input', OUT => ':utf8'; $src";
-    }
     if($scope || (!$sdk && $mode =~ /^(?:grep|eval|assert|annotate|generate|xform)$/)){
         my $pkg="__MY__SafeCompartment_".($scope||0);
         unless ($installed{$pkg}++) {
@@ -368,13 +348,20 @@ sub compile_snippet {
             }
         }
         $src="package $pkg; $src";
-        $src=~s/\Q$init->{imports}\E/$init->{imports} BEGIN { main::octet_functions(__PACKAGE__) }/ if $init->{imports};
     }
     my $fn=eval $src;
     if ($@) {
         my $error=$@;
         send_result({error=>"Compilation error: $error"});
         exit 0;
+    }
+    # Executor installs these two xform callbacks after compilation.
+    # push_record, by contrast, is an ordinary user-definable name.
+    if (!$sdk && $mode eq 'xform') {
+        my $pkg="__MY__SafeCompartment_".($scope||0);
+        for my $method (qw(push_input push_output)){
+            *{"${pkg}::$method"}=\&{"main::$method"};
+        }
     }
     return $fn;
 }
@@ -448,6 +435,10 @@ while(1){
     if($mode eq 'annotate' && !$sdk){
         $changes={};
         $q->{r}=record_writes($q->{r},$changes,'');
+    }
+    if ($octets) {
+        my $seen={};
+        convert_text($seen,1,$q->{$_}) for grep {exists $q->{$_}} qw(r other before after);
     }
     my $r=$sdk ? RecsSDK->new($q->{r}) : App::RecordStream::Record->new($q->{r});
     # Pre/post hooks have no current input record in the original CLI.
@@ -526,6 +517,6 @@ while(1){
     # Do not let an unrelated errno from a pipe operation determine the
     # status of a failed JSON encoding.
     local $! = 0;
-    external_text({},$reply) if $external;
+    convert_text({},0,$reply) if $external;
     send_result($reply);
 }
