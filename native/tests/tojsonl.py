@@ -69,6 +69,8 @@ def exercise(engine, d):
 
 for engine in engines:
     with tempfile.TemporaryDirectory() as temp:
+        write(engine, "--gzip=" + str(Path(temp) / "invalid"), fail=True)
+        assert not (Path(temp) / "invalid").exists()
         real = Path(temp) / "real"
         real.mkdir()
         link = Path(temp) / "link"

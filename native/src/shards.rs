@@ -62,9 +62,12 @@ fn read_manifest(path: &Path) -> io::Result<Value> {
 }
 
 pub fn run(args: &[String]) -> io::Result<i32> {
-    let args = crate::ordered::options(args);
     let usage =
         || io::Error::other("usage: recs tojsonl [--rows N] [--gzip] [--batch-id ID] DIRECTORY");
+    if args.iter().any(|arg| arg.starts_with("--gzip=")) {
+        return Err(usage());
+    }
+    let args = crate::ordered::options(args);
     let (mut limit, mut gzip, mut id, mut dir) = (100_000u64, false, None, None);
     let mut it = args.iter();
     while let Some(arg) = it.next() {

@@ -1532,7 +1532,7 @@ $fatpacked{"App/RecordStream/Operation/tojsonl.pm"} = '#line '.(1+__LINE__).' "'
     $self->parse_options($args, {
       'rows=s' => \$self->{rows}, 'batch-id=s' => \$self->{id}, 'gzip' => \$self->{gzip},
     });
-    die "Expected a directory and valid options\n" unless @$args == 1 && length $args->[0]
+    die "Expected a directory and valid options\n" unless @$args == 1 && length $args->[0] && $args->[0] !~ /^-/
       && $self->{rows} =~ /\A[0-9]+\z/ && $self->{rows} > 0 && $self->{rows} <= 2147483647
       && (!defined($self->{id}) || $self->{id} =~ /\A[0-9A-Za-z._-]{1,128}\z/);
     my $dir = shift @$args;
