@@ -277,7 +277,11 @@ fn parse_date(s: &str) -> Option<DateTime<Utc>> {
     if let Ok(dt) = DateTime::parse_from_rfc3339(s).or_else(|_| DateTime::parse_from_rfc2822(s)) {
         return Some(dt.to_utc());
     }
-    if let Ok(d) = NaiveDate::parse_from_str(s, "%Y-%m-%d") {
+    // 24-12-25 is not the year 24: an ISO date has a four-digit year.
+    if let Some(d) = NaiveDate::parse_from_str(s, "%Y-%m-%d")
+        .ok()
+        .filter(|_| s.trim().find('-') == Some(4))
+    {
         return Some(d.and_hms_opt(0, 0, 0)?.and_utc());
     }
     // The other forms JavaScript's Date accepts. A year or a year and a

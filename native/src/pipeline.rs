@@ -662,8 +662,9 @@ fn runnable(program: &str) -> bool {
 /// Perl also hands a command to the shell when it begins with exec or
 /// with a variable assignment.
 fn shell_words(command: &str) -> bool {
-    let first = command.split_ascii_whitespace().next().unwrap_or_default();
-    first == "exec"
+    let mut words = command.split_ascii_whitespace();
+    let first = words.next().unwrap_or_default();
+    first == "exec" && words.next().is_some()
         || first.split_once('=').is_some_and(|(name, _)| {
             !name.is_empty()
                 && !name.starts_with(|c: char| c.is_ascii_digit())

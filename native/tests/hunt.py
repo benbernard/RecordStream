@@ -682,7 +682,9 @@ def review(tmp):
     for text, want in (("Dec 2024", "2024-12-01T00:00:00.000Z"),
                        ("December 2024", "2024-12-01T00:00:00.000Z"),
                        ("2024-12", "2024-12-01T00:00:00.000Z"),
-                       ("99-12", None), ("1/2/3", None), ("Dec 25, 24", None)):
+                       ("99-12", None), ("1/2/3", None), ("Dec 25, 24", None),
+                       ("24-12-25", None), ("1-2-3", None),
+                       ("2024-12-25", "2024-12-25T00:00:00.000Z")):
         out, err, code = run(["parsedate", "-k", "d"], json.dumps({"d": text}) + "\n", env=env)
         got = rows(out)[0].get("parsed_d")
         check(f"parsedate never invents a year for {text}",
