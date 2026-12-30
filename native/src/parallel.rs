@@ -59,6 +59,9 @@ pub struct Ended {
     pub offset: u64,
     /// For a stream: bytes read from it that no piece consumed, in order.
     pub rest: Vec<u8>,
+    /// After a handback: the read error that ended the input. It follows
+    /// `rest`, and the source may not report it a second time.
+    pub failure: Option<io::Error>,
 }
 
 enum Task {
@@ -521,6 +524,7 @@ impl<T: Default + Send> Engine<'_, '_, T> {
             handback: false,
             offset: start,
             rest: vec![],
+            failure: None,
         };
         loop {
             while issued < count && self.outstanding() < self.window {
@@ -581,6 +585,7 @@ impl<T: Default + Send> Engine<'_, '_, T> {
             handback: false,
             offset: 0,
             rest: vec![],
+            failure: None,
         };
         // `pending` is storage. Its first `filled` bytes are input no
         // piece has taken yet: at most one partial record, except for the
@@ -607,6 +612,7 @@ impl<T: Default + Send> Engine<'_, '_, T> {
                         ended.handback = true;
                         ended.rest = self.unwind(Some(done), true)?;
                         ended.rest.extend_from_slice(&pending[..filled]);
+                        ended.failure = failure;
                         return Ok(ended);
                     }
                 }
@@ -905,6 +911,38 @@ mod tests {
             });
             assert_eq!(result.err().unwrap().to_string(), "the device failed");
             assert_eq!(seen, data[..whole].to_ascii_uppercase(), "{threads}");
+        }
+    }
+
+    #[test]
+    fn a_handback_carries_a_failed_read_with_it() {
+        // Two pieces. The read fails while the second is being filled.
+        let mut data = lines(200);
+        data.extend_from_slice(b"half a rec");
+        for threads in [1, 3] {
+            let mut consumed = 0;
+            let mut pieces = 0;
+            let ended = scope(threads, None, STRIDE, || (), work, |engine| {
+                engine.stream(
+                    &mut Broken(&data),
+                    &|| Some(true),
+                    vec![],
+                    6000,
+                    |_, input| {
+                        pieces += 1;
+                        if pieces == 2 {
+                            return Ok(Verdict::Handback);
+                        }
+                        consumed += input.len();
+                        Ok(Verdict::Next)
+                    },
+                    || Ok(()),
+                )
+            })
+            .unwrap();
+            assert!(ended.handback);
+            assert_eq!(ended.rest, &data[consumed..], "{threads}");
+            assert_eq!(ended.failure.unwrap().to_string(), "the device failed");
         }
     }
 

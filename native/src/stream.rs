@@ -76,6 +76,22 @@ struct Progress {
     lines: u64,
 }
 
+/// The input of the sequential loop. When the pool hands the input back
+/// after a failed read, the error follows the bytes it returns: the
+/// source itself may report the end of the input the next time.
+struct Source<S> {
+    failure: Option<io::Error>,
+    inner: S,
+}
+impl<S: Read> Read for Source<S> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self.failure.take() {
+            Some(error) => Err(error),
+            None => self.inner.read(buf),
+        }
+    }
+}
+
 fn lines(data: &[u8]) -> u64 {
     memchr::memchr_iter(10, data).count() as u64 + u64::from(data.last().is_some_and(|b| *b != 10))
 }
@@ -645,7 +661,8 @@ impl Plan {
             },
         )?;
         // Leave the cursor at the first byte no piece consumed. After a
-        // handback the buffered reader continues from there.
+        // handback the buffered reader continues from there. It reads a
+        // failed part of the file again and reports the error itself.
         f.seek(SeekFrom::Start(ended.offset))?;
         Ok((true, ended.status))
     }
@@ -735,6 +752,10 @@ impl Plan {
         // Small blocks keep the sequential loop in the cache. The pool
         // takes over the source itself and reads its own pieces.
         let capacity = 128 * 1024;
+        let source = Source {
+            failure: None,
+            inner: source,
+        };
         let mut reader =
             BufReader::with_capacity(capacity, io::Cursor::new(Vec::new()).chain(source));
         let mut seen = 0_u64;
@@ -756,7 +777,8 @@ impl Plan {
                 let carry = reader.buffer().to_vec();
                 reader.consume(carry.len());
                 let (_, source) = reader.get_mut().get_mut();
-                let ended = self.parallel_stream(carry, source, &ready, out, &mut progress)?;
+                let ended =
+                    self.parallel_stream(carry, &mut source.inner, &ready, out, &mut progress)?;
                 if let Some(status) = ended.status {
                     return Ok(status);
                 }
@@ -765,7 +787,8 @@ impl Plan {
                 }
                 // Continue on this thread from the piece handed back.
                 pooled = false;
-                let (_, source) = reader.into_inner().into_inner();
+                let (_, mut source) = reader.into_inner().into_inner();
+                source.failure = ended.failure;
                 reader = BufReader::with_capacity(
                     capacity,
                     io::Cursor::new(ended.rest).chain(source),
