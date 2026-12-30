@@ -306,7 +306,8 @@ decoder. Each 1 GB input digest matches the corresponding parser test.
 Use a full clone on Linux. The log fixture needs the parents of
 `405f7d6d`. Run at the checkout root with Python 3.10+, Rust, GCC, G++
 and curl. The four reference readers are benchmark dependencies only.
-Select a CPU in the process affinity mask.
+Select CPUs in the process affinity mask. Run the recipes in the
+same shell so the later commands can use the list in `$extra`.
 
 ```sh
 export CARGO_BUILD_JOBS=2
@@ -785,8 +786,9 @@ depends on the timing of the reads and writes.
 A second 600 trials with the reproducer below gave the same handoff
 counts. At 70, 90 and 120 kB together, the original producer received
 SIGPIPE in 44 of 120 trials and the current JSON producer in 41 of 120.
-The biggest variation was at 70 kB. All 600 consumers again produced
-no records and returned 255 with the division error.
+At 70 kB the original count rose from 0/40 to 38/40 and the current
+JSON count from 2/40 to 40/40. All 600 consumers again produced no
+records and returned 255 with the division error.
 
 The [reader's early-exit handling](https://github.com/benbernard/RecordStream/blob/13f269de9fe81b389b5d1161b3d748ee7d8c48b2/native/src/handoff/mod.rs#L102-L119)
 is unchanged from PR 125. An ordinary reader can take a buffer of
