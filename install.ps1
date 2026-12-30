@@ -41,6 +41,7 @@ if (-not $tag) {
 if ($tag -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw "Unexpected release tag '$tag'." }
 $base = "https://github.com/$repo/releases/download/$tag"
 
+$created = -not (Test-Path $dir)
 New-Item -ItemType Directory -Force $dir | Out-Null
 $stage = Join-Path $dir ('.recs-install-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $stage | Out-Null
@@ -78,6 +79,17 @@ if ((Test-Path $current) -and -not (Test-Path $marker)) {
 }
 Copy-Item -Force (Join-Path $dest 'recs.exe') $current
 Set-Content -Path $marker -Value $tag
+
+# A session with administrator rights, such as SSH or an elevated terminal,
+# creates files that belong to the Administrators group. Hand what this
+# install wrote to the user it ran as.
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+if ($identity.Owner.Value -ne $identity.User.Value) {
+  $icacls = "$env:SystemRoot\System32\icacls.exe"
+  $user = '*' + $identity.User.Value
+  if ($created) { & $icacls $dir /setowner $user /Q | Out-Null }
+  foreach ($path in $dest, $current, $marker) { & $icacls $path /setowner $user /T /Q | Out-Null }
+}
 
 # Add the directory to the user's PATH, keeping the stored value unexpanded.
 $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
