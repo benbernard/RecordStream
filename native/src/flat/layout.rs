@@ -5,6 +5,7 @@ use crate::{expr::Expr, value::Value};
 pub struct Layout {
     names: Vec<Box<str>>,
     order: Vec<usize>,
+    escaped: bool,
 }
 
 impl Layout {
@@ -14,7 +15,16 @@ impl Layout {
         if order.windows(2).any(|w| names[w[0]] == names[w[1]]) {
             return None;
         }
-        Some(Self { names, order })
+        // Frame dictionaries can contain decoded names requiring JSON
+        // escapes. Names from learned JSON layouts never require this.
+        let escaped = names
+            .iter()
+            .any(|k| k.bytes().any(|b| matches!(b, 0..=31 | b'"' | b'\\')));
+        Some(Self {
+            names,
+            order,
+            escaped,
+        })
     }
 
     pub fn index(&self, key: &str) -> Option<usize> {
@@ -39,6 +49,9 @@ impl Layout {
 pub trait Slots {
     fn scalar(&self, index: usize) -> Option<Value>;
     fn write(&self, index: usize, out: &mut Vec<u8>) -> Option<()>;
+    fn canonical(&self) -> Option<&[u8]> {
+        None
+    }
 }
 
 pub struct Record<'a, S> {
@@ -57,6 +70,13 @@ impl<S: Slots> Record<'_, S> {
     }
 
     pub fn write(&self, out: &mut Vec<u8>, mut change: Option<(&str, &Value)>) -> Option<()> {
+        if change.is_none() {
+            if let Some(line) = self.slots.canonical() {
+                out.extend_from_slice(line);
+                out.push(b'\n');
+                return Some(());
+            }
+        }
         out.push(b'{');
         let start = out.len();
         for (i, name) in self.layout.sorted() {
@@ -77,7 +97,12 @@ impl<S: Slots> Record<'_, S> {
             if out.len() != start {
                 out.push(b',');
             }
-            write_key(out, name);
+            if self.layout.escaped {
+                serde_json::to_writer(&mut *out, name).ok()?;
+                out.push(b':');
+            } else {
+                write_key(out, name);
+            }
             self.slots.write(i, out)?;
         }
         if let Some((key, value)) = change {
@@ -93,7 +118,7 @@ impl<S: Slots> Record<'_, S> {
     }
 }
 
-// Layout names have been checked for controls, quote and backslash.
+// These names have been checked for controls, quote and backslash.
 pub(super) fn write_key(out: &mut Vec<u8>, key: &str) {
     out.push(b'"');
     out.extend_from_slice(key.as_bytes());

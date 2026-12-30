@@ -52,12 +52,85 @@ pub(super) fn encode(x: f64, json: bool, buf: &mut [u8; 24]) -> Option<&str> {
     let (digits, scale) = rounded(x)?;
     let mut storage = itoa::Buffer::new();
     let text = storage.format(digits).trim_end_matches('0').as_bytes();
+    let decimal = json && !*PURE && scale <= 14 && text.len() <= 15 - scale && x.fract() == 0.;
+    let bytes = render(text, scale, x.is_sign_negative(), decimal, buf);
+    std::str::from_utf8(bytes).ok()
+}
+
+/// The input is a validated token. A nonzero normal decimal with at most
+/// f64::DIGITS significant digits survives the conversion to binary64 and
+/// back to 15 decimal digits exactly. Only move the decimal point and trim
+/// zeros in that range. Leave signed zero, wide integers and any required
+/// rounding to the normal decoder.
+pub(crate) fn literal<'a>(raw: &[u8], buf: &'a mut [u8; 24]) -> Option<&'a [u8]> {
+    let negative = raw[0] == b'-';
+    let mut digits = [0; 15];
+    let mut len = 0;
+    let mut point = 0_i32;
+    let mut fraction = false;
+    let mut decimal = false;
+    for (i, &b) in raw.iter().enumerate().skip(usize::from(negative)) {
+        match b {
+            b'.' => {
+                fraction = true;
+                decimal = true;
+            }
+            b'e' | b'E' => {
+                decimal = true;
+                let exp = &raw[i + 1..];
+                let start = usize::from(matches!(exp[0], b'+' | b'-'));
+                if exp.len() - start > 2 {
+                    return None;
+                }
+                let n = exp[start..]
+                    .iter()
+                    .fold(0, |n, b| n * 10 + i32::from(b - b'0'));
+                point += if exp[0] == b'-' { -n } else { n };
+                break;
+            }
+            _ => {
+                point += i32::from(!fraction);
+                if len == 0 && b == b'0' {
+                    point -= 1;
+                } else {
+                    *digits.get_mut(len)? = b;
+                    len += 1;
+                }
+            }
+        }
+    }
+    if !decimal || len == 0 || !(-12..=15).contains(&point) {
+        return None;
+    }
+    while digits[len - 1] == b'0' {
+        len -= 1;
+    }
+    // An integral value in this range is exactly representable. Any
+    // fractional digit lies farther from its nearest integer than the
+    // binary64 rounding error, so the XS whole-NV flag is unambiguous.
+    let whole = len as i32 <= point && !*PURE;
+    Some(render(
+        &digits[..len],
+        (15 - point) as usize,
+        negative,
+        whole,
+        buf,
+    ))
+}
+
+fn render<'a>(
+    text: &[u8],
+    scale: usize,
+    negative: bool,
+    decimal: bool,
+    buf: &'a mut [u8; 24],
+) -> &'a [u8] {
     let mut len = 0;
     let mut append = |s: &[u8]| {
         buf[len..len + s.len()].copy_from_slice(s);
         len += s.len();
     };
-    if x.is_sign_negative() {
+    if negative {
         append(b"-");
     }
     match scale {
@@ -83,13 +156,13 @@ pub(super) fn encode(x: f64, json: bool, buf: &mut [u8; 24]) -> Option<&str> {
             } else {
                 append(text);
                 append(&b"00000000000000"[..split - text.len()]);
-                if json && !*PURE && x.fract() == 0. {
+                if decimal {
                     append(b".0");
                 }
             }
         }
     }
-    std::str::from_utf8(&buf[..len]).ok()
+    &buf[..len]
 }
 
 #[cfg(test)]

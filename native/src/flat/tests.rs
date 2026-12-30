@@ -247,3 +247,53 @@ fn mixed_siblings_only_reuse_validated_spans() {
         }
     }
 }
+
+#[test]
+fn canonical_copy_checks_all_descendants_and_number_spellings() {
+    for (line, copy) in [
+        (br#"{"a":[1,{"a":true,"z":"abc"}],"b":2}"#.as_slice(), true),
+        (br#"{"a":[1,{"a":true,"z":"abc"}], "b":2}"#, false),
+        (br#"{"a":[1,{"z":"abc","a":true}],"b":2}"#, false),
+        (br#"{"b":2,"a":[1,{"a":true,"z":"abc"}]}"#, false),
+        (br#"{"a":[1,{"a":true,"z":"abc"}],"b":-0}"#, false),
+        (br#"{"a":[1,{"a":true,"z":"abc"}],"b":1.00}"#, false),
+    ] {
+        use super::layout::Slots;
+        let mut cache = Cache::default();
+        check(&mut cache, line, false);
+        let record = cache.parse(line, false).unwrap();
+        assert_eq!(record.slots.canonical().is_some(), copy);
+        assert!(check(&mut cache, line, false));
+        assert!(check(&mut cache, line, true));
+    }
+}
+
+#[test]
+fn projected_decimals_match_public_numeric_decoder() {
+    let mut seed = 0x2abc_5fad_3bae_0431_u64;
+    let mut count = 0;
+    let mut expected = Vec::new();
+    for n in 0..100_000 {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        let sign = if n % 2 == 0 { "-" } else { "" };
+        let width = (seed % 17 + 1) as usize;
+        let whole = seed % 10_u64.pow((n % 9) as u32);
+        let fraction = seed % 10_u64.pow(width as u32);
+        let exp = (seed / 1000) as i32 % 20;
+        let text = format!("{sign}{whole}.{fraction:0width$}E{exp:+03}");
+        let token = text.as_bytes();
+        let mut buf = [0; 24];
+        if let Some(fast) = value::short::literal(token, &mut buf) {
+            expected.clear();
+            json::number_token(token, false)
+                .unwrap()
+                .write(&mut expected)
+                .unwrap();
+            assert_eq!(fast, expected, "{text}");
+            count += 1;
+        }
+    }
+    assert!(count > 30_000, "{count}");
+}

@@ -275,7 +275,7 @@ mod tests {
 
     #[test]
     fn unaligned_long_inputs_and_short_tails() {
-        let mut data = vec![b'x'; 2048];
+        let mut data = vec![b'x'; 4096];
         for offset in 0..64 {
             data[offset] = b'"';
             for tail in 0..129 {

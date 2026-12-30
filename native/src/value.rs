@@ -1,7 +1,7 @@
 //! Perl numeric context is distinct from a JSON string's original spelling.
 //! Integer operations use the union of the signed and unsigned 64-bit ranges.
 #[path = "value/short.rs"]
-mod short;
+pub(crate) mod short;
 use std::{
     cmp::Ordering,
     collections::BTreeMap,

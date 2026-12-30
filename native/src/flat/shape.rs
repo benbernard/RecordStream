@@ -89,6 +89,7 @@ struct Shape {
     fields: Vec<Node>,
     steps: Vec<Step>,
     suffix: Box<[u8]>,
+    canonical: bool,
     // Number of identical steps at the start of each sibling template.
     common: [u16; SHAPES],
 }
@@ -119,6 +120,8 @@ impl Json<'_> {
                 let raw = self.raw(span);
                 if span.copy || self.fast {
                     out.extend_from_slice(raw);
+                } else if let Some(bytes) = crate::value::short::literal(raw, &mut [0; 24]) {
+                    out.extend_from_slice(bytes);
                 } else {
                     crate::json::number_token(raw, false)?.write(out).ok()?;
                 }
@@ -200,6 +203,12 @@ impl Slots for Json<'_> {
     fn write(&self, index: usize, out: &mut Vec<u8>) -> Option<()> {
         self.emit(&self.shape.fields[index], out)
     }
+
+    fn canonical(&self) -> Option<&[u8]> {
+        (self.shape.canonical
+            && (self.fast || self.spans[..self.shape.steps.len()].iter().all(|s| s.copy)))
+        .then_some(self.line)
+    }
 }
 
 // Build a bounded template only on a miss. Reject duplicate keys at every
@@ -211,12 +220,14 @@ struct Learn<'a> {
     last: usize,
     bytes: usize,
     nodes: usize,
+    canonical: bool,
     steps: Vec<Step>,
 }
 
 impl<'a> Learn<'a> {
     fn space(&mut self) {
         while matches!(self.input.get(self.pos), Some(b' ' | b'\n' | b'\r' | b'\t')) {
+            self.canonical = false;
             self.pos += 1;
         }
     }
@@ -263,6 +274,7 @@ impl<'a> Learn<'a> {
                 }
             }
         }
+        self.canonical &= pairs.windows(2).all(|w| w[0].0 < w[1].0);
         Some(pairs)
     }
     fn value(&mut self, depth: usize) -> Option<Node> {
@@ -318,6 +330,7 @@ impl Shape {
             last: 0,
             bytes: 0,
             nodes: 0,
+            canonical: true,
             steps: vec![],
         };
         let (names, fields) = learn.object(1)?.into_iter().unzip();
@@ -329,6 +342,7 @@ impl Shape {
             layout: Layout::new(names)?,
             fields,
             suffix: learn.literal()?.into(),
+            canonical: learn.canonical,
             steps: learn.steps,
             common: [0; SHAPES],
         })
