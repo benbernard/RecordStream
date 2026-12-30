@@ -19,10 +19,13 @@ fn main() {
         let row = json::decode(line, false).unwrap();
         row["value"].num().integral().unwrap() as u64
     };
+    let mut cache = flat::Cache::default();
     match std::env::args().nth(1).unwrap().as_str() {
         "owned" => driver::run(owned),
         "stream" => driver::run(|line| {
-            if let Some(row) = flat::Flat::parse(line) {
+            if let Some(row) = cache.parse(line, false) {
+                row.get("value").unwrap().num().integral().unwrap() as u64
+            } else if let Some(row) = flat::Flat::parse(line) {
                 row.get("value").unwrap().num().integral().unwrap() as u64
             } else {
                 owned(line)

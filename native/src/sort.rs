@@ -134,6 +134,13 @@ impl Sort {
         key(a).cmp(&key(b))
     }
     pub fn push_line(&mut self, line: &[u8]) -> io::Result<bool> {
+        self.push_cached(line, None)
+    }
+    pub fn push_cached(
+        &mut self,
+        line: &[u8],
+        cache: Option<&mut crate::flat::Cache>,
+    ) -> io::Result<bool> {
         // Perl does not evaluate the comparator for a singleton. Delay
         // resolving absent paths until we actually have a second record.
         if self.invalid.is_some() {
@@ -179,7 +186,25 @@ impl Sort {
             }
             self.comparable(first, tag)?;
         }
-        if let Some(flat) = crate::flat::Flat::parse(line).filter(|r| {
+        if let Some(record) = cache.and_then(|c| c.parse(line, false)) {
+            // As on the compact path, keep the original comparator's
+            // singleton and warning behavior. Promote bytes before a spill.
+            if id.is_none()
+                && self.fields.iter().all(|f| {
+                    key(&f.name)
+                        && record
+                            .get(&f.name)
+                            .is_some_and(|v| !v.is_null() && (!f.numeric || v.as_str().is_none()))
+                })
+            {
+                if let Some(k) = self.make_key(|name| record.get(name)) {
+                    let mut encoded = Vec::with_capacity(line.len() + 1);
+                    if record.write(&mut encoded, None).is_some() {
+                        return self.insert(k, encoded);
+                    }
+                }
+            }
+        } else if let Some(flat) = crate::flat::Flat::parse(line).filter(|r| {
             id.is_none()
                 && self.fields.iter().all(|f| {
                     key(&f.name)

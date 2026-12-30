@@ -287,6 +287,16 @@ pub(crate) fn frame_id(line: &[u8]) -> Option<u64> {
             .fold(0, |id, (i, c)| id | (u64::from(*c == b'\t') << i)),
     )
 }
+/// A validated public numeric slot may still need backend-specific
+/// treatment of decimal precision, signed zero and integer overflow.
+pub(crate) fn number_token(raw: &[u8], fast: bool) -> Option<Value> {
+    let mut p = Parser {
+        rest: std::str::from_utf8(raw).ok()?,
+        fast,
+    };
+    let value = p.number()?;
+    p.rest.is_empty().then_some(value)
+}
 pub fn decode(line: &[u8], fast: bool) -> Option<Row> {
     // Cpanel::JSON::XS accepts a BOM at the start of each independently
     // decoded record. PP and JSON::XS reject one after the first line.

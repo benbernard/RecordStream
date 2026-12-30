@@ -420,6 +420,8 @@ impl Bulk {
         }
         let mut extra = Vec::new();
         let mut line_number = 0_u64;
+        let mut cache = crate::flat::Cache::default();
+        let mut projection = None;
         loop {
             // A pipe can have complete rows available without reaching EOF
             // or filling an entire batch. Only wait for a partial record.
@@ -471,12 +473,40 @@ impl Bulk {
             if let Kind::Sort(s) = &mut self.kind {
                 for line in lines {
                     line_number += 1;
-                    if !s.push_line(line)? {
+                    if !s.push_cached(line, Some(&mut cache))? {
                         return Ok(crate::json::invalid_at(line, false, line_number));
                     }
                 }
                 r.consume(consumed);
                 continue;
+            }
+            let mut lines = lines.as_slice();
+            if let Kind::Group(a) = &mut self.kind {
+                if line_number == 0 && !lines.is_empty() {
+                    let Some(row) = decode(lines[0], false) else {
+                        return Ok(crate::json::invalid_at(lines[0], false, 1));
+                    };
+                    a.push(&row, out)?;
+                    projection = a.projection();
+                    line_number = 1;
+                    lines = &lines[1..];
+                }
+                if let Some(plan) = &mut projection {
+                    for &line in lines {
+                        line_number += 1;
+                        if let Some(record) = cache.parse(line, false) {
+                            if a.push_record(plan, &record)? {
+                                continue;
+                            }
+                        }
+                        let Some(row) = decode(line, false) else {
+                            return Ok(crate::json::invalid_at(line, false, line_number));
+                        };
+                        a.push(&row, out)?;
+                    }
+                    r.consume(consumed);
+                    continue;
+                }
             }
             // This loop is sequential. Parallel work goes through `pool`.
             // Decode the block without diagnostics first. If a line needs

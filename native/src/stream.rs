@@ -400,7 +400,7 @@ impl Plan {
             }
         }
     }
-    fn record(&self, line: &[u8], out: &mut Vec<u8>) -> Option<()> {
+    fn record(&self, line: &[u8], out: &mut Vec<u8>, cache: &mut crate::flat::Cache) -> Option<()> {
         if self.typescript
             && line.iter().all(u8::is_ascii_whitespace)
             && !matches!(self.actions[0], Action::Input { .. })
@@ -410,18 +410,50 @@ impl Plan {
         if let [Action::Grep(expr, _) | Action::Eval(expr) | Action::Xform(expr)] =
             self.actions.as_slice()
         {
-            if let Some((flat, v)) =
-                crate::flat::Flat::parse(line).and_then(|f| f.eval(expr).map(|v| (f, v)))
-            {
+            let mut emit = |v: &Value| -> Option<bool> {
                 match &self.actions[0] {
-                    Action::Grep(_, invert) if truth(&v) == *invert => {}
+                    Action::Grep(_, invert) if truth(v) == *invert => (),
                     Action::Eval(_) => {
-                        out.extend_from_slice(scalar(&v)?.as_bytes());
+                        out.extend_from_slice(scalar(v)?.as_bytes());
                         out.push(10);
                     }
-                    _ => flat.write(out, expr.dest().map(|k| (k, &v))),
+                    _ => return Some(true),
+                }
+                Some(false)
+            };
+            if let Some(record) = cache.parse(line, self.fast) {
+                if let Some(v) = record.eval(expr) {
+                    if emit(&v)? {
+                        record.write(out, expr.dest().map(|k| (k, &v)))?;
+                    }
+                    return Some(());
+                }
+            } else if let Some((flat, v)) =
+                crate::flat::Flat::parse(line).and_then(|f| f.eval(expr).map(|v| (f, v)))
+            {
+                if emit(&v)? {
+                    flat.write(out, expr.dest().map(|k| (k, &v)));
                 }
                 return Some(());
+            }
+        } else if let [Action::Csv(fields, sep, _)] = self.actions.as_slice() {
+            if let Some(record) = cache.parse(line, false) {
+                let start = out.len();
+                let complete = fields.iter().enumerate().all(|(i, name)| {
+                    let Some(v) = record.get(name) else {
+                        return false;
+                    };
+                    if i != 0 {
+                        out.push(*sep);
+                    }
+                    crate::delimited::csv_field(out, &v.text(), char::from(*sep));
+                    true
+                });
+                if complete {
+                    out.push(b'\n');
+                    return Some(());
+                }
+                out.truncate(start);
             }
         }
         let mut row = if let Action::Input {
@@ -490,6 +522,7 @@ impl Plan {
     fn chunk<'a>(&self, data: &'a [u8]) -> Chunk<'a> {
         crate::json::take_operand_error();
         let mut bytes = Vec::with_capacity(data.len());
+        let mut cache = crate::flat::Cache::default();
         let mut start = 0;
         for end in memchr::memchr_iter(10, data).chain(std::iter::once(data.len())) {
             if start == data.len() {
@@ -497,7 +530,7 @@ impl Plan {
             }
             let line = &data[start..end];
             let prefix = bytes.len();
-            if self.record(line, &mut bytes).is_none() {
+            if self.record(line, &mut bytes, &mut cache).is_none() {
                 bytes.truncate(prefix);
                 return Chunk {
                     bytes,

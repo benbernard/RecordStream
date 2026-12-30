@@ -1,0 +1,211 @@
+use super::{Cache, Flat};
+use crate::{json, value};
+use std::{fs, path::PathBuf};
+
+fn check(cache: &mut Cache, line: &[u8], fast: bool) -> bool {
+    let mut output = Vec::new();
+    let expected = json::decode(line, fast);
+    let hit = if let Some(record) = cache.parse(line, fast) {
+        let row = expected.as_ref().expect("invalid line hit cache");
+        for (k, v) in row {
+            if !v.is_container() {
+                assert_eq!(record.get(k).as_ref(), Some(v), "{k} in {line:?}");
+            }
+        }
+        record.write(&mut output, None).unwrap();
+        true
+    } else if let Some(flat) = Flat::parse(line) {
+        flat.write(&mut output, None);
+        false
+    } else {
+        return false;
+    };
+    let mut bytes = Vec::new();
+    value::write_row(&mut bytes, &expected.unwrap()).unwrap();
+    bytes.push(10);
+    assert_eq!(output, bytes, "{}", String::from_utf8_lossy(line));
+    if fast {
+        if let Ok(reference) = serde_json::from_slice::<serde_json::Value>(line) {
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&output).unwrap(),
+                reference
+            );
+        }
+    }
+    hit
+}
+
+#[test]
+fn layouts_match_whole_lines_and_canonical_order() {
+    for fast in [false, true] {
+        let mut cache = Cache::default();
+        let cases: &[&[u8]] = &[
+            br#"{"z":1,"b":false,"a":"first"}"#,
+            br#"{"x":{},"y":[{"b":1,"a":[-0,1.50,1e18]},[],null]}"#,
+            b"{ \"v\" : \"a\\n\\u0000b\", \"ok\": true }\r",
+            r#"{"ß":"東京 🌙","Á":1.25,"":"\u000b"}"#.as_bytes(),
+            br#"{"a":"last","b":true,"z":22}"#,
+            br#"{"a":false,"v":-9223372036854775808,"x":18446744073709551617}"#,
+            b"{}",
+        ];
+        for pass in 0..4 {
+            for &line in cases {
+                assert_eq!(check(&mut cache, line, fast), pass > 0);
+            }
+        }
+        for n in [
+            "0",
+            "-0",
+            "1.5",
+            "4.0",
+            "1.00e-2",
+            "1e+9999",
+            "9007199254740993.0",
+            "18446744073709551616",
+            "123456789012345678901234567890",
+        ] {
+            let line = format!(r#"{{"z":{n},"b":true,"a":"\\quoted\ttext"}}"#);
+            assert!(check(&mut cache, line.as_bytes(), fast));
+        }
+    }
+}
+
+#[test]
+fn neither_duplicate_names_nor_internal_tags_are_speculative() {
+    for line in [
+        br#"{"a":1,"a":2}"#.as_slice(),
+        br#"{"a":1,"\u0061":2}"#,
+        br#"{"r":{"k":1,"k":2}}"#,
+        br#"{"r":[{"k":1,"\u006b":2}]}"#,
+        br#"{"a":1,"b":"\uD800"}"#,
+    ] {
+        let mut cache = Cache::default();
+        for _ in 0..3 {
+            assert!(cache.parse(line, false).is_none());
+        }
+    }
+    let line = b"{\"a\":true\t}";
+    let mut cache = Cache::default();
+    assert!(!check(&mut cache, line, false));
+    assert!(check(&mut cache, line, false));
+    json::internal_input(true, || assert!(cache.parse(line, false).is_none()));
+    value::intermediate(true, || assert!(cache.parse(line, false).is_none()));
+}
+
+#[test]
+fn corrupt_prefixes_suffixes_and_every_token() {
+    let seed =
+        r#"{"v":3,"str":"q\n東京\"","n":[-18.54e-10,"\u0000",{"b":true,"a":null}]}"#.as_bytes();
+    for fast in [false, true] {
+        // The final '}' is indispensable, including after a selected field.
+        for n in 0..seed.len() {
+            let mut cache = Cache::default();
+            check(&mut cache, seed, fast);
+            assert!(!check(&mut cache, &seed[..n], fast));
+        }
+        // Reset the same prediction before each mutation, including after
+        // a legal change of key. This exercises late template mismatches.
+        for index in 1..seed.len() {
+            for b in [
+                0, 1, 9, 13, 31, b' ', b'"', b'\\', b'0', b'e', b',', b'-', b':', b'[', b']', b'}',
+                0x7f, 0x80, 0xc0, 0xf5, 0xff,
+            ] {
+                let mut cache = Cache::default();
+                assert!(cache.parse(seed, fast).is_none());
+                let mut line = seed.to_owned();
+                line[index] = b;
+                check(&mut cache, &line, fast);
+            }
+        }
+    }
+}
+
+#[test]
+fn deterministic_shape_fuzz() {
+    let mut state = 0x51ad_9e37_79b9_u64;
+    let mut random = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state as usize
+    };
+    let mut cache = Cache::default();
+    let mut hits = 0;
+    for _ in 0..20_000 {
+        let i = random();
+        let n = random();
+        let s = [
+            "🦉\0",
+            "normal",
+            "\u{1e}",
+            "नमस्ते",
+            "\\",
+            "\"\r\n\t",
+            "",
+            "😺",
+        ][i % 8];
+        let s = serde_json::to_string(s).unwrap();
+        let line = match n % 4 {
+            0 => format!(r#"{{"x":{n},"v":"{i}","a":{s}}}"#),
+            1 => format!(
+                r#"{{"x":-{i},"a":[{},{{"s":{s},"e":1.{n}e-3}}]}}"#,
+                i % 3 == 0
+            ),
+            2 => format!(r#"{{"a":{s},"z":{{"q":true}},"b":null}}"#),
+            _ => format!(r#"{{"f":{i}.0,"same":{s},"n":{n}}}"#),
+        };
+        let mut bytes = line.into_bytes();
+        if i % 5 == 0 {
+            let at = 1 + random() % (bytes.len() - 1);
+            match random() % 3 {
+                0 => bytes[at] = random() as u8,
+                1 => bytes.truncate(at),
+                _ => bytes.insert(at, b'\\'),
+            }
+        }
+        hits += usize::from(check(&mut cache, &bytes, n % 3 == 0));
+    }
+    assert!(hits > 12_000, "only {hits} cache hits");
+}
+
+/// Run with RECS_JSON_BACKEND=PP to permit the suite's two legal duplicate
+/// names. The CLI's XS and fast policies intentionally reject those names.
+#[test]
+#[ignore = "set RECS_JSON_TEST_SUITE to JSONTestSuite/test_parsing"]
+fn json_test_suite() {
+    let root = PathBuf::from(std::env::var_os("RECS_JSON_TEST_SUITE").unwrap());
+    let mut counts = [0; 3];
+    for file in fs::read_dir(root).unwrap() {
+        let path = file.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap();
+        if !name.ends_with(".json") {
+            continue;
+        }
+        let input = fs::read(&path).unwrap();
+        // recs consumes records. Enclose an arbitrary top-level JSON
+        // value without splitting literal line breaks or normalizing bytes.
+        let line = [b"{\"item\":".as_slice(), &input, b"}"].concat();
+        let mut cache = Cache::default();
+        for _ in 0..2 {
+            check(&mut cache, &line, false);
+        }
+        let accepted = json::decode(&line, false).is_some();
+        let expected = match name.as_bytes()[0] {
+            b'y' => {
+                counts[0] += 1;
+                !name.starts_with("y_object_duplicated_key") || *value::PURE
+            }
+            b'n' => {
+                counts[1] += 1;
+                false
+            }
+            b'i' => {
+                counts[2] += 1;
+                continue;
+            }
+            _ => panic!("{name}"),
+        };
+        assert_eq!(accepted, expected, "{name}");
+    }
+    assert_eq!(counts, [95, 188, 35]);
+}
