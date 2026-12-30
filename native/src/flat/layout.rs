@@ -1,9 +1,6 @@
 //! The names live with the decoder. The slots borrow one line or frame.
 //! Operators must own everything they retain before the next input arrives.
-use crate::{
-    expr::Expr,
-    value::{Number, Value},
-};
+use crate::{expr::Expr, value::Value};
 
 pub struct Layout {
     names: Vec<Box<str>>,
@@ -55,22 +52,8 @@ impl<S: Slots> Record<'_, S> {
         self.slots.scalar(self.layout.index(key)?)
     }
 
-    pub fn eval(&self, expr: &Expr) -> Option<Value> {
-        expr.evaluate(|name| {
-            if name.contains('/') {
-                return None;
-            }
-            let v = self.get(name)?;
-            // A whole floating operand or a wide IV may acquire a new
-            // representation. Leave observable conversions to run_in.
-            match v {
-                Value::Number(Number::Int(i)) if i.unsigned_abs() < 1_000_000_000_000_000 => (),
-                Value::Number(Number::Float(x)) if x.is_finite() && x.fract() != 0. => (),
-                Value::Number(_) | Value::Literal(_) => return None,
-                _ => (),
-            }
-            Some(v)
-        })
+    pub fn eval(&self, expr: &Expr) -> Option<crate::expr::Evaluation> {
+        expr.evaluate(|name| self.get(name))
     }
 
     pub fn write(&self, out: &mut Vec<u8>, mut change: Option<(&str, &Value)>) -> Option<()> {

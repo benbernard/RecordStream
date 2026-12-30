@@ -115,11 +115,27 @@ impl<'a> Flat<'a> {
     }
 
     #[inline]
-    pub fn get(&self, k: &str) -> Option<Value> {
+    fn raw(&self, k: &str) -> Option<&[u8]> {
         let f = self.fields[..self.len]
             .iter()
             .find(|f| f.name(self.line) == k.as_bytes())?;
-        Some(match f.raw(self.line) {
+        Some(f.raw(self.line))
+    }
+
+    pub fn text(&self, k: &str) -> Option<std::borrow::Cow<'_, str>> {
+        let bytes = match self.raw(k).unwrap_or(b"null") {
+            b"null" => &[][..],
+            b"true" => b"1",
+            b"false" => b"0",
+            s if s.starts_with(b"\"") => &s[1..s.len() - 1],
+            n => n,
+        };
+        Some(simdutf8::basic::from_utf8(bytes).ok()?.into())
+    }
+
+    #[inline]
+    pub fn get(&self, k: &str) -> Option<Value> {
+        Some(match self.raw(k)? {
             b"null" => Value::Null,
             b"true" => true.into(),
             b"false" => false.into(),
@@ -128,7 +144,7 @@ impl<'a> Flat<'a> {
         })
     }
 
-    pub fn eval(&self, expr: &Expr) -> Option<Value> {
+    pub fn eval(&self, expr: &Expr) -> Option<crate::expr::Evaluation> {
         expr.evaluate(|k| self.get(k))
     }
 

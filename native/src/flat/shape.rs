@@ -112,7 +112,9 @@ impl Json<'_> {
 
 impl Record<'_, Json<'_>> {
     pub fn text(&self, key: &str) -> Option<std::borrow::Cow<'_, str>> {
-        let index = self.layout.index(key)?;
+        let Some(index) = self.layout.index(key) else {
+            return Some("".into());
+        };
         let Node::Scalar(i) = self.slots.shape.fields[index] else {
             return None;
         };
@@ -120,6 +122,7 @@ impl Record<'_, Json<'_>> {
         let raw = self.slots.raw(span);
         let text = match self.slots.shape.steps[i].kind {
             Kind::String if memchr::memchr(b'\\', raw).is_none() => &raw[1..raw.len() - 1],
+            Kind::String => return Some(sonic_rs::from_slice::<String>(raw).ok()?.into()),
             Kind::Number if span.copy => raw,
             Kind::Bool => {
                 if raw.len() == 4 {
@@ -146,6 +149,9 @@ impl Slots for Json<'_> {
         Some(match self.shape.steps[i].kind {
             Kind::Number if span.copy => scan::integer(raw).into(),
             Kind::Number => crate::json::number_token(raw, self.fast)?,
+            Kind::String if memchr::memchr(b'\\', raw).is_none() => {
+                std::str::from_utf8(&raw[1..raw.len() - 1]).ok()?.into()
+            }
             Kind::String => Value::String(sonic_rs::from_slice(raw).ok()?),
             Kind::Bool => (raw.len() == 4).into(),
             Kind::Null => Value::Null,

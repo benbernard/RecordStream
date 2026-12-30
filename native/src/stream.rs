@@ -317,6 +317,27 @@ fn input(line: &[u8], fields: &[String], sep: u8, csv: bool) -> Option<Row> {
     Some(row)
 }
 
+fn borrowed_csv<'a>(
+    out: &mut Vec<u8>,
+    fields: &[String],
+    sep: u8,
+    text: impl Fn(&str) -> Option<std::borrow::Cow<'a, str>>,
+) -> bool {
+    let start = out.len();
+    for (i, key) in fields.iter().enumerate() {
+        let Some(v) = text(key) else {
+            out.truncate(start);
+            return false;
+        };
+        if i != 0 {
+            out.push(sep);
+        }
+        crate::delimited::csv_field(out, &v, char::from(sep));
+    }
+    out.push(b'\n');
+    true
+}
+
 impl Plan {
     pub fn parse(args: &[String], fast: bool) -> Option<Self> {
         let cmd = args[0].as_str();
@@ -423,37 +444,28 @@ impl Plan {
             };
             if let Some(record) = cache.parse(line, self.fast) {
                 if let Some(v) = record.eval(expr) {
-                    if emit(&v)? {
-                        record.write(out, expr.dest().map(|k| (k, &v)))?;
+                    if emit(&v.value)? {
+                        record.write(out, v.change(expr))?;
                     }
                     return Some(());
                 }
             } else if let Some((flat, v)) =
                 crate::flat::Flat::parse(line).and_then(|f| f.eval(expr).map(|v| (f, v)))
             {
-                if emit(&v)? {
-                    flat.write(out, expr.dest().map(|k| (k, &v)));
+                if emit(&v.value)? {
+                    flat.write(out, v.change(expr));
                 }
                 return Some(());
             }
         } else if let [Action::Csv(fields, sep, _)] = self.actions.as_slice() {
-            if let Some(record) = cache.parse(line, false) {
-                let start = out.len();
-                let complete = fields.iter().enumerate().all(|(i, name)| {
-                    let Some(v) = record.text(name) else {
-                        return false;
-                    };
-                    if i != 0 {
-                        out.push(*sep);
-                    }
-                    crate::delimited::csv_field(out, &v, char::from(*sep));
-                    true
-                });
-                if complete {
-                    out.push(b'\n');
-                    return Some(());
-                }
-                out.truncate(start);
+            let complete = if let Some(record) = cache.parse(line, false) {
+                borrowed_csv(out, fields, *sep, |name| record.text(name))
+            } else {
+                crate::flat::Flat::parse(line)
+                    .is_some_and(|flat| borrowed_csv(out, fields, *sep, |name| flat.text(name)))
+            };
+            if complete {
+                return Some(());
             }
         }
         let mut row = if let Action::Input {

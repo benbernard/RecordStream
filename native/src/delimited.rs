@@ -346,13 +346,14 @@ fn input(args: &[String], csv: bool, physical: bool) -> Option<Operation> {
 pub fn csv_field(out: &mut Vec<u8>, s: &str, sep: char) {
     if s.contains(sep) || s.bytes().any(|b| b <= b' ' || b >= 127 || b == b'"') {
         out.push(b'"');
-        for b in s.bytes() {
-            match b {
-                b'"' => out.extend_from_slice(b"\"\""),
-                0 => out.extend_from_slice(b"\"0"),
-                _ => out.push(b),
-            }
+        let bytes = s.as_bytes();
+        let mut start = 0;
+        for i in memchr::memchr2_iter(b'"', 0, bytes) {
+            out.extend_from_slice(&bytes[start..i]);
+            out.extend_from_slice(if bytes[i] == 0 { b"\"0" } else { b"\"\"" });
+            start = i + 1;
         }
+        out.extend_from_slice(&bytes[start..]);
         out.push(b'"');
     } else {
         out.extend_from_slice(s.as_bytes());

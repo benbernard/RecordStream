@@ -122,7 +122,7 @@ impl Value {
     /// XS stores an additional NV after a floating operation on an IV.
     /// Keep the original integer for future keys and arithmetic. Only use
     /// the NV for public JSON when its 15 digits recover the same integer.
-    pub fn cache_float(&mut self) {
+    pub fn cache_float(&mut self) -> bool {
         if let Self::Number(Number::Int(i)) = *self {
             if i.unsigned_abs() >= 1_000_000_000_000_000 {
                 *self = if Number::decimal(&decimal(i as f64, true)).and_then(Number::integral)
@@ -132,8 +132,10 @@ impl Value {
                 } else {
                     Self::ExactKey(i)
                 };
+                return true;
             }
         }
+        false
     }
 
     /// Keep the Perl floating-point spelling of an exact whole result when
