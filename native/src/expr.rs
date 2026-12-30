@@ -512,6 +512,67 @@ enum Operand {
     FloatingLeft,
 }
 
+// A scalar read may change the spelling or type visible on stdout.
+// Use the same conversions for owned rows and directly accessed slots.
+// Return true exactly when there is an edit to preserve.
+fn observe(v: &mut Value, context: Context) -> bool {
+    if context == Context::Text && *PURE && matches!(v, Value::Number(Number::Int(_))) {
+        *v = v.text().into();
+        return true;
+    }
+    // Arithmetic and comparisons use a temporary for numeric strings.
+    // Only assignment may change the original string's JSON type.
+    let context = match context {
+        Context::Arithmetic(kind) | Context::Numeric(kind) if !matches!(v, Value::String(_)) => {
+            kind
+        }
+        _ => return false,
+    };
+    if context == Operand::Whole {
+        if let Value::Number(n @ Number::Float(_)) = v {
+            // These whole NVs still fit into binary64, but %.15g
+            // can conflate distinct microsecond keys. JSON::PP
+            // also uses the integer spelling in JSON itself.
+            if let Some(i) = n.integral() {
+                if i.abs() >= 1_000_000_000_000_000 {
+                    *v = if *PURE && !*crate::value::JSON_XS {
+                        Number::Int(i).into()
+                    } else {
+                        Value::Compared(i)
+                    };
+                } else if !*PURE {
+                    *n = if n.float().is_sign_negative() && i == 0 {
+                        Number::NegativeZero
+                    } else {
+                        Number::Int(i)
+                    };
+                } else {
+                    return false;
+                }
+                return true;
+            }
+        }
+    }
+    // A fractional operand adds an NV to a wide IV without
+    // changing its exact integer key. Both XS codecs observe it.
+    matches!(context, Operand::Fractional | Operand::FloatingLeft)
+        && (!*PURE || *crate::value::JSON_XS)
+        && v.cache_float()
+}
+
+pub struct Evaluation {
+    pub value: Value,
+    edit: Option<(String, Value)>,
+}
+
+impl Evaluation {
+    pub fn change<'a>(&'a self, expr: &'a Expr) -> Option<(&'a str, &'a Value)> {
+        expr.dest()
+            .map(|key| (key, &self.value))
+            .or_else(|| self.edit.as_ref().map(|(key, value)| (key.as_str(), value)))
+    }
+}
+
 impl Atom {
     fn eval(
         &self,
@@ -935,23 +996,32 @@ impl Expr {
             self.resolve_at(row, k);
         }
     }
-    pub fn evaluate(&self, get: impl Fn(&str) -> Option<Value>) -> Option<Value> {
-        if !self.bound() || self.dest().is_some_and(|s| s.contains('/')) {
+    // A borrowed record has room for a single changed field. On a
+    // second edit or a reread of an edited operand, restart before
+    // emitting anything. Binding and path creation still need a Row.
+    pub fn evaluate(&self, get: impl Fn(&str) -> Option<Value>) -> Option<Evaluation> {
+        if !self.bound() || self.dest().is_some_and(|s| !key(s)) {
             return None;
         }
-        let v = self.result(&mut |k, fuzzy, context| {
-            let v = get(if fuzzy { self.resolution(k) } else { k })?;
-            if !self.fast
-                && ((matches!(context, Context::Numeric(_)) && v.as_str().is_some() && !*PURE)
-                    || (context == Context::Text
-                        && *PURE
-                        && matches!(v, Value::Number(Number::Int(_)))))
-            {
+        let mut edit: Option<(String, Value)> = None;
+        let value = self.result(&mut |k, fuzzy, context| {
+            let name = if fuzzy { self.resolution(k) } else { k };
+            if name == "$line" {
+                return Some(0.into());
+            }
+            if name.contains('/') || edit.as_ref().is_some_and(|(key, _)| key == name) {
                 return None;
+            }
+            let mut v = get(name)?;
+            if !self.fast && observe(&mut v, context) {
+                if edit.is_some() || self.dest.is_some() {
+                    return None;
+                }
+                edit = Some((name.to_owned(), v.clone()));
             }
             Some(v)
         })?;
-        Some(v)
+        Some(Evaluation { value, edit })
     }
     // Perl annotate reads through a tied hash. FETCH returns a copy, so a
     // numeric read must not change the source field's JSON type or spelling.
@@ -1023,69 +1093,7 @@ impl Expr {
             if tied.is_some() {
                 return Some(v.clone());
             }
-            if context == Context::Text && *PURE && matches!(v, Value::Number(Number::Int(_))) {
-                *v = v.text().into();
-            }
-            // Arithmetic and comparisons read a number from a temporary
-            // operand. Only assignment may change the source string's
-            // JSON type, so a filter returns its input unchanged.
-            let context = match context {
-                Context::Arithmetic(_) | Context::Numeric(_) if matches!(v, Value::String(_)) => {
-                    return Some(v.clone())
-                }
-                Context::Arithmetic(kind) | Context::Numeric(kind) => kind,
-                _ => return Some(v.clone()),
-            };
-            if context == Operand::Whole {
-                if let Value::Number(n @ Number::Float(_)) = v {
-                    // These whole NVs still fit into binary64, but %.15g
-                    // can conflate distinct microsecond keys. JSON::PP
-                    // also uses the integer spelling in JSON itself.
-                    if let Some(i) = n.integral().filter(|i| i.abs() >= 1_000_000_000_000_000) {
-                        *v = if *PURE && !*crate::value::JSON_XS {
-                            Number::Int(i).into()
-                        } else {
-                            Value::Compared(i)
-                        };
-                    }
-                }
-            }
-            // A fractional operand adds an NV to a wide IV without
-            // changing its exact integer key. Both XS codecs observe it.
-            if matches!(context, Operand::Fractional | Operand::FloatingLeft)
-                && (!*PURE || *crate::value::JSON_XS)
-            {
-                v.cache_float();
-            }
-            if !*PURE {
-                match v {
-                    Value::String(s) => {
-                        let n = Number::coerce(s);
-                        let wide_string =
-                            matches!(context, Operand::Fractional | Operand::FloatingLeft)
-                                && n.float().abs() >= 1e15;
-                        if !wide_string && n.float().is_finite() && n.to_string() == *s {
-                            *v = if context == Operand::Fractional && n.float().abs() < 1e15 {
-                                n.float().into()
-                            } else {
-                                n.into()
-                            }
-                        }
-                    }
-                    // Coercion depends on this operand only. Never let
-                    // a previous record change an expression's type.
-                    Value::Number(n @ Number::Float(_)) if context == Operand::Whole => {
-                        if let Some(i) = n.integral() {
-                            *n = if n.float().is_sign_negative() && i == 0 {
-                                Number::NegativeZero
-                            } else {
-                                Number::Int(i)
-                            };
-                        }
-                    }
-                    _ => {}
-                }
-            }
+            observe(v, context);
             Some(v.clone())
         };
         let mut v = if json {

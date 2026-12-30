@@ -342,17 +342,98 @@ fn input(args: &[String], csv: bool, physical: bool) -> Option<Operation> {
     }))
 }
 
+// The JSON scanner has already checked UTF-8 and excluded literal
+// quotes and controls. Convert canonical escapes straight to CSV without
+// building a temporary decoded string. Other escapes use the full decoder.
+pub(crate) fn csv_token(out: &mut Vec<u8>, mut raw: &[u8], sep: u8) -> Option<()> {
+    let quote = |s: &[u8]| !s.is_ascii() || memchr::memchr3(sep, b' ', 127, s).is_some();
+    let Some(mut offset) = memchr::memchr(b'\\', raw) else {
+        let wrap = quote(raw);
+        if wrap {
+            out.push(b'"');
+        }
+        out.extend_from_slice(raw);
+        if wrap {
+            out.push(b'"');
+        }
+        return Some(());
+    };
+    let begin = out.len();
+    out.push(b'"');
+    let mut wrap = false;
+    loop {
+        out.extend_from_slice(&raw[..offset]);
+        raw = &raw[offset + 1..];
+        let (&code, tail) = raw.split_first()?;
+        raw = tail;
+        wrap |= code != b'\\';
+        match code {
+            b'\\' => out.push(b'\\'),
+            b'"' => out.extend_from_slice(b"\"\""),
+            b'n' => out.push(b'\n'),
+            b'r' => out.push(b'\r'),
+            b't' => out.push(b'\t'),
+            b'b' => out.push(8),
+            b'f' => out.push(12),
+            b'u' => {
+                let (digits, tail) = raw.split_at_checked(4)?;
+                let n = u8::from_str_radix(std::str::from_utf8(digits).ok()?, 16).ok()?;
+                match n {
+                    0 => out.extend_from_slice(b"\"0"),
+                    1..=31 => out.push(n),
+                    _ => return None,
+                }
+                raw = tail;
+            }
+            _ => return None,
+        }
+        let Some(next) = memchr::memchr(b'\\', raw) else {
+            break;
+        };
+        offset = next;
+    }
+    out.extend_from_slice(raw);
+    if wrap || quote(&out[begin + 1..]) {
+        out.push(b'"');
+    } else {
+        // Backslashes alone do not cause CSV quoting.
+        out.remove(begin);
+    }
+    Some(())
+}
+
+#[test]
+fn direct_csv_matches_decoded_fields() {
+    for sep in [b',', b';', b':', b'\t'] {
+        for ch in (0_u8..=127).map(char::from).chain(['δ', '🌙']) {
+            for field in [
+                ch.to_string(),
+                format!("a\\{ch}"),
+                format!("a{ch} \\\\{ch}b"),
+            ] {
+                let token = serde_json::to_vec(&field).unwrap();
+                let mut expected = vec![sep];
+                csv_field(&mut expected, &field, char::from(sep));
+                let mut actual = vec![sep];
+                csv_token(&mut actual, &token[1..token.len() - 1], sep).unwrap();
+                assert_eq!(actual, expected, "{field:?}");
+            }
+        }
+    }
+}
+
 // Text::CSV's binary mode uses escape + '0' for an embedded NUL.
 pub fn csv_field(out: &mut Vec<u8>, s: &str, sep: char) {
     if s.contains(sep) || s.bytes().any(|b| b <= b' ' || b >= 127 || b == b'"') {
         out.push(b'"');
-        for b in s.bytes() {
-            match b {
-                b'"' => out.extend_from_slice(b"\"\""),
-                0 => out.extend_from_slice(b"\"0"),
-                _ => out.push(b),
-            }
+        let bytes = s.as_bytes();
+        let mut start = 0;
+        for i in memchr::memchr2_iter(b'"', 0, bytes) {
+            out.extend_from_slice(&bytes[start..i]);
+            out.extend_from_slice(if bytes[i] == 0 { b"\"0" } else { b"\"\"" });
+            start = i + 1;
         }
+        out.extend_from_slice(&bytes[start..]);
         out.push(b'"');
     } else {
         out.extend_from_slice(s.as_bytes());

@@ -420,6 +420,10 @@ impl Bulk {
         }
         let mut extra = Vec::new();
         let mut line_number = 0_u64;
+        let mut cache = crate::flat::Cache::default();
+        // Bind once, on the first block that can use a projection. Earlier
+        // blocks may already have established the group keys.
+        let mut projection = None;
         loop {
             // A pipe can have complete rows available without reaching EOF
             // or filling an entire batch. Only wait for a partial record.
@@ -459,24 +463,71 @@ impl Bulk {
                 extra.as_slice()
             };
             seen += block.len() as u64;
-            let mut start = 0;
             let mut lines = Vec::new();
-            for end in memchr::memchr_iter(10, block) {
-                lines.push(&block[start..end]);
-                start = end + 1;
-            }
-            if start < block.len() {
-                lines.push(&block[start..])
+            if consumed == 0 {
+                // read_until completed one record, possibly at EOF.
+                lines.push(block.strip_suffix(b"\n").unwrap_or(block));
+            } else {
+                let mut start = 0;
+                for end in memchr::memchr_iter(10, block) {
+                    lines.push(&block[start..end]);
+                    start = end + 1;
+                }
             }
             if let Kind::Sort(s) = &mut self.kind {
                 for line in lines {
                     line_number += 1;
-                    if !s.push_line(line)? {
+                    if !s.push_cached(line, Some(&mut cache))? {
                         return Ok(crate::json::invalid_at(line, false, line_number));
                     }
                 }
                 r.consume(consumed);
                 continue;
+            }
+            let mut lines = lines.as_slice();
+            // Accepted top-level arrays and scalars can warn during decode.
+            // Leave their entire block to the existing reader, including
+            // its diagnostic order when another line in the block fails.
+            let group = match &mut self.kind {
+                Kind::Group(a)
+                    if !matches!(projection, Some(None))
+                        && lines.iter().all(|s| s.trim_ascii_start().starts_with(b"{")) =>
+                {
+                    Some(a)
+                }
+                _ => None,
+            };
+            if let Some(a) = group {
+                if line_number == 0 && !lines.is_empty() {
+                    let Some(row) = decode(lines[0], false) else {
+                        return Ok(crate::json::invalid_at(lines[0], false, 1));
+                    };
+                    a.push(&row, out)?;
+                    line_number = 1;
+                    lines = &lines[1..];
+                }
+                if let Some(plan) = projection.get_or_insert_with(|| a.projection()) {
+                    for &line in lines {
+                        line_number += 1;
+                        if let Some(record) = cache.parse(line, false) {
+                            if a.push_projected(plan, |key| record.get(key))? {
+                                continue;
+                            }
+                        } else if let Some(flat) = cache.compact(line, false) {
+                            // A stream with a new key on every record can
+                            // still supply the same small set of operands.
+                            if a.push_projected(plan, |key| flat.get(key))? {
+                                continue;
+                            }
+                        }
+                        let Some(row) = decode(line, false) else {
+                            return Ok(crate::json::invalid_at(line, false, line_number));
+                        };
+                        a.push(&row, out)?;
+                    }
+                    r.consume(consumed);
+                    continue;
+                }
             }
             // This loop is sequential. Parallel work goes through `pool`.
             // Decode the block without diagnostics first. If a line needs
@@ -508,7 +559,7 @@ impl Bulk {
         Ok(0)
     }
     /// Parse the rest of the input on worker threads. Each piece comes
-    /// back as decoded rows, or as sort entries, and is applied here in
+    /// back as selected values, decoded rows or sort entries and is applied in
     /// input order exactly as the sequential loop applies a block. Returns
     /// the status of a failed line, or None at the end of the input.
     fn pool(
@@ -521,28 +572,54 @@ impl Bulk {
         out: &mut impl Write,
     ) -> io::Result<Option<i32>> {
         use crate::parallel::Verdict;
+        let projection = match &self.kind {
+            Kind::Group(a) => a.projection(),
+            _ => None,
+        };
+        enum Decoded {
+            Row(Row),
+            // First operand in the piece's flat buffer of projected values.
+            Fields(usize),
+        }
         #[derive(Default)]
         struct Parsed {
-            rows: Vec<Row>,
+            rows: Vec<Decoded>,
+            values: Vec<Value>,
             /// Where the line of each row starts in the piece.
             starts: Vec<usize>,
             batch: crate::sort::Batch,
             /// Where the first line that failed to decode starts.
             failed: Option<usize>,
         }
-        let work = |_: &mut (), piece: &[u8], parsed: &mut Parsed| {
+        let work = |cache: &mut crate::flat::Cache, piece: &[u8], parsed: &mut Parsed| {
             parsed.rows.clear();
             parsed.starts.clear();
+            parsed.values.clear();
             parsed.failed = None;
             if let Some(keys) = &keys {
-                return keys.prepare(piece, &mut parsed.batch);
+                return keys.prepare(piece, &mut parsed.batch, cache);
             }
             let mut start = 0;
             for end in memchr::memchr_iter(10, piece).chain(std::iter::once(piece.len())) {
                 if start == piece.len() {
                     break;
                 }
-                let Some(row) = quiet(&piece[start..end]) else {
+                let line = &piece[start..end];
+                let mark = parsed.values.len();
+                let projected = projection.as_ref().is_some_and(|plan| {
+                    if let Some(record) = cache.parse(line, false) {
+                        plan.append(|key| record.get(key), &mut parsed.values)
+                    } else if let Some(flat) = cache.compact(line, false) {
+                        plan.append(|key| flat.get(key), &mut parsed.values)
+                    } else {
+                        false
+                    }
+                });
+                let row = if projected {
+                    Decoded::Fields(mark)
+                } else if let Some(row) = quiet(line) {
+                    Decoded::Row(row)
+                } else {
                     parsed.failed = Some(start);
                     return;
                 };
@@ -556,7 +633,7 @@ impl Bulk {
             crate::jobs::threads(),
             None,
             crate::parallel::STRIDE,
-            || (),
+            crate::flat::Cache::default,
             work,
             |engine| {
                 engine.stream(
@@ -581,10 +658,20 @@ impl Bulk {
                         // worker that allocated them, which frees them.
                         for (row, &start) in parsed.rows.iter().zip(&parsed.starts) {
                             *line_number += 1;
-                            let accepted = match &mut self.kind {
-                                Kind::Group(a) => a.push(row, out).map(|()| true)?,
-                                Kind::Table(t) => t.push(row, None)?,
-                                Kind::Sort(_) => unreachable!(),
+                            let accepted = match (&mut self.kind, row) {
+                                (Kind::Group(a), Decoded::Fields(first)) => {
+                                    a.push_values(
+                                        projection.as_ref().unwrap(),
+                                        &parsed.values[*first..],
+                                    )?;
+                                    true
+                                }
+                                (Kind::Group(a), Decoded::Row(row)) => {
+                                    a.push(row, out)?;
+                                    true
+                                }
+                                (Kind::Table(t), Decoded::Row(row)) => t.push(row, None)?,
+                                _ => unreachable!(),
                             };
                             if !accepted {
                                 let end = memchr::memchr(10, &piece[start..])

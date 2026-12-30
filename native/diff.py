@@ -47,7 +47,7 @@ class Case:
     timezone: str | None = None
 
 
-def invoke(cmd, case):
+def invoke(cmd, case, *, capture=None, control=None):
     if case.artifact:
         case.artifact.unlink(missing_ok=True)
     env = NATIVE_ENV if cmd == NATIVE else None
@@ -55,13 +55,14 @@ def invoke(cmd, case):
         env = dict(os.environ, RECS_NATIVE=str(Path(NATIVE[0]).resolve()))
         env.pop("RECS_TRACE_BACKEND", None)
     prefix = ["--ts"] if cmd == NATIVE and case.namespace else []
+    if control:
+        env = dict(env, PATH=str(control.parent))
     if case.timezone:
         env = dict(os.environ if env is None else env, TZ=case.timezone)
-    result = sp.run(cmd + prefix + case.args, input=case.data, capture_output=True, timeout=25,
+    result = sp.run(([str(control)] if control else cmd) + prefix + case.args,
+                    input=case.data, capture_output=True, timeout=25,
                     env=env)
     data = result.stdout
-    if cmd == NATIVE:
-        data = data.removesuffix(JOBS_HELP)
     if not case.args and cmd in [PERL,NATIVE]:
         assert result.stderr.removeprefix(b"recs-backend=rust\n") == Path("native/usage.txt").read_bytes()
     if case.artifact:
@@ -93,8 +94,15 @@ def invoke(cmd, case):
         # Compare a stable parent process, not the changing set of live children.
         data = b"".join(line for line in data.splitlines(True) if json.loads(line).get("pid") == os.getpid())
         assert data or cmd == TS, case.name
+    if capture is not None:
+        # Keep the complete diagnostic, including case, line numbers and
+        # traces. Only the cross-language checks use categories below.
+        capture.append((data, result.stderr, result.returncode))
     message = result.stderr.lower()
     if cmd == NATIVE:
+        # The control has this trailer too. Only the cross-language
+        # comparison needs it removed.
+        data = data.removesuffix(JOBS_HELP)
         marks = re.findall(rb"^recs-backend=(rust|perl|ts|mongo)\n", message, re.M)
         assert marks and set(marks)=={b"rust"}, f"unexpected engine trace for {case.name}: {marks}"
         case.backend = marks[-1].decode()
@@ -491,7 +499,7 @@ def driver_cases(tmp):
         yield Case("SQLite "+" ".join(flags), ["fromdb", *flags, "--dbfile","perl/tests/files/sqliteDB"])
 
 
-def mongo_case():
+def mongo_case(control=None):
     from bson.int64 import Int64
     from mockupdb import MockupDB
 
@@ -515,8 +523,9 @@ def mongo_case():
         case = Case("MongoDB cursor", ["frommongo","--host",server.uri+"/?serverSelectionTimeoutMS=5000",
                                        "--name","test","--collection","zip","--query","{x:'abc',n:2,}"])
         case.group = "drivers"
-        result = check(case)
-        assert queries == [("zip", {"x":"abc","n":2})] * 2 and case.backend == "rust", (queries, case.backend)
+        result = check(case, control)
+        count = 3 if control else 2
+        assert queries == [("zip", {"x":"abc","n":2})] * count and case.backend == "rust", (queries, case.backend)
         return result
     finally:
         server.stop()
@@ -623,8 +632,12 @@ def same_numeric_records(left, right):
         return False
 
 
-def check(case):
-    perl, ts, native = (invoke(c, case) for c in [PERL, TS, NATIVE])
+def check(case, control=None):
+    perl, ts = (invoke(c, case) for c in [PERL, TS])
+    raw = []
+    if control:
+        invoke(NATIVE, case, capture=raw, control=control)
+    native = invoke(NATIVE, case, capture=raw if control else None)
     if case.name == "Linux stable process fields":
         # Compare stable identities across snapshots, without exposing names
         # in a failure log. Running/sleeping can change between any two reads.
@@ -644,6 +657,14 @@ def check(case):
             stable = [k for k in stable if before[k] == third_perl.get(k)
                       and first.get(k) == third_native.get(k)]
         assert os.getpid() in stable
+        if control:
+            older = snapshot(raw[0])
+            repeated = snapshot(invoke(NATIVE, case, control=control))
+            stable_control = [k for k in stable if k in older and older[k] == repeated.get(k)]
+            assert os.getpid() in stable_control
+            for i, result in enumerate(raw):
+                current = snapshot(result)
+                raw[i] = ([current.get(k) for k in stable_control], *result[1:])
         def projection(result):
             current = snapshot(result)
             fields = [current.get(k) for k in stable]
@@ -755,6 +776,7 @@ def check(case):
                 assert re.match(rb'^\{"n":[0-9]{7,},', result[0])
                 return (re.sub(rb'^\{"n":[0-9]+,', b'{"n":ADDRESS,', result[0]), *result[1:])
             expected, native = mask(perl), mask(native)
+            raw = list(map(mask, raw))
             reason = "Perl reference address in n varies between processes"
     if case.name == "key group tocsv !.*!s!rr":
         def reference_cells(result):
@@ -763,6 +785,7 @@ def check(case):
             assert cells.count(b"HASH(address)") == cells.count(b"ARRAY(address)") == 2
             return cells, *result[1:]
         expected, native = reference_cells(perl), reference_cells(native)
+        raw = list(map(reference_cells, raw))
         reason = "CSV reference cells contain process-specific addresses"
     if case.name == "grammar top-level array":
         def hide_address(result):
@@ -770,6 +793,7 @@ def check(case):
             assert count == 1
             return data, *result[1:]
         expected, native = hide_address(perl), hide_address(native)
+        raw = list(map(hide_address, raw))
         reason = "Top-level array becomes a hash key with a process-specific address"
     if (case.group == "fuzz" and case.args[0] == "annotate"
             and os.environ.get("RECS_JSON_BACKEND") == "JSONXS"
@@ -803,6 +827,10 @@ def check(case):
         print("FAIL", case.name, "byte", first, "expected", str(expected[0][sample]), expected[1:],
               "got", str(native[0][sample]), native[1:], flush=True)
     differences = [k for k, a, b in zip(["stdout", "stderr", "exit"], perl, ts) if a != b]
+    if control and raw[0] != raw[1]:
+        failed = [k for k, a, b in zip(["stdout", "stderr", "exit"], *raw) if a != b]
+        print("FAIL", case.name, "native control differs on", ", ".join(failed), flush=True)
+        passed = False
     native_diffs = [k for k, a, b in zip(["stdout","stderr","exit"], perl, native) if a != b]
     if "address in n" in reason:
         native_diffs = ["address"]
@@ -822,6 +850,8 @@ def main():
     parser.add_argument("--report")
     parser.add_argument("--only", action="append", default=[],
                         help="run only the cases whose name contains this text")
+    parser.add_argument("--native-before", type=Path,
+                        help="also compare output, complete diagnostics and status with a saved native binary")
     opts = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
         tmp = Path(directory)
@@ -862,6 +892,11 @@ def main():
         binary = isolated / "recs"
         shutil.copy2(NATIVE[0], binary)
         NATIVE[:] = [str(binary)]
+        control = None
+        if opts.native_before:
+            control = tmp / "before" / "recs"
+            control.parent.mkdir()
+            shutil.copy2(opts.native_before, control)
         NATIVE_ENV.update({k:os.environ[k] for k in (
             "RECS_TRACE_BACKEND","RECS_JSON_BACKEND","COLUMNS","LINES","LC_ALL",
             "TZ","PERL_HASH_SEED","PERL_PERTURB_KEYS","HARNESS_ACTIVE","XDG_CONFIG_HOME")})
@@ -914,7 +949,7 @@ def main():
         if opts.only:
             cases = [case for case in cases if any(text in case.name for text in opts.only)]
         with ThreadPoolExecutor(opts.jobs) as pool:
-            results = list(pool.map(check, cases))
+            results = list(pool.map(lambda case: check(case, control), cases))
         if not opts.only:
             # A correction whose case was renamed or removed corrects nothing.
             from tests.corrections import CORRECTIONS, REPLAY
@@ -924,7 +959,7 @@ def main():
                 else opts.group in ("all", "data") and not name.startswith(REPLAY))]
             assert not mine, f"corrections without a case: {mine}"
         if opts.group == "drivers" and not opts.only:
-            results.append(mongo_case())
+            results.append(mongo_case(control))
         if opts.report:
             Path(opts.report).write_text(json.dumps(results, indent=2)+"\n")
         passed = sum(r[1] for r in results)

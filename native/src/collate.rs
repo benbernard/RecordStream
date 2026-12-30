@@ -1,6 +1,7 @@
 //! Nested clumpers. The insertion order of one level and recency of another
 //! are independent, including when evicting a parent with active children.
 mod moments;
+mod projection;
 use crate::expr::{lookup, path_mut, Expr};
 use crate::snippets::Evaluator;
 use crate::value::{Number, Row, Value, PURE};
@@ -2109,6 +2110,72 @@ impl Bucket {
         }
         Ok(())
     }
+    fn child(
+        &mut self,
+        plan: &Plan,
+        name: &str,
+        value: &Value,
+        capacity: Option<usize>,
+        cube: bool,
+    ) -> &mut Bucket {
+        // Each decoded object or array is a distinct Perl
+        // reference. The parser can reuse the same allocation
+        // for the next record, so its address is not a group ID.
+        let k = if value.is_fresh_container() {
+            self.count += 1;
+            GroupKey::Reference(self.count)
+        } else {
+            GroupKey::Text(value.text())
+        };
+        let build = || {
+            let mut keys = self.keys.clone();
+            // A cube can put the scalar ALL where another key
+            // expects an object. Perl diagnoses it at emission.
+            let mut conflicting_key = self.conflicting_key;
+            // multiplex adds a top-level field named by the
+            // group spec. Interpreting it as a destination path
+            // here would replace the child's entire parent.
+            let slot = if plan.subcommand.is_some()
+                && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default()
+            {
+                Some(keys.entry(name.to_owned()).or_default())
+            } else {
+                path_mut(&mut keys, name)
+            };
+            if let Some(slot) = slot {
+                if cube && slot.is_container() && matches!(value, Value::String(s) if s=="ALL") {
+                    conflicting_key = true;
+                }
+                *slot = if value.is_null() {
+                    "".into()
+                } else if capacity.is_none()
+                    && (matches!(value, Value::Compared(_) | Value::ExactKey(_))
+                        || matches!(value, Value::Number(Number::Float(x)) if !x.is_finite())
+                        || *PURE && matches!(value, Value::Number(Number::Int(_))))
+                {
+                    value.text().into()
+                } else {
+                    value.clone()
+                };
+            } else {
+                conflicting_key = true;
+            }
+            Bucket {
+                keys,
+                conflicting_key,
+                ..Default::default()
+            }
+        };
+        if capacity.is_none() {
+            // Plain groups retain insertion order. An occupied entry gives
+            // us the existing child after just one hash and lookup.
+            return self.groups.entry(k).or_insert_with(build);
+        }
+        if !self.groups.contains_key(&k) {
+            self.groups.insert(k.clone(), build());
+        }
+        self.groups.get_refresh(&k).unwrap()
+    }
     fn push(
         &mut self,
         plan: &Plan,
@@ -2297,66 +2364,7 @@ impl Bucket {
                 let (key, changed) = source.evaluate(row)?;
                 let row = changed.as_ref().unwrap_or(row);
                 let mut add = |value: &Value| -> io::Result<()> {
-                    // Each decoded object or array is a distinct Perl
-                    // reference. The parser can reuse the same allocation
-                    // for the next record, so its address is not a group ID.
-                    let k = if value.is_fresh_container() {
-                        self.count += 1;
-                        GroupKey::Reference(self.count)
-                    } else {
-                        GroupKey::Text(value.text())
-                    };
-                    if !self.groups.contains_key(&k) {
-                        let mut keys = self.keys.clone();
-                        // A cube can put the scalar ALL where another key
-                        // expects an object. Perl diagnoses it at emission.
-                        let mut conflicting_key = self.conflicting_key;
-                        // multiplex adds a top-level field named by the
-                        // group spec. Interpreting it as a destination path
-                        // here would replace the child's entire parent.
-                        let slot = if plan.subcommand.is_some()
-                            && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default()
-                        {
-                            Some(keys.entry(name.clone()).or_default())
-                        } else {
-                            path_mut(&mut keys, name)
-                        };
-                        if let Some(slot) = slot {
-                            if *cube
-                                && slot.is_container()
-                                && matches!(value, Value::String(s) if s=="ALL")
-                            {
-                                conflicting_key = true;
-                            }
-                            *slot = if value.is_null() {
-                                "".into()
-                            } else if capacity.is_none()
-                                && (matches!(value, Value::Compared(_) | Value::ExactKey(_))
-                                    || matches!(value, Value::Number(Number::Float(x)) if !x.is_finite())
-                                    || *PURE && matches!(value, Value::Number(Number::Int(_))))
-                            {
-                                value.text().into()
-                            } else {
-                                value.clone()
-                            };
-                        } else {
-                            conflicting_key = true;
-                        }
-                        self.groups.insert(
-                            k.clone(),
-                            Bucket {
-                                keys,
-                                conflicting_key,
-                                ..Default::default()
-                            },
-                        );
-                    }
-                    let next = if capacity.is_some() {
-                        self.groups.get_refresh(&k)
-                    } else {
-                        self.groups.get_mut(&k)
-                    }
-                    .unwrap();
+                    let next = self.child(plan, name, value, *capacity, *cube);
                     next.push(plan, rest, id, row, out)?;
                     if capacity.is_some_and(|n| self.groups.len() > n) {
                         self.groups.pop_front().unwrap().1.finish(plan, rest, out)?;

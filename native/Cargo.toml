@@ -15,6 +15,7 @@ arrow-select = "60.3.0"
 base64 = "0.22"
 zip = { version = "=9.10.1", default-features = false, features = ["deflate-flate2-zlib"] }
 memchr = "2"
+itoa = "1"
 num-bigint = "0.4"
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip", "raw_value", "arbitrary_precision"] }
 tempfile = "3"
@@ -46,6 +47,8 @@ oracle = { version = "0.6", optional = true }
 unicode-segmentation = "1.12"
 
 [features]
+# Force the portable JSON scanner for differential tests.
+scalar-json = []
 default = ["server-db"]
 server-db = ["dep:bytes","dep:mysql","dep:tokio-postgres","dep:tokio","dep:futures-util","dep:tokio-postgres-rustls","dep:oracle"]
 
@@ -86,3 +89,9 @@ sysinfo = { version = "0.40.5", default-features = false, features = ["system", 
 
 [dev-dependencies]
 sysinfo = { version = "0.40.5", default-features = false, features = ["system", "user"] }
+
+# Keep the CPU clock local to the benchmark. Enabling it in dev-dependencies
+# also relinks the CLI for integration tests on the runner's newer glibc.
+[[example]]
+name = "parse"
+required-features = ["rustix/time"]
