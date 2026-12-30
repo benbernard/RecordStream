@@ -7,13 +7,14 @@ from pathlib import Path
 import random
 import subprocess as sp
 
+GROUP = ["collate", "-k", "team", "-a", "count", "-a", "sum,value", "-a", "max,value"]
 COMMANDS = [
     ["grep", "1"], ["grep", "{{value}} > 9"], ["grep", "--lang", "fast", ".value > 9"],
     ["xform", "{{adjusted}} = {{value}} + 1"], ["xform", "{{value}} = {{value}} * 2"],
     ["xform", "--lang", "fast", ".more = .value + 2"],
     ["eval", "{{value}} * 3"], ["tocsv", "-k", "team,value,text"],
     ["sort", "-k", "value=n"], ["sort", "-r", "-k", "team,value=-n"],
-    ["collate", "-k", "team", "-a", "count", "-a", "sum,value", "-a", "max,value"],
+    GROUP,
     ["collate", "-k", "team,ok", "-a", "first,text", "-a", "last,text", "-a", "min,value"],
 ]
 
@@ -54,9 +55,9 @@ def failures(rng, n):
     for token in [b"-", b"01", b".1", b"1.", b"+2", b"1e", b"1e+", b"NaN", b"Infinity",
                   b"[1,]", b'{"x":}', b'"\\uD800"', b'"\\uDC00"', b'"\\q"', b'"\x00"',
                   b'"\xc0\xaf"', b'"\xff"', b'"\t"', b'"\xe2\x82"', b'true0', b'null\0']:
-        yield prefix + seed.replace(b"-1.25e-03", token) + b"\n" + seed
+        yield True, prefix + seed.replace(b"-1.25e-03", token) + b"\n" + seed
     for end in range(1, len(seed)):
-        yield prefix + seed[:end]
+        yield True, prefix + seed[:end]
     for _ in range(n):
         s = bytearray(seed)
         j = rng.randrange(1, len(s))
@@ -64,7 +65,9 @@ def failures(rng, n):
             del s[j]
         else:
             s[j] = rng.randrange(256)
-        yield prefix + s + b"\n" + seed
+        # Some mutations still produce legal JSON, including changes
+        # inside a string. Compare the full result when given a control.
+        yield False, prefix + s + b"\n" + seed
 
 
 def main():
@@ -106,6 +109,23 @@ def main():
     for backend in ("XS", "PP", "JSONXS"):
         for cmd in COMMANDS:
             assert compare(cmd, valid, backend)[2] == 0
+        # Switch between cached, compact and full records. A missing
+        # operand must restart before updating any part of the group.
+        changing = [
+            b'{"team":"a","value":2,"other":true}',
+            b'{"team":"a","value":3,"other":false}',
+            b'{"team":"b","value":4,"other":true}',
+            b'{"team":"a","other":false}',
+            b'{"team":"a","value":null}',
+            b'{"te\\u0061m":"b","value":1}',
+        ]
+        changing.extend(b'{"team":"b","value":1,"k%d":null}' % i for i in range(128))
+        output, err, status = compare(GROUP, b"\n".join(changing), backend)
+        assert status == 0 and err == b"recs-backend=rust\n", (backend, err)
+        assert list(map(json.loads, output.splitlines())) == [
+            {"team": "a", "count": 4, "sum_value": 5, "max_value": 3},
+            {"team": "b", "count": 130, "sum_value": 133, "max_value": 4},
+        ], (backend, output)
         # Negative zero and wide tokens, including fractions that round to
         # integers and whole exponents outside the exact binary64 range.
         numbers = [b"1", b"-0", b"0.0", b"-0.0", b"1e-400", b"1.50", b"1.99e+1",
@@ -116,16 +136,35 @@ def main():
         for cmd in (COMMANDS[0], COMMANDS[1], COMMANDS[2], COMMANDS[3], COMMANDS[5], COMMANDS[6]):
             compare(cmd, numeric, backend)
         for obj in [b'{"x":2,"x":3}', b'{"x":2,"\\u0078":3}', b'{"x":{"a":1,"a":2}}']:
-            compare(COMMANDS[0], (obj + b"\n") * 10, backend)
-        for trial, data in enumerate(failures(rng, args.mutations)):
+            output, err, status = compare(COMMANDS[0], (obj + b"\n") * 10, backend)
+            if backend == "XS":
+                assert status == 255 and not output and b"duplicate record key" in err
+            else:
+                assert status == 0 and err == b"recs-backend=rust\n"
+                assert list(map(json.loads, output.splitlines())) == [json.loads(obj)] * 10
+        for trial, (invalid, data) in enumerate(failures(rng, args.mutations)):
             # A late failure must preserve the entire valid output prefix,
             # the diagnostic text, and the correct nonzero exit status.
-            compare(COMMANDS[trial % len(COMMANDS)], data, backend)
+            cmd = COMMANDS[trial % len(COMMANDS)]
+            output, err, status = compare(cmd, data, backend)
+            if invalid:
+                try:
+                    data.decode("utf-8")
+                    expected = 2 if "--lang" in cmd else 255
+                except UnicodeDecodeError:
+                    expected = 2
+                    assert err == b"recs-backend=rust\nrecs: input is not valid UTF-8\n"
+                assert status == expected, (cmd, backend, trial, err)
+                assert err != b"recs-backend=rust\n"
+                lines = {"sort": 0, "collate": 0, "tocsv": 13}.get(cmd[0], 12)
+                assert output.count(b"\n") == lines, (cmd, backend, trial)
     # Exercise output for both sides of a vector boundary, a record across
     # multiple I/O buffers and a final record without a terminator.
     huge = b'{"value":42,"text":"' + b"x" * (4 * 1024 * 1024 + 15) + b'"}'
     for cmd in (COMMANDS[0], COMMANDS[3], COMMANDS[7]):
-        compare(cmd, huge + b"\n" + huge)
+        output, err, status = compare(cmd, huge + b"\n" + huge)
+        assert status == 0 and err == b"recs-backend=rust\n"
+        assert output.count(b"x" * (4 * 1024 * 1024 + 15)) == 2
     print(f"{checked} command checks, {args.rows} records compared with Python json")
 
 
