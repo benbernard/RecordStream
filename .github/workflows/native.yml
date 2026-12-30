@@ -205,6 +205,11 @@ jobs:
       - name: Package standalone binary
         if: ${{ !cancelled() }}
         run: python native/package.py recs-${{ matrix.platform }}.tar.gz
+      # A hosted Windows runner works with administrator rights, as SSH does.
+      - name: Install the packaged archive as its user
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        shell: pwsh
+        run: native/tests/install_windows.ps1 recs-${{ matrix.platform }}.tar.gz
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
