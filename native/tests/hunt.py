@@ -1098,11 +1098,19 @@ def correctness(tmp):
              '{"b":1,"ts":1700000000.000001}'),
             ("a long integer read both ways is left alone", '{{c}} = "{{id}}" && {{id}} / 1000 > 1 ? 1 : 0',
              '{"id":1234567890123456789}', '{"c":1,"id":1234567890123456789}'),
+            ("a quoted number that was divided or compared is a string",
+             '{{b}} = 1 if {{a}} / 3 > 1 && {{d}} > 1', '{"a":"12","d":"1.5"}', '{"a":"12","b":1,"d":"1.5"}'),
+            ("a number read as text and divided is a number",
+             'my $text = "{{a}}"; {{b}} = 1 if {{a}} / 3 > 1', '{"a":12}', '{"a":12,"b":1}'),
             ("a string stored over a long integer is a string", '{{id}} = "{{id}}"; {{f}} = "Inf"',
              '{"f":1e400,"id":1234567890123456789}', '{"f":"Inf","id":"1234567890123456789"}'),
         ):
             out, err, _ = run(["xform", perl + snippet], data + "\n", env=old)
             check(f"before Perl 5.36 {name}", out == want + "\n", out + err)
+        out, err, _ = run(["xform", "-A", "1", "-B", "1", perl + 'my $text = "{{i}}"; 1'],
+                          '{"i":1}\n{"i":2}\n{"i":"3"}\n{"i":1234567890123456789}\n', env=old)
+        check("before Perl 5.36 a number in a window that was read as text is a number",
+              out == '{"i":1}\n{"i":2}\n{"i":"3"}\n{"i":1234567890123456789}\n', out + err)
     else:
         skipped("perl")
 

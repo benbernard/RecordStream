@@ -469,7 +469,7 @@ my %bound;
 # snippet stored and then read both ways is a string there, as Perl
 # itself wrote it.
 my $created=defined(&builtin::created_as_number) && defined(&builtin::is_bool);
-my %numeric;
+my (%numeric,%textual);
 sub arrived {
     my ($value,$seen)=(@_,{});
     my $type=reftype($value) // return;
@@ -477,8 +477,13 @@ sub arrived {
     for ($type eq 'HASH' ? values %$value : $type eq 'ARRAY' ? @$value : ()) {
         if (ref) {
             arrived($_,$seen);
-        } elsif (defined && !(B::svref_2object(\$_)->FLAGS & B::SVp_POK())) {
-            $numeric{Scalar::Util::refaddr(\$_)}=$_;
+        } elsif (defined) {
+            my $flags=B::svref_2object(\$_)->FLAGS;
+            if (!($flags & B::SVp_POK())) {
+                $numeric{Scalar::Util::refaddr(\$_)}=$_;
+            } elsif (!($flags & (B::SVp_IOK() | B::SVp_NOK()))) {
+                $textual{Scalar::Util::refaddr(\$_)}=$_;
+            }
         }
     }
 }
@@ -525,13 +530,19 @@ sub settle {
         my $flags=B::svref_2object(\$_)->FLAGS;
         next unless $flags & B::SVp_POK() && $flags & (B::SVp_IOK() | B::SVp_NOK());
         if (!$created) {
-            # The result of a comparison has all three types.
-            next if $flags & B::SVp_IOK() && $flags & B::SVp_NOK();
             # An assignment keeps the scalar and its address. The type
             # it arrived with holds only while the value is the same.
             # A changed value has the type Perl itself would write.
-            my $was=$numeric{Scalar::Util::refaddr(\$_)};
+            my $address=Scalar::Util::refaddr(\$_);
+            my $was=$numeric{$address};
             $number=defined($was) && "$was" eq "$_";
+            if (!$number && $flags & B::SVp_IOK() && $flags & B::SVp_NOK()) {
+                # The result of a comparison has all three types, and is
+                # left to Perl. So has a quoted number after a division,
+                # which is still the string that arrived.
+                my $text=$textual{$address};
+                next unless defined($text) && $text eq "$_";
+            }
         }
         # An integer that was also read as a float is still the integer.
         $_=!$number ? "$_" : $flags & B::SVf_IOK() ? $_+0 : unpack('F',pack('F',$_));
@@ -884,8 +895,13 @@ while(1){
         last unless defined $msg;
         my $input=$codec->decode($msg);
         if (!$created) {
-            %numeric=();
+            %numeric=(); %textual=();
             arrived($input);
+            # A record in a window of -A or -B arrived with an earlier
+            # message.
+            for my $window (values %windows) {
+                arrived($_) for @{$window->{after}},@{$window->{before}};
+            }
         }
         @queue=ref($input) eq 'ARRAY' ? @$input : ($input);
     }
