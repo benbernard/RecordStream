@@ -6,6 +6,10 @@ on:
     paths: ['native/**', '.github/workflows/native.yml', 'install.sh', 'install.ps1']
 permissions:
   contents: read
+env:
+  # recs --version names the commit. A pull request builds its head. Every
+  # step shares the value, so a test that calls cargo does not rebuild.
+  RECS_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
 
 jobs:
   build:
@@ -27,7 +31,8 @@ jobs:
         "darwin-x64": "macos-15-intel",
         "windows-x64": "windows-2025"
       }')[matrix.platform] }}
-    timeout-minutes: 40
+    # Linux x64 runs every differential suite for all commands.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -39,16 +44,11 @@ jobs:
         with:
           python-version: '3.12'
       - name: Build both executables
-        env:
-          # recs --version names the commit. A pull request builds its head.
-          RECS_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           bun install --frozen-lockfile --ignore-scripts
           bun run build
           cargo build --release --locked --manifest-path native/Cargo.toml
       - name: Unit tests
-        env:
-          RECS_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           cargo test --release --locked --manifest-path native/Cargo.toml
       - name: Drive the native Explorer in tmux
