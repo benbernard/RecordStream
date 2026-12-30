@@ -479,11 +479,29 @@ sub arrived {
             arrived($_,$seen);
         } elsif (defined) {
             my $flags=B::svref_2object(\$_)->FLAGS;
+            my $address=Scalar::Util::refaddr(\$_);
             if (!($flags & B::SVp_POK())) {
-                $numeric{Scalar::Util::refaddr(\$_)}=$_;
+                $numeric{$address}=$_;
+                delete $textual{$address};
             } elsif (!($flags & (B::SVp_IOK() | B::SVp_NOK()))) {
-                $textual{Scalar::Util::refaddr(\$_)}=$_;
+                $textual{$address}=$_;
+                delete $numeric{$address};
             }
+        }
+    }
+}
+# Copy what is known of the scalars of a value that is still held.
+sub known {
+    my ($value,$number,$text,$seen)=@_;
+    my $type=reftype($value) // return;
+    return if $seen->{Scalar::Util::refaddr($value)}++;
+    for ($type eq 'HASH' ? values %$value : $type eq 'ARRAY' ? @$value : ()) {
+        if (ref) {
+            known($_,$number,$text,$seen);
+        } else {
+            my $address=Scalar::Util::refaddr(\$_);
+            $number->{$address}=$numeric{$address} if exists $numeric{$address};
+            $text->{$address}=$textual{$address} if exists $textual{$address};
         }
     }
 }
@@ -889,19 +907,33 @@ my $active_program=0;
 send_result({});
 my $line_base=0;
 my @queue;
+my ($arrivals,$compact)=(0,64);
 while(1){
     unless(@queue) {
         my $msg=read_request();
         last unless defined $msg;
         my $input=$codec->decode($msg);
         if (!$created) {
-            %numeric=(); %textual=();
-            arrived($input);
-            # A record in a window of -A or -B arrived with an earlier
-            # message.
-            for my $window (values %windows) {
-                arrived($_) for @{$window->{after}},@{$window->{before}};
+            if (!%windows) {
+                %numeric=(); %textual=();
+            } elsif (++$arrivals >= $compact) {
+                # A record in a window of -A or -B arrived with an
+                # earlier message, and the snippet may have read it
+                # since. What was noted when it arrived is kept while it
+                # is in a window, and the rest is dropped now and then.
+                my (%number,%text,%seen);
+                my $held=0;
+                for my $window (values %windows) {
+                    for (@{$window->{after}},@{$window->{before}}) {
+                        known($_,\%number,\%text,\%seen);
+                        $held++;
+                    }
+                }
+                %numeric=%number; %textual=%text;
+                $arrivals=0;
+                $compact=64+2*$held;
             }
+            arrived($input);
         }
         @queue=ref($input) eq 'ARRAY' ? @$input : ($input);
     }

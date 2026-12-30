@@ -1109,6 +1109,10 @@ def correctness(tmp):
             check(f"before Perl 5.36 {name}", out == want + "\n", out + err)
         out, err, _ = run(["xform", "-A", "1", "-B", "1", perl + 'my $text = "{{i}}"; 1'],
                           '{"i":1}\n{"i":2}\n{"i":"3"}\n{"i":1234567890123456789}\n', env=old)
+        out2, err2, _ = run(["xform", "-A", "1", perl + 'if (@$A) { my $t = "$A->[0]{i}"; my $n = $A->[0]{p} / 3 } 1'],
+                            '{"i":1,"p":"1.5"}\n{"i":2,"p":"2.5"}\n{"i":3,"p":"12"}\n', env=old)
+        check("before Perl 5.36 a record read through $A keeps its types",
+              out2 == '{"i":1,"p":"1.5"}\n{"i":2,"p":"2.5"}\n{"i":3,"p":"12"}\n', out2 + err2)
         check("before Perl 5.36 a number in a window that was read as text is a number",
               out == '{"i":1}\n{"i":2}\n{"i":"3"}\n{"i":1234567890123456789}\n', out + err)
     else:
