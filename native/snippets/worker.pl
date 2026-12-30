@@ -645,7 +645,7 @@ sub compile_snippet {
     # would hide an explicitly captured variable of the same name.
     $bindings='my ($r)=@_;' if $mode eq 'aggregate';
     my $src='sub { '.$bindings.($mode eq 'aggregate' ? '' : ' my $d=$r; ').
-            ($mode eq "join" ? 'my $i=$_[5]; $r=undef;' : "").
+            ($mode eq "join" ? 'my $i=$_[5]; bless $i, "App::RecordStream::Record" if ref($i) eq "HASH"; $r=undef;' : "").
             ($mode eq "aggregate" ? 'local ($a,$b)=@_[6,7];' : "").
             $init->{imports}."\n".$args."\n".$code."\n;".$suffix."\n}";
     # Named subroutines declared in a snippet can close over the

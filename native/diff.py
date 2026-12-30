@@ -2,6 +2,7 @@
 """Compare real CLI processes. Run from the checkout root after building both binaries."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import dataclasses
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 import hashlib
@@ -147,8 +148,10 @@ def help_cases():
     for args in [["help"], ["story"], ["examples"], ["help","grep"], ["grep","--help-snippet"],
                  ["collate","--help-aggregators"]]:
         yield Case("--ts "+" ".join(args), args, reference="ts", namespace=True)
-    for flag in ["--list", "list", "-V"]:
+    # -V is the native version, the same as --version (tests/hunt.py).
+    for flag in ["--list", "list"]:
         yield Case("ts " + flag, [flag], reference="ts")
+    yield Case("--ts -V", ["-V"], reference="ts", namespace=True)
 
 
 def data_cases(tmp):
@@ -640,7 +643,13 @@ def check(case):
     reason = ""
     from tests.arithmetic import generated, arithmetic_sources, REASON
     from tests.moments import generated_statistic
-    if case.reference == "numeric-records":
+    from tests.corrections import CORRECTIONS
+    if correction := CORRECTIONS.get(case.name):
+        # Native is right and Perl is not. Compare with the stated result.
+        expected = correction.get("expected") or invoke(
+            PERL, dataclasses.replace(case, args=correction["perl_args"]))
+        reason = correction["reason"]
+    elif case.reference == "numeric-records":
         expected = perl
     elif case.reference == "integer":
         expected = case.expected

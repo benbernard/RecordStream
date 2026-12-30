@@ -1464,9 +1464,6 @@ impl Cell {
                     _ => (),
                 }
             }
-            if matches!(f.op, MinRow | MaxRow) && n > 1 && (self.value.is_null() || x.is_null()) {
-                eprintln!("Use of uninitialized value in numeric comparison");
-            }
         }
         match f.op {
             Sum if !x.is_null() => {
@@ -1501,12 +1498,15 @@ impl Cell {
             }
             Min | Max | MaxRow | MinRow => {
                 let record = matches!(f.op, MaxRow | MinRow);
-                if !record && x.is_null() {
+                // A record without the field cannot hold its extreme
+                // value. Perl compared the missing value as 0 for the
+                // record forms, contradicting min and max beside them.
+                if x.is_null() {
                     return Ok(());
                 }
                 // Undef inputs do not participate in extrema. The first
                 // defined sample keeps its string type until compared.
-                let compared = n > 1 && (record || !self.value.is_null());
+                let compared = n > 1 && !self.value.is_null();
                 if compared {
                     self.value.warn_numeric("numeric comparison");
                     x.warn_numeric("numeric comparison");
@@ -1538,7 +1538,7 @@ impl Cell {
                     Ordering::Greater
                 };
                 if n == 1
-                    || (!record && self.value.is_null())
+                    || self.value.is_null()
                     || cmp == Some(better)
                     // Perl's record selectors keep the previous row only
                     // for a strict win. An unordered comparison picks the
@@ -1607,29 +1607,34 @@ impl Cell {
                     .take()
                     .map(|s| *s)
                     .unwrap_or_else(|| {
-                        if n == 1 {
-                            return Value::Null;
+                        match &self.moments {
+                            Some(moments) => moments.perl_sums(self.observations),
+                            None => Value::Null,
                         }
-                        self.moments.as_ref().unwrap().perl_sums(n - 1)
                     });
                 self.overloaded_moments = Some(Box::new(crate::snippets::ChainPerl::operand(
                     "moments", &prior, &x,
                 )?));
             }
             Mean | Variance | Stddev | Covariance | Correlation | Regression => {
-                x.warn_numeric("multiplication (*)");
-                if x.is_null() {
-                    eprintln!("Use of uninitialized value $x in multiplication (*)");
-                }
+                // A record without the value is not a sample. Perl added
+                // it as 0, so an average could fall below the minimum
+                // and a correlation could change sign.
                 let y = f.y.get_for_fields(row, fields)?;
-                y.warn_numeric("multiplication (*)");
-                if matches!(f.op, Covariance | Correlation | Regression) && y.is_null() {
-                    eprintln!("Use of uninitialized value $y in multiplication (*)");
+                let paired = matches!(f.op, Covariance | Correlation | Regression);
+                if x.is_null() || (paired && y.is_null()) {
+                    return Ok(());
                 }
+                x.warn_numeric("multiplication (*)");
+                y.warn_numeric("multiplication (*)");
                 self.decimal_operand |= x.wide_decimal();
-                self.moments
-                    .get_or_insert_with(Default::default)
-                    .push(f.op, n, x.num(), y.num());
+                self.observations += 1;
+                self.moments.get_or_insert_with(Default::default).push(
+                    f.op,
+                    self.observations,
+                    x.num(),
+                    y.num(),
+                );
             }
             Reduce | Inject => {
                 if n == 1 && f.op == Reduce {
@@ -1839,11 +1844,12 @@ impl Cell {
                 };
                 crate::snippets::ChainPerl::operand(op, argument, &n.into())?
             }
-            Mean | Variance | Stddev | Covariance | Correlation | Regression => self
-                .moments
-                .as_ref()
-                .unwrap()
-                .result(f.op, n, self.decimal_operand)?,
+            Mean | Variance | Stddev | Covariance | Correlation | Regression => {
+                match &self.moments {
+                    Some(moments) => moments.result(f.op, self.observations, self.decimal_operand)?,
+                    None => Value::Null,
+                }
+            }
             Reduce | Inject => f.reduce.as_ref().unwrap()[1]
                 .run(&mut Row::from([(
                     "__accumulator".into(),

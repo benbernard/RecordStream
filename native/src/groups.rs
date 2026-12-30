@@ -311,10 +311,18 @@ fn available_unbound(spec: &str, row: &Row) -> io::Result<Vec<String>> {
     for field in fields.drain(..) {
         // A regex walk already found its containers, also for the
         // literal #index path that Perl rejects only on access.
+        // A key written out in full is a key of every record. Perl took
+        // the key list from the first record and dropped a nested key
+        // whose parent that record lacked, so the whole stream fell into
+        // one group.
+        let literal = spec
+            .split(',')
+            .any(|part| !part.starts_with(['!', '@']) && canonical_key(part) == field);
         let mut found = (spec.contains('!') && row.contains_key(&field))
             || field.ends_with("/#index")
             || field.contains("/#index/")
-            || container_exists(row, &field)?;
+            || container_exists(row, &field)?
+            || literal;
         if field.contains('/') && !spec.contains(['!', '@', '\\']) {
             found |= crate::expr::selection_cached(&field, found);
         }

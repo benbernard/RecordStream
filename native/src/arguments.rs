@@ -48,6 +48,43 @@ fn count(spec: &str) -> usize {
     }
 }
 
+/// Getopt takes a help option wherever it stands among the options,
+/// so `recs sort -k a --help` is a request for help. Only the words
+/// before the first operand are options, and an option's value is not.
+pub fn hoist_help(args: &mut Vec<String>) {
+    let Some(cmd) = args.first().cloned() else {
+        return;
+    };
+    if matches!(cmd.as_str(), "chain" | "help" | "story" | "examples") || cmd.starts_with('-') {
+        return;
+    }
+    let mut at = 1;
+    while let Some(arg) = args.get(at) {
+        if arg == "--" || arg == "-" || !arg.starts_with('-') {
+            return;
+        }
+        let show = arg.starts_with("--show-");
+        if arg.starts_with("--help") || arg.starts_with("--list-") || show {
+            let request: Vec<_> = args.drain(at..).take(1 + usize::from(show)).collect();
+            args.truncate(1);
+            args.extend(request);
+            return;
+        }
+        let flag = arg.trim_start_matches('-').split('=').next().unwrap();
+        let Some((_, spec)) = resolve(&cmd, flag) else {
+            return;
+        };
+        let values = if arg.contains('=') {
+            0
+        } else if spec.contains(':') {
+            usize::from(args.get(at + 1).is_some_and(|v| !v.starts_with('-')))
+        } else {
+            count(spec)
+        };
+        at += 1 + values;
+    }
+}
+
 pub fn normalize(args: &mut Vec<String>) {
     let Some(cmd) = args.first() else { return };
     if matches!(cmd.as_str(), "chain" | "help" | "story" | "examples") || cmd.starts_with('-') {
@@ -322,6 +359,21 @@ pub fn normalize(args: &mut Vec<String>) {
 // Split source files only for commands whose positional syntax is known.
 // The DB argument to join and the pattern for fromre are not source files.
 pub fn sources(args: &[String]) -> Option<(Vec<String>, Vec<String>, Option<String>)> {
+    let (options, files, key) = split(args)?;
+    if key.is_none() && files.is_empty() {
+        return None;
+    }
+    Some((options, files, key))
+}
+
+/// The file operands of a command whose syntax is known. An empty list
+/// means the command line names no files: a trailing option value is
+/// never an operand, whatever exists in the current directory.
+pub fn operands(args: &[String]) -> Option<Vec<String>> {
+    split(args).map(|(_, files, _)| files)
+}
+
+fn split(args: &[String]) -> Option<(Vec<String>, Vec<String>, Option<String>)> {
     let cmd = args[0].as_str();
     let mut remaining = match cmd {
         "join" => 3,
@@ -383,7 +435,7 @@ pub fn sources(args: &[String]) -> Option<(Vec<String>, Vec<String>, Option<Stri
             options.push(it.next()?.clone());
         }
     }
-    if remaining != 0 || (key.is_none() && files.is_empty()) {
+    if remaining != 0 {
         return None;
     }
     Some((options, files, key))

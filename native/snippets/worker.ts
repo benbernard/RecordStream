@@ -73,8 +73,10 @@ async function main() {
         const code=q.mode==="aggregate"?(q[phase]?autoReturn(q[phase]):""):phase!=="code"?q[phase]:
           q.mode==="xform"||q.mode==="annotate"?q.code+"\n;return r;":
           q.mode==="join"?q.code+"\n;return d;":autoReturn(q.code);
+        // The parameters serve every mode. A block lets a snippet declare
+        // its own d, i, A, B, filename, $a or $b, as in TypeScript.
         methods.set(phase,new Function("r","$line","$filename","state","__F","push_input","push_output",
-          "B","A","filename","d","i","Record","$a","$b",code));
+          "B","A","filename","d","i","Record","$a","$b",code?"{"+code+"\n}":code));
       }
       await send({});continue;
     }

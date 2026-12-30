@@ -647,6 +647,28 @@ pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32>
     crate::expr::in_chain(ts, || plan_chain(args, out, ts))
 }
 
+/// Whether exec could find this program: a path that exists, or a name
+/// in one of the PATH directories.
+fn runnable(program: &str) -> bool {
+    let extensions: &[&str] = if cfg!(windows) {
+        &["", ".exe", ".cmd", ".bat", ".com"]
+    } else {
+        &[""]
+    };
+    let exists = |path: &std::path::Path| {
+        extensions.iter().any(|extension| {
+            let mut name = path.as_os_str().to_owned();
+            name.push(extension);
+            std::path::Path::new(&name).is_file()
+        })
+    };
+    if program.contains('/') || cfg!(windows) && program.contains(['\\', ':']) {
+        return exists(std::path::Path::new(program));
+    }
+    std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| exists(&dir.join(program))))
+}
+
 fn plan_chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32> {
     if ts && args.is_empty() {
         return Ok(0);
@@ -782,6 +804,16 @@ fn plan_chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32
             } else {
                 stage.to_vec()
             };
+            // Perl printed "Can't exec" and passed the records on, so a
+            // mistyped stage left the data unfiltered with status 0.
+            if !ts && !runnable(&command[0]) {
+                if command[0].starts_with("recs-") {
+                    eprintln!("recs chain: {} is not a recs command that chain can run", command[0]);
+                } else {
+                    eprintln!("recs chain: {}: command not found", command[0]);
+                }
+                return Ok(1);
+            }
             segments.push_back(std::mem::take(&mut perl));
             after_annotation = false;
             stages.push(Stage::Program(command, tempfile::tempfile()?, None));
@@ -862,7 +894,14 @@ fn plan_chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32
             ) {
                 Runner::stage_files(&cmd)
             } else {
-                crate::arguments::sources(&cmd).map(|(_, paths, _)| paths)
+                crate::arguments::operands(&cmd)
+            };
+            // TypeScript takes options after operands, so only the count
+            // is used there: no more words are files than the syntax allows.
+            let limit = if ts {
+                crate::arguments::operands(&cmd).map(|paths| paths.len())
+            } else {
+                None
             };
             if let Some(paths) = paths {
                 cmd.truncate(cmd.len() - paths.len());
@@ -886,6 +925,7 @@ fn plan_chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32
                 paths_for_stage = paths;
             } else {
                 while cmd.len() > 1
+                    && limit.is_none_or(|n| paths_for_stage.len() < n)
                     && cmd.last().is_some_and(|s| crate::files::is_input(s))
                     && !matches!(cmd[cmd.len() - 2].as_str(), "-E" | "--snippet-file")
                     && !matches!(cmd[0].as_str(), "join" | "asofjoin")

@@ -153,7 +153,8 @@ fn flatten(row: &mut Row, name: String, value: Value, depth: i32, sep: &str) -> 
     if depth != 0 {
         match value {
             Value::Shared(_, v) => return flatten(row, name, *v, depth, sep),
-            Value::Object(obj) => {
+            // A record made by an earlier chain stage is a hash as well.
+            Value::Object(obj) | Value::Record(obj) => {
                 for (k, v) in obj {
                     flatten(
                         row,
@@ -447,7 +448,14 @@ fn delta(args: &[String]) -> Option<Operation> {
             for k in &fields {
                 let next = crate::expr::path_mut(&mut row, k)?;
                 let old = crate::expr::path_mut(&mut last, k)?;
-                *old = if !truth(next) || !truth(old) {
+                // Perl tested truth here, so a counter at 0 lost its
+                // delta. Only a missing value has no difference.
+                let absent = |v: &Value| match v.inner() {
+                    Value::Null => true,
+                    Value::String(s) => s.is_empty(),
+                    _ => false,
+                };
+                *old = if absent(next) || absent(old) {
                     Value::Null
                 } else if matches!(old, Value::PerlRef(_)) || matches!(next, Value::PerlRef(_)) {
                     crate::snippets::ChainPerl::operand("subtract", next, old).ok()?
@@ -701,10 +709,18 @@ pub(crate) fn substream_stage(
     let end_filename = filename.clone();
     let has_end = end.is_some();
     let mut seen = false;
+    // The substream ends once. Perl's stage inside a chain could not stop
+    // its upstream, so it began another range on the next begin match, and
+    // with no begin snippet it passed every record after the end.
+    let finished = std::rc::Rc::new(std::cell::Cell::new(false));
+    let ended = finished.clone();
     let push: Operation = Box::new(move |line, out| {
         let Some(line) = line else {
             return Some(Flow::Exit(i32::from(!seen)));
         };
+        if finished.get() {
+            return Some(Flow::Next);
+        }
         let id = crate::json::row_id(line);
         let mut row = match previous.take() {
             Some((tag, prior)) if id == Some(tag) => prior,
@@ -785,6 +801,7 @@ pub(crate) fn substream_stage(
         match result {
             Some(true) => {
                 end_active.set(false);
+                ended.set(true);
                 Some(Flow::Exit(0))
             }
             Some(false) => Some(Flow::Next),
@@ -1459,7 +1476,7 @@ fn join(args: &[String]) -> Option<Operation> {
                         json(out, &merged)?;
                     }
                 }
-                if js || (left && !accumulate) {
+                if js || left != accumulate {
                     seen.insert(k);
                 }
             } else if right {
@@ -1473,10 +1490,14 @@ fn join(args: &[String]) -> Option<Operation> {
                     }
                 }
             }
-        } else if left {
+        } else if left || accumulate {
+            // With --left every unmatched db record follows, and with
+            // --accumulate-right the accumulated ones as well. Without
+            // --left Perl printed nothing: the matched records are the
+            // result of the join.
             let mut remaining: Vec<_> = lookup
                 .iter()
-                .filter(|(name, _)| !seen.contains(*name))
+                .filter(|(name, _)| seen.contains(*name) != left)
                 .collect();
             remaining.sort_unstable_by_key(|(k, _)| *k);
             for (_, rows) in remaining {
@@ -1624,7 +1645,10 @@ fn ordered_snippet(cmd: &str, opts: &[String]) -> Option<Operation> {
                 Some(Flow::Next)
             }
             "assert" if !truth(&result) => {
-                eprintln!("Assertion failed! {diagnostic}\nExpression: « {code} »\nFilename: -\nLine: {number}");
+                eprintln!(
+                    "Assertion failed! {diagnostic}\nExpression: « {code} »\nFilename: {}\nLine: {number}",
+                    crate::files::current()
+                );
                 if verbose {
                     eprintln!("Record: $r = {}", Value::Object(row));
                 }

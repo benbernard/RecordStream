@@ -17,6 +17,15 @@ pub fn is_input(path: &str) -> bool {
     Path::new(path).metadata().is_ok_and(|meta| !meta.is_dir())
 }
 
+thread_local! {
+    static CURRENT: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The file a native snippet is reading, for a message that names it.
+pub fn current() -> String {
+    CURRENT.with_borrow(|name| name.clone().unwrap_or_else(|| "-".into()))
+}
+
 /// An input that the fast single-file readers may open. The general
 /// readers warn about any other name and continue with the next file.
 pub fn can_read(path: &str) -> bool {
@@ -124,6 +133,7 @@ pub fn run(args: &[String], out: &mut impl Write) -> io::Result<Option<i32>> {
     let mut plan = Plan::parse(&args[..args.len() - names.len()], false);
     for name in names {
         let mut single = args[..args.len() - names.len()].to_vec();
+        CURRENT.set(Some(name.clone()));
         if name != "-" {
             if Path::new(name).is_dir() {
                 continue;
@@ -346,6 +356,7 @@ pub fn operations(args: &[String], out: &mut impl Write) -> io::Result<Option<i3
     let mut bytes = Vec::new();
     let mut line = Vec::new();
     for path in paths {
+        CURRENT.set(Some(path.clone()));
         let _source = crate::json::named_input(path != "-");
         let stream: Box<dyn io::Read> = if path == "-" {
             Box::new(io::stdin())

@@ -270,6 +270,9 @@ impl InputFormat {
         Some(Local.from_local_datetime(&local).earliest()?.to_utc())
     }
 }
+/// Set when parsedate met a value that is not a date.
+static UNPARSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn parse_date(s: &str) -> Option<DateTime<Utc>> {
     if let Ok(dt) = DateTime::parse_from_rfc3339(s).or_else(|_| DateTime::parse_from_rfc2822(s)) {
         return Some(dt.to_utc());
@@ -277,18 +280,72 @@ fn parse_date(s: &str) -> Option<DateTime<Utc>> {
     if let Ok(d) = NaiveDate::parse_from_str(s, "%Y-%m-%d") {
         return Some(d.and_hms_opt(0, 0, 0)?.and_utc());
     }
+    // The other forms JavaScript's Date accepts. A year or a year and a
+    // month are UTC like a full ISO date, and a named zone is honored.
+    let s = s.trim();
+    if s.len() == 4 && s.bytes().all(|b| b.is_ascii_digit()) {
+        return Some(NaiveDate::from_ymd_opt(s.parse().ok()?, 1, 1)?.and_hms_opt(0, 0, 0)?.and_utc());
+    }
+    if let Ok(d) = NaiveDate::parse_from_str(&format!("{s}-01"), "%Y-%m-%d") {
+        return Some(d.and_hms_opt(0, 0, 0)?.and_utc());
+    }
     for f in [
+        "%Y-%m-%dT%H:%M:%S%.f%z",
+        "%Y-%m-%d %H:%M:%S%.f%z",
+        "%Y-%m-%d %H:%M:%S%.f %z",
+        "%Y-%m-%dT%H:%M%z",
+        "%a %b %d %H:%M:%S %Y %z",
+        "%a %b %d %Y %H:%M:%S GMT%z",
+    ] {
+        if let Ok(dt) = DateTime::parse_from_str(s, f) {
+            return Some(dt.to_utc());
+        }
+    }
+    let universal = ["Z", " Z", " UTC", " GMT", " UT"]
+        .iter()
+        .find_map(|zone| s.strip_suffix(zone));
+    let times = [
         "%Y-%m-%dT%H:%M:%S%.f",
         "%Y-%m-%d %H:%M:%S%.f",
         "%Y-%m-%dT%H:%M",
         "%Y-%m-%d %H:%M",
         "%m/%d/%Y %H:%M:%S",
-    ] {
+        "%m/%d/%Y %H:%M",
+        "%m/%d/%Y %I:%M:%S %p",
+        "%m/%d/%Y %I:%M %p",
+        "%Y/%m/%d %H:%M:%S",
+        "%Y/%m/%d %H:%M",
+        "%b %d, %Y %H:%M:%S",
+        "%b %d, %Y %H:%M",
+        "%B %d, %Y %H:%M:%S",
+        "%b %d %Y %H:%M:%S",
+        "%d %b %Y %H:%M:%S",
+        "%d %B %Y %H:%M:%S",
+        "%a %b %d %H:%M:%S %Y",
+        "%a, %d %b %Y %H:%M:%S",
+    ];
+    let dates = [
+        "%m/%d/%Y", "%b %d, %Y", "%B %d, %Y", "%Y/%m/%d", "%b %d %Y", "%B %d %Y", "%d %b %Y",
+        "%d %B %Y",
+    ];
+    if let Some(text) = universal {
+        for f in times {
+            if let Ok(d) = NaiveDateTime::parse_from_str(text, f) {
+                return Some(d.and_utc());
+            }
+        }
+        for f in dates {
+            if let Ok(d) = NaiveDate::parse_from_str(text, f) {
+                return Some(d.and_hms_opt(0, 0, 0)?.and_utc());
+            }
+        }
+    }
+    for f in times {
         if let Ok(d) = NaiveDateTime::parse_from_str(s, f) {
             return Some(Local.from_local_datetime(&d).earliest()?.to_utc());
         }
     }
-    for f in ["%m/%d/%Y", "%b %d, %Y", "%B %d, %Y", "%Y/%m/%d"] {
+    for f in dates {
         if let Ok(d) = NaiveDate::parse_from_str(s, f) {
             return Some(
                 Local
@@ -534,27 +591,32 @@ pub fn run(cmd: &str, flags: &[String], out: &mut dyn Write) -> io::Result<i32> 
                 } else {
                     parse_date(&s)
                 };
-                let Some(dt) = dt else {
-                    return Ok(());
-                };
-                let result = if o.output_epoch {
-                    json!(dt.timestamp())
-                } else if let Some(fmt) = &o.output_format {
-                    json!(format_date(dt, fmt, o.zone))
+                // TypeScript raises this error and its command loop then
+                // drops the record without a word. Keep the record, name
+                // the value, and report the failure in the exit status.
+                if let Some(dt) = dt {
+                    let result = if o.output_epoch {
+                        json!(dt.timestamp())
+                    } else if let Some(fmt) = &o.output_format {
+                        json!(format_date(dt, fmt, o.zone))
+                    } else {
+                        json!(dt.to_rfc3339_opts(SecondsFormat::Millis, true))
+                    };
+                    put(
+                        &mut row,
+                        o.output
+                            .as_deref()
+                            .unwrap_or(&format!("parsed_{}", k.replace('/', "_"))),
+                        result,
+                    )?;
                 } else {
-                    json!(dt.to_rfc3339_opts(SecondsFormat::Millis, true))
-                };
-                put(
-                    &mut row,
-                    o.output
-                        .as_deref()
-                        .unwrap_or(&format!("parsed_{}", k.replace('/', "_"))),
-                    result,
-                )?;
+                    eprintln!("Cannot parse date from key '{k}', value: {s}");
+                    UNPARSED.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
             }
         }
         emit(&row, out)?;
         writeln!(out)
     })?;
-    Ok(0)
+    Ok(i32::from(UNPARSED.load(std::sync::atomic::Ordering::Relaxed)))
 }

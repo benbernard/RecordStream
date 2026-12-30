@@ -336,10 +336,222 @@ def options():
     expect("annotate -kKEY", ["annotate", "-kb", "{{z}}=1"], '{"b":1}\n', '{"b":1,"z":1}\n')
     expect("a leading minus in an expression is not an option", ["eval", "-{{a}}"],
            '{"a":5}\n', "-5\n")
+    # Getopt takes a help option wherever it stands among the options.
+    for args, first in (
+        (["xform", "-B", "1", "--help"], "Usage: recs-xform"),
+        (["fromcsv", "--header", "--help"], "Usage: recs-fromcsv"),
+        (["toptable", "-x", "a", "-y", "b", "--help"], "Usage: recs-toptable"),
+        (["multiplex", "-k", "a", "--help"], "Usage: recs-multiplex"),
+        (["sort", "-k", "a", "--help"], "Usage: recs-sort"),
+        (["collate", "-k", "a", "--show-aggregator", "sum"], "Usage: sum,<field>"),
+        (["collate", "-k", "a", "--list-aggregators"], "array: "),
+    ):
+        out, err, code = run(args)
+        check(f"help after other options: {' '.join(args)}",
+              out.startswith(first) and err == "" and code == 1, (out[:80], err, code))
+    expect("--help as an option value is not a request for help",
+           ["grep", "-e", '{{a}} eq "--help"'], '{"a":"--help"}\n', '{"a":"--help"}\n')
+    expect("--help after the expression is not hoisted", ["eval", '"--help"'], '{"a":1}\n',
+           "--help\n")
+    # perl -M takes the rest of a use statement.
+    expect("eval -M 'Module qw(names)'", ["eval", "-M", "List::Util qw(sum)", "sum(1,2)"],
+           '{"a":1}\n', "3\n")
+    expect("eval -MModule=name", ["eval", "-MList::Util=max", "max(1,7)"], '{"a":1}\n', "7\n")
     version, _, _ = run(["--version"])
     check("--version names the native build", version.startswith("recs/4.0.25 (native, "), version)
     for flag in ("-V", "-v"):
         expect(f"recs {flag} is --version", [flag], b"", version)
+
+
+def assertions(tmp):
+    (tmp / "ok").write_text('{"a":1}\n')
+    (tmp / "bad").write_text('{"a":5}\n')
+    # Naming the failing file is the point of the line.
+    expect("assert names the file that failed", ["assert", "{{a}}<3", "ok", "bad"], b"",
+           '{"a":1}\n', status=255, stderr="Filename: bad\nLine: 2", cwd=tmp)
+    expect("assert -d names the file that failed", ["assert", "-d", "why", "{{a}}<3", "bad"],
+           b"", "", status=255, stderr="Filename: bad", cwd=tmp)
+
+
+def chain_stages(tmp):
+    data = '{"b":2}\n{"b":1}\n'
+    (tmp / "b").write_text("")
+    (tmp / "data.json").write_text('{"b":7}\n')
+    # The value of a stage's last option is not a file operand, whatever
+    # the current directory holds.
+    for stage, want in (
+        (["recs-sort", "-k", "b"], '{"b":1}\n{"b":2}\n'),
+        (["recs-tocsv", "-k", "b"], "b\n2\n1\n"),
+        (["recs-collate", "-a", "sum,b", "-k", "b"], '{"b":2,"sum_b":2}\n{"b":1,"sum_b":1}\n'),
+        (["recs-topn", "-n", "1", "-k", "b"], data),
+        (["recs-delta", "-k", "b"], '{"b":-1}\n'),
+    ):
+        expect(f"chain {stage[0]} beside a file named like its key", ["chain", *stage],
+               data, want, cwd=tmp)
+    expect("chain after a shell stage beside a file named like its key",
+           ["chain", "recs-grep", "1", "|", "cat", "|", "recs-sort", "-k", "b"], data,
+           '{"b":1}\n{"b":2}\n', cwd=tmp)
+    expect("--ts chain beside a file named like its key", ["--ts", "chain", "sort", "-k", "b"],
+           data, '{"b":1}\n{"b":2}\n', cwd=tmp)
+    expect("chain still reads a real file operand", ["chain", "recs-sort", "-k", "b", "data.json"],
+           data, '{"b":7}\n', cwd=tmp)
+    # A stage that cannot run must not turn into a no-op with status 0.
+    for stage, message in ((["recs-srot", "-k", "b"], "recs-srot is not a recs command"),
+                           (["nosuchfilter-7c1", "x"], "nosuchfilter-7c1: command not found"),
+                           (["recs-toparquet", "y.pq"], "recs-toparquet is not a recs command")):
+        expect(f"chain refuses the missing stage {stage[0]}",
+               ["chain", "recs-grep", "1", "|", *stage, "|", "recs-totable"], data, "",
+               status=1, stderr=message, cwd=tmp)
+    check("chain wrote nothing for a refused stage", not (tmp / "y.pq").exists())
+    expect("chain runs a shell stage given as one word",
+           ["chain", "recs-grep", "1", "|", "grep 2", "|", "recs-eval", "{{b}}"], data, "2\n")
+    grouped = '{"g":"a","v":1}\n{"g":"a","v":5}\n'
+    for mode in ([], ["--ts"]):
+        prefix = "" if mode else "recs-"
+        # A record made by collate is a hash for flatten, as in a pipe.
+        expect(f"chain flatten opens a collated record {mode}",
+               [*mode, "chain", prefix + "collate", "-k", "g", "-a", "firstrec", "|",
+                prefix + "flatten", "--deep", "firstrec", "|", prefix + "tocsv"], grouped,
+               "firstrec-g,firstrec-v,g\na,1,a\n")
+    rising = "".join('{"v":%d}\n' % n for n in (1, 2, 3, 4))
+    # The substream ends once, in a chain as in a pipe.
+    expect("chain substream --end stops the stream",
+           ["chain", "recs-grep", "1", "|", "recs-substream", "-e", "{{v}} == 2"], rising,
+           '{"v":1}\n{"v":2}\n')
+    expect("chain substream does not begin a second range",
+           ["chain", "recs-grep", "1", "|", "recs-substream", "-b", "{{v}} == 2", "-e",
+            "{{v}} == 3"], rising * 2, '{"v":2}\n{"v":3}\n')
+    expect("multiplex substream ends each group once",
+           ["multiplex", "-k", "g", "--", "recs-substream", "-e", "{{v}} == 2"],
+           '{"g":1,"v":1}\n{"g":2,"v":1}\n{"g":1,"v":2}\n{"g":2,"v":2}\n{"g":1,"v":3}\n',
+           '{"g":1,"v":1}\n{"g":2,"v":1}\n{"g":1,"v":2}\n{"g":2,"v":2}\n')
+
+
+def numbers(tmp):
+    counter = "".join('{"c":%s}\n' % n for n in ("0", "5", "5", "0", "7"))
+    # 5 - 0 is 5. Perl tested truth, so a counter at zero lost its delta.
+    for mode in ([], ["--ts"]):
+        expect(f"delta of zero values {mode}", [*mode, "delta", "-k", "c"], counter,
+               '{"c":5}\n{"c":0}\n{"c":-5}\n{"c":7}\n')
+    expect("delta of a missing value is null", ["delta", "-k", "c"],
+           '{"c":1}\n{}\n{"c":4}\n{"c":""}\n{"c":"0"}\n{"c":"2"}\n',
+           '{"c":null}\n{"c":null}\n{"c":null}\n{"c":null}\n{"c":2}\n')
+    sparse = '{"v":10}\n{"v":20}\n{}\n{"v":null}\n'
+    # A record without the field is not a sample of 0.
+    out, _, code = run(["collate", "-a", "avg,v", "-a", "var,v", "-a", "stddev,v", "-a", "ct",
+                        "-a", "sum,v"], sparse)
+    got = rows(out)[0] if code == 0 else {}
+    check("avg, var and stddev skip a missing value",
+          [float(got.get(k, -1)) for k in ("avg_v", "var_v", "stddev_v")] == [15, 25, 5]
+          and got.get("ct") == 4 and got.get("sum_v") == 30, out)
+    out, err, code = run(["collate", "-a", "corr,x,y", "-a", "cov,x,y"],
+                         '{"x":1,"y":2}\n{"x":2,"y":4}\n{"x":3}\n{"y":9}\n')
+    got = rows(out)[0] if code == 0 else {}
+    check("corr and cov use complete pairs only",
+          float(got.get("corr_x_y", 0)) == 1 and float(got.get("cov_x_y", 0)) == 0.5
+          and "uninitialized" not in err, (out, err))
+    expect("avg of no values is null", ["collate", "-k", "g", "-a", "avg,v"],
+           '{"g":1}\n{"g":2,"v":4}\n', '{"avg_v":null,"g":1}\n{"avg_v":4.0,"g":2}\n')
+    out, _, _ = run(["collate", "-i", "-a", "avg,v"], '{"v":10}\n{}\n{"v":20}\n')
+    check("incremental avg skips a missing value",
+          [float(r["avg_v"]) for r in rows(out)][:3] == [10, 10, 15], out)
+    # The record holding the minimum is the one min reports beside it.
+    expect("recformin skips a record without the field",
+           ["collate", "-a", "recformin,v", "-a", "min,v"],
+           '{"i":1,"v":5}\n{"i":2}\n{"i":3,"v":3}\n',
+           '{"min_v":3,"recformin_v":{"i":3,"v":3}}\n', stderr="")
+    expect("recformax skips a record without the field",
+           ["collate", "-a", "recformax,v", "-a", "max,v"],
+           '{"i":2}\n{"i":1,"v":-5}\n{"i":3,"v":-3}\n',
+           '{"max_v":-3,"recformax_v":{"i":3,"v":-3}}\n')
+    expect("recformax keeps the later record of a tie", ["collate", "-a", "recformax,v"],
+           '{"i":1,"v":2}\n{"i":2,"v":2}\n', '{"recformax_v":{"i":2,"v":2}}\n')
+    nested = '{"w":5}\n{"n":{"x":1},"w":1}\n{"n":{"x":2},"w":2}\n{"n":{"x":1},"w":3}\n'
+    # The groups do not depend on which record comes first.
+    expect("collate keeps a nested key the first record lacks",
+           ["collate", "-k", "n/x", "-a", "ct", "-a", "sum,w"], nested,
+           '{"ct":1,"n":{"x":""},"sum_w":5}\n{"ct":2,"n":{"x":1},"sum_w":4}\n'
+           '{"ct":1,"n":{"x":2},"sum_w":2}\n')
+    expect("collate keeps a nested key beside a plain one", ["collate", "-k", "g,n/x", "-a", "ct"],
+           '{"g":"a"}\n{"g":"a","n":{"x":1}}\n',
+           '{"ct":1,"g":"a","n":{"x":""}}\n{"ct":1,"g":"a","n":{"x":1}}\n')
+    expect("multiplex keeps a nested key the first record lacks",
+           ["multiplex", "-k", "n/x", "recs-collate", "-a", "sum,w"], nested,
+           '{"n/x":"","sum_w":5}\n{"n/x":1,"sum_w":4}\n{"n/x":2,"sum_w":2}\n')
+    out, _, _ = run(["topn", "-n", "1", "-k", "n/x"], nested)
+    check("topn keeps a nested key the first record lacks", [r["w"] for r in rows(out)] == [5, 1, 2], out)
+    (tmp / "db.json").write_text('{"id":1,"n":"one"}\n{"id":2,"n":"two"}\n')
+    right = '{"id":1,"v":"a"}\n{"id":1,"w":"b"}\n{"id":3,"v":"c"}\n'
+    # An inner join with accumulation printed nothing at all.
+    expect("join --accumulate-right prints the matched records",
+           ["join", "--accumulate-right", "id", "id", "db.json"], right,
+           '{"id":1,"n":"one","v":"a","w":"b"}\n', cwd=tmp)
+    expect("join --accumulate-right --left adds the unmatched db records",
+           ["join", "--accumulate-right", "--left", "id", "id", "db.json"], right,
+           '{"id":1,"n":"one","v":"a","w":"b"}\n{"id":2,"n":"two"}\n', cwd=tmp)
+    expect("join --left is unchanged", ["join", "--left", "id", "id", "db.json"], right,
+           '{"id":1,"n":"one","v":"a"}\n{"id":1,"n":"one","w":"b"}\n{"id":2,"n":"two"}\n',
+           cwd=tmp)
+    expect("join --operation can call record methods on $i",
+           ["join", "--operation", '$d->{x} = $i->get("v") . "/" . ref($i)', "id", "id",
+            "db.json"], '{"id":2,"v":"b"}\n',
+           '{"id":2,"n":"two","x":"b/App::RecordStream::Record"}\n', cwd=tmp)
+
+
+def dates():
+    env = dict(os.environ, TZ="America/New_York")
+    # Each is a form JavaScript's Date accepts, with the instant it gives.
+    for text, want in (
+        ("Dec 25, 2024 10:00:00", "2024-12-25T15:00:00.000Z"),
+        ("25 Dec 2024", "2024-12-25T05:00:00.000Z"),
+        ("Dec 25 2024", "2024-12-25T05:00:00.000Z"),
+        ("Wed Dec 25 10:00:00 2024", "2024-12-25T15:00:00.000Z"),
+        ("2024-12-25 10:00:00 UTC", "2024-12-25T10:00:00.000Z"),
+        ("2024-12-25T10:00Z", "2024-12-25T10:00:00.000Z"),
+        ("2024-12-25T10:00:00+0530", "2024-12-25T04:30:00.000Z"),
+        ("12/25/2024 10:00", "2024-12-25T15:00:00.000Z"),
+        ("12/25/2024 10:00 PM", "2024-12-26T03:00:00.000Z"),
+        ("2024/12/25 10:00:00", "2024-12-25T15:00:00.000Z"),
+        ("2024-12", "2024-12-01T00:00:00.000Z"),
+        ("2024", "2024-01-01T00:00:00.000Z"),
+        ("2024-12-25", "2024-12-25T00:00:00.000Z"),
+        ("2024-12-25T10:00:00.5Z", "2024-12-25T10:00:00.500Z"),
+    ):
+        out, err, code = run(["parsedate", "-k", "d"], json.dumps({"d": text}) + "\n", env=env)
+        got = rows(out)[0].get("parsed_d") if out else None
+        check(f"parsedate {text}", got == want and code == 0, (out, err, code))
+    # A record is never dropped without a word.
+    expect("parsedate keeps and reports a value it cannot parse", ["parsedate", "-k", "d"],
+           '{"d":"garbage","id":1}\n{"d":"2024-12-25","id":2}\n{"id":3}\n',
+           '{"d":"garbage","id":1}\n{"d":"2024-12-25","id":2,"parsed_d":"2024-12-25T00:00:00.000Z"}\n'
+           '{"id":3}\n', status=1, stderr="Cannot parse date from key 'd', value: garbage")
+
+
+def javascript():
+    import shutil
+    if not (shutil.which("node") or shutil.which("bun")):
+        return
+    one = '{"a":1}\n'
+    # d, i, A, B, filename, $a and $b are ordinary names in a snippet.
+    expect("JS xform declares d", ["--ts", "xform", 'const d = new Date(0); r.set("t", d.toISOString())'],
+           one, '{"a":1,"t":"1970-01-01T00:00:00.000Z"}\n')
+    expect("JS grep declares i", ["grep", "--lang", "js", "let i = 5; {{a}} < i"], one, one)
+    expect("JS annotate declares d", ["--ts", "annotate", "-k", "a", "const d = 1; {{z}} = d"],
+           one, '{"a":1,"z":1}\n')
+    expect("JS grep declares A, filename and $a",
+           ["--ts", "grep", 'const A = 2; var filename = "x"; let $a = 1; r.get("a") < A'], one, one)
+    expect("JS xform still sees its neighbours in B", ["--ts", "xform", "-B", "1", 'r.set("p", B.length)'],
+           '{"a":1}\n{"a":2}\n', '{"a":1,"p":0}\n{"a":2,"p":1}\n')
+    expect("JS eval with a trailing comment", ["--ts", "eval", 'r.get("a") + 1 // next'], one, "2\n")
+    expect("JS grep with a leading comment", ["--ts", "grep", '// first\nr.get("a") == 1'], one, one)
+    pair = '{"k":"a","v":1}\n{"k":"b","v":5}\n'
+    # The command multiplex runs under --ts is a JavaScript command too.
+    expect("--ts multiplex runs a JS xform", ["--ts", "multiplex", "-k", "k", "--", "xform", 'r.set("n", 1)'],
+           pair, '{"k":"a","n":1,"v":1}\n{"k":"b","n":1,"v":5}\n')
+    expect("--ts multiplex runs a JS grep", ["--ts", "multiplex", "-k", "k", "--", "grep", 'r.get("v") > 1'],
+           pair, '{"k":"b","v":5}\n')
+    expect("--ts multiplex eval has JavaScript meaning", ["--ts", "multiplex", "-k", "k", "--", "eval", '"5" + 1'],
+           '{"k":1}\n', "51\n")
 
 
 def installer(tmp):
@@ -404,6 +616,14 @@ def main():
         (tmp / "pcap").mkdir()
         pcap(tmp / "pcap")
         options()
+        (tmp / "assert").mkdir()
+        assertions(tmp / "assert")
+        (tmp / "chain").mkdir()
+        chain_stages(tmp / "chain")
+        (tmp / "numbers").mkdir()
+        numbers(tmp / "numbers")
+        dates()
+        javascript()
         (tmp / "install").mkdir()
         installer(tmp / "install")
     print(f"{COUNT - len(FAILED)}/{COUNT} hunt regressions passed")

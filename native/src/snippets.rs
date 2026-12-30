@@ -180,14 +180,19 @@ impl Options {
                 }
                 "-M" | "-m" => {
                     let module = val()?;
+                    let plain = |name: &str| {
+                        name.chars()
+                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | ':'))
+                    };
                     let (name, imports) = module
                         .split_once('=')
+                        .filter(|(name, _)| plain(name))
                         .map_or((module, None), |(n, v)| (n, Some(v)));
-                    if !name
-                        .chars()
-                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | ':'))
-                    {
-                        return None;
+                    if !plain(name) {
+                        // As perl -M does, take any other text as the rest
+                        // of the use statement: 'List::Util qw(sum)'.
+                        o.imports.push_str(&format!("use {name};\n"));
+                        continue;
                     }
                     let spec = match imports {
                         Some(v) => format!(
