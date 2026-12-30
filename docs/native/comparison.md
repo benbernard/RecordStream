@@ -31,8 +31,8 @@ TypeScript needs another spelling for the inner commands of `chain` and
   thread is 3.7x (`multiplex`), the largest 102x (`fromcsv`, where Perl
   also writes a warning for 57% of the rows; `fromsplit`, same input and
   no warnings, is 90x). At 1 GB, four commands: native on six cores is 85
-  to 98 times as fast, 434 for `fromcsv`, and Perl's `grep` takes 42.6 s
-  against 0.50 s.
+  to 98 times as fast, 434 for `fromcsv` with the same warnings, and
+  Perl's `grep` takes 42.6 s against 0.50 s.
 * **Against TypeScript.** The same `grep` takes TypeScript 1.06 s. Native
   on one thread wins every row but `multiplex` (0.8x), on six cores every
   row. At 1 GB native on six cores is 8.6 to 61 times as fast.
@@ -294,11 +294,12 @@ default.
 | 16.8 MiB | `collate` | 1384.5 | 279.4 | 42.0 | 21.9 | 63x | 13x |
 | 16.8 MiB | `tocsv` | 1067.2 | no output | 36.3 | 15.8 | 68x | – |
 
-Starting and stopping costs native 3.5 ms, Perl 43 ms and TypeScript
-130 ms in the median. Up to 64 KiB that is all there is to measure, and
-all cores and `-j 1` differ by less than the runs of one cell do. In most
-native cells of that size one run, usually the first, takes 8 to 9 ms,
-and the others rise from 3.0 ms to about 5 ms as the cell proceeds. Why
+Starting and stopping costs native 3.5 ms, Perl 43 to 60 ms by command
+and TypeScript 130 ms in the median. Below 64 KiB that is all there is to
+measure. Up to 64 KiB, all cores and `-j 1` differ by less than the runs
+of one cell do. In most native cells of that size one run, usually the
+first, takes 8 to 10 ms, and the others rise from about 3 ms to 5 ms or
+more, 8 ms in some 64 KiB cells, as the cell proceeds. Why
 they rise was not looked into. Perl's runs of a cell lie within 13% of
 each other and TypeScript's within 8%. From 2 MiB up, all cores is the
 faster in every row.
@@ -553,9 +554,9 @@ the goal. By that rule:
    and native v0.1.15 print the string in 18 and a number in 208: the
    string survives only where its number does not spell it back (finding
    4). Native v0.1.17 prints the string in all 226. **Native v0.1.17 is
-   right**: the largest value is one of the values. The verdict tables do
-   not show this difference: `same within 1e-12` reads a string that is a
-   number as that number.
+   right**: the largest value is one of the values. The Perl and
+   TypeScript columns of the verdict tables do not show this difference:
+   `same within 1e-12` reads a string that is a number as that number.
 9. **`collate` on empty input.** Native and Perl print one record,
    `{"count":null,"max_value":null,"sum_value":null}`. TypeScript prints
    nothing. Native follows Perl here, and neither is clearly right: a
@@ -629,8 +630,9 @@ What moved:
 * **On six cores:** `collate` is 32% slower (0.77 s to 1.02 s), `collate`
   with two keys 13%, `join` and `chain` 9%, `multiplex` 8%, `fromcsv` and
   `totable` 5%, `eval` 4%, and `fromsplit` is unchanged. The runs of a
-  six-core cell spread up to 8% (22% in one `fromsplit` cell), so of the
-  slowdowns only the two `collate` changes are firm here.
+  six-core cell spread up to 8% (22% in one `fromsplit` cell). The two
+  `collate` changes are the clearest. The runs of `fromcsv` and of `join`
+  do not overlap between the two releases either.
 * Nothing here says why a command became slower.
 * **Numbers as the input wrote them.** v0.1.17 prints a number that the
   command did not change with the digits of the input,
