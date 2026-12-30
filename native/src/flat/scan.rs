@@ -111,13 +111,14 @@ unsafe fn avx2<const ESCAPES: bool>(text: &[u8]) -> Option<usize> {
         // The hardware stream prefetcher can lag on fields larger than
         // the last-level cache. Keep both cache lines of a future group
         // in flight, only after verifying an uninterrupted ASCII prefix.
-        if i != 0 {
-            if let Some(ahead) = text.get(i + 2048..i + 2176) {
-                // SAFETY: both addresses are inside the checked 128 bytes.
-                unsafe {
-                    _mm_prefetch(ahead.as_ptr().cast(), _MM_HINT_T0);
-                    _mm_prefetch(ahead.as_ptr().add(64).cast(), _MM_HINT_T0);
-                }
+        const AHEAD: usize = 3 * 1024;
+        if i != 0 && text.len() - i >= AHEAD + 128 {
+            // SAFETY: i starts on a complete 128-byte group. The
+            // remaining length includes the entire future group too.
+            unsafe {
+                let ahead = text.as_ptr().add(i + AHEAD);
+                _mm_prefetch(ahead.cast(), _MM_HINT_T0);
+                _mm_prefetch(ahead.add(64).cast(), _MM_HINT_T0);
             }
         }
         let mut minimum = _mm256_set1_epi8(127);
