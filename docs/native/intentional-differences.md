@@ -65,7 +65,8 @@ show what each program produced.
   native expressions and in Perl snippets alike. A Perl older than 5.36
   cannot say how a value was made: there the type a field arrived with
   holds while its value does, and a value the snippet stored and then
-  read both ways is a string, as Perl itself wrote it; a record the
+  read both ways is what Perl's JSON module writes for it, mostly a
+  string; a record the
   snippet copied, as in `$r = {%$r}`, is one it stored. A snippet that
   uses a missing field as a container, `@{ {{x}} }`, creates it, which
   is Perl's own doing. An aggregator that

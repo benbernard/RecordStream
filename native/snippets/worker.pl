@@ -469,7 +469,12 @@ my %bound;
 # snippet stored and then read both ways is a string there, as Perl
 # itself wrote it.
 my $created=defined(&builtin::created_as_number) && defined(&builtin::is_bool);
-my (%numeric,%textual);
+# What a scalar was when its record arrived: the scalar itself, held
+# weakly, its value, and whether it was a number. An entry counts only
+# while its scalar is alive, so a scalar the snippet makes later at the
+# same address is not taken for it.
+my %noted;
+my $noted_limit=4096;
 sub arrived {
     my ($value,$seen)=(@_,{});
     my $type=reftype($value) // return;
@@ -479,29 +484,11 @@ sub arrived {
             arrived($_,$seen);
         } elsif (defined) {
             my $flags=B::svref_2object(\$_)->FLAGS;
-            my $address=Scalar::Util::refaddr(\$_);
-            if (!($flags & B::SVp_POK())) {
-                $numeric{$address}=$_;
-                delete $textual{$address};
-            } elsif (!($flags & (B::SVp_IOK() | B::SVp_NOK()))) {
-                $textual{$address}=$_;
-                delete $numeric{$address};
-            }
-        }
-    }
-}
-# Copy what is known of the scalars of a value that is still held.
-sub known {
-    my ($value,$number,$text,$seen)=@_;
-    my $type=reftype($value) // return;
-    return if $seen->{Scalar::Util::refaddr($value)}++;
-    for ($type eq 'HASH' ? values %$value : $type eq 'ARRAY' ? @$value : ()) {
-        if (ref) {
-            known($_,$number,$text,$seen);
-        } else {
-            my $address=Scalar::Util::refaddr(\$_);
-            $number->{$address}=$numeric{$address} if exists $numeric{$address};
-            $text->{$address}=$textual{$address} if exists $textual{$address};
+            my $number=!($flags & B::SVp_POK()) ? 1
+                : !($flags & (B::SVp_IOK() | B::SVp_NOK())) ? 0
+                : next;
+            my $entry=$noted{Scalar::Util::refaddr(\$_)}=[\$_,$_,$number];
+            Scalar::Util::weaken($entry->[0]);
         }
     }
 }
@@ -551,16 +538,13 @@ sub settle {
             # An assignment keeps the scalar and its address. The type
             # it arrived with holds only while the value is the same.
             # A changed value has the type Perl itself would write.
-            my $address=Scalar::Util::refaddr(\$_);
-            my $was=$numeric{$address};
-            $number=defined($was) && "$was" eq "$_";
-            if (!$number && $flags & B::SVp_IOK() && $flags & B::SVp_NOK()) {
-                # The result of a comparison has all three types, and is
-                # left to Perl. So has a quoted number after a division,
-                # which is still the string that arrived.
-                my $text=$textual{$address};
-                next unless defined($text) && $text eq "$_";
-            }
+            my $entry=$noted{Scalar::Util::refaddr(\$_)};
+            my $same=$entry && defined($entry->[0]) && $entry->[1] eq "$_";
+            $number=$same && $entry->[2];
+            # The result of a comparison has all three types, and is
+            # left to Perl. So has a quoted number after a division,
+            # which is still the string that arrived.
+            next if !$same && $flags & B::SVp_IOK() && $flags & B::SVp_NOK();
         }
         # An integer that was also read as a float is still the integer.
         $_=!$number ? "$_" : $flags & B::SVf_IOK() ? $_+0 : unpack('F',pack('F',$_));
@@ -907,31 +891,18 @@ my $active_program=0;
 send_result({});
 my $line_base=0;
 my @queue;
-my ($arrivals,$compact)=(0,64);
 while(1){
     unless(@queue) {
         my $msg=read_request();
         last unless defined $msg;
         my $input=$codec->decode($msg);
         if (!$created) {
-            if (!%windows) {
-                %numeric=(); %textual=();
-            } elsif (++$arrivals >= $compact) {
-                # A record in a window of -A or -B arrived with an
-                # earlier message, and the snippet may have read it
-                # since. What was noted when it arrived is kept while it
-                # is in a window, and the rest is dropped now and then.
-                my (%number,%text,%seen);
-                my $held=0;
-                for my $window (values %windows) {
-                    for (@{$window->{after}},@{$window->{before}}) {
-                        known($_,\%number,\%text,\%seen);
-                        $held++;
-                    }
-                }
-                %numeric=%number; %textual=%text;
-                $arrivals=0;
-                $compact=64+2*$held;
+            # A record in a window of -A or -B, or one the snippet keeps,
+            # arrived with an earlier message. What was noted of it stays
+            # while it lives, and the rest is dropped now and then.
+            if (keys(%noted) > $noted_limit) {
+                delete @noted{grep { !defined $noted{$_}[0] } keys %noted};
+                $noted_limit=2*keys(%noted)+4096;
             }
             arrived($input);
         }
