@@ -13,6 +13,11 @@ import tempfile
 import zlib
 from isolated import ROOT, mongo, prepare, samples
 
+# The note native help pages end with, from the one place that defines it.
+JOBS_HELP = re.search(
+    r'pub const HELP: &str = "(.*?)";', (ROOT / "native/src/jobs.rs").read_text(), re.S
+)[1].encode()
+
 
 # One option at a time. Reference invocations use only disposable files, the
 # loopback fixture and shell builtins, never a configured database or plotter.
@@ -437,6 +442,8 @@ def main():
                     )
                     out, err = r.stdout, r.stderr
                     if native:
+                        # Perl and TypeScript help has no -j note.
+                        out = out.removesuffix(JOBS_HELP)
                         assert err.startswith(b"recs-backend=rust\n")
                         assert (
                             b"recs-backend=perl" not in err

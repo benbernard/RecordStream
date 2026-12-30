@@ -4,7 +4,6 @@ use crate::{
     expr::{scalar, Row},
     stream::decode,
 };
-use rayon::prelude::*;
 use std::{
     fs::File,
     io::{self, BufRead, BufReader, BufWriter, Read, Seek, Write},
@@ -12,7 +11,19 @@ use std::{
 use tempfile::{spooled_tempfile, SpooledTempFile};
 use unicode_width::UnicodeWidthStr;
 
+/// Decode a record without ever printing. Only a line that is not an
+/// object can draw a warning from `decode`, so such a line counts as a
+/// failure here and the caller decodes it again where warnings belong:
+/// on the main thread, in input order.
+pub(crate) fn quiet(line: &[u8]) -> Option<Row> {
+    let text = line.strip_prefix(b"\xef\xbb\xbf").unwrap_or(line);
+    let first = text.iter().find(|b| !matches!(b, b' ' | b'\n' | b'\r' | b'\t'))?;
+    (*first == b'{').then(|| decode(line, false)).flatten()
+}
+
 const MEMORY: usize = 8 * 1024 * 1024;
+/// Bytes read before the worker pool starts. See docs/native/multicore.md.
+const POOL_AFTER: u64 = 1024 * 1024;
 
 use crate::collate::Aggregate;
 
@@ -365,15 +376,45 @@ impl Bulk {
     }
 
     pub fn run(mut self, _args: &[String], out: &mut impl Write) -> io::Result<i32> {
-        let src: Box<dyn Read> = if let Some(path) = self.file.take() {
-            Box::new(File::open(path)?)
-        } else {
-            Box::new(io::stdin())
-        };
-        self.read(src, out)
+        if let Some(path) = self.file.take() {
+            return self.read_file(File::open(path)?, out);
+        }
+        #[cfg(any(unix, windows))]
+        let ready = crate::parallel::readiness(&io::stdin());
+        #[cfg(not(any(unix, windows)))]
+        let ready = || None;
+        self.read_ready(io::stdin(), &ready, out)
     }
-    pub fn read(mut self, src: impl Read, out: &mut impl Write) -> io::Result<i32> {
-        let mut r = BufReader::with_capacity(4 * 1024 * 1024, src);
+    /// Read a named input, which can be a regular file or a FIFO.
+    pub fn read_file(self, file: File, out: &mut impl Write) -> io::Result<i32> {
+        #[cfg(any(unix, windows))]
+        let ready = crate::parallel::readiness(&file);
+        #[cfg(not(any(unix, windows)))]
+        let ready = || None;
+        self.read_ready(file, &ready, out)
+    }
+    /// Read on this thread only. The caller cannot say whether a read
+    /// from `src` would wait, so nothing may be held back behind one.
+    pub fn read(self, src: impl Read, out: &mut impl Write) -> io::Result<i32> {
+        self.read_ready(src, &|| None, out)
+    }
+    /// `ready` tells whether a read from `src` returns without waiting.
+    pub fn read_ready(
+        mut self,
+        src: impl Read,
+        ready: &dyn Fn() -> Option<bool>,
+        out: &mut impl Write,
+    ) -> io::Result<i32> {
+        // Thread-local decoding modes do not reach worker threads. Leave
+        // any input read under one of them to this thread.
+        let mut pooled = ready().is_some()
+            && !crate::json::is_internal()
+            && !crate::value::is_intermediate();
+        // Small blocks keep the sequential loop in the cache. The pool
+        // takes over the source itself and reads its own pieces.
+        let capacity = 128 * 1024;
+        let mut seen = 0_u64;
+        let mut r = BufReader::with_capacity(capacity, src);
         if r.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
             r.consume(3);
         }
@@ -383,6 +424,27 @@ impl Bulk {
             // A pipe can have complete rows available without reaching EOF
             // or filling an entire batch. Only wait for a partial record.
             crate::stream::before_line(&r, out)?;
+            if pooled && (seen >= POOL_AFTER || crate::jobs::forced()) {
+                pooled = crate::jobs::parallel();
+            }
+            if pooled && (seen >= POOL_AFTER || crate::jobs::forced()) {
+                // The first records have fixed the keys. Workers parse the
+                // rest and this thread applies their rows in input order.
+                let keys = match &self.kind {
+                    Kind::Sort(s) => s.keys(),
+                    _ => None,
+                };
+                if keys.is_some() || !matches!(self.kind, Kind::Sort(_)) {
+                    let carry = r.buffer().to_vec();
+                    r.consume(carry.len());
+                    let status =
+                        self.pool(carry, r.get_mut(), ready, keys, &mut line_number, out)?;
+                    if let Some(status) = status {
+                        return Ok(status);
+                    }
+                    break;
+                }
+            }
             let buf = r.fill_buf()?;
             if buf.is_empty() {
                 break;
@@ -396,6 +458,7 @@ impl Bulk {
                 r.read_until(10, &mut extra)?;
                 extra.as_slice()
             };
+            seen += block.len() as u64;
             let mut start = 0;
             let mut lines = Vec::new();
             for end in memchr::memchr_iter(10, block) {
@@ -415,12 +478,10 @@ impl Bulk {
                 r.consume(consumed);
                 continue;
             }
-            let parse = |line: &&[u8]| decode(line, false);
-            let rows: Option<Vec<_>> = if block.len() < 128 * 1024 {
-                lines.iter().map(parse).collect()
-            } else {
-                lines.par_iter().map(parse).collect()
-            };
+            // This loop is sequential. Parallel work goes through `pool`.
+            // Decode the block without diagnostics first. If a line needs
+            // one, the loop below prints each exactly once and in order.
+            let rows: Option<Vec<_>> = lines.iter().map(|line| quiet(line)).collect();
             if let Some(rows) = rows {
                 for (line, row) in lines.iter().zip(rows) {
                     line_number += 1;
@@ -445,6 +506,128 @@ impl Bulk {
         }
         self.finish(out)?;
         Ok(0)
+    }
+    /// Parse the rest of the input on worker threads. Each piece comes
+    /// back as decoded rows, or as sort entries, and is applied here in
+    /// input order exactly as the sequential loop applies a block. Returns
+    /// the status of a failed line, or None at the end of the input.
+    fn pool(
+        &mut self,
+        carry: Vec<u8>,
+        source: &mut impl Read,
+        ready: &dyn Fn() -> Option<bool>,
+        keys: Option<crate::sort::Keys>,
+        line_number: &mut u64,
+        out: &mut impl Write,
+    ) -> io::Result<Option<i32>> {
+        use crate::parallel::Verdict;
+        #[derive(Default)]
+        struct Parsed {
+            rows: Vec<Row>,
+            /// Where the line of each row starts in the piece.
+            starts: Vec<usize>,
+            batch: crate::sort::Batch,
+            /// Where the first line that failed to decode starts.
+            failed: Option<usize>,
+        }
+        let work = |_: &mut (), piece: &[u8], parsed: &mut Parsed| {
+            parsed.rows.clear();
+            parsed.starts.clear();
+            parsed.failed = None;
+            if let Some(keys) = &keys {
+                return keys.prepare(piece, &mut parsed.batch);
+            }
+            let mut start = 0;
+            for end in memchr::memchr_iter(10, piece).chain(std::iter::once(piece.len())) {
+                if start == piece.len() {
+                    break;
+                }
+                let Some(row) = quiet(&piece[start..end]) else {
+                    parsed.failed = Some(start);
+                    return;
+                };
+                parsed.rows.push(row);
+                parsed.starts.push(start);
+                start = end + 1;
+            }
+        };
+        let out = std::cell::RefCell::new(out);
+        let ended = crate::parallel::scope(
+            crate::jobs::threads(),
+            None,
+            crate::parallel::STRIDE,
+            || (),
+            work,
+            |engine| {
+                engine.stream(
+                    source,
+                    ready,
+                    carry,
+                    crate::jobs::grain(crate::parallel::PIPE_PIECE),
+                    |parsed: &mut Parsed, piece: &[u8]| {
+                        let out = &mut *out.borrow_mut();
+                        if let Kind::Sort(sort) = &mut self.kind {
+                            let failed = sort.accept(&parsed.batch, piece, line_number)?;
+                            return Ok(match failed {
+                                Some((start, end)) => Verdict::Stop(crate::json::invalid_at(
+                                    &piece[start..end],
+                                    false,
+                                    *line_number,
+                                )),
+                                None => Verdict::Next,
+                            });
+                        }
+                        // The rows stay in `parsed` and go back to the
+                        // worker that allocated them, which frees them.
+                        for (row, &start) in parsed.rows.iter().zip(&parsed.starts) {
+                            *line_number += 1;
+                            let accepted = match &mut self.kind {
+                                Kind::Group(a) => a.push(row, out).map(|()| true)?,
+                                Kind::Table(t) => t.push(row, None)?,
+                                Kind::Sort(_) => unreachable!(),
+                            };
+                            if !accepted {
+                                let end = memchr::memchr(10, &piece[start..])
+                                    .map_or(piece.len(), |end| start + end);
+                                return Ok(Verdict::Stop(crate::json::invalid_at(
+                                    &piece[start..end],
+                                    false,
+                                    *line_number,
+                                )));
+                            }
+                        }
+                        let Some(mut start) = parsed.failed else {
+                            return Ok(Verdict::Next);
+                        };
+                        // Decode again on this thread, which owns the
+                        // diagnostic state, as the sequential loop does.
+                        let rest = &piece[start..];
+                        for end in
+                            memchr::memchr_iter(10, rest).chain(std::iter::once(rest.len()))
+                        {
+                            let end = end + (piece.len() - rest.len());
+                            if start == piece.len() {
+                                break;
+                            }
+                            let line = &piece[start..end];
+                            *line_number += 1;
+                            let row = decode(line, false).map(|row| self.accept(row, out));
+                            if !matches!(row.transpose()?, Some(true)) {
+                                return Ok(Verdict::Stop(crate::json::invalid_at(
+                                    line,
+                                    false,
+                                    *line_number,
+                                )));
+                            }
+                            start = end + 1;
+                        }
+                        Ok(Verdict::Next)
+                    },
+                    || out.borrow_mut().flush(),
+                )
+            },
+        )?;
+        Ok(ended.status)
     }
     fn accept(&mut self, row: Row, out: &mut impl Write) -> io::Result<bool> {
         match &mut self.kind {

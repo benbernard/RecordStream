@@ -18,11 +18,12 @@ jobs:
       fail-fast: false
       matrix:
         # Exercise both Mac architectures on the integration branches.
-        # Stacked pull requests share the Linux and Windows checks.
+        # Stacked pull requests share the Linux and Windows checks, and
+        # the arm64 Mac one, where the thread pool has its own code path.
         platform: >-
           ${{ fromJSON(github.event_name == 'push'
               && '["linux-x64","linux-arm64","windows-x64","darwin-arm64","darwin-x64"]'
-              || '["linux-x64","linux-arm64","windows-x64"]') }}
+              || '["linux-x64","linux-arm64","windows-x64","darwin-arm64"]') }}
     runs-on: >-
       ${{ fromJSON('{
         "linux-x64": "ubuntu-24.04",
@@ -125,11 +126,14 @@ jobs:
           bun native/tests/js_api.ts js-api.json
           python native/tests/ts.py --verify-units --report ts-replay.json
           python native/tests/pipes.py
+          python native/tests/threads.py --report threads.json
           python native/tests/exports.py
           python native/tests/literals.py --report literals.json
           python native/tests/moments.py
           python native/diff.py --report differences.json
           python native/diff.py --group fuzz --report fuzz.json
+          # Once more on the thread pool, in 777-byte pieces.
+          RECS_THREADS=3 RECS_JOBS_GRAIN=777 python native/diff.py --report differences-threads.json
           python native/tests/exploratory.py
           python native/bench/run.py --sizes empty,ten,short --cases grep,xform,eval,sort,collate,fromcsv --runs 3 --require-native
       - name: Exercise local file and database drivers
@@ -159,6 +163,8 @@ jobs:
           name: native-checks
           path: |
             differences.json
+            differences-threads.json
+            threads.json
             fuzz.json
             fuzz-xs.json
             drivers.json

@@ -300,7 +300,7 @@ pub fn help(doc: &str, command: &str) -> io::Result<()> {
     for line in section.lines() {
         writeln!(out, "{}", line.strip_prefix("    ").unwrap_or(line))?;
     }
-    Ok(())
+    out.write_all(crate::jobs::HELP.as_bytes())
 }
 
 pub fn io_error(error: Box<dyn std::error::Error + Send + Sync>) -> io::Error {

@@ -90,7 +90,9 @@ fn render(doc: &Value, width: usize) -> String {
 }
 pub fn show(cmd: &str) -> io::Result<bool> {
     if let Some(doc) = docs()?.iter().find(|d| d["name"] == cmd) {
-        writeln!(io::stdout().lock(), "{}", render(doc, 80))?;
+        let mut out = io::stdout().lock();
+        writeln!(out, "{}", render(doc, 80))?;
+        out.write_all(crate::jobs::HELP.as_bytes())?;
         return Ok(true);
     }
     Ok(false)

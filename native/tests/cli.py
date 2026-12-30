@@ -13,7 +13,8 @@ import tempfile
 ROOT=Path(__file__).resolve().parents[2]
 
 def rust_tests():
-    cargo=["cargo","test","--manifest-path",str(ROOT/"native/Cargo.toml"),"--release","--locked","--no-run","--message-format=json"]
+    # The unit tests of the binary, not an integration test such as tests/threads.rs.
+    cargo=["cargo","test","--bin","recs","--manifest-path",str(ROOT/"native/Cargo.toml"),"--release","--locked","--no-run","--message-format=json"]
     lines=subprocess.check_output(cargo,text=True).splitlines()
     return next(Path(o["executable"]) for o in map(json.loads,lines) if o.get("executable") and o.get("profile",{}).get("test"))
 
