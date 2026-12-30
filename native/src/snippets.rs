@@ -446,6 +446,11 @@ fn long_decimal(value: &Value) -> bool {
         // 1700000000123456 of an earlier stage.
         return value.wide_decimal();
     }
+    if !value.num().float().is_finite() {
+        // 1e400: a reply has no number for it, and Cpanel::JSON::XS
+        // prints null.
+        return true;
+    }
     let token = pair.2.as_deref().unwrap_or(&pair.1).as_bytes();
     let mantissa = token
         .iter()
@@ -537,10 +542,15 @@ fn retain_kept(source: &Row, target: &mut Row, paths: &[Value], changed: Option<
             continue;
         };
         // The worker's number is this one when both read the same.
-        if matches!(new.inner(), Value::Number(_) | Value::Literal(_))
-            && crate::value::decimal(old.num().float(), false)
-                == crate::value::decimal(new.num().float(), false)
-        {
+        let same = match new.inner() {
+            Value::Number(_) | Value::Literal(_) => {
+                crate::value::decimal(old.num().float(), false)
+                    == crate::value::decimal(new.num().float(), false)
+            }
+            Value::Null => !old.num().float().is_finite(),
+            _ => false,
+        };
+        if same {
             *new = old.clone();
         }
     }

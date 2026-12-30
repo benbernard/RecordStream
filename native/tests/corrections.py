@@ -9,7 +9,8 @@ an input for which Perl gives the right records, and `lines` their order.
 `expected_xs` is the result where Perl's JSON module is one of the XS ones:
 they print an object that JSON::PP prints as null, so the next stage of a
 chain is given other records. `only_xs` marks a case where Perl is right
-with JSON::PP and wrong with the others.
+with JSON::PP and wrong with the others. `jsonxs_as_pp` marks a case
+where JSON::XS, which the GitHub runner has, prints what JSON::PP does.
 """
 
 REPLAY = "review replay "
@@ -105,7 +106,9 @@ CORRECTIONS = {
     },
     REPLAY + "review nine chain names 1": {
         # With an XS JSON module the stage before prints the float 0 as 0.0.
+        # JSON::XS prints it as 0, as JSON::PP does.
         "only_xs": True,
+        "jsonxs_as_pp": True,
         "expected": (b"bytes   id   q     bytes_out\n"
                      b"-----   --   ---   ---------\n"
                      b"0.0     1    0.0            \n"
@@ -125,16 +128,19 @@ CORRECTIONS = {
     REPLAY + "review thirty five overloaded values 3": {
         "expected": (b'{"var_b":null}\n', "silent", 0),
         "expected_xs": (b'{"var_b":0}\n', "diagnostic", 0),
+        "jsonxs_as_pp": True,
         "reason": MISSING,
     },
     REPLAY + "review thirty five overloaded values 6": {
         "expected": (b' \n', "silent", 0),
         "expected_xs": (b' 0\n', "silent", 0),
+        "jsonxs_as_pp": True,
         "reason": MISSING,
     },
     REPLAY + "review thirty four live operands 4": {
         "expected": (b'{"m":null}\n', "silent", 0),
         "expected_xs": (b'{"m":-4.0}\n', "silent", 0),
+        "jsonxs_as_pp": True,
         "reason": MISSING,
     },
     # A nested group key the first record lacks. Perl is asked about the

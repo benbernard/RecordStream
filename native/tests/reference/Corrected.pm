@@ -42,8 +42,27 @@ sub exact {
 }
 
 # The scalars of each record as its line gave them.
-use Hash::Util::FieldHash ();
-Hash::Util::FieldHash::fieldhash(my %read);
+# They are kept by the address of the record, with a weak reference that
+# tells a record from a later one at the same address. Nothing is attached
+# to the record itself: JSON::XS does not sort the keys of a hash that
+# carries magic, as a field hash would give it.
+my %read;
+
+sub remember {
+    my ($record) = @_;
+    my $entry = $read{ Scalar::Util::refaddr($record) } = [$record, copy($record)];
+    Scalar::Util::weaken($entry->[0]);
+    return;
+}
+
+sub was {
+    my ($record) = @_;
+    my $address = Scalar::Util::refaddr($record) // return;
+    my $entry = $read{$address} // return;
+    return $entry->[1] if defined $entry->[0] && Scalar::Util::refaddr($entry->[0]) == $address;
+    delete $read{$address};
+    return;
+}
 
 sub copy {
     no warnings 'recursion';
@@ -177,7 +196,9 @@ INIT {
     require App::RecordStream::OutputStream;
     my $write_sub = \&App::RecordStream::OutputStream::hashref_string;
     *App::RecordStream::OutputStream::hashref_string = sub {
-        Corrected::unread(\$_[0], $read{ $_[0] }) if ref $_[0] && $read{ $_[0] };
+        if (my $was = Corrected::was($_[0])) {
+            Corrected::unread(\$_[0], $was);
+        }
         Corrected::exact($_[0]);
         return $write_sub->(@_);
     };
@@ -187,15 +208,14 @@ INIT {
     my $new_sub = \&App::RecordStream::Record::new;
     *App::RecordStream::Record::new = sub {
         my $record = $new_sub->(@_);
-        $read{$record} = Corrected::copy($record)
-            if caller eq 'App::RecordStream::Stream::Base';
+        Corrected::remember($record) if caller eq 'App::RecordStream::Stream::Base';
         return $record;
     };
     require App::RecordStream::InputStream;
     my $read_sub = \&App::RecordStream::InputStream::get_record;
     *App::RecordStream::InputStream::get_record = sub {
         my $record = $read_sub->(@_);
-        $read{$record} = Corrected::copy($record) if ref $record;
+        Corrected::remember($record) if ref $record;
         return $record;
     };
 

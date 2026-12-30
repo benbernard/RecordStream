@@ -58,7 +58,9 @@ show what each program produced.
   assignment does. `{{x}}` on a record without `x` is undefined and adds
   nothing, in a snippet, a key, a join or a sort. Perl added `"x":null`,
   and a nested read such as `{{a/b}}` created `a`. `has_key_spec` says
-  whether the field is there and creates nothing. A quoted number read
+  whether the field is there and creates nothing. `frommultire` flushes
+  the record it has as it is: Perl looked for the field of the matching
+  line first, and so flushed `{"x":null}`. A quoted number read
   as a number stays quoted, and a number read as text stays a number, in
   native expressions and in Perl snippets alike. A Perl older than 5.36
   cannot say how a value was made: there the type a field arrived with
@@ -103,7 +105,8 @@ show what each program produced.
   The report is the same at every `-j`.
 * **Exit status.** A command that could not read one of its inputs ends
   with status 1 after it has processed the others. This covers a
-  missing file, a directory, and an option the command does not have,
+  missing file, a directory, an address that `fromxml` or
+  `fromatomfeed` could not fetch, and an option the command does not have,
   such as `sort --revrse -k a file`: Perl takes the word for a file name,
   says `Can't open --revrse` and ends with 0. Native says the same, adds
   that an option must be one the command has, and ends with 1.

@@ -527,6 +527,14 @@ def main():
                         result="correction",
                         note="print the database records that matched",
                     )
+                elif diffs == ["output"] and cmd == "frommultire" and not ts:
+                    # Perl looks for the field before it flushes the record
+                    # it has, and looking added the field as null.
+                    assert old[1] == b'{"x":null}\n{"x":"ab"}\n' and new[1] == b'{}\n{"x":"ab"}\n', (old, new)
+                    item.update(
+                        result="correction",
+                        note="looking for a field adds nothing to the record that is flushed",
+                    )
                 elif diffs == ["output"] and ts and cmd == "fromps":
                     assert json.loads(old[1]) == {"pid": str(os.getpid())}
                     assert json.loads(new[1]) == {"pid": os.getpid()}

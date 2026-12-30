@@ -1066,6 +1066,9 @@ def correctness(tmp):
             ("leaves a long number beside one it changes", "{{w/#1}} += 1; {{q}} = \"{{m}}\"",
              '{"m":12345678901234567.5,"w":[1.50,0.30000000000000004]}',
              '{"m":12345678901234567.5,"q":"1.23456789012346e+16","w":[1.50,1.3]}'),
+            # No reply has a number for it, and Cpanel::JSON::XS says null.
+            ("leaves a number beyond a double and clears one", "{{a}} = undef; {{c}} = 5",
+             '{"a":1e400,"b":[-1e400],"c":1e999}', '{"a":null,"b":[-1e400],"c":5}'),
         ):
             expect(f"a Perl snippet {name}", ["xform", perl + snippet], data + "\n", want + "\n")
         expect("a Perl grep leaves a microsecond timestamp", ["grep", perl + "{{x}}"],

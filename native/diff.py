@@ -624,6 +624,17 @@ def ordered_tied_alias(case, data):
     return data
 
 
+def members_sorted(data):
+    # Each line of records with its members in one order and every number
+    # as its token, or None where a line is not JSON.
+    token = lambda text: {"\0number": text}
+    try:
+        return [json.dumps(json.loads(line, parse_float=token, parse_int=token, parse_constant=token),
+                           sort_keys=True) for line in data.decode().splitlines()]
+    except ValueError:
+        return None
+
+
 def same_numeric_records(left, right):
     # Tag numbers so Python cannot equate JSON true with 1 or false with 0.
     # Decimal also distinguishes adjacent integers outside binary64 precision.
@@ -721,7 +732,10 @@ def check(case, control=None):
     from tests.moments import generated_statistic
     from tests.corrections import CORRECTIONS
     correction = CORRECTIONS.get(case.name)
-    pure = os.environ.get("RECS_JSON_BACKEND") == "PP"
+    backend = os.environ.get("RECS_JSON_BACKEND")
+    # JSON::XS prints an object without TO_JSON as null and a float 0 as 0,
+    # as JSON::PP does and Cpanel::JSON::XS does not.
+    pure = backend == "PP" or (backend == "JSONXS" and bool(correction) and correction.get("jsonxs_as_pp", False))
     if correction and pure and correction.get("only_xs"):
         # With JSON::PP Perl has the right result itself.
         correction = None
@@ -853,6 +867,16 @@ def check(case, control=None):
         if ordered != perl[0]:
             expected = (ordered, *perl[1:])
             reason = "JSON::XS tied hash enumeration order in a chain"
+    if (case.group == "fuzz" and expected == perl and perl[0] != native[0]
+            and os.environ.get("RECS_JSON_BACKEND") == "JSONXS"
+            and case.args[0] == "chain" and "recs-annotate" in case.args
+            and members_sorted(perl[0]) == members_sorted(native[0]) is not None):
+        # annotate ties each record it is given, and JSON::XS prints a
+        # tied hash that is a member of a later record in the order Perl
+        # keeps it. Only the order of members may differ: every scalar is
+        # compared as it is written.
+        expected = (native[0], *perl[1:])
+        reason = "JSON::XS tied hash enumeration order in a chain"
     passed = expected[1:] == native[1:] and (expected[0] == native[0] or checked_moments)
     # For generated predicates and transforms, compare against the corrected
     # arithmetic oracle above, including each exact input and result value.
