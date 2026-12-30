@@ -372,7 +372,7 @@ pub fn parse(args: &[String]) -> Option<Operation> {
                     if v.is_null() {
                         eprintln!("Use of uninitialized value $l in numeric gt (>)");
                     }
-                    table[top + r][left + c] = crate::expr::cell(v).unwrap_or_default()
+                    table[top + r][left + c] = crate::expr::shown(v).unwrap_or_default()
                 }
             }
         }

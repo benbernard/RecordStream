@@ -60,7 +60,12 @@ show what each program produced.
   and a nested read such as `{{a/b}}` created `a`. `has_key_spec` says
   whether the field is there and creates nothing. A quoted number read
   as a number stays quoted, and a number read as text stays a number, in
-  native expressions and in Perl snippets alike. An aggregator that
+  native expressions and in Perl snippets alike. A Perl older than 5.36
+  cannot say how a value was made: there the type a field arrived with
+  holds while its value does, and a value the snippet stored and then
+  read both ways is a string, as Perl itself wrote it. A snippet that
+  uses a missing field as a container, `@{ {{x}} }`, creates it, which
+  is Perl's own doing. An aggregator that
   picks one of the values (`first`, `last`, `min`, `max`, `perc`,
   `percmap`, `array`, `uarray`) hands it back with its type and spelling:
   with an XS JSON module Perl made the largest of `"99.295"` and `3` a
@@ -70,14 +75,24 @@ show what each program produced.
   30-digit integer all come out as they went in, also when a snippet read
   them. Perl printed `1.5`, `1000`, `0` and `0.123456789012346`, and
   made the long integer a string or an approximation, by which JSON
-  module it had. A number a command computes is printed as Perl prints
-  it. See [what it costs](#cost-of-keeping-spelling).
+  module it had. A cell of `tocsv`, `totable`, `tohtml` or `toptable`
+  and a column of `todb` show the same spelling: Perl wrote
+  `1700000000.123456` to CSV as `1700000000.12346`. A number a command
+  computes is printed as Perl prints it, with 15 digits, and so is the
+  value of an expression, as in `eval '{{ts}}'`. A Perl snippet works
+  with Perl's own numbers, so a number it stores is a computed one, also
+  where it copies a field or rounds one to the same 15 digits; storing
+  the very same number back leaves the spelling. Inside a Perl snippet
+  an integer beyond 64 bits is a string of its digits.
+  See [what it costs](#cost-of-keeping-spelling).
 * **Number keys.** Numbers that are equal are one group in `collate`,
   one join key and one sort position however they are written, and the
   group shows the spelling it met first: `3000000000000000` and `3e15`
-  are one group. Whole numbers that differ are two, also beyond 15
-  digits: `1.712345678111220992e18` and `1.712345678111223040e18` are
-  counted apart. Perl grouped by the text of each value, so with an XS
+  are one group, and so are `1e20` and `100000000000000000000`. Whole
+  numbers that differ are two, also beyond 15 digits:
+  `1.712345678111220992e18` and `1.712345678111223040e18` are counted
+  apart. A float is the number its double holds, as it is in
+  arithmetic. Perl grouped by the text of each value, so with an XS
   JSON module the integer and the float were two groups, and whole
   floats that agree in their first 15 digits were one. A number with a
   fraction still groups by its first 15 digits, as Perl's does: `0.1 + 0.2`
@@ -104,7 +119,8 @@ show what each program produced.
   everywhere else, and is the field named `a/b` only where the record
   has nothing at that path. An array or a hash in a cell is written as
   JSON; Perl printed `HASH(0x55d0c8a3)`, and `toptable --records` puts
-  the value itself in its records. `totable -k a/b` no longer shares the
+  the value itself in its records. `totable` shows a field named `#0`,
+  which Perl refused as an index. `totable -k a/b` no longer shares the
   lookup of a field named `a-b`. `tohtml` shows a `0`: Perl printed
   `value || ''` and left the cell empty. `todb` stores an array or a
   hash as JSON as well.
@@ -249,8 +265,9 @@ saving. A chain now hands each stage what the stage before would print
 as much as reading their input from a pipe.
 
 Reading without changing costs more in a Perl snippet, where each reply
-is checked for a string that was read as a number, and a field the
-record lacks is created only when it is assigned. For
+is checked for a string that was read as a number, a field the
+record lacks is created only when it is assigned, and a number of more
+than 15 digits is checked for whether the snippet left it alone. For
 `xform 'my @p = split /,/, {{s}}; {{m}} = @p + {{a}}'` on 40,000 records
 that is 6% to 13% more CPU with JSON::PP alone, and 32% more where
 Cpanel::JSON::XS makes the rest of the exchange cheap (1.98 s to

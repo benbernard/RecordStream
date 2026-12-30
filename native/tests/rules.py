@@ -207,17 +207,9 @@ def respelled(case):
             return any(strings(member) for member in item.values())
         return isinstance(item, list) and any(strings(member) for member in item)
 
-    sources = [case.data]
-    for word in case.args:
-        if written(word):
-            return True
-        try:
-            path = Path(word)
-            if path.is_file() and path.stat().st_size < 1 << 20:
-                sources.append(path.read_bytes())
-        except (OSError, ValueError):
-            pass
-    for source in sources:
+    if any(written(word) for word in case.args):
+        return True
+    for source in _sources(case):
         for line in source.split(b"\n"):
             try:
                 record = json.loads(line, parse_float=token, parse_int=token,
@@ -229,6 +221,45 @@ def respelled(case):
     return False
 
 
+def _sources(case):
+    """The command line of a case, its input and the small files it names."""
+    sources = [case.data] + [word.encode("utf-8", "surrogateescape") for word in case.args]
+    for word in case.args:
+        try:
+            path = Path(word)
+            if path.is_file() and path.stat().st_size < 1 << 20:
+                sources.append(path.read_bytes())
+        except (OSError, ValueError):
+            pass
+    return sources
+
+
+def spelled_as_input(case, expected, native):
+    """Whether each number native writes otherwise than Perl is an input's.
+
+    Comparing by value allows a spelling Perl does not print. The only one
+    native may print is one the input wrote, so every number that native's
+    output has and the expected output has not must stand in the input as
+    it is, or be written as Perl writes a number it computed.
+    """
+    from collections import Counter
+
+    def tokens(blob):
+        return Counter(NUMBER.findall(blob.decode("utf-8", "replace")))
+
+    def computed(token):
+        # Perl's own form, or the number that form stands for: native
+        # holds 1.71234567811122e+18 as the whole number of fifteen digits.
+        digits = re.sub(r"[eE].*", "", token).replace(".", "").lstrip("-0").rstrip("0")
+        return _stable(token) or token == "%.15g" % float(token) or len(digits) <= 15
+
+    written = set()
+    for source in _sources(case):
+        written.update(tokens(source))
+    return all(token in written or computed(token)
+               for token in tokens(native) - tokens(expected))
+
+
 def numbers_as_values(output):
     """The output with every number written by its value.
 
@@ -236,7 +267,7 @@ def numbers_as_values(output):
     them, to fifteen digits. A string of nineteen or more digits is the long
     integer Perl could not hold, and counts as that number. In a line of
     text, as tocsv and totable print, the same is done to each number that
-    fifteen digits do not hold.
+    fifteen digits do not hold, and the width of a column is left out.
     """
     def value(text):
         number = float(text)
@@ -268,8 +299,15 @@ def numbers_as_values(output):
             except UnicodeDecodeError:
                 lines.append(line)
                 continue
-            lines.append(NUMBER.sub(
-                lambda token: token[0] if _stable(token[0]) else str(value(token[0])), text).encode())
+            # A whole number of sixteen digits or more is one Perl may
+            # print as a float: 1000000000000000.0 is 1e+15 to it.
+            text = NUMBER.sub(
+                lambda token: token[0] if _stable(token[0]) and len(token[0].lstrip("-")) < 16
+                else str(value(token[0])), text)
+            # A table is as wide as its longest cell, and 1.50 is longer
+            # than 1.5: the padding and the rules are compared as one each.
+            text = re.sub(r" ?\| ?", "|", re.sub(r"-{2,}", "-", re.sub(r" +", " ", text)))
+            lines.append(text.rstrip().encode())
             continue
         lines.append(_write(long(record)).encode())
     return b"\n".join(lines)

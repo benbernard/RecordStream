@@ -844,7 +844,10 @@ def check(case):
         if rules.respelled(case):
             # An untouched number keeps the spelling of the input. Every
             # value, type and byte besides must still be Perl's.
-            passed = rules.numbers_as_values(expected[0]) == rules.numbers_as_values(native[0])
+            # This cannot tell a number a Perl snippet left alone from one
+            # it rounded to the same 15 digits: tests/hunt.py checks those.
+            passed = (rules.numbers_as_values(expected[0]) == rules.numbers_as_values(native[0])
+                      and rules.spelled_as_input(case, expected[0], native[0]))
             if passed:
                 reason = "Numbers no command changed are printed as the input wrote them"
     if not passed:

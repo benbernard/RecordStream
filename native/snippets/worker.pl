@@ -457,7 +457,9 @@ my %bound;
 # scalar that changes is a string of digits that was read as a number.
 # That is found without looking at the scalar's flags, which costs more
 # than the rest of the reply. Before 5.36 the type is the one the scalar
-# arrived with.
+# arrived with while its value is the one it arrived with. A value the
+# snippet stored and then read both ways is a string there, as Perl
+# itself wrote it.
 my $created=defined(&builtin::created_as_number) && defined(&builtin::is_bool);
 my %numeric;
 sub arrived {
@@ -468,7 +470,7 @@ sub arrived {
         if (ref) {
             arrived($_,$seen);
         } elsif (defined && !(B::svref_2object(\$_)->FLAGS & B::SVp_POK())) {
-            $numeric{Scalar::Util::refaddr(\$_)}=1;
+            $numeric{Scalar::Util::refaddr(\$_)}=$_;
         }
     }
 }
@@ -517,11 +519,43 @@ sub settle {
         if (!$created) {
             # The result of a comparison has all three types.
             next if $flags & B::SVp_IOK() && $flags & B::SVp_NOK();
-            $number=$numeric{Scalar::Util::refaddr(\$_)};
+            # An assignment keeps the scalar and its address. The type
+            # it arrived with holds only while the value is the same.
+            # A changed value has the type Perl itself would write.
+            my $was=$numeric{Scalar::Util::refaddr(\$_)};
+            $number=defined($was) && "$was" eq "$_";
         }
         # An integer that was also read as a float is still the integer.
         $_=!$number ? "$_" : $flags & B::SVf_IOK() ? $_+0 : unpack('F',pack('F',$_));
     }
+}
+# The 17 digits of the number at a path, which give back the same
+# number, or nothing where the path ends in no scalar. The value is
+# copied before it is read, so the scalar in the record keeps its type.
+sub exact_at {
+    my ($node,$path)=@_;
+    for my $k (@$path) {
+        my $type=reftype($node) // return;
+        if ($type eq 'HASH') {
+            return unless exists $node->{$k};
+            $node=$node->{$k};
+        } elsif ($type eq 'ARRAY') {
+            return unless $k =~ /^\d+$/ && $k < @$node;
+            $node=$node->[$k];
+        } else {
+            return;
+        }
+    }
+    return if !defined($node) || ref($node);
+    no warnings;
+    return sprintf('%.17g',$node);
+}
+# Which of those numbers a record still holds, by their place in the list.
+sub kept_in {
+    my ($record,$paths,$exact)=@_;
+    return [grep {
+        defined($exact->[$_]) && (exact_at($record,$paths->[$_]) // '') eq $exact->[$_]
+    } 0..$#$paths];
 }
 sub slot {
     # Cached keys still dereference every parent on the current record.
@@ -1105,6 +1139,13 @@ while(1){
             $retained{$id}=$q->{r};
         }
     }
+    # A reply writes a number with 15 digits. Where those do not give the
+    # number back, the host cannot tell one the snippet left alone from
+    # one it rounded. It names those numbers and is told which are left.
+    my $exact;
+    if (my $named=$q->{exact_paths}) {
+        $exact=[map { exact_at($q->{r},$_) } @$named];
+    }
     my $r=$sdk ? RecsSDK->new($q->{r}) : App::RecordStream::Record->new($q->{r});
     # Pre/post hooks have no current input record in the original CLI.
     $r=undef if !$sdk && $mode eq 'xform' && $q->{phase} ne 'code';
@@ -1263,6 +1304,15 @@ while(1){
         # Looked up one at a time: a slice in a loop would add the keys.
         my $value=$reply->{$part};
         settle($value) if ref $value;
+    }
+    if ($exact) {
+        my $named=$q->{exact_paths};
+        for my $part (qw(r value output)) {
+            my $value=$reply->{$part};
+            my $type=reftype($value) // next;
+            $reply->{kept}{$part}=$type eq 'HASH' ? kept_in($value,$named,$exact)
+                : [map { (reftype($_) // '') eq 'HASH' ? kept_in($_,$named,$exact) : [] } @$value];
+        }
     }
     send_result($reply);
 }

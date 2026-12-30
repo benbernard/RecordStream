@@ -485,7 +485,7 @@ fn table(args: &[String], format: TableFormat) -> Option<Operation> {
                 } else if v.is_null() {
                     String::new()
                 } else {
-                    crate::expr::cell(v)?
+                    crate::expr::shown(v)?
                 };
                 writeln!(out, "    <td {td}>{text}</td>").ok()?;
             }

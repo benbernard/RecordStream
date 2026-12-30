@@ -498,7 +498,7 @@ impl Plan {
                         }
                         crate::delimited::csv_field(
                             out,
-                            &crate::expr::cell(row.get(k).unwrap_or(&Value::Null))?,
+                            &crate::expr::shown(row.get(k).unwrap_or(&Value::Null))?,
                             char::from(*sep),
                         );
                     }

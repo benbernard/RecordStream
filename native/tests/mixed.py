@@ -12,6 +12,7 @@ import statistics
 import subprocess as sp
 import sys
 import tempfile
+import types
 
 from arithmetic import restore_strings
 import rules
@@ -70,8 +71,11 @@ def main():
                 expected = re.sub(rb',"missing":null|"missing":null,', b"", expected)
             # A number no command changed is printed as the input wrote it,
             # where Perl prints its own 15 digits: compare those by value.
+            case = types.SimpleNamespace(
+                data=blob if isinstance(blob, bytes) else blob.encode(), args=[])
             output_ok = expected == n[0] or (
-                rules.numbers_as_values(expected) == rules.numbers_as_values(n[0]))
+                rules.numbers_as_values(expected) == rules.numbers_as_values(n[0])
+                and rules.spelled_as_input(case, expected, n[0]))
             if name == "collate" and not output_ok:
                 # max hands back the value its record has, quoted or not and
                 # as written. Perl with an XS JSON module makes it a number.

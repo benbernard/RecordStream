@@ -1009,6 +1009,25 @@ def correctness(tmp):
     out, _, _ = run(["tohtml", "--noheader"], '{"a":0,"b":"0","c":null,"d":""}\n')
     check("tohtml shows a 0 and leaves null empty",
           out.count("<td >0</td>") == 2 and out.count("<td ></td>") == 2, out)
+    spelled = '{"p":1.50,"ts":1700000000.123456}\n'
+    expect("tocsv writes a number as the input wrote it", ["tocsv"], spelled,
+           "p,ts\n1.50,1700000000.123456\n")
+    expect("totable shows a number as the input wrote it", ["totable"], spelled,
+           "p      ts               \n----   -----------------\n1.50   1700000000.123456\n")
+    out, _, _ = run(["tohtml", "--noheader"], spelled)
+    check("tohtml shows a number as the input wrote it",
+          "<td >1.50</td>" in out and "<td >1700000000.123456</td>" in out, out)
+    run(["todb", "--dbfile", str(table), "--table", "s"], spelled)
+    with sqlite3.connect(table) as db:
+        stored = db.execute("select p, ts from s").fetchall()
+    check("todb stores a number as the input wrote it",
+          stored == [("1.50", "1700000000.123456")], stored)
+    expect("whole numbers beyond 64 bits that are equal are one group",
+           ["collate", "-k", "k", "-a", "ct"],
+           '{"k":1e20}\n{"k":100000000000000000000}\n{"k":-9.3e18}\n{"k":-9300000000000000000}\n',
+           '{"ct":2,"k":1e20}\n{"ct":2,"k":-9.3e18}\n')
+    expect("totable shows a field named #0", ["totable"], '{"#0":1,"a":3}\n{"a":4}\n',
+           "#0   a\n--   -\n1    3\n     4\n")
     plain = '{"a":323.832765,"b":-0.0001,"c":123456789.123456,"d":0.123456789012345}\n'
     for args in (["grep", "{{a}} > 1"], ["sort", "-k", "a=n"],
                  ["chain", "recs-xform", "{{x}} = 1", "|", "recs-grep", "{{x}}"]):
@@ -1029,6 +1048,47 @@ def correctness(tmp):
         expect("a snippet reads a missing field without adding it, and assigns one",
                ["xform", 'my $none = {{a/b}}; {{c/d}} = 1 unless defined {{q}}; 1'], '{"k":1}\n',
                '{"c":{"d":1},"k":1}\n')
+        # A reply from Perl has 15 digits. A number they do not give back
+        # is restored only where the snippet left it alone.
+        perl = "my @worker = (1); "
+        for name, snippet, data, want in (
+            ("rounds a long number", "{{v}} = int({{v}} * 100 + 0.5) / 100",
+             '{"v":19.990000000000002}', '{"v":19.99}'),
+            ("rounds a timestamp and copies it",
+             "{{ts}} = sprintf('%.5f', {{ts}}) + 0; {{copy}} = {{ts}}",
+             '{"ts":1700000000.123456}', '{"copy":1700000000.12346,"ts":1700000000.12346}'),
+            ("sorts an array of numbers", "{{a}} = [sort { $a <=> $b } @{ {{a}} }]",
+             '{"a":[0.30000000000000004,0.3]}', '{"a":[0.3,0.3]}'),
+            ("leaves a microsecond timestamp", "1",
+             '{"ts":1700000000.000001,"x":1}', '{"ts":1700000000.000001,"x":1}'),
+            ("leaves a number just under one", "{{b}} = 2",
+             '{"a":0.9999999999999999}', '{"a":0.9999999999999999,"b":2}'),
+            ("leaves a long number beside one it changes", "{{w/#1}} += 1; {{q}} = \"{{m}}\"",
+             '{"m":12345678901234567.5,"w":[1.50,0.30000000000000004]}',
+             '{"m":12345678901234567.5,"q":"1.23456789012346e+16","w":[1.50,1.3]}'),
+        ):
+            expect(f"a Perl snippet {name}", ["xform", perl + snippet], data + "\n", want + "\n")
+        expect("a Perl grep leaves a microsecond timestamp", ["grep", perl + "{{x}}"],
+               '{"ts":1700000000.000001,"x":1}\n', '{"ts":1700000000.000001,"x":1}\n')
+        expect("a Perl snippet in a chain leaves a long number",
+               ["chain", "recs-xform", perl + "{{w}} = 1", "|", "recs-grep", perl + "{{v}} > 1"],
+               '{"v":19.990000000000002}\n', '{"v":19.990000000000002,"w":1}\n')
+        # Before Perl 5.36 nothing says how a scalar was made. The type a
+        # field arrived with holds while its value does.
+        (tmp / "Before536.pm").write_text(
+            "package Before536;\nBEGIN { no warnings; undef &builtin::created_as_number }\n1;\n")
+        old = dict(os.environ, PERL5OPT=f"-I{tmp} -MBefore536")
+        for name, snippet, data, want in (
+            ("a string stored in a number's field stays a string",
+             "{{a}} = '007'; {{b}} = 1 if {{a}} == 7", '{"a":5}', '{"a":"007","b":1}'),
+            ("a number read as text and a string read as a number keep their types",
+             'my $text = "{{a}}"; {{b}} = 1 if {{s}} == 7', '{"a":5,"s":"7"}',
+             '{"a":5,"b":1,"s":"7"}'),
+            ("a long number is left alone", "{{b}} = 1", '{"ts":1700000000.000001}',
+             '{"b":1,"ts":1700000000.000001}'),
+        ):
+            out, err, _ = run(["xform", perl + snippet], data + "\n", env=old)
+            check(f"before Perl 5.36 {name}", out == want + "\n", out + err)
     else:
         skipped("perl")
 

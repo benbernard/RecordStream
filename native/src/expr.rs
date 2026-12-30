@@ -1187,7 +1187,13 @@ fn written(name: &str) -> bool {
 /// `-k a/b` is b inside a. Only where the record has nothing there is it
 /// the field named a/b.
 pub fn column<'a>(row: &'a Row, name: &str) -> Option<&'a Value> {
-    if !name.contains('/') && !name.starts_with('@') {
+    // A field named #0 is that field, where the command took the name
+    // from the records.
+    let special = name.contains('/')
+        || name.starts_with('@')
+        || (name.starts_with('#')
+            && !crate::value::TYPESCRIPT.get().copied().unwrap_or_default());
+    if !special {
         return lookup(row, name);
     }
     let typed = written(name);
@@ -1216,6 +1222,18 @@ pub fn cell(v: &Value) -> Option<String> {
             String::from_utf8(text).ok()
         }
         _ => scalar(v),
+    }
+}
+
+/// The text of a cell that shows a value: a number no command changed
+/// is shown as the input wrote it, as it is in JSON. A key or a label
+/// is `cell`, where equal numbers must read the same.
+pub fn shown(v: &Value) -> Option<String> {
+    match v.inner() {
+        Value::Literal(pair) if !crate::value::TYPESCRIPT.get().copied().unwrap_or_default() => {
+            pair.2.as_deref().map(str::to_owned).or_else(|| scalar(v))
+        }
+        _ => cell(v),
     }
 }
 

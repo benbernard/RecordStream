@@ -289,7 +289,7 @@ impl Database {
                 let value = if crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
                     scalar(field)
                 } else {
-                    crate::expr::cell(field)
+                    crate::expr::shown(field)
                 }
                 .ok_or_else(|| io::Error::other("invalid field"))?;
                 Ok(if t.is_empty() {

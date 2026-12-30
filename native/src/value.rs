@@ -375,28 +375,27 @@ impl Value {
         }
     }
     /// The text a value has as a group key or a join key. Equal numbers
-    /// have one text however they are written: 3e15 is the key
-    /// 3000000000000000. Perl made a key of the text of each value, which
-    /// for a float of sixteen digits or more is 3e+15, so an integer and
-    /// a float of the same value fell into two groups with its XS JSON
-    /// modules and into one with JSON::PP.
+    /// have one text however they are written: 3e15 and 1e20 are the keys
+    /// 3000000000000000 and 100000000000000000000. Perl made a key of
+    /// the text of each value, which for a float of sixteen digits or
+    /// more is 3e+15, so an integer and a float of the same value fell
+    /// into two groups with its XS JSON modules and into one with JSON::PP.
     pub fn key_text(&self) -> String {
-        let number = match self {
-            Self::Number(n) => Some(*n),
-            Self::Literal(pair) if self.long_integer().is_none() => Some(pair.0),
-            _ => None,
-        };
-        match number {
+        if TYPESCRIPT.get().copied().unwrap_or_default() {
+            return self.text();
+        }
+        match self {
             // 3e18 is held as the integer it is, and printed as a float.
-            Some(Number::Int(i)) if !TYPESCRIPT.get().copied().unwrap_or_default() => {
-                i.to_string()
-            }
-            Some(Number::Float(x))
-                if x.fract() == 0.
-                    && (1e15..9.2e18).contains(&x.abs())
-                    && !TYPESCRIPT.get().copied().unwrap_or_default() =>
-            {
-                (x as i64).to_string()
+            Self::Number(Number::Int(i)) => i.to_string(),
+            Self::Literal(pair) if self.long_integer().is_none() => match pair.0 {
+                Number::Int(i) => i.to_string(),
+                // A float is the number its double holds, here and in
+                // arithmetic: 1e20 is 100000000000000000000 exactly.
+                Number::Float(x) if x.fract() == 0. && x.abs() >= 1e15 => format!("{x:.0}"),
+                _ => self.text(),
+            },
+            Self::Number(Number::Float(x)) if x.fract() == 0. && x.abs() >= 1e15 => {
+                format!("{x:.0}")
             }
             _ => self.text(),
         }
@@ -694,6 +693,13 @@ fn fifteen<'a>(x: f64, short: &'a mut [u8; 32], rounded: &'a mut String, shortes
         *rounded = format!("{x:.14e}");
         rounded
     }
+}
+#[test]
+fn whole_numbers_have_one_key() {
+    assert_eq!(Value::from(1e20).key_text(), "100000000000000000000");
+    assert_eq!(Value::from(-9.3e18).key_text(), "-9300000000000000000");
+    assert_eq!(Value::from(3e15).key_text(), "3000000000000000");
+    assert_eq!(Value::from(2.5).key_text(), "2.5");
 }
 #[test]
 fn shortest_digits_are_the_first_fifteen() {

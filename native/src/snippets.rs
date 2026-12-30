@@ -400,7 +400,7 @@ fn record_method(
 }
 // A codec can round a wide operand or lose a decimal flag before the
 // snippet even runs. Preserve original numbers when the returned value
-// equals that projection. Never retype a string or reinsert a deleted key.
+// is the same number. Never retype a string or reinsert a deleted key.
 fn retain_numbers(source: &Row, target: &mut Row) {
     fn restore(input: &Value, output: &mut Value) {
         match (input.inner(), output.inner_mut()) {
@@ -418,16 +418,8 @@ fn retain_numbers(source: &Row, target: &mut Row) {
                 Value::Literal(_) | Value::Number(Number::Float(_)),
                 Value::Number(_) | Value::Literal(_),
             ) => {
-                if input == output {
-                    return;
-                }
-                let n = input.num();
-                let m = output.num();
-                if n.cmp_numeric(m) == Some(std::cmp::Ordering::Equal)
-                    || (matches!(input, Value::Literal(_))
-                        && matches!(m, Number::Float(_))
-                        && crate::value::decimal(n.float(), false)
-                            == crate::value::decimal(m.float(), false))
+                if input != output
+                    && input.num().cmp_numeric(output.num()) == Some(std::cmp::Ordering::Equal)
                 {
                     *output = input.clone();
                 }
@@ -438,6 +430,115 @@ fn retain_numbers(source: &Row, target: &mut Row) {
     for (name, new) in target.iter_mut() {
         if let Some(old) = source.get(name) {
             restore(old, new)
+        }
+    }
+}
+
+/// Whether Perl's 15 digits may not give this number back: a decimal
+/// the input wrote with more digits than that, or a whole number of
+/// sixteen digits or more that Perl holds as a float.
+fn long_decimal(value: &Value) -> bool {
+    let Value::Literal(pair) = value else {
+        return false;
+    };
+    if !matches!(pair.0, Number::Float(_)) {
+        // A whole number that Perl holds as a float, such as the product
+        // 1700000000123456 of an earlier stage.
+        return value.wide_decimal();
+    }
+    let token = pair.2.as_deref().unwrap_or(&pair.1).as_bytes();
+    let mantissa = token
+        .iter()
+        .take_while(|c| !matches!(c, b'e' | b'E'))
+        .filter(|c| c.is_ascii_digit())
+        .skip_while(|c| **c == b'0');
+    mantissa.count() > 15
+}
+
+/// The places of the numbers in a record that a reply of 15 digits
+/// would not give back. The worker is asked which of them the snippet
+/// left as they were, because a number it rounded reads the same.
+fn exact_paths(row: &Row) -> Vec<Value> {
+    fn visit(value: &Value, path: &mut Vec<Value>, paths: &mut Vec<Value>) {
+        match value.inner() {
+            Value::Object(map) | Value::Record(map) => {
+                for (key, child) in map {
+                    path.push(key.clone().into());
+                    visit(child, path, paths);
+                    path.pop();
+                }
+            }
+            Value::Array(list) => {
+                for (index, child) in list.iter().enumerate() {
+                    path.push(index.into());
+                    visit(child, path, paths);
+                    path.pop();
+                }
+            }
+            leaf if long_decimal(leaf) => paths.push(Value::Array(path.clone())),
+            _ => (),
+        }
+    }
+    let mut paths = vec![];
+    let mut path = vec![];
+    for (key, child) in row {
+        if matches!(child, Value::Null | Value::Bool(_) | Value::String(_) | Value::Number(_)) {
+            continue;
+        }
+        path.push(key.clone().into());
+        visit(child, &mut path, &mut paths);
+        path.pop();
+    }
+    paths
+}
+
+/// Give the numbers the worker reports as left alone their input form.
+fn retain_kept(source: &Row, target: &mut Row, paths: &[Value], kept: &Value) {
+    fn at<'a>(mut value: &'a Value, path: &[Value]) -> Option<&'a Value> {
+        for part in path {
+            value = match (value.inner(), part) {
+                (Value::Object(map) | Value::Record(map), Value::String(key)) => map.get(key)?,
+                (Value::Array(list), part) => list.get(part.text().parse::<usize>().ok()?)?,
+                _ => return None,
+            };
+        }
+        Some(value)
+    }
+    fn at_mut<'a>(mut value: &'a mut Value, path: &[Value]) -> Option<&'a mut Value> {
+        for part in path {
+            value = match (value.inner_mut(), part) {
+                (Value::Object(map) | Value::Record(map), Value::String(key)) => {
+                    map.get_mut(key)?
+                }
+                (Value::Array(list), part) => list.get_mut(part.text().parse::<usize>().ok()?)?,
+                _ => return None,
+            };
+        }
+        Some(value)
+    }
+    let Some(kept) = kept.as_array() else {
+        return;
+    };
+    for index in kept {
+        let Some(Value::Array(path)) = index.text().parse::<usize>().ok().and_then(|i| paths.get(i))
+        else {
+            continue;
+        };
+        let Some((Value::String(name), rest)) = path.split_first() else {
+            continue;
+        };
+        let (Some(old), Some(new)) = (source.get(name), target.get_mut(name)) else {
+            continue;
+        };
+        let (Some(old), Some(new)) = (at(old, rest), at_mut(new, rest)) else {
+            continue;
+        };
+        // The worker's number is this one when both read the same.
+        if matches!(new.inner(), Value::Number(_) | Value::Literal(_))
+            && crate::value::decimal(old.num().float(), false)
+                == crate::value::decimal(new.num().float(), false)
+        {
+            *new = old.clone();
         }
     }
 }
@@ -983,6 +1084,12 @@ impl Worker {
                 context.insert("chain_keys".into(), bindings.into());
             }
         }
+        if matches!(self.language, Language::Perl | Language::PerlSdk) {
+            let named = exact_paths(row);
+            if !named.is_empty() {
+                context.insert("exact_paths".into(), Value::Array(named));
+            }
+        }
         context.insert("phase".into(), phase.into());
         let mut record = Value::Object(row.clone());
         if let Some(id) = context
@@ -1011,17 +1118,35 @@ impl Worker {
             }
         }
         if matches!(self.language, Language::Perl | Language::PerlSdk) {
+            let kept = match reply.remove("kept") {
+                Some(Value::Object(kept)) => Some((exact_paths(row), kept)),
+                _ => None,
+            };
+            let kept = |key: &str| {
+                kept.as_ref()
+                    .and_then(|(paths, kept)| Some((paths.as_slice(), kept.get(key)?)))
+            };
             for key in ["r", "value"] {
                 if let Some(new) = reply.get_mut(key).and_then(Value::as_object_mut) {
-                    retain_numbers(row, new)
+                    retain_numbers(row, new);
+                    if let Some((paths, kept)) = kept(key) {
+                        retain_kept(row, new, paths, kept)
+                    }
                 }
             }
             // A record the snippet pushed is most often the one it was
             // given, or a copy of it.
             for key in ["value", "output"] {
                 if let Some(Value::Array(items)) = reply.get_mut(key) {
-                    for new in items.iter_mut().filter_map(Value::as_object_mut) {
-                        retain_numbers(row, new)
+                    let each = kept(key).and_then(|(paths, kept)| Some((paths, kept.as_array()?)));
+                    for (i, new) in items.iter_mut().enumerate() {
+                        let Some(new) = new.as_object_mut() else {
+                            continue;
+                        };
+                        retain_numbers(row, new);
+                        if let Some((paths, kept)) = each.and_then(|(p, k)| Some((p, k.get(i)?))) {
+                            retain_kept(row, new, paths, kept)
+                        }
                     }
                 }
             }
@@ -1057,6 +1182,12 @@ impl Worker {
                 ("filename".into(), name.clone().into()),
                 ("r".into(), record.clone().into()),
             ]);
+            if perl {
+                let named = exact_paths(record);
+                if !named.is_empty() {
+                    q.insert("exact_paths".into(), Value::Array(named));
+                }
+            }
             if transform && self.language != Language::Perl {
                 q.insert("before".into(), Value::Array(vec![]));
                 q.insert("after".into(), Value::Array(vec![]));

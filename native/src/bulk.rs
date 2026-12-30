@@ -1,7 +1,7 @@
 //! Operators which need the end of the stream before they can emit output.
 use crate::value::Value;
 use crate::{
-    expr::{scalar, Row},
+    expr::Row,
     stream::decode,
 };
 use std::{
@@ -52,7 +52,8 @@ fn table_text(row: &Row, key: &str) -> io::Result<String> {
             v.write(&mut text)?;
             String::from_utf8(text).map_err(io::Error::other)
         }
-        _ => Ok(scalar(v).unwrap()),
+        // A number no command changed is shown as the input wrote it.
+        _ => Ok(crate::expr::shown(v).unwrap_or_default()),
     }
 }
 
@@ -84,7 +85,10 @@ impl Table {
             }
             crate::groups::annotation_keys(row, &mut new_names, id);
             for name in new_names {
-                crate::groups::check_index(&name, row)?;
+                // A field named #0 is a column like any other.
+                if !row.contains_key(&name) {
+                    crate::groups::check_index(&name, row)?;
+                }
                 if !self.names.contains(&name) {
                     self.names.push(name.clone());
                     self.widths.push(0)

@@ -23,6 +23,8 @@ MISSING = ("A record without the field, or with null there, is not a sample of 0
            "the average or variance of none is null. Perl counts it as 0 and warns")
 NO_RECORD = ("A join operation has no record of its own, so a field read from one is null. "
              "Perl gives null or dies, by whether the name is also a join key")
+SHOWN = ("A table shows a number no command changed as its input wrote it; "
+         "Perl showed its own 15 digits, or a whole number its double held")
 EQUAL = ("Numbers that are equal are one group however they are written, and numbers that "
          "differ are two. Perl groups by the text of each value, which is 3e+15 for a float "
          "and 15 digits of any float")
@@ -92,6 +94,15 @@ CORRECTIONS = {
         "only_xs": True,
         "reason": EQUAL,
     } for order, first in enumerate((b"3000000000000000", b"3e15")) for i in range(4)},
+    REPLAY + "review fifty nanoseconds 7": {
+        "expected": (b"ns                     s                \n"
+                     b"--------------------   -----------------\n"
+                     b"1.71234567811122e+18   1712345678.111221\n"
+                     b"1.71234567811122e+18   1712345678.111223\n"
+                     b"1.71234567811122e+18   1712345678.111218\n"
+                     b"1.7123456995e+18       1712345699.5     \n", "silent", 0),
+        "reason": SHOWN,
+    },
     REPLAY + "review fifty literal nanoseconds count": {
         "expected": (b'{"dct_v":4}\n', "silent", 0),
         "reason": EQUAL,

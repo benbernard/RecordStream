@@ -473,7 +473,7 @@ fn output(args: &[String]) -> Option<Operation> {
             }
             csv_field(
                 out,
-                &crate::expr::cell(
+                &crate::expr::shown(
                     if inferred {
                         row.get(k)
                     } else {
