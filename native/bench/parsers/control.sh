@@ -8,7 +8,7 @@ mkdir -p "$dest"
 tmp=$(mktemp -d)
 trap 'rm -r -- "$tmp"' EXIT
 git archive "$base" native src/snippets package.json docs/native | tar -xf - -C "$tmp"
-# Use the benchmark's dev-dependencies, lock and timer, leaving the
+# Use the benchmark's manifest, lock and timer, leaving the
 # control's entire native/src tree intact.
 mkdir -p "$tmp/native/examples" "$tmp/native/bench/parsers"
 cp native/Cargo.{toml,lock} "$tmp/native/"
@@ -20,15 +20,15 @@ args=(--locked --release --manifest-path "$tmp/native/Cargo.toml" --target-dir "
 # sharing the final crate's fingerprint. Dependencies can be shared.
 cargo rustc "${args[@]}" --bin recs -- --cfg json_control
 cp "$target/release/recs" "$dest/"
-cargo rustc "${args[@]}" --example parse -- --cfg json_control
+cargo rustc "${args[@]}" --example parse --features rustix/time -- --cfg json_control
 cp "$target/release/examples/parse" "$dest/"
 if [[ ${CALLGRIND:-0} == 1 ]]; then
-    cargo rustc "${args[@]}" --example parse --features rustix/use-libc -- --cfg json_control
+    cargo rustc "${args[@]}" --example parse --features rustix/time,rustix/use-libc -- --cfg json_control
     cp "$target/release/examples/parse" "$dest/parse-ir"
 fi
 git rev-parse "$base" > "$dest/base"
 # Build separately, as for the control. A combined build would also
 # enable the example's rustix/time feature on the CLI.
 current=(--locked --release --manifest-path native/Cargo.toml --target-dir "$target")
-cargo build "${current[@]}" --example parse
+cargo build "${current[@]}" --example parse --features rustix/time
 cargo build "${current[@]}" --bin recs

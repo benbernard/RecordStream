@@ -346,6 +346,13 @@ python3 native/bench/json_stream.py --cpu 3 --before .cache/json-before \
 CLI and parser from `010e83abbba7c608435f0a09c1bf4bc4b1d141a2`. Both
 versions use the same lockfile and process CPU timer. The script uses the
 release profile for both and restores the current executables at the end.
+It enables `rustix/time` only for the `parse` example. A development
+dependency on that clock also enabled it on the CLI during integration
+tests. On the first Linux ARM64 CI run, Cargo relinked the CLI on the
+Ubuntu 24.04 runner and the result required glibc 2.39. Both Linux jobs
+now check that the original Ubuntu 22.04 executable keeps its SHA-256
+digest through testing and still runs with glibc 2.35 before packaging.
+
 The separate C++ and Rust references are optional. Omit `build.sh` and
 the reference cases when comparing just the two native builds.
 
@@ -370,12 +377,15 @@ whole stream. Other commands always use one process per trial.
 <summary>Release binaries used on both hosts</summary>
 
 Both hosts used copies of the same Linux x86-64 binaries. The parser
-and CLI came from `5bb1b93e`. The companion's `native` directory has Git
-tree ID `7e5a44df61167c48b9334eddb1741ad0f049b89f`. Check that ID with
-`git rev-parse origin/recs-json-2x-handoff:native` after fetching both
-branches. The SHA-256 digests below identify the builds used for timing.
-Build paths, toolchains and embedded version strings can affect the
-digest of a rebuild.
+and CLI came from `5bb1b93e`. The timed companion had Git tree ID
+`7e5a44df61167c48b9334eddb1741ad0f049b89f` under `native`. Isolating
+the benchmark clock changed only its Cargo manifest and control script
+in that directory. The updated tree ID is `95995b16a4ea0aa8ff7c19b38ad2046f052be0d7`.
+Check it with `git rev-parse origin/recs-json-2x-handoff:native` after
+fetching both branches. After the clock change I checked all five
+executables against the timed copies on enterprise. Each was byte
+identical. Other build paths, toolchains or embedded version strings
+can change the digest.
 
 | Executable | SHA-256 |
 | --- | --- |
@@ -1066,20 +1076,25 @@ native timing run.
 ```sh
 CALLGRIND=1 bash native/bench/parsers/control.sh .cache/json-before
 cargo build --locked --release --manifest-path native/Cargo.toml \
-  --features rustix/use-libc --example parse
+  --features rustix/time,rustix/use-libc --example parse
 cp native/target/release/examples/parse .cache/parse-ir
 python3 native/bench/json_instructions.py --cpu 3 --runs 3 \
   --shapes "flat,wide,deep,strings,numbers,long,log,mixed,unique,$extra" \
   --before .cache/json-before/parse-ir --current .cache/parse-ir \
   --keep .cache/profiles > instructions.csv
 callgrind_annotate --auto=no .cache/profiles/unique-current
-cargo build --locked --release --manifest-path native/Cargo.toml --example parse
+cargo build --locked --release --manifest-path native/Cargo.toml \
+  --features rustix/time --example parse
 cargo build --locked --release --manifest-path native/Cargo.toml --bin recs
 ```
 
 On enterprise, hardware performance counters were restricted
 (`perf_event_paranoid=4`). Callgrind 3.26.0 produced identical counts
-for each of the three repetitions of every cell. The [samples](results/json-instructions.csv)
+for each of the three repetitions of every cell. In a separate check,
+running the same executable under a shorter path moved the unique
+count from 38,296,831 to 38,296,765. All 66 instructions of difference
+were in libc. Both counts give 1,447.51 instructions per row.
+The [samples](results/json-instructions.csv)
 include the actual input sizes. The long-line sample spans only two
 records, with a warm layout.
 
@@ -1275,10 +1290,10 @@ fixture test is ignored in a normal Cargo invocation.
 export RECS_JSON_TEST_SUITE=/path/to/JSONTestSuite/test_parsing
 for backend in PP XS JSONXS; do
   RECS_JSON_BACKEND=$backend cargo test --locked --release --manifest-path native/Cargo.toml \
-    --example parse -- --include-ignored
+    --features rustix/time --example parse -- --include-ignored
 done
 RECS_JSON_BACKEND=PP cargo test --locked --release --manifest-path native/Cargo.toml \
-  --features scalar-json --example parse -- --include-ignored
+  --features scalar-json,rustix/time --example parse -- --include-ignored
 ```
 
 To run the isolated scanner with AddressSanitizer, use a Rust toolchain
