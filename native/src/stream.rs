@@ -546,8 +546,15 @@ impl Plan {
         json(out, &row)
     }
 
-    fn chunk<'a>(&self, data: &'a [u8], cache: &mut crate::flat::Cache) -> Chunk<'a> {
-        self.chunk_into(data, cache, Vec::with_capacity(data.len()), false)
+    // A complete line-aligned chunk may run on any worker, in any order.
+    // Only the serial reader keeps predictions across calls.
+    fn chunk<'a>(&self, data: &'a [u8]) -> Chunk<'a> {
+        self.chunk_into(
+            data,
+            &mut crate::flat::Cache::default(),
+            Vec::with_capacity(data.len()),
+            false,
+        )
     }
 
     fn chunk_into<'a>(
@@ -617,7 +624,7 @@ impl Plan {
 
     /// One piece on a worker thread. Nothing here may print or keep state.
     fn work(&self, data: &[u8], piece: &mut Piece) {
-        let chunk = self.chunk(data, &mut crate::flat::Cache::default());
+        let chunk = self.chunk(data);
         piece.failure = chunk.failure.map(|(line, error)| {
             (
                 line.as_ptr() as usize - data.as_ptr() as usize,

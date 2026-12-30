@@ -9,7 +9,8 @@ command interface. No switch is needed.
 ## Measurement environment
 
 The native comparison starts at `627e3dd0981b7b2f3ae22d571b51cad6c82e8d12`,
-the integrated CLI and Explorer on `fast-recs`. The runs used enterprise,
+the integrated CLI and Explorer on `fast-recs`. Its tree is identical to
+the merge into `master` at `32569b2a`. The runs used enterprise,
 a shared Intel Core i5-9500 with six physical
 cores, AVX2, 9 MiB L3 and 30 GiB memory. It ran Ubuntu 26.04.1 LTS,
 Linux 7.0.0-48, the powersave governor, Rust 1.101.0, GCC 15.2 and Python
@@ -211,8 +212,11 @@ whole stream. Other commands always use one process per trial.
 Use one `flat::Cache::default()` per serial reader or parallel task.
 `flat::Cache`, the borrowed JSON record and `flat::Flat` are `Send + Sync`.
 There is no global prediction state. A task can start cold at any line
-boundary or reuse its cache across chunks. The existing file and pipe
-paths use Rayon's `map_init` with an indexed, ordered collection.
+boundary or reuse its cache across chunks. The stream plan retains the
+one-argument `chunk(data)` entry point. It starts a fresh cache for each
+independent piece and returns owned bytes plus an optional input failure.
+The parallel paths use Rayon's indexed, ordered collection. The serial
+path calls `chunk_into` to keep a cache and recycle its output buffer.
 
 * Feed `cache.parse(line, fast)` a complete public record without the
   trailing LF. On a hit, use `record.get(name)`, `record.eval(expr)` or
