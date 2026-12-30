@@ -1,7 +1,6 @@
 //! Stable external sort. Sequence numbers break ties across runs, including
 //! when -r reverses Perl's final (already stable) sequence.
 use crate::expr::{key, lookup, path_mut, scalar, Row};
-use rayon::prelude::*;
 use std::{
     cmp::Ordering,
     collections::BinaryHeap,
@@ -328,12 +327,9 @@ impl Sort {
                 ord
             }
         };
-        if self.records.len() < 16384 || crate::jobs::serial() {
-            self.records.sort_unstable_by(cmp);
-        } else {
-            crate::jobs::pool();
-            self.records.par_sort_unstable_by(cmp);
-        }
+        // On this thread: the pool's workers are still parsing, and the
+        // thread limit counts them.
+        self.records.sort_unstable_by(cmp);
     }
 
     fn spill(&mut self) -> io::Result<()> {

@@ -60,6 +60,24 @@ impl Chunk<'_> {
 struct Piece {
     bytes: Vec<u8>,
     failure: Option<(usize, usize, Option<&'static str>)>,
+    /// Physical lines in the piece, counted for delimited input only.
+    lines: u64,
+}
+
+/// What the reader has done so far, whichever thread did the work.
+#[derive(Default)]
+struct Progress {
+    /// Some output has been written.
+    emitted: bool,
+    /// The tocsv header has been written. It is written once.
+    header: bool,
+    /// Physical lines consumed from delimited input. The stateful scanner
+    /// continues the count, so its messages name the line in the input.
+    lines: u64,
+}
+
+fn lines(data: &[u8]) -> u64 {
+    memchr::memchr_iter(10, data).count() as u64 + u64::from(data.last().is_some_and(|b| *b != 10))
 }
 
 /// A pipe is handed to the pool after this many bytes, a regular file
@@ -483,9 +501,9 @@ impl Plan {
         !matches!(self.actions[0], Action::Array)
     }
 
-    fn header(&self, out: &mut impl Write, emitted: bool) -> io::Result<()> {
+    fn header(&self, out: &mut impl Write, progress: &mut Progress) -> io::Result<()> {
         if let Action::Csv(keys, sep, true) = &self.actions[0] {
-            if !emitted {
+            if !std::mem::replace(&mut progress.header, true) {
                 let mut header = Vec::new();
                 for (i, name) in keys.iter().enumerate() {
                     if i != 0 {
@@ -511,6 +529,11 @@ impl Plan {
             )
         });
         piece.bytes = chunk.bytes;
+        piece.lines = if matches!(self.actions[0], Action::Input { .. }) {
+            lines(data)
+        } else {
+            0
+        };
     }
 
     /// One finished piece on the coordinator, in input order.
@@ -519,14 +542,15 @@ impl Plan {
         piece: &mut Piece,
         data: &[u8],
         out: &mut impl Write,
-        emitted: &mut bool,
+        progress: &mut Progress,
     ) -> io::Result<Verdict> {
         if piece.failure.is_some() && matches!(self.actions[0], Action::Input { .. }) {
             // Quoted CSV can cross a physical line boundary. The
             // stateful scanner takes over from the start of this piece.
             return Ok(Verdict::Handback);
         }
-        self.header(out, *emitted)?;
+        self.header(out, progress)?;
+        progress.lines += piece.lines;
         let chunk = Chunk {
             bytes: std::mem::take(&mut piece.bytes),
             failure: piece
@@ -534,7 +558,7 @@ impl Plan {
                 .take()
                 .map(|(start, len, error)| (&data[start..start + len], error)),
         };
-        Ok(match chunk.emit(out, emitted, self.fast)? {
+        Ok(match chunk.emit(out, &mut progress.emitted, self.fast)? {
             Some(status) => Verdict::Stop(status),
             None => Verdict::Next,
         })
@@ -550,7 +574,7 @@ impl Plan {
         &self,
         f: &mut File,
         out: &mut impl Write,
-        emitted: &mut bool,
+        progress: &mut Progress,
     ) -> io::Result<(bool, Option<i32>)> {
         use std::io::{Seek, SeekFrom};
         if !self.pooled() || !parallel::POSITIONAL {
@@ -590,9 +614,9 @@ impl Plan {
         }
         let file: &File = f;
         let out = std::cell::RefCell::new(out);
-        let emitted = std::cell::RefCell::new(emitted);
+        let progress = std::cell::RefCell::new(progress);
         let sink = |piece: &mut Piece, data: &[u8]| {
-            self.emit_piece(piece, data, &mut *out.borrow_mut(), &mut **emitted.borrow_mut())
+            self.emit_piece(piece, data, &mut *out.borrow_mut(), &mut progress.borrow_mut())
         };
         let ended = parallel::scope(
             crate::jobs::threads(),
@@ -635,10 +659,10 @@ impl Plan {
         source: &mut impl Read,
         ready: &dyn Fn() -> Option<bool>,
         out: &mut impl Write,
-        emitted: &mut bool,
+        progress: &mut Progress,
     ) -> io::Result<parallel::Ended> {
         let out = std::cell::RefCell::new(out);
-        let emitted = std::cell::RefCell::new(emitted);
+        let progress = std::cell::RefCell::new(progress);
         parallel::scope(
             crate::jobs::threads(),
             None,
@@ -656,7 +680,7 @@ impl Plan {
                             piece,
                             data,
                             &mut *out.borrow_mut(),
-                            &mut **emitted.borrow_mut(),
+                            &mut progress.borrow_mut(),
                         )
                     },
                     // Nothing is in flight and the input may wait.
@@ -668,7 +692,7 @@ impl Plan {
 
     pub fn run(&self, args: &[String], out: &mut impl Write) -> io::Result<i32> {
         let _source = crate::json::named_input(self.file.is_some());
-        let mut emitted = false;
+        let mut progress = Progress::default();
         // A chain returns its final operation's status. An earlier grep
         // that drops every row leaves a final xform successful.
         let filter_status = matches!(self.actions.last(), Some(Action::Grep(..)));
@@ -680,7 +704,7 @@ impl Plan {
             } else {
                 File::from(io::stdin().as_fd().try_clone_to_owned()?)
             };
-            let (checked, status) = self.parallel_file(&mut f, out, &mut emitted)?;
+            let (checked, status) = self.parallel_file(&mut f, out, &mut progress)?;
             if let Some(status) = status {
                 return Ok(status);
             }
@@ -694,7 +718,7 @@ impl Plan {
             Box<dyn Fn() -> Option<bool>>,
         ) = if let Some(name) = &self.file {
             let mut f = File::open(name)?;
-            let (checked, status) = self.parallel_file(&mut f, out, &mut emitted)?;
+            let (checked, status) = self.parallel_file(&mut f, out, &mut progress)?;
             if let Some(status) = status {
                 return Ok(status);
             }
@@ -732,7 +756,7 @@ impl Plan {
                 let carry = reader.buffer().to_vec();
                 reader.consume(carry.len());
                 let (_, source) = reader.get_mut().get_mut();
-                let ended = self.parallel_stream(carry, source, &ready, out, &mut emitted)?;
+                let ended = self.parallel_stream(carry, source, &ready, out, &mut progress)?;
                 if let Some(status) = ended.status {
                     return Ok(status);
                 }
@@ -782,24 +806,29 @@ impl Plan {
                     if consumed != 0 {
                         extra.clear();
                     }
-                    return crate::ordered::resume(
+                    return crate::ordered::resume_from(
                         op,
                         opts,
                         out,
                         io::Cursor::new(extra).chain(reader),
+                        "NONE",
+                        progress.lines,
                     );
                 }
             }
-            self.header(out, emitted)?;
+            self.header(out, &mut progress)?;
+            if matches!(self.actions[0], Action::Input { .. }) {
+                progress.lines += lines(block);
+            }
             for chunk in result {
-                if let Some(status) = chunk.emit(out, &mut emitted, self.fast)? {
+                if let Some(status) = chunk.emit(out, &mut progress.emitted, self.fast)? {
                     return Ok(status);
                 }
             }
             reader.consume(consumed);
             seen += consumed.max(block_len) as u64;
         }
-        Ok(i32::from(!emitted && filter_status))
+        Ok(i32::from(!progress.emitted && filter_status))
     }
 }
 

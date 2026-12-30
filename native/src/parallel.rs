@@ -587,7 +587,13 @@ impl<T: Default + Send> Engine<'_, '_, T> {
         // caller's carry, which can hold complete lines.
         let mut pending = carry;
         let mut filled = pending.len();
+        // The first `scanned` bytes of `pending` hold no line feed. A
+        // record longer than a piece is searched once, not once per read.
+        let mut scanned = 0;
         let mut eof = false;
+        // A failed read ends the input. Everything complete before it is
+        // still processed and emitted, as one thread would have done.
+        let mut failure: Option<io::Error> = None;
         loop {
             while let Some(mut done) = self.in_order() {
                 match self.sunk(&mut done, &mut sink)? {
@@ -607,8 +613,12 @@ impl<T: Default + Send> Engine<'_, '_, T> {
             }
             if !eof && self.outstanding() < self.window {
                 // Complete lines carried over from the caller go first.
-                let mut cut = memchr::memrchr(10, &pending[..filled]).map(|end| end + 1);
+                let last = |pending: &[u8], from: usize, to: usize| {
+                    memchr::memrchr(10, &pending[from..to]).map(|end| from + end + 1)
+                };
+                let mut cut = last(&pending, scanned, filled);
                 if cut.is_none() {
+                    scanned = filled;
                     let available = ready().unwrap_or(false);
                     if !available && self.outstanding() > 0 {
                         // Reading now could wait while results are due.
@@ -622,7 +632,9 @@ impl<T: Default + Send> Engine<'_, '_, T> {
                     // are waiting. A fast producer fills whole pieces. A
                     // slow one gets each line processed as it arrives.
                     loop {
-                        let limit = piece.max(filled + 64 * 1024);
+                        // Steps grow with a long record, so reading one
+                        // costs time in proportion to its length.
+                        let limit = piece.max(filled + (64 * 1024).max(filled / 2));
                         if pending.len() < limit {
                             pending.resize(limit, 0);
                         }
@@ -637,8 +649,8 @@ impl<T: Default + Send> Engine<'_, '_, T> {
                         let n = match n {
                             Ok(n) => n,
                             Err(e) => {
-                                self.unwind(None, false)?;
-                                return Err(e);
+                                failure = Some(e);
+                                0
                             }
                         };
                         filled += n;
@@ -650,11 +662,16 @@ impl<T: Default + Send> Engine<'_, '_, T> {
                             break;
                         }
                     }
-                    cut = if eof {
+                    // The end of the input ends the last record. After a
+                    // failed read an unfinished record is not one.
+                    cut = if eof && failure.is_none() {
                         Some(filled)
                     } else {
-                        memchr::memrchr(10, &pending[..filled]).map(|end| end + 1)
+                        last(&pending, scanned, filled)
                     };
+                    if cut.is_none() {
+                        scanned = filled;
+                    }
                 }
                 if let Some(cut) = cut.filter(|&cut| cut > 0) {
                     // The partial record after the cut starts the next piece.
@@ -666,6 +683,7 @@ impl<T: Default + Send> Engine<'_, '_, T> {
                     next[..tail].copy_from_slice(&pending[cut..filled]);
                     let data = std::mem::replace(&mut pending, next);
                     filled = tail;
+                    scanned = tail;
                     self.shared.push(Task::Data {
                         seq: self.next,
                         data,
@@ -676,7 +694,10 @@ impl<T: Default + Send> Engine<'_, '_, T> {
                 continue;
             }
             if self.outstanding() == 0 {
-                return Ok(ended);
+                return match failure {
+                    Some(error) => Err(error),
+                    None => Ok(ended),
+                };
             }
             self.receive()?;
         }
@@ -845,6 +866,76 @@ mod tests {
                 assert_eq!(idles, 0, "a ready input never idles");
             }
         }
+    }
+
+    /// Gives its bytes, then fails every read.
+    struct Broken<'a>(&'a [u8]);
+    impl Read for Broken<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if self.0.is_empty() {
+                return Err(io::Error::other("the device failed"));
+            }
+            let n = buf.len().min(self.0.len()).min(4000);
+            buf[..n].copy_from_slice(&self.0[..n]);
+            self.0 = &self.0[n..];
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn a_failed_read_still_emits_every_complete_line_before_it() {
+        // The input ends in the middle of a record when the read fails.
+        let mut data = lines(5_000);
+        data.extend_from_slice(b"half a rec");
+        let whole = data.len() - 10;
+        for threads in [1, 2, 6] {
+            let mut seen = vec![];
+            let result = scope(threads, None, STRIDE, || (), work, |engine| {
+                engine.stream(
+                    &mut Broken(&data),
+                    &|| Some(true),
+                    vec![],
+                    1000,
+                    |out, _| {
+                        seen.extend_from_slice(out);
+                        Ok(Verdict::Next)
+                    },
+                    || Ok(()),
+                )
+            });
+            assert_eq!(result.err().unwrap().to_string(), "the device failed");
+            assert_eq!(seen, data[..whole].to_ascii_uppercase(), "{threads}");
+        }
+    }
+
+    #[test]
+    fn a_long_record_is_searched_once() {
+        // 40 MiB in one line, in 64-byte pieces: quadratic work would
+        // search it some ten thousand times over.
+        let mut data = vec![b'a'; 40 << 20];
+        data.push(b'\n');
+        data.extend_from_slice(b"tail\n");
+        let started = std::time::Instant::now();
+        let mut total = 0;
+        let mut pieces = 0;
+        scope(2, None, STRIDE, || (), work, |engine| {
+            engine.stream(
+                &mut Dribble(&data, 1 << 16),
+                &|| Some(true),
+                vec![],
+                64,
+                |out, _| {
+                    total += out.len();
+                    pieces += 1;
+                    Ok(Verdict::Next)
+                },
+                || Ok(()),
+            )
+        })
+        .unwrap();
+        assert_eq!(total, data.len());
+        assert!(pieces <= 2, "{pieces}");
+        assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
     }
 
     #[test]

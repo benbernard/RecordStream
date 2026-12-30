@@ -285,6 +285,69 @@ def latency(failures):
     return count
 
 
+def threads_of(args, data):
+    """The Threads line of /proc/PID/status while the command waits for the
+    end of its input, after it has read all of data."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("RECS_", "RAYON_"))}
+    with sp.Popen([RECS] + args, stdin=sp.PIPE, stdout=sp.DEVNULL, stderr=sp.DEVNULL, env=env) as p:
+        try:
+            p.stdin.write(data)
+            p.stdin.flush()
+            time.sleep(0.5)
+            return Path(f"/proc/{p.pid}/status").read_text().splitlines()
+        finally:
+            p.stdin.close()
+            p.wait(timeout=30)
+
+
+def limit(directory, failures):
+    """The process never has more threads than -j allows, on Linux: sampled
+    from /proc while sort reads enough to write several runs."""
+    if not sys.platform.startswith("linux"):
+        return 0
+    path = directory / "runs"
+    with path.open("wb") as f:
+        for start in range(0, 600000, 20000):
+            f.write(jsonl({"id": i, "text": "x" * 200, "value": (i * 7919) % 100003} for i in range(start, start + 20000)))
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("RECS_", "RAYON_"))}
+    count = 0
+    for args in (["sort", "-k", "value=n"], ["sort", "-k", "text,value"], ["collate", "-k", "value", "-a", "count"],
+                 ["grep", "{{value}} > 5"]):
+        for threads in (1, 2, 3):
+            most = 0
+            with sp.Popen([RECS] + with_jobs(args, threads) + [str(path)], stdout=sp.DEVNULL, env=env) as p:
+                while p.poll() is None:
+                    try:
+                        most = max(most, len(os.listdir(f"/proc/{p.pid}/task")))
+                    except OSError:
+                        break
+                    time.sleep(0.002)
+            count += 1
+            if most > threads:
+                failures.append(f"limit: {' '.join(args)} -j {threads} ran {most} threads")
+    return count
+
+
+def csv_error(directory, failures):
+    """An unfinished quoted field names the same line at every thread count:
+    the physical line in the input where the scanner stopped."""
+    good = b"".join(b"%d,plain\n" % i for i in range(60000))
+    data = good + b'1,"abc\n' + good
+    count = compare("unfinished quote", ["fromcsv", "-k", "a,b"], data, directory, failures,
+                    settings=[(2, None), (4, None), (3, 3000), (6, 70000)])
+    err = run(["fromcsv", "-j", "1", "-k", "a,b"], data=data)[1].decode()
+    if "line 120001," not in err:
+        failures.append(f"unfinished quote: wrong line in {err[-160:]!r}")
+    blank = b"\n" * (3 << 20)
+    one = run(["--ts", "tocsv", "-j", "1", "-k", "a"], data=blank)
+    for threads, env in ((4, {}), (3, {"RECS_JOBS_GRAIN": "4096"})):
+        count += 1
+        got = run(["--ts", "tocsv", "-j", str(threads), "-k", "a"], data=blank, env=env)
+        if got != one:
+            failures.append(f"blank input to tocsv -j {threads}: {differ(one, got)}")
+    return count + 1
+
+
 def switch(directory, failures):
     """The -j switch itself."""
     data = jsonl(records(50))
@@ -312,6 +375,13 @@ def switch(directory, failures):
     check("an operand named -j is a file", status != 2)
     check("a delimiter named -j", run(["fromsplit", "-d", "-j", "-k", "a,b"], data=b"1-j2\n")[0]
           == b'{"a":"1","b":"2"}\n')
+    # A chain stage that is another program keeps its own -j.
+    check("a shell stage keeps -j", run(["chain", "recs-grep", "-j", "2", "{{id}} == 1", "|", "echo", "-j", "2"],
+                                        data=data)[0] == b"-j 2\n")
+    inner = ["chain", "recs-multiplex", "-k", "host", "--", "recs-collate", "-a", "count"]
+    check("a multiplex inside a chain", run(inner[:6] + ["-j", "2"] + inner[6:], data=data) == run(inner, data=data))
+    check("an optional value written apart", run(["toprettyprint", "--aligned", "left", "-j", "2"], data=data)
+          == run(["toprettyprint", "--aligned", "left"], data=data))
     listing = run(["--list-commands"])[0].decode().split() or run(["-l"])[0].decode().split()
     check("command list", len(listing) > 40)
     for command in listing:
@@ -331,6 +401,14 @@ def switch(directory, failures):
                 used = [int(line.split("threads=")[1].split()[0]) for line in err.splitlines() if line.startswith("recs-jobs")]
                 check(f"{args[0]} -j {threads} used {used}",
                       (not used if threads == 1 else bool(used)) and all(n <= threads for n in used))
+        if len(os.sched_getaffinity(0)) > 1:
+            err = run(["grep", "-j", "0", "{{value}} > 20"], path=big, env={"RECS_TRACE_JOBS": "1", "RECS_THREADS": "1"})[1]
+            check("-j 0 overrides RECS_THREADS", b"recs-jobs threads=" in err and b"threads=1 " not in err)
+        # Many short records in less than 1 MiB: still no thread.
+        short = b"".join(b'{"x":%d}\n' % (i * 7919 % 100003) for i in range(40000))
+        check("many short records start no thread",
+              len(short) < 1 << 20 and all(not line.startswith("Threads:\t") or line.split()[1] == "1"
+                                           for line in threads_of(["sort", "-k", "x=n"], short)))
         small = run(["grep", "{{value}} > 20"], path=path, env={"RECS_TRACE_JOBS": "1"})[1]
         check("a small input starts no pool", b"recs-jobs" not in small)
     return count
@@ -348,6 +426,8 @@ def main():
         counts["equivalence"] = equivalence(directory, failures)
         counts["shapes"] = shapes(directory, failures)
         counts["errors"] = errors(directory, failures)
+        counts["csv"] = csv_error(directory, failures)
+        counts["limit"] = limit(directory, failures)
         counts["early close"] = early_close(directory, failures)
         counts["latency"] = latency(failures)
     if opts.report:

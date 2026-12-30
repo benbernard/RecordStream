@@ -23,9 +23,9 @@ cat big.json | recs collate -j 1 -k team -a count
 ```
 
 * `-j N`, `--jobs N`, `-jN` and `--jobs=N` are the same. N counts every
-  thread that does work, the main one included. `-j 1` starts no thread at
-  all. `-j 0` means no limit. A count that is not a whole number ends the
-  command with status 2.
+  thread of the process, the main one included. `-j 1` starts no thread at
+  all. `-j 0` means no limit, whatever the environment says. A count that
+  is not a whole number ends the command with status 2.
 * With no `-j` the limit is the number of CPUs available to the process:
   the affinity mask (`taskset`) and, on Linux, a cgroup CPU quota are
   respected. `RECS_THREADS=N` sets the same limit from the environment and
@@ -34,7 +34,9 @@ cat big.json | recs collate -j 1 -k team -a count
 * The switch belongs with the command's options, before the first operand.
   In `recs chain` and `recs multiplex` it may follow either the outer
   command or an inner one. The smallest count given applies to the whole
-  process.
+  process. A chain stage that is another program keeps its words: in
+  `recs chain recs-grep '{{a}}' '|' jq -j .a` the `-j` belongs to `jq`.
+  So does the `-j` of a TypeScript plugin.
 * No Perl or TypeScript command has a `-j` or `--jobs` option, or any option
   that starts with `j`, so the meaning is the same on every command. In Perl
   and TypeScript `-j` is not an option at all: see
@@ -46,7 +48,7 @@ cat big.json | recs collate -j 1 -k team -a count
 | Commands | Parallel part | One thread |
 | --- | --- | --- |
 | `grep`, `eval`, `xform` with an expression the native engine evaluates; `fromcsv`, `fromsplit`, `tocsv`, `join`; a `chain` made only of these | Parsing, the expression and the output encoding. Regular files are also read by the workers. | Writing the output, in input order |
-| `sort` | Parsing, key extraction and encoding of every record. Each in-memory run is ordered on the same threads. | Writing runs to temporary files and the final merge |
+| `sort` | Parsing, key extraction and encoding of every record | Ordering each run, writing runs to temporary files and the final merge |
 | `collate`, `multiplex`, `totable` | Parsing every record | Aggregation, grouping and table layout, in input order |
 
 Aggregation stays on one thread on purpose. Every aggregator then sees the
@@ -155,8 +157,8 @@ spent its time.
 
 ## Tests
 
-* [`native/tests/threads.py`](../../native/tests/threads.py) runs 39
-  command lines on files and standard input at seven combinations of thread
+* [`native/tests/threads.py`](../../native/tests/threads.py) counts the
+  threads of the running process against `-j`, and runs 39 command lines on files and standard input at seven combinations of thread
   count and piece size, down to 61-byte pieces, and compares standard
   output, standard error and the exit status with `-j 1`. It covers inputs
   without a final newline, CRLF, blank lines, a byte order mark, quoted CSV
@@ -173,9 +175,12 @@ spent its time.
 
 ## Follow-ups
 
-* `sort`: the final merge and run writing are serial, about a fifth of the
-  single-threaded time. A parallel merge would lift the ceiling from about
-  2.5x to about 4x on six cores.
+* `sort`: ordering each run, writing it and the final merge are serial,
+  about a quarter of the single-threaded time. Workers could order their
+  own pieces, leaving the main thread a merge of ordered pieces, and the
+  final merge could be split by key range. An earlier draft ordered runs
+  on a second thread pool. That exceeded `-j N` while the first pool was
+  still parsing, so it was removed.
 * `collate`: aggregation is serial by design. Aggregators whose merge is
   exact (count, integer sum, min, max, distinct) could aggregate per thread
   and merge in order. Floating-point sums could not without changing bytes.

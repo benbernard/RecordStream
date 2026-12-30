@@ -47,11 +47,24 @@ pub fn resume(
 }
 
 pub(crate) fn resume_named(
+    op: impl FnMut(Option<&[u8]>, &mut Vec<u8>) -> Option<Flow>,
+    args: &[String],
+    out: &mut impl Write,
+    source: impl Read + Send + 'static,
+    filename: &str,
+) -> io::Result<i32> {
+    resume_from(op, args, out, source, filename, 0)
+}
+
+/// Continue an input of which `before` physical lines were consumed by
+/// another reader. Messages count lines from the start of the input.
+pub(crate) fn resume_from(
     mut op: impl FnMut(Option<&[u8]>, &mut Vec<u8>) -> Option<Flow>,
     args: &[String],
     out: &mut impl Write,
     source: impl Read + Send + 'static,
     filename: &str,
+    before: u64,
 ) -> io::Result<i32> {
     let mut input = BufReader::with_capacity(128 * 1024, source);
     if input.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
@@ -59,7 +72,7 @@ pub(crate) fn resume_named(
     }
     let mut line = Vec::new();
     let mut bytes = Vec::new();
-    let mut line_no = 0;
+    let mut line_no = before;
     let mut last_width = 0;
     loop {
         line.clear();

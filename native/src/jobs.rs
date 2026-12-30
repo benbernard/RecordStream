@@ -5,7 +5,7 @@
 //! seen enough input to gain from a pool, and calls `pool()` just before
 //! its first parallel region. With a limit of one, callers take their
 //! ordinary sequential loop and no pool is ever built.
-use std::sync::{Once, OnceLock};
+use std::sync::OnceLock;
 
 static REQUEST: OnceLock<usize> = OnceLock::new();
 static THREADS: OnceLock<usize> = OnceLock::new();
@@ -37,14 +37,14 @@ fn variable(name: &str) -> Option<usize> {
 /// The number of threads a command may use, at least one.
 pub fn threads() -> usize {
     *THREADS.get_or_init(|| {
-        REQUEST
-            .get()
-            .copied()
-            .filter(|&n| n > 0)
-            .or_else(|| variable("RECS_THREADS"))
-            .or_else(|| variable("RAYON_NUM_THREADS"))
-            .unwrap_or_else(available)
-            .clamp(1, MAX)
+        match REQUEST.get().copied() {
+            Some(0) => available(),
+            Some(n) => n,
+            None => variable("RECS_THREADS")
+                .or_else(|| variable("RAYON_NUM_THREADS"))
+                .unwrap_or_else(available),
+        }
+        .clamp(1, MAX)
     })
 }
 
@@ -53,24 +53,6 @@ pub fn threads() -> usize {
 /// never needs the answer.
 pub fn parallel() -> bool {
     forced() || threads() > 1
-}
-
-/// True when this process must not start worker threads.
-pub fn serial() -> bool {
-    threads() == 1
-}
-
-/// Build the shared pool with exactly `threads()` workers. Call it only
-/// on a path that is about to run in parallel.
-pub fn pool() {
-    static BUILD: Once = Once::new();
-    BUILD.call_once(|| {
-        // A pool built earlier, in a unit test, is left as it is.
-        let _ = rayon::ThreadPoolBuilder::new()
-            .num_threads(threads())
-            .thread_name(|i| format!("recs-{i}"))
-            .build_global();
-    });
 }
 
 /// Bytes of input per parallel piece. `RECS_JOBS_GRAIN` is a test hook: a
@@ -165,7 +147,13 @@ fn scan(
             0
         } else if let Some(spec) = crate::arguments::spec(cmd, name) {
             if spec.contains(':') {
-                0
+                // An optional value is attached with "=", except for
+                // --aligned, whose parser also takes the next word.
+                usize::from(
+                    spec.starts_with("aligned")
+                        && at + 1 < *end
+                        && !args[at + 1].starts_with('-'),
+                )
             } else {
                 crate::arguments::count(spec)
             }
@@ -210,7 +198,6 @@ fn collect(args: &mut Vec<String>, typescript: bool) -> Result<Vec<usize>, Strin
     if !args.iter().any(|a| a.starts_with("-j") || a.starts_with("--j")) {
         return Ok(found);
     }
-    let lenient = |name: &str| typescript || !crate::arguments::known(name);
     if cmd == "chain" || (typescript && args.iter().any(|a| a == "|")) {
         // Stages are separated by a lone "|". A chain's own options come
         // before the first stage name. TypeScript also accepts a bare
@@ -225,30 +212,82 @@ fn collect(args: &mut Vec<String>, typescript: bool) -> Result<Vec<usize>, Strin
                 .iter()
                 .position(|a| a == "|")
                 .map_or(args.len(), |n| start + n);
-            let name = args[start].clone();
-            scan(&name, args, start + 1, &mut end, lenient(&name), &mut found)?;
+            // A stage that chain runs as another program keeps its words:
+            // `jq -j` and `join -j 2` have a -j of their own.
+            if start < end && stage(&args[start], typescript) {
+                command(args, start, &mut end, typescript, &mut found)?;
+            }
             start = end + 1;
         }
         return Ok(found);
     }
-    let mut end = args.len();
-    let mut next = scan(&cmd, args, 1, &mut end, lenient(&cmd), &mut found)?;
-    if cmd == "multiplex" {
-        if args.get(next).is_some_and(|a| a == "--") {
-            next += 1;
-        }
-        if let Some(name) = args.get(next).cloned() {
-            scan(&name, args, next + 1, &mut end, lenient(&name), &mut found)?;
-        }
+    if typescript && plugin(&cmd) {
+        return Ok(found);
     }
+    let mut end = args.len();
+    command(args, 0, &mut end, typescript, &mut found)?;
     Ok(found)
 }
 
-/// Apply the switches of one command line. The smallest count wins and
-/// zero means no limit.
+/// A TypeScript plugin parses its own arguments, with the same test the
+/// dispatcher applies before it looks one up.
+fn plugin(name: &str) -> bool {
+    !crate::arguments::known(name)
+        && !matches!(name, "expandjson" | "fromxls" | "parsedate" | "tochart" | "help")
+        && crate::snippets::plugin_path(name).is_some()
+}
+
+/// True when chain runs this stage in process, as pipeline.rs decides it:
+/// Perl needs the `recs-` prefix and a known name, TypeScript a known
+/// name with or without the prefix. Anything else is a shell command.
+fn stage(name: &str, typescript: bool) -> bool {
+    let listed = |name: &str| {
+        include_str!("../options.tsv")
+            .lines()
+            .any(|line| line.split('\t').next() == Some(name))
+    };
+    if typescript && crate::snippets::plugin_path(name).is_some() {
+        return false;
+    }
+    name.strip_prefix("recs-")
+        .is_some_and(|rest| typescript || listed(rest))
+        || typescript && listed(name)
+}
+
+/// Scan one command whose name is at `start`, and the command that a
+/// multiplex wraps, however deep.
+fn command(
+    args: &mut Vec<String>,
+    start: usize,
+    end: &mut usize,
+    typescript: bool,
+    found: &mut Vec<usize>,
+) -> Result<(), String> {
+    let name = args[start].clone();
+    let lenient = typescript || !crate::arguments::known(&name);
+    let mut next = scan(&name, args, start + 1, end, lenient, found)?;
+    if name.strip_prefix("recs-").unwrap_or(&name) != "multiplex" {
+        return Ok(());
+    }
+    if next < *end && args[next] == "--" {
+        next += 1;
+    }
+    // The inner command is written `recs collate`, `recs-collate` or `collate`.
+    if next + 1 < *end && args[next] == "recs" {
+        next += 1;
+    }
+    if next < *end && !args[next].starts_with('-') {
+        command(args, next, end, typescript, found)?;
+    }
+    Ok(())
+}
+
+/// Apply the switches of one command line. The smallest count wins.
+/// Zero means no limit, and like any -j it overrides the environment.
 pub fn extract(args: &mut Vec<String>, typescript: bool) -> Result<(), String> {
-    if let Some(n) = collect(args, typescript)?.into_iter().filter(|&n| n > 0).min() {
-        let _ = REQUEST.set(n);
+    let found = collect(args, typescript)?;
+    if !found.is_empty() {
+        let _ = REQUEST.set(found.into_iter().filter(|&n| n > 0).min().unwrap_or(0));
     }
     Ok(())
 }
@@ -280,6 +319,48 @@ mod tests {
             assert_eq!(args, ["grep", "-v", "{{x}} > 1", "file"], "{form:?}");
             assert_eq!(found, [3]);
         }
+    }
+
+    #[test]
+    fn a_shell_stage_keeps_its_own_switch() {
+        let words = ["chain", "recs-grep", "-j", "3", "{{a}}", "|", "jq", "-j", ".a"];
+        let (args, found) = strip(&words, false).unwrap();
+        assert_eq!(args, ["chain", "recs-grep", "{{a}}", "|", "jq", "-j", ".a"]);
+        assert_eq!(found, [3]);
+        let words = ["chain", "recs-tocsv", "-k", "a,b", "|", "join", "-j", "2", "-", "x"];
+        let (args, found) = strip(&words, false).unwrap();
+        assert_eq!(args.len(), words.len());
+        assert!(found.is_empty());
+        // Perl runs a bare name as a program. TypeScript runs it in process.
+        let words = ["chain", "recs-grep", "{{a}}", "|", "sort", "-j", "2"];
+        assert_eq!(strip(&words, false).unwrap().0.len(), words.len());
+        assert_eq!(strip(&["grep", "{{a}}", "|", "sort", "-j", "2"], true).unwrap().1, [2]);
+    }
+
+    #[test]
+    fn a_multiplex_passes_the_switch_down() {
+        for inner in [&["recs", "collate"][..], &["recs-collate"], &["collate"]] {
+            let mut words = vec!["multiplex", "-k", "a", "--"];
+            words.extend_from_slice(inner);
+            words.extend(["-j", "2", "-a", "count"]);
+            let (args, found) = strip(&words, false).unwrap();
+            assert_eq!(found, [2], "{inner:?}");
+            assert_eq!(args.len(), words.len() - 2);
+        }
+        let words = [
+            "chain", "recs-multiplex", "-k", "a", "--", "recs-collate", "-j", "2", "-a", "count",
+        ];
+        let (args, found) = strip(&words, false).unwrap();
+        assert_eq!(found, [2]);
+        assert_eq!(args.len(), words.len() - 2);
+    }
+
+    #[test]
+    fn an_optional_value_written_apart_is_skipped() {
+        let (args, found) =
+            strip(&["toprettyprint", "--aligned", "left", "-j", "2"], false).unwrap();
+        assert_eq!(args, ["toprettyprint", "--aligned", "left"]);
+        assert_eq!(found, [2]);
     }
 
     #[test]

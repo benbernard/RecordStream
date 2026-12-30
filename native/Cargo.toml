@@ -17,7 +17,6 @@ zip = { version = "=9.10.1", default-features = false, features = ["deflate-flat
 memchr = "2"
 num-bigint = "0.4"
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip", "raw_value", "arbitrary_precision"] }
-rayon = "1"
 tempfile = "3"
 
 sonic-rs = "0.5"
