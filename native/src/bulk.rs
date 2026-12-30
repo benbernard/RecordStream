@@ -391,7 +391,8 @@ impl Bulk {
                     while let Some(frame) = rows.next()? {
                         consumed += 1;
                         if let (Kind::Group(a), Some(plan)) = (&mut self.kind, &mut projection) {
-                            if a.push_record(plan, &frame.record())? {
+                            let record = frame.record();
+                            if a.push_projected(plan, |key| record.get(key))? {
                                 continue;
                             }
                         }
