@@ -14,7 +14,7 @@ const POW5: [u64; 28] = {
 };
 
 /// Exactly round |x| to digits * 10^(-scale), with 15 digits.
-fn rounded(x: f64) -> Option<(u64, usize)> {
+pub(crate) fn rounded(x: f64) -> Option<(u64, usize)> {
     let bits = x.to_bits();
     let exponent = ((bits >> 52) & 2047) as i32 - 1023;
     if !(-40..=49).contains(&exponent) {

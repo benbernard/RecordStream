@@ -131,7 +131,7 @@ pub struct Writer {
     pending: Vec<u8>,
     pending_count: usize,
     last: Option<Row>,
-    keys: Vec<std::ops::Range<usize>>,
+    keys: codec::Dictionary,
     count: usize,
     bytes: Vec<u8>,
 }
@@ -162,7 +162,7 @@ impl Writer {
             pending: vec![],
             pending_count: 0,
             last: None,
-            keys: vec![],
+            keys: codec::Dictionary::default(),
             count: 0,
             bytes: vec![],
         })

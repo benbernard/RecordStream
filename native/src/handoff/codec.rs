@@ -2,7 +2,7 @@
 //! is the only reusable shape. All strings are length-delimited UTF-8.
 use crate::value::{Number, Row, Value};
 mod slots;
-pub(super) use slots::{record, Frames};
+pub(super) use slots::{record, Dictionary, Frames};
 pub(crate) use slots::{Frame, Wire};
 
 fn length(out: &mut Vec<u8>, size: usize) -> Option<()> {
@@ -23,6 +23,12 @@ fn digits(n: u64) -> usize {
 // string or copying its bytes. UTF-8 outside the ASCII controls is literal.
 fn quoted_len(s: &str) -> usize {
     let mut bytes = s.len() + 2;
+    if s.len() >= 16
+        && memchr::memchr2(b'"', b'\\', s.as_bytes()).is_none()
+        && s.bytes().min().is_some_and(|c| c >= 32)
+    {
+        return bytes;
+    }
     for b in s.bytes() {
         bytes += match b {
             b'"' | b'\\' | 8 | 9 | 10 | 12 | 13 => 1,
@@ -41,6 +47,34 @@ fn boundary(x: f64) -> Option<(f64, usize, bool)> {
     let sign = usize::from(x.is_sign_negative());
     if x.fract() == 0. {
         return Some((x, sign + digits(x.abs() as u64) + 2, false));
+    }
+    // With at most 15 digits and 10^scale up to 10^22 both operands
+    // are exactly representable. A single division has the same rounding
+    // as decoding that decimal spelling, without building a string.
+    if let Some((n, scale)) = crate::value::short::rounded(x).filter(|(_, s)| *s <= 22) {
+        const POW10: [f64; 23] = {
+            let mut v = [1.; 23];
+            let mut i = 1;
+            while i < v.len() {
+                v[i] = v[i - 1] * 10.;
+                i += 1;
+            }
+            v
+        };
+        let value = (n as f64 / POW10[scale]).copysign(x);
+        let mut digits = n;
+        let mut len = 15;
+        while digits % 10 == 0 {
+            digits /= 10;
+            len -= 1;
+        }
+        let width = match scale {
+            19.. => len + 4 + usize::from(len > 1),
+            15..=18 => len + scale - 13,
+            _ if len <= 15 - scale => return Some((value, sign + 15 - scale, true)),
+            _ => len + 1,
+        };
+        return Some((value, sign + width, false));
     }
     let token = crate::value::decimal(x, true);
     let rounded = token.parse::<f64>().ok()?;
