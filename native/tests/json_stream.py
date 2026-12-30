@@ -123,8 +123,8 @@ def main():
         # Timings discard output. Independently check all output bytes
         # on a bounded sample using exactly the same generator and argv.
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bench"))
-        from json_stream import CASES, COMMANDS as cases, Corpus, SHAPES
-        for shape in SHAPES:
+        from json_stream import CASES, CHURN, COMMANDS as cases, Corpus, SHAPES
+        for shape in SHAPES + CHURN:
             data = b"".join(Corpus(shape, 2_500_000).blocks(1))
             for backend in ("XS", "PP", "JSONXS"):
                 for case in cases:

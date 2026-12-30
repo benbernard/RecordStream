@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import random
 import statistics
 import subprocess as sp
 import sys
@@ -17,6 +18,7 @@ import time
 from run import CASES
 
 SHAPES = ("flat", "wide", "deep", "strings", "numbers", "long", "log", "mixed", "unique")
+CHURN = ("nullable", "optional", "events", "arrays", "pairs", "wide-events")
 NATIVE = ("stream", "owned")
 REFERENCE = ("serde_json", "simd-json", "sonic-rs", "simdjson")
 COMMANDS = ("grep", "xform", "eval", "collate", "sort", "tocsv")
@@ -51,7 +53,11 @@ def samples(shape):
     if shape == "log":
         yield from history()
         return
-    for i in range({"long": 4, "flat": 16384, "unique": 16384}.get(shape, 1024)):
+    # Repeated but irregular layouts exercise a different worst case
+    # from a single changing key that never occurs twice.
+    rng = random.Random(298)
+    default = 16384 if shape in CHURN and shape != "wide-events" else 1024
+    for i in range({"long": 4, "flat": 16384, "unique": 16384}.get(shape, default)):
         v = (i * 37 + 53) % 100
         row = dict(id=i, team=f"t{i % 16}", value=v, text=f"order {i}")
         if shape == "wide":
@@ -80,6 +86,21 @@ def samples(shape):
                 row["ok"] = False
         elif shape == "unique":
             row["new_XXXXXXXX"] = True
+        elif shape == "nullable":
+            row.update({f"f{j}": i + j if rng.randrange(2) else None for j in range(7)})
+        elif shape == "optional":
+            row.update({f"f{j}": i + j for j in range(6) if rng.randrange(2)})
+        elif shape == "events":
+            kind = rng.randrange(64)
+            row.update({f"c{kind}_{j}": f"v{j}" for j in range(6)})
+        elif shape == "arrays":
+            row["tags"] = [f"t{j}" for j in range(rng.randrange(11))]
+            row["refs"] = [i + j for j in range(rng.randrange(11))]
+        elif shape == "pairs":
+            row[f"field{i // 2 % 128:06}"] = True
+        elif shape == "wide-events":
+            row.update({f"x{j}": i + j for j in range(80)})
+            row[f"field{rng.randrange(64):06}"] = True
         yield encode(row), v
 
 
@@ -190,7 +211,7 @@ def main():
     args = cli.parse_args()
     shapes = args.shapes.split(",")
     cases = args.cases.split(",")
-    if (min(args.runs, args.bytes, args.copies) < 1 or set(shapes) - set(SHAPES)
+    if (min(args.runs, args.bytes, args.copies) < 1 or set(shapes) - set(SHAPES + CHURN)
             or set(cases) - set(NATIVE + REFERENCE + COMMANDS) or args.sort_batch < 0):
         cli.error("invalid size, case or shape")
     if args.generate:
