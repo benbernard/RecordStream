@@ -167,8 +167,9 @@ whole stream. Other commands always use one process per trial.
   on a bit-set collision. This is the common path on the changing-key
   corpus.
 * [String scanning](../../native/src/flat/scan.rs) checks runtime AVX2 or
-  NEON support. Only full vectors are loaded, without padding or alignment
-  requirements. The AVX2 loop checks four vectors together for ordinary
+  NEON support. A bounded eight-byte check can finish short ASCII
+  strings even when many unrelated fields follow them. Only full words
+  and vectors are loaded, without padding or alignment requirements. The AVX2 loop checks four vectors together for ordinary
   ASCII, prefetches within a sufficiently long slice and handles escape
   sequences crossing vector boundaries. A high byte requires a UTF-8
   check through the closing quote. Scalar code covers short fields,
@@ -257,7 +258,7 @@ byte values, offsets, truncated escapes, vector boundaries and tails.
 ```sh
 printf '#[path="%s/native/src/flat/scan.rs"] mod scan;\n' "$PWD" > .cache/sanitize.rs
 rustc --edition 2021 --test -O -Zsanitizer=address \
-  --extern simdutf8="$(find native/target/release/deps -name 'libsimdutf8-*.rlib' | head -1)" \
+  --extern simdutf8="$(find native/target/release -name 'libsimdutf8-*.rlib' | head -1)" \
   .cache/sanitize.rs -o .cache/scan-asan
 .cache/scan-asan
 ```
@@ -267,7 +268,9 @@ rustc --edition 2021 --test -O -Zsanitizer=address \
 The [pilot samples](results/json-pilots.csv) include regressions. Ratios
 are median CPU seconds for the control divided by those for the trial.
 `original` means the native code at `01ac4db5`. Comparisons to a previous
-prototype are marked separately. These experiments used different input
+prototype are marked separately. `pre-word` is the first candidate
+to cross 2× on every 1 GB stream (`9b4ab325`), before checking the first
+word of a string and extending the collate projection to compact rows. These experiments used different input
 lengths and shared-machine loads. The full runs are the primary results.
 
 | Trial | What the measurements showed | Decision |
@@ -279,5 +282,7 @@ lengths and shared-machine loads. The full runs are the primary results.
 | Numeric output | Early number-heavy xform reached only 1.02× and sort 0.95× at 20 MB. Exact scaled rounding brought those to 2.83× and 2.56×. | Keep the exact fallback. Direct short-decimal output later gained a further 2.24× and 2.17× against the pre-decimal prototype at 30 MB. |
 | CSV and serial buffers | CSV initially measured 0.96× for strings and 0.95× for unique. Borrowing fields and copying runs between escapes reached 1.29× and 2.53×. Reuse and skipping the second LF scan improved all six long-line commands at 250 MB. | Reuse serial output capacity up to 4 MiB. |
 | Rejected scanner variants | Against the previous candidate, aligning loads by rechecking up to 63 bytes measured 0.99× on long and 0.86× on flat. A cheaper approximate byte filter measured 1.01× and 0.85×. | Keep exact event masks and unaligned loads. |
+| Digit and string scans | Against the previous candidate at 40 MB, testing eight digits at once slowed numbers to 0.84×. Checking short strings eight bytes at a time helped flat at 80 MB but slowed unique to 0.96×. | Keep scalar digits. Checking just the first word before vector dispatch at 120 MB measured 1.19× on flat, 1.08× on mixed, 1.06× on unique and 0.95× on long. Repeat all full measurements with that change. |
+| Compact collate | Letting a never-repeating compact object supply group and aggregate fields directly measured 2.37× on unique against the previous build at 60 MB. Flat measured 1.02× and mixed 1.07×. | Retain the projection. Validate all operands before the first bucket update. |
 | Shell pipelines | Eight layouts increased CPU by 17.9% on the mixed pipeline. Sharing validated prefixes among 32 siblings saved 49.3%. After faster numeric output the savings were 62.8% on mixed and 29.1% on CSV. | Share the interpreter's scalar conversion rules so a numeric string need not force a map allocation. |
 | Frame decoder | Borrowed frame strings and nested payloads saved 48.4% on mixed and 37.4% on CSV. Reusing verified dictionary order and decimal widths saved 52.4% and 49.5%. | Test lending the slot buffer between rows and emitting the final public JSON from the same record view. |
