@@ -299,10 +299,27 @@ The usual Perl, TypeScript and mathematical checks run as well.
 ```sh
 cargo test --release --locked --manifest-path native/Cargo.toml
 python3 native/tests/json_stream.py --before .cache/json-before/recs --rows 8192 --mutations 512
+python3 native/tests/json_stream.py --before .cache/json-before/recs --benchmark-corpora
 python3 native/diff.py --jobs 1 --native-before .cache/json-before/recs
 python3 native/diff.py --jobs 1 --native-before .cache/json-before/recs --group fuzz
 python3 native/diff.py --jobs 1 --native-before .cache/json-before/recs --group drivers
 ```
+
+The first streaming test compared 8,192 generated records with Python
+`json` and ran 1,873 command checks against the original CLI. It includes
+late invalid bytes, truncated records, changed scalar types, repeated
+names, numbers beyond machine precision, BOM, CRLF, embedded NULs and a
+final unterminated record. Two file chunks can fail in different ways.
+Only the earlier failure and its output prefix appear. The file and pipe
+readers must agree. A separate sort test recycles one input buffer and
+forces two rounds of external merging with tiny records.
+
+The second streaming test checks the exact command lines and generators
+used for the timed runs. Each sample ends on the first complete record
+at or above 2.5 MB. It compares all output bytes, full diagnostics and
+exit status for one and two threads with the old single-thread CLI.
+All 324 combinations of nine inputs, six commands, three decoding
+profiles and two thread counts passed.
 
 For [JSONTestSuite](https://github.com/nst/JSONTestSuite/tree/1ef36fa01286573e846ac449e8683f8833c5b26a/test_parsing)
 use the pinned `test_parsing` directory. Each value is wrapped in a

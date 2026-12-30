@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import random
 import subprocess as sp
+import sys
 import tempfile
 
 GROUP = ["collate", "-k", "team", "-a", "count", "-a", "sum,value", "-a", "max,value"]
@@ -77,13 +78,17 @@ def main():
     parser.add_argument("--before", type=Path)
     parser.add_argument("--rows", type=int, default=4096)
     parser.add_argument("--mutations", type=int, default=128)
+    parser.add_argument("--benchmark-corpora", action="store_true",
+                        help="only compare the six benchmark commands on small samples of each corpus")
     args = parser.parse_args()
     rng = random.Random(73021)
     checked = 0
 
-    def run(binary, cmd, data, backend, regular=False):
-        env = dict(os.environ, RAYON_NUM_THREADS="2", RECS_JSON_BACKEND=backend,
+    def run(binary, cmd, data, backend, regular=False, threads=2):
+        env = dict(os.environ, RAYON_NUM_THREADS=str(threads), RECS_JSON_BACKEND=backend,
                    RECS_TRACE_BACKEND="1", HARNESS_ACTIVE="1")
+        for flag in ("RECS_PIPE_HANDOFF", "RECS_CHAIN_HANDOFF"):
+            env.pop(flag, None)
         options = dict(capture_output=True, timeout=30, env=env)
         if regular:
             with tempfile.TemporaryFile() as source:
@@ -95,13 +100,13 @@ def main():
         assert p.returncode >= 0 and p.stderr.startswith(b"recs-backend=rust\n"), (cmd, p.returncode)
         return p.stdout, p.stderr, p.returncode
 
-    def compare(cmd, data, backend="XS", regular=False):
+    def compare(cmd, data, backend="XS", regular=False, threads=2, expected=None):
         nonlocal checked
-        result = run(args.candidate, cmd, data, backend, regular)
+        result = run(args.candidate, cmd, data, backend, regular, threads)
         if regular:
             assert result == run(args.candidate, cmd, data, backend), (cmd, backend)
         if args.before:
-            other = run(args.before, cmd, data, backend, regular)
+            other = expected if expected is not None else run(args.before, cmd, data, backend, regular)
             for channel, a, b in zip(("stdout", "stderr", "status"), result, other):
                 if a != b:
                     if channel == "status":
@@ -111,6 +116,25 @@ def main():
                                           data[-160:]))
         checked += 1
         return result
+
+    if args.benchmark_corpora:
+        if not args.before:
+            parser.error("--benchmark-corpora needs --before")
+        # Timings discard output. Independently check all output bytes
+        # on a bounded sample using exactly the same generator and argv.
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bench"))
+        from json_stream import CASES, COMMANDS as cases, Corpus, SHAPES
+        for shape in SHAPES:
+            data = b"".join(Corpus(shape, 2_500_000).blocks(1))
+            for backend in ("XS", "PP", "JSONXS"):
+                for case in cases:
+                    cmd = CASES[case]
+                    expected = run(args.before, cmd, data, backend, threads=1)
+                    assert expected[1:] == (b"recs-backend=rust\n", 0), (shape, backend, case)
+                    for threads in (1, 2):
+                        compare(cmd, data, backend, threads=threads, expected=expected)
+        print(f"{checked} benchmark command checks against the single-thread control")
+        return
 
     valid = b"".join(records(rng, args.rows))
     output, err, status = compare(["grep", "--lang", "fast", "1"], valid)
