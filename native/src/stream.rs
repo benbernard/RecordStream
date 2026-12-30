@@ -40,7 +40,12 @@ struct Chunk<'a> {
     failure: Option<(&'a [u8], Option<&'static str>)>,
 }
 impl Chunk<'_> {
-    fn emit(self, out: &mut impl Write, emitted: &mut bool, fast: bool) -> io::Result<Option<i32>> {
+    fn emit(
+        &self,
+        out: &mut impl Write,
+        emitted: &mut bool,
+        fast: bool,
+    ) -> io::Result<Option<i32>> {
         *emitted |= !self.bytes.is_empty();
         out.write_all(&self.bytes)?;
         Ok(self.failure.map(|(line, error)| {
@@ -532,8 +537,30 @@ impl Plan {
     }
 
     fn chunk<'a>(&self, data: &'a [u8], cache: &mut crate::flat::Cache) -> Chunk<'a> {
+        self.chunk_into(data, cache, Vec::with_capacity(data.len()), false)
+    }
+
+    fn chunk_into<'a>(
+        &self,
+        data: &'a [u8],
+        cache: &mut crate::flat::Cache,
+        mut bytes: Vec<u8>,
+        single: bool,
+    ) -> Chunk<'a> {
         crate::json::take_operand_error();
-        let mut bytes = Vec::with_capacity(data.len());
+        bytes.clear();
+        // read_until already found the boundary. A second pass over a
+        // multi-megabyte field would only find the same final newline.
+        if single {
+            let line = data.strip_suffix(b"\n").unwrap_or(data);
+            let failure = if self.record(line, &mut bytes, cache).is_none() {
+                bytes.clear();
+                Some((line, crate::json::take_operand_error()))
+            } else {
+                None
+            };
+            return Chunk { bytes, failure };
+        }
         let mut start = 0;
         for end in memchr::memchr_iter(10, data).chain(std::iter::once(data.len())) {
             if start == data.len() {
@@ -813,6 +840,7 @@ impl Plan {
         // A pipe often supplies only one line per read. Keep the layout
         // across those reads without retaining any input bytes.
         let mut cache = crate::flat::Cache::default();
+        let mut spare = Vec::new();
 
         loop {
             before_line(&reader, out)?;
@@ -865,7 +893,7 @@ impl Plan {
                 }
             }
             // This loop is sequential. Parallel work goes through the pool.
-            let result = vec![self.chunk(block, &mut cache)];
+            let result = vec![self.chunk_into(block, &mut cache, std::mem::take(&mut spare), consumed == 0)];
             if matches!(self.actions[0], Action::Input { .. })
                 && result.iter().any(|c| c.failure.is_some())
             {
@@ -893,6 +921,9 @@ impl Plan {
             for chunk in result {
                 if let Some(status) = chunk.emit(out, &mut progress.emitted, self.fast)? {
                     return Ok(status);
+                }
+                if chunk.bytes.capacity() <= 4 * 1024 * 1024 {
+                    spare = chunk.bytes;
                 }
             }
             reader.consume(consumed);

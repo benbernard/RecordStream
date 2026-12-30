@@ -461,14 +461,16 @@ impl Bulk {
                 extra.as_slice()
             };
             seen += block.len() as u64;
-            let mut start = 0;
             let mut lines = Vec::new();
-            for end in memchr::memchr_iter(10, block) {
-                lines.push(&block[start..end]);
-                start = end + 1;
-            }
-            if start < block.len() {
-                lines.push(&block[start..])
+            if consumed == 0 {
+                // read_until completed one record, possibly at EOF.
+                lines.push(block.strip_suffix(b"\n").unwrap_or(block));
+            } else {
+                let mut start = 0;
+                for end in memchr::memchr_iter(10, block) {
+                    lines.push(&block[start..end]);
+                    start = end + 1;
+                }
             }
             if let Kind::Sort(s) = &mut self.kind {
                 for line in lines {
