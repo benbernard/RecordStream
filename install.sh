@@ -125,6 +125,9 @@ activate_native() {
   if [[ ! -e "$dest" ]]; then
     mv "$STAGE" "$dest"
     trap - EXIT
+  else
+    # An earlier install of this version may have left it private.
+    chmod "$(printf '%o' $((0777 & ~$(umask))))" "$dest" 2>/dev/null || true
   fi
   local current="$TARGET_DIR/$BINARY_NAME" previous="$TARGET_DIR/$BINARY_NAME.previous"
   if [[ -e "$current" || -L "$current" ]]; then

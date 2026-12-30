@@ -148,9 +148,15 @@ fn labels(axis: &[(usize, Vec<Value>)], n: usize, mut put: impl FnMut(usize, usi
     let mut previous = vec![String::new(); n];
     for (i, (_, values)) in axis.iter().enumerate() {
         for (j, v) in values.iter().enumerate() {
-            // A boolean label prints as 1 or 0. A blank cell would read as
-            // a repeat of the label before it.
-            let s = v.text();
+            // A boolean label prints as 1 or 0, and as true or false in
+            // TypeScript. A blank cell would read as a repeat of the
+            // label before it.
+            let s = match v.inner() {
+                Value::Bool(b) if crate::value::TYPESCRIPT.get().copied().unwrap_or_default() => {
+                    b.to_string()
+                }
+                _ => v.text(),
+            };
             if previous[j] != s {
                 previous[j] = s.clone();
                 previous[j + 1..].fill(String::new());

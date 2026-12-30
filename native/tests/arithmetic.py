@@ -191,24 +191,40 @@ COMPARED = {
 }
 
 
-def compared_strings(case, expected, native):
-    """Quote a number Perl unquoted, only where the input had it quoted."""
+def compared_strings(case, expected):
+    """Quote a number Perl unquoted. Only the input decides which.
+
+    A value is quoted when the input holds it quoted and never bare for
+    this field. Where the input holds both, the record's id decides.
+    """
     key = COMPARED.get(case.name)
     if key is None:
         return expected
     name = b'"' + key.encode() + b'":'
-    token = re.compile(name + rb'("?)(-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)\1(?=[,}])')
-    want, have = list(token.finditer(expected)), list(token.finditer(native))
-    if len(want) != len(have):
-        return expected
-    result, last = [], 0
-    for w, h in zip(want, have):
-        result.append(expected[last:w.start()])
-        quoted = name + b'"' + h[2] + b'"'
-        same = not w[1] and h[1] and Decimal(w[2].decode()) == Decimal(h[2].decode())
-        result.append(quoted if same and quoted in case.data else w[0])
-        last = w.end()
-    return b"".join(result) + expected[last:]
+    number = rb'(-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)'
+    quoted, bare, by_id = {}, set(), {}
+    for line in case.data.splitlines():
+        for q, token in re.findall(name + rb'("?)' + number + rb'\1(?=[,}])', line):
+            value = Decimal(token.decode())
+            if q:
+                quoted.setdefault(value, token)
+                if match := re.search(rb'"id":(\d+)[,}]', line):
+                    by_id[(match[1], value)] = token
+            else:
+                bare.add(value)
+    result = []
+    for line in expected.splitlines(keepends=True):
+        row = re.search(rb'"id":(\d+)[,}]', line)
+
+        def spelling(match):
+            value = Decimal(match[1].decode())
+            if value in quoted and value not in bare:
+                return name + b'"' + quoted[value] + b'"'
+            if row and (row[1], value) in by_id:
+                return name + b'"' + by_id[(row[1], value)] + b'"'
+            return match[0]
+        result.append(re.sub(name + number + rb'(?=[,}])', spelling, line))
+    return b"".join(result)
 
 
 def arithmetic_sources(case, output):

@@ -1846,7 +1846,20 @@ impl Cell {
             }
             Mean | Variance | Stddev | Covariance | Correlation | Regression => {
                 match &self.moments {
-                    Some(moments) => moments.result(f.op, self.observations, self.decimal_operand)?,
+                    Some(moments) => {
+                        match moments.result(f.op, self.observations, self.decimal_operand) {
+                            // Too few of the group's records had the
+                            // values for this statistic. That is no
+                            // result, as when none had them.
+                            Err(e)
+                                if self.observations < n
+                                    && e.to_string().starts_with("Illegal division by zero") =>
+                            {
+                                Value::Null
+                            }
+                            value => value?,
+                        }
+                    }
                     None => Value::Null,
                 }
             }

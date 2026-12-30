@@ -98,7 +98,12 @@ fn next_link(base: &str, href: &str) -> Option<String> {
         .split_once(':')
         .is_some_and(|(s, _)| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric()));
     if !remote(base) {
-        // A local page. Its links are file names beside it.
+        // A local page. Its links are file names beside it. A page read
+        // from a pipe or a device may have come from anywhere, so it
+        // names no local file.
+        if !local_name(base).is_some_and(|name| std::path::Path::new(&name).is_file()) {
+            return None;
+        }
         if scheme {
             return href.starts_with("file:").then(|| href.into());
         }
@@ -154,11 +159,17 @@ fn next_link(base: &str, href: &str) -> Option<String> {
 /// The local file an argument names: a plain path or a file URI, whose
 /// authority may be empty or localhost and whose path may be percent-encoded.
 fn local(path: &str) -> Option<File> {
+    File::open(local_name(path)?).ok()
+}
+
+/// The file a local source names: a path, or a file URI in any of its
+/// spellings.
+fn local_name(path: &str) -> Option<String> {
     let Some(name) = path.strip_prefix("file:") else {
-        return (!path.contains("://")).then(|| File::open(path).ok()).flatten();
+        return (!path.contains("://")).then(|| path.to_owned());
     };
-    if let Ok(f) = File::open(name) {
-        return Some(f);
+    if std::path::Path::new(name).exists() {
+        return Some(name.to_owned());
     }
     let name = match name.strip_prefix("//") {
         Some(rest) => {
@@ -184,7 +195,7 @@ fn local(path: &str) -> Option<File> {
         bytes.push(*first);
         rest = tail;
     }
-    File::open(String::from_utf8(bytes).ok()?).ok()
+    String::from_utf8(bytes).ok()
 }
 
 fn invalid(e: impl std::fmt::Display) -> io::Error {
@@ -263,6 +274,9 @@ impl Xml {
             let Some(path) = self.sources.pop_front() else {
                 break;
             };
+            // A page's links are relative to the address that answered,
+            // which after a redirect is not the one requested.
+            let mut address = path.clone();
             let source: Option<Box<dyn io::Read>> = if path.starts_with("http://")
                 || path.starts_with("https://")
             {
@@ -272,11 +286,15 @@ impl Xml {
                     .build()
                     .call()
                     .ok()
-                    .map(|r| Box::new(r.into_body().into_reader()) as _)
+                    .map(|r| {
+                        use ureq::ResponseExt;
+                        address = r.get_uri().to_string();
+                        Box::new(r.into_body().into_reader()) as _
+                    })
             } else {
                 local(&path).map(|f| Box::new(f) as _)
             };
-            self.current = path;
+            self.current = address;
             if let Some(source) = source {
                 self.read(BufReader::new(source), out)?;
             } else {

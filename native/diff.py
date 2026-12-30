@@ -727,7 +727,7 @@ def check(case):
             expected = invoke(PERL, Case("", [str(Path("native/help.pl").resolve()), cmd, flag]))
             reason = ("Perl static Linux and OS X process fields instead of host-specific fields"
                       if cmd == "fromps" else "Perl help without optional drivers")
-    restored = compared_strings(case, arithmetic_sources(case, expected[0]), native[0])
+    restored = compared_strings(case, arithmetic_sources(case, expected[0]))
     if restored != expected[0]:
         expected = (restored, *expected[1:])
         reason = (reason + ". " if reason else "") + "Preserve quoted arithmetic operands"
@@ -902,6 +902,14 @@ def main():
             cases = [case for case in cases if any(text in case.name for text in opts.only)]
         with ThreadPoolExecutor(opts.jobs) as pool:
             results = list(pool.map(check, cases))
+        if not opts.only:
+            # A correction whose case was renamed or removed corrects nothing.
+            from tests.corrections import CORRECTIONS, REPLAY
+            ran = {case.name for case in cases}
+            mine = [name for name in CORRECTIONS if name not in ran and (
+                name.startswith(REPLAY) if opts.group == "fuzz"
+                else opts.group in ("all", "data") and not name.startswith(REPLAY))]
+            assert not mine, f"corrections without a case: {mine}"
         if opts.group == "drivers" and not opts.only:
             results.append(mongo_case())
         if opts.report:

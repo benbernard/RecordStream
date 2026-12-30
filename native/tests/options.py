@@ -496,10 +496,18 @@ def main():
                         note="bundled platform lists instead of host process fields",
                     )
                 elif diffs == ["output"] and cmd == "fromtcpdump":
-                    assert old[1].decode("latin1").encode() == new[1]
+                    # Perl joins seconds and microseconds without padding,
+                    # which turns .088858 into .88858. Native prints six
+                    # digits, as tcpdump does.
+                    padded = re.sub(
+                        rb'"timestamp":"(\d+)\.(\d{1,5})"',
+                        lambda m: b'"timestamp":"%s.%06d"' % (m[1], int(m[2])),
+                        old[1],
+                    )
+                    assert padded.decode("latin1").encode() == new[1]
                     item.update(
                         result="UTF-8",
-                        note="encode packet bytes as Unicode code points",
+                        note="pad microseconds, encode packet bytes as Unicode code points",
                     )
                 elif diffs == ["output"] and ts and cmd == "fromps":
                     assert json.loads(old[1]) == {"pid": str(os.getpid())}

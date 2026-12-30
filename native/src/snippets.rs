@@ -1259,6 +1259,31 @@ fn emit_perl(
         writeln!(out)
     }
 }
+/// A JavaScript number cannot hold every JSON number: 9007199254740993
+/// comes back as 9007199254740992 and 1.0 as 1. Where the snippet left a
+/// number equal to what it received, keep the input's own token.
+fn restore_row(before: &Row, mut after: Row) -> Row {
+    for (key, value) in after.iter_mut() {
+        if let Some(old) = before.get(key) {
+            *value = restore(old, std::mem::take(value));
+        }
+    }
+    after
+}
+fn restore(before: &Value, after: Value) -> Value {
+    match (before.inner(), after) {
+        (Value::Object(old) | Value::Record(old), Value::Object(new)) => {
+            Value::Object(restore_row(old, new))
+        }
+        (Value::Array(old), Value::Array(new)) if old.len() == new.len() => {
+            Value::Array(old.iter().zip(new).map(|(old, new)| restore(old, new)).collect())
+        }
+        (_, after) => match (before.as_number(), after.as_number()) {
+            (Some(old), Some(new)) if old.float() == new.float() => before.clone(),
+            _ => after,
+        },
+    }
+}
 fn objects(value: Option<Value>) -> Vec<Row> {
     match value {
         Some(Value::Object(r)) => vec![r],
@@ -2175,11 +2200,16 @@ impl Runner {
                 "grep" => {
                     self.rejected = None;
                     // A JavaScript filter passes on the record it
-                    // evaluated, with any change the snippet made to it.
-                    let selected = if matches!(o.language, Language::Perl | Language::Javascript) {
-                        &mutated
-                    } else {
-                        row
+                    // evaluated, with any change the snippet made to it,
+                    // and every value it left alone exactly as it came in.
+                    let restored;
+                    let selected = match o.language {
+                        Language::Perl => &mutated,
+                        Language::Javascript => {
+                            restored = restore_row(row, mutated.clone());
+                            &restored
+                        }
+                        _ => row,
                     };
                     let mut output = |r: &Row, tag: Option<u64>| {
                         if let Some(tag) =

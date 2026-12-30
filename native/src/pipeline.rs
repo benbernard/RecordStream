@@ -256,22 +256,11 @@ impl Stage {
                                 io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
                             ) =>
                     {
-                        // When exec fails, Perl's forked reader continues
-                        // to decode its input as records. A table or CSV
-                        // header stops the reader before it prints anything.
-                        eprintln!("Can't exec \"{}\": {e}", cmd[0]);
-                        let mut input = BufReader::new(f);
-                        let mut line = Vec::new();
-                        while input.read_until(b'\n', &mut line)? != 0 {
-                            let Some(row) = decode(&line, false) else {
-                                crate::json::invalid(&line, false);
-                                break;
-                            };
-                            write_row(out, &row)?;
-                            writeln!(out)?;
-                            line.clear();
-                        }
-                        return Ok(0);
+                        // Perl's forked reader went on to pass the
+                        // records through. A stage that did not run has
+                        // not filtered them, so the chain ends here.
+                        eprintln!("recs chain: cannot run {}: {e}", cmd[0]);
+                        return Err(crate::status_error(1));
                     }
                     Err(e) => return Err(e),
                 };
@@ -665,8 +654,21 @@ fn runnable(program: &str) -> bool {
     if program.contains('/') || cfg!(windows) && program.contains(['\\', ':']) {
         return exists(std::path::Path::new(program));
     }
+    // Without PATH exec searches a system default. Let it decide.
     std::env::var_os("PATH")
-        .is_some_and(|path| std::env::split_paths(&path).any(|dir| exists(&dir.join(program))))
+        .is_none_or(|path| std::env::split_paths(&path).any(|dir| exists(&dir.join(program))))
+}
+
+/// Perl also hands a command to the shell when it begins with exec or
+/// with a variable assignment.
+fn shell_words(command: &str) -> bool {
+    let first = command.split_ascii_whitespace().next().unwrap_or_default();
+    first == "exec"
+        || first.split_once('=').is_some_and(|(name, _)| {
+            !name.is_empty()
+                && !name.starts_with(|c: char| c.is_ascii_digit())
+                && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
 }
 
 fn plan_chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32> {
@@ -788,7 +790,8 @@ fn plan_chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32
             // shell command, but separate arguments must stay literal.
             let command = if !ts
                 && stage.len() == 1
-                && name.contains(|c: char| c == '\n' || r#"$&*(){}[]'";\|?<>~`"#.contains(c))
+                && (name.contains(|c: char| c == '\n' || r#"$&*(){}[]'";\|?<>~`"#.contains(c))
+                    || shell_words(name))
             {
                 #[cfg(unix)]
                 let shell = vec!["/bin/sh".into(), "-c".into(), name.clone()];

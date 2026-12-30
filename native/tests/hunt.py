@@ -46,7 +46,8 @@ def expect(name, args, data, stdout=None, status=0, stderr=None, cwd=None):
     if stdout is not None:
         ok &= out == stdout
     if stderr is not None:
-        ok &= stderr in err
+        # "" requires silence. Any other text must appear in the message.
+        ok &= err == "" if stderr == "" else stderr in err
     check(name, ok, f"{args}\n     status {code}\n     stdout {out!r}\n     stderr {err!r}")
     return out, err, code
 
@@ -75,9 +76,14 @@ def csv():
            'a\\,b,c\n', '{"0":"a,b","1":"c"}\n')
 
 
+def skipped(what):
+    """A check that cannot run here must still run in CI."""
+    check(f"CI can run the checks that need {what}", not os.environ.get("CI"))
+
+
 def unreadable(tmp):
     if os.geteuid() == 0:
-        return
+        return skipped("an ordinary user")
     for name, value in (("r1", 1), ("no", 9), ("r2", 2)):
         (tmp / name).write_text(json.dumps({"a": value}) + "\n")
     (tmp / "no").chmod(0)
@@ -245,6 +251,8 @@ def xml(tmp):
                '{"value":"1"}\n', cwd=tmp)
     (tmp / "a1.xml").write_text(
         '<feed><link rel="next" href="a2.xml"/><entry><id>a1</id></entry></feed>')
+    (tmp / "x y1.xml").write_text(
+        '<feed><link rel="next" href="a2.xml"/><entry><id>s1</id></entry></feed>')
     (tmp / "a2.xml").write_text("<feed><entry><id>a2</id></entry></feed>")
     (tmp / "b.xml").write_text("<feed><entry><id>b1</id></entry></feed>")
     # A feed is finished before the next argument, and a relative link
@@ -252,6 +260,9 @@ def xml(tmp):
     expect("fromatomfeed follows a page before the next feed",
            ["fromatomfeed", f"file:{tmp}/a1.xml", f"file:{tmp}/b.xml"], b"",
            '{"id":"a1"}\n{"id":"a2"}\n{"id":"b1"}\n')
+    expect("fromatomfeed follows a page from an encoded localhost file URI",
+           ["fromatomfeed", f"file://localhost{tmp}/x%20y1.xml"], b"",
+           '{"id":"s1"}\n{"id":"a2"}\n')
     expect("fromatomfeed --max counts within the first feed",
            ["fromatomfeed", "--max", "2", "a1.xml", "b.xml"], b"",
            '{"id":"a1"}\n{"id":"a2"}\n', cwd=tmp)
@@ -264,9 +275,22 @@ def xml(tmp):
     (site / "p3.xml").write_text(
         '<feed><link rel="next" href="file:///etc/hostname"/><entry><id>3</id></entry></feed>')
 
+    (site / "new").mkdir()
+    (site / "new/q1.xml").write_text(
+        '<feed><link rel="next" href="q2.xml"/><entry><id>q1</id></entry></feed>')
+    (site / "new/q2.xml").write_text("<feed><entry><id>q2</id></entry></feed>")
+
     class Quiet(http.server.SimpleHTTPRequestHandler):
         def __init__(self, *args):
             super().__init__(*args, directory=str(site))
+
+        def do_GET(self):
+            if self.path != "/moved":
+                return super().do_GET()
+            self.send_response(302)
+            self.send_header("Location", "/new/q1.xml")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
 
         def log_message(self, *args):
             pass
@@ -280,8 +304,22 @@ def xml(tmp):
         expect("fromatomfeed resolves relative next links", ["fromatomfeed", url], b"",
                '{"id":"1"}\n{"id":"2"}\n{"id":"3"}\n', status=1,
                stderr="Cannot follow the next link")
+        # A link is relative to the page that answered, not the one asked for.
+        expect("fromatomfeed resolves a link against the redirected address",
+               ["fromatomfeed", f"http://127.0.0.1:{server.server_address[1]}/moved"], b"",
+               '{"id":"q1"}\n{"id":"q2"}\n')
     finally:
         server.shutdown()
+    # A page that arrives on a pipe may have come from anywhere. Only a
+    # page that is a file names files beside it.
+    (tmp / "secret.xml").write_text("<feed><entry><id>SECRET</id></entry></feed>")
+    piped = f'<feed><link rel="next" href="{tmp}/secret.xml"/><entry><id>1</id></entry></feed>'
+    for link in (f"{tmp}/secret.xml", "secret.xml", f"file:{tmp}/secret.xml"):
+        page = piped.replace(f"{tmp}/secret.xml", link)
+        p = sp.run([RECS, "fromatomfeed", "/dev/stdin"], input=page.encode(),
+                   capture_output=True, timeout=30, cwd=tmp)
+        check(f"a piped feed cannot name the local file {link}",
+              p.stdout == b'{"id":"1"}\n' and p.returncode == 1, (p.stdout, p.stderr))
 
 
 def pcap(tmp):
@@ -530,7 +568,7 @@ def dates():
 def javascript():
     import shutil
     if not (shutil.which("node") or shutil.which("bun")):
-        return
+        return skipped("node or bun")
     one = '{"a":1}\n'
     # d, i, A, B, filename, $a and $b are ordinary names in a snippet.
     expect("JS xform declares d", ["--ts", "xform", 'const d = new Date(0); r.set("t", d.toISOString())'],
@@ -615,10 +653,46 @@ def update_notice(tmp):
               and (f"v{version} available" in err) == said, (out, err, code))
 
 
+def review(tmp):
+    """Defects the review of this change found."""
+    # Too few complete pairs is no result for that group, not a fatal error.
+    sparse = ('{"g":"a","x":1,"y":2}\n{"g":"a","x":2}\n'
+              '{"g":"b","x":1,"y":1}\n{"g":"b","x":2,"y":3}\n{"g":"b","x":3,"y":3}\n')
+    out, err, code = run(["collate", "-k", "g", "-a", "corr,x,y", "-a", "linreg,x,y"], sparse)
+    got = {row["g"]: row for row in rows(out)}
+    check("a group with one complete pair has no correlation",
+          code == 0 and got["a"]["corr_x_y"] is None and got["a"]["linreg_x_y"] is None
+          and abs(float(got["b"]["corr_x_y"]) - 0.8660254037844386) < 1e-12, (out, err, code))
+    one = '{"a":1}\n'
+    # A stage that exists but cannot be executed ends the chain as well.
+    (tmp / "noexec").write_text("#!/bin/sh\ncat\n")
+    if os.name == "posix" and os.geteuid() != 0:
+        expect("chain refuses a stage it may not execute",
+               ["chain", "recs-grep", "1", "|", str(tmp / "noexec"), "|", "recs-xform", "{{z}}=1"],
+               one, "", status=1, stderr="cannot run")
+    # Perl hands these to the shell, and exec finds cat without PATH.
+    expect("chain runs a stage that starts with exec",
+           ["chain", "recs-grep", "1", "|", "exec cat"], one, one)
+    expect("chain runs a stage that starts with an assignment",
+           ["chain", "recs-grep", "1", "|", "HUNT_VALUE=bar printenv HUNT_VALUE"], one, "bar\n")
+    env = {k: v for k, v in os.environ.items() if k != "PATH"}
+    out, err, code = run(["chain", "recs-grep", "1", "|", "cat"], one, env=env)
+    check("chain runs a shell stage without PATH", (out, code) == (one, 0), (out, err, code))
+    env = dict(os.environ, TZ="UTC")
+    for text, want in (("Dec 2024", "2024-12-01T00:00:00.000Z"),
+                       ("December 2024", "2024-12-01T00:00:00.000Z"),
+                       ("2024-12", "2024-12-01T00:00:00.000Z"),
+                       ("99-12", None), ("1/2/3", None), ("Dec 25, 24", None)):
+        out, err, code = run(["parsedate", "-k", "d"], json.dumps({"d": text}) + "\n", env=env)
+        got = rows(out)[0].get("parsed_d")
+        check(f"parsedate never invents a year for {text}",
+              got == want and code == (0 if want else 1), (out, err, code))
+
+
 def javascript_records():
     import shutil
     if not (shutil.which("node") or shutil.which("bun")):
-        return
+        return skipped("node or bun")
     # Results stated here are those of the TypeScript recs.
     expect("JS grep passes on the record its snippet changed", ["--ts", "grep", "{{zz}} = 5; true"],
            '{"a":1}\n', '{"a":1,"zz":5}\n')
@@ -631,6 +705,22 @@ def javascript_records():
            ["--ts", "xform", "if ({{a}} == 1) return null; {{b}} = 2"], pair, '{"a":2,"b":2}\n')
     expect("JS key finds a field whose value is null", ["--ts", "xform", "{{n}}=1"],
            '{"n":null,"name":"John"}\n', '{"n":1,"name":"John"}\n')
+    # A filter returns its input: JavaScript numbers must not round what
+    # the snippet did not change.
+    wide = '{"big":12345678901234567890,"f":1.0,"id":9007199254740993,"n":{"a":[9007199254740993]}}\n'
+    for args in (["grep", "--lang", "js", "{{id}} > 5"], ["--ts", "grep", "true"],
+                 ["--ts", "grep", "-v", "false"], ["--ts", "chain", "grep", "true"]):
+        expect(f"JS filter keeps wide numbers: {' '.join(args)}", args, wide, wide)
+    expect("JS filter keeps wide numbers beside a field it changed",
+           ["--ts", "grep", "{{z}} = 1; true"], '{"id":9007199254740993}\n',
+           '{"id":9007199254740993,"z":1}\n')
+    group = '{"k":1,"v":1}\n{"k":1,"v":2}\n'
+    expect("--ts multiplex runs a JS substream",
+           ["--ts", "multiplex", "-k", "k", "--", "substream", "-b", 'r.get("v")===2'], group,
+           '{"k":1,"v":2}\n')
+    out, _, _ = run(["--ts", "toptable", "-x", "x", "-y", "y", "-v", "v"],
+                    '{"x":true,"y":"a","v":1}\n{"x":false,"y":"b","v":2}\n')
+    check("--ts toptable labels booleans true and false", "|x|true|false|" in out, out)
 
 
 def installer(tmp):
@@ -687,7 +777,8 @@ def main():
             (partial_input, None), (xml, "xml"), (pcap, "pcap"), (options, None),
             (assertions, "assert"), (chain_stages, "chain"), (numbers, "numbers"),
             (dates, None), (javascript, None), (later, "later"),
-            (javascript_records, None), (update_notice, "notice"), (installer, "install"),
+            (review, "review"), (javascript_records, None), (update_notice, "notice"),
+            (installer, "install"),
         ):
             args = []
             if directory:

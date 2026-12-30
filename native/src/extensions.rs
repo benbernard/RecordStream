@@ -302,8 +302,18 @@ fn parse_date(s: &str) -> Option<DateTime<Utc>> {
     if s.len() == 4 && s.bytes().all(|b| b.is_ascii_digit()) {
         return Some(NaiveDate::from_ymd_opt(s.parse().ok()?, 1, 1)?.and_hms_opt(0, 0, 0)?.and_utc());
     }
-    if let Ok(d) = NaiveDate::parse_from_str(&format!("{s}-01"), "%Y-%m-%d") {
-        return Some(d.and_hms_opt(0, 0, 0)?.and_utc());
+    // chrono reads the 2024 of "Dec 2024" as day 20 of the year 24. A year
+    // is the four digits written in the text, or the text is not a date.
+    let written = |year: i32| {
+        let want = format!("{year:04}");
+        s.split(|c: char| !c.is_ascii_digit()).any(|run| run == want)
+    };
+    use chrono::Datelike;
+    let month = s.as_bytes();
+    if month.len() == 7 && month[4] == b'-' && s.bytes().filter(u8::is_ascii_digit).count() == 6 {
+        if let Ok(d) = NaiveDate::parse_from_str(&format!("{s}-01"), "%Y-%m-%d") {
+            return Some(d.and_hms_opt(0, 0, 0)?.and_utc());
+        }
     }
     for f in [
         "%Y-%m-%dT%H:%M:%S%.f%z",
@@ -313,7 +323,7 @@ fn parse_date(s: &str) -> Option<DateTime<Utc>> {
         "%a %b %d %H:%M:%S %Y %z",
         "%a %b %d %Y %H:%M:%S GMT%z",
     ] {
-        if let Ok(dt) = DateTime::parse_from_str(s, f) {
+        if let Some(dt) = DateTime::parse_from_str(s, f).ok().filter(|d| written(d.year())) {
             return Some(dt.to_utc());
         }
     }
@@ -346,23 +356,35 @@ fn parse_date(s: &str) -> Option<DateTime<Utc>> {
     ];
     if let Some(text) = universal {
         for f in times {
-            if let Ok(d) = NaiveDateTime::parse_from_str(text, f) {
+            if let Some(d) =
+                NaiveDateTime::parse_from_str(text, f).ok().filter(|d| written(d.year()))
+            {
                 return Some(d.and_utc());
             }
         }
         for f in dates {
-            if let Ok(d) = NaiveDate::parse_from_str(text, f) {
+            if let Some(d) = NaiveDate::parse_from_str(text, f).ok().filter(|d| written(d.year())) {
                 return Some(d.and_hms_opt(0, 0, 0)?.and_utc());
             }
         }
     }
     for f in times {
-        if let Ok(d) = NaiveDateTime::parse_from_str(s, f) {
+        if let Some(d) = NaiveDateTime::parse_from_str(s, f).ok().filter(|d| written(d.year())) {
             return Some(Local.from_local_datetime(&d).earliest()?.to_utc());
         }
     }
-    for f in dates {
-        if let Ok(d) = NaiveDate::parse_from_str(s, f) {
+    // A month and a year is the first of that month: Dec 2024.
+    let first = format!("1 {s}");
+    let months = ["%d %b %Y", "%d %B %Y"]
+        .iter()
+        .filter(|_| s.split_whitespace().count() == 2)
+        .filter_map(|f| NaiveDate::parse_from_str(&first, f).ok());
+    for d in dates
+        .iter()
+        .filter_map(|f| NaiveDate::parse_from_str(s, f).ok())
+        .chain(months)
+    {
+        if written(d.year()) {
             return Some(
                 Local
                     .from_local_datetime(&d.and_hms_opt(0, 0, 0)?)

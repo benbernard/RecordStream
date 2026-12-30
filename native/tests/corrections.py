@@ -1,4 +1,4 @@
-"""Cases where the native result is right and the Perl reference is not.
+"""Cases where the native result differs from the Perl reference on purpose.
 
 The differential runner compares every case with Perl. A case listed here
 is compared with the stated result instead, and the report gives the
@@ -15,6 +15,14 @@ LONG = b'{"x":"p","l":[10,20,30],"h":{"q":5}}\n'
 GROUPED = SHORT + LONG
 LONE = b'{"x":"p"}\n'
 ZERO = "0 is a value for delta. Perl tests truth and prints null where either side is 0"
+# The records in these chains are what Perl's shared references and name
+# cache across stages leave, which separate commands joined by pipes do
+# not give. That aliasing is still open and is NOT stated to be right
+# here. Only the named difference from Perl is the correction.
+ALIASED_ZERO = ("Chain aliasing as in Perl, still open. The difference: 0 is a value for delta, "
+                "where Perl prints null")
+ALIASED_END = ("Chain aliasing as in Perl, still open. The difference: substream ends once, "
+               "so the last record is not passed")
 ENDS = "substream ends once in a chain, as it does in a pipe"
 UNRUNNABLE = "A chain stage that cannot be run ends the chain. Perl passes the records on unfiltered"
 
@@ -60,7 +68,7 @@ CORRECTIONS = {
     REPLAY + "review nine chain names 4": {
         "expected": (b'{"bytes":null,"bytes_out":60,"id":1}\n{"bytes_out":-36,"id":2}\n'
                      b'{"bytes_out":-24,"id":3}\n', "silent", 0),
-        "reason": "0 is a value: delta from 0 to 60 is 60 and from 24 to 0 is -24",
+        "reason": ALIASED_ZERO,
     },
     # A nested group key the first record lacks. Perl is asked about the
     # same records with a keyed one first, and its lines are put in the
@@ -88,7 +96,7 @@ CORRECTIONS = {
                      b'{"n":3}\n'
                      b'{"n":4}\n',
                      "silent", 0),
-        "reason": ZERO,
+        "reason": ALIASED_ZERO,
     },
     REPLAY + "review forty two chain 23": {
         "expected": (b'{"host":{"ip":1,"name":"wet"},"k":"x","n":2,"v":3}\n'
@@ -101,19 +109,19 @@ CORRECTIONS = {
                      b'{"host":{"ip":4,"name":"wet"},"k":"y","n":5,"v":12}\n'
                      b'{"host":{"ip":5,"name":"dry"},"k":"x","n":0,"v":15}\n',
                      "silent", 0),
-        "reason": ZERO,
+        "reason": ALIASED_ZERO,
     },
     REPLAY + "review forty four shared field 3": {
         "expected": (b'{"g":"p","h":{"x":71},"hh":{"w":1},"id":1,"q":null}\n'
                      b'{"g":"p","h":{"x":72},"hh":{"w":1},"id":2,"q":1,"seen":1}\n'
                      b'{"g":"p","h":{"x":73},"hh":{"w":1},"id":3,"q":1,"seen":1}\n',
                      "silent", 0),
-        "reason": ENDS,
+        "reason": ALIASED_END,
     },
     REPLAY + "review forty four shared field 4": {
         "expected": (b'{"g":"p","recs":[{"g":"p","h":{"x":71},"hh":{"w":1},"id":1,"l":[1,2,3]},{"g":"p","h":{"x":72},"hh":{"w":1},"id":2,"l":[1,2,3]},{"g":"p","h":{"x":73},"hh":{"w":1},"id":3,"l":[1,2,3]}]}\n',
                      "silent", 0),
-        "reason": ENDS,
+        "reason": ALIASED_END,
     },
     REPLAY + "review forty four shared field 19": {
         "expected": (b'{"array_id":[1,2,3],"f":{"x":null},"g":"p","t":{"x":""}}\n'

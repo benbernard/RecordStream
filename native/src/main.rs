@@ -170,7 +170,15 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
                 if args.get(child).is_some_and(|s| {
                     matches!(
                         s.as_str(),
-                        "eval" | "grep" | "xform" | "assert" | "annotate" | "generate"
+                        "eval"
+                            | "grep"
+                            | "xform"
+                            | "assert"
+                            | "annotate"
+                            | "generate"
+                            | "substream"
+                            | "join"
+                            | "collate"
                     )
                 }) && !args[child..]
                     .iter()
