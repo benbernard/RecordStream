@@ -4,7 +4,8 @@
 //! current line change. Nested keys have their own canonical emission order.
 use super::{
     layout::{write_key, Layout, Record, Slots},
-    scan, FieldText,
+    scalar::{scalar, Kind},
+    FieldText,
 };
 use crate::value::Value;
 
@@ -12,42 +13,34 @@ const SHAPES: usize = 32;
 const MAX_NODES: usize = 512;
 const MAX_LITERAL_BYTES: usize = 16 * 1024;
 
-#[derive(Clone, Copy, Default)]
-enum Kind {
-    String,
-    Number,
-    Bool,
-    #[default]
-    Null,
-}
-
-// The template fixes delimiters and field names. Each span records
-// the scalar kind seen *on this line*. Seven nullable fields can then
-// use the same layout for all 128 combinations.
-#[inline]
-fn scalar(s: &[u8]) -> Option<(usize, bool, Kind)> {
-    Some(match *s.first()? {
-        b'"' => (scan::string(s)?, true, Kind::String),
-        b't' if s.starts_with(b"true") => (4, true, Kind::Bool),
-        b'f' if s.starts_with(b"false") => (5, true, Kind::Bool),
-        b'n' if s.starts_with(b"null") => (4, true, Kind::Null),
-        _ => {
-            let (size, copy) = scan::number(s)?;
-            (size, copy, Kind::Number)
-        }
-    })
-}
-
 // Compare a short literal in one bounded word load. Bytes after the
 // prefix belong to the next scalar and are excluded by the mask.
 #[derive(Eq, PartialEq)]
 enum Prefix {
-    Word { bytes: [u8; 8], mask: u64, len: u8 },
+    Word {
+        bytes: [u8; 8],
+        mask: u64,
+        len: u8,
+    },
+    Pair {
+        first: [u8; 8],
+        last: [u8; 8],
+        len: u8,
+    },
     Longer(Box<[u8]>),
 }
 
 impl Prefix {
     fn new(data: &[u8]) -> Self {
+        // Two overlapping words cover 9 to 16 bytes. Both loads
+        // stay inside the literal, even when the input ends there.
+        if (9..=16).contains(&data.len()) {
+            return Self::Pair {
+                first: *data.first_chunk().unwrap(),
+                last: *data.last_chunk().unwrap(),
+                len: data.len() as u8,
+            };
+        }
         if !(1..=8).contains(&data.len()) {
             return Self::Longer(data.into());
         }
@@ -71,6 +64,11 @@ impl Prefix {
                 } else {
                     data.strip_prefix(&bytes[..n])
                 }
+            }
+            Self::Pair { first, last, len } => {
+                let n = *len as usize;
+                let prefix = data.get(..n)?;
+                (prefix.starts_with(first) && prefix.ends_with(last)).then(|| &data[n..])
             }
             Self::Longer(literal) => data.strip_prefix(literal.as_ref()),
         }
@@ -99,7 +97,6 @@ struct Shape {
 struct Span {
     start: u32,
     end: u32,
-    copy: bool,
     kind: Kind,
 }
 
@@ -119,14 +116,7 @@ impl Json<'_> {
         match node {
             Node::Scalar(i) => {
                 let span = self.spans[*i];
-                let raw = self.raw(span);
-                if span.copy || self.fast {
-                    out.extend_from_slice(raw);
-                } else if let Some(bytes) = crate::value::short::literal(raw, &mut [0; 24]) {
-                    out.extend_from_slice(bytes);
-                } else {
-                    crate::json::number_token(raw, false)?.write(out).ok()?;
-                }
+                span.kind.write(self.raw(span), self.fast, out)?;
             }
             Node::Object(children) => {
                 out.push(b'{');
@@ -163,24 +153,7 @@ impl Record<'_, Json<'_>> {
             return None;
         };
         let span = self.slots.spans[i];
-        let raw = self.slots.raw(span);
-        let text = match span.kind {
-            Kind::String => return Some(FieldText::JsonString(&raw[1..raw.len() - 1])),
-            Kind::Number if span.copy => raw,
-            Kind::Bool => {
-                if raw.len() == 4 {
-                    b"1"
-                } else {
-                    b"0"
-                }
-            }
-            Kind::Null => &[][..],
-            Kind::Number => {
-                let s = self.slots.scalar(index)?.text();
-                return Some(FieldText::Unquoted(s.into_bytes().into()));
-            }
-        };
-        Some(FieldText::Unquoted(text.into()))
+        span.kind.text(self.slots.raw(span), self.slots.fast)
     }
 }
 
@@ -191,17 +164,7 @@ impl Slots for Json<'_> {
             return None;
         };
         let span = self.spans[i];
-        let raw = self.raw(span);
-        Some(match span.kind {
-            Kind::Number if span.copy => scan::integer(raw).into(),
-            Kind::Number => crate::json::number_token(raw, self.fast)?,
-            Kind::String if memchr::memchr(b'\\', raw).is_none() => {
-                std::str::from_utf8(&raw[1..raw.len() - 1]).ok()?.into()
-            }
-            Kind::String => Value::String(sonic_rs::from_slice(raw).ok()?),
-            Kind::Bool => (raw.len() == 4).into(),
-            Kind::Null => Value::Null,
-        })
+        span.kind.read(self.raw(span), self.fast)
     }
 
     fn write(&self, index: usize, out: &mut Vec<u8>) -> Option<()> {
@@ -210,7 +173,10 @@ impl Slots for Json<'_> {
 
     fn canonical(&self) -> Option<&[u8]> {
         (self.shape.canonical
-            && (self.fast || self.spans[..self.shape.steps.len()].iter().all(|s| s.copy)))
+            && (self.fast
+                || self.spans[..self.shape.steps.len()]
+                    .iter()
+                    .all(|s| s.kind.verbatim())))
         .then_some(self.line)
     }
 }
@@ -369,14 +335,13 @@ impl Shape {
             let Some(value) = step.strip(rest) else {
                 return Err(from + i);
             };
-            let Some((n, copy, kind)) = scalar(value) else {
+            let Some((n, kind)) = scalar(value) else {
                 return Err(from + i);
             };
             let start = line.len() - value.len();
             *span = Span {
                 start: start as u32,
                 end: (start + n) as u32,
-                copy,
                 kind,
             };
             rest = &value[n..];

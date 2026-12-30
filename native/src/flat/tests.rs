@@ -78,8 +78,14 @@ fn check(cache: &mut Cache, line: &[u8], fast: bool) -> bool {
         }
         record.write(&mut output, None).unwrap();
         true
-    } else if let Some(flat) = Flat::parse(line) {
-        flat.write(&mut output, None);
+    } else if let Some(flat) = Flat::parse_with(line, fast) {
+        let row = expected.as_ref().expect("invalid line accepted as compact");
+        for (k, v) in row {
+            if !v.is_container() {
+                assert_eq!(flat.get(k).as_ref(), Some(v), "{k} in {line:?}");
+            }
+        }
+        flat.write(&mut output, None).unwrap();
         false
     } else {
         return false;
@@ -199,7 +205,8 @@ fn compact_overflow_checks_every_name_and_value() {
                 }
                 let mut actual = Vec::new();
                 let replacement: value::Value = "🌙".into();
-                flat.write(&mut actual, change.map(|k| (k, &replacement)));
+                flat.write(&mut actual, change.map(|k| (k, &replacement)))
+                    .unwrap();
                 if let Some(k) = change {
                     expected.insert(k.to_owned(), replacement);
                 }
@@ -539,4 +546,96 @@ fn projected_decimals_match_public_numeric_decoder() {
         }
     }
     assert!(count > 30_000, "{count}");
+}
+
+#[test]
+fn compact_fields_obey_public_number_and_string_policies() {
+    use super::FieldText;
+    for fast in [false, true] {
+        for n in [
+            "0",
+            "-0",
+            "1.000",
+            "1.5",
+            "-2.500e-2",
+            "0e1000",
+            "1e-500",
+            "1e500",
+            "9007199254740993.0",
+            "-9223372036854775808",
+            "18446744073709551616",
+        ] {
+            let text =
+                format!(r#"{{ "z" : {n} , "a b": "line\n\t\u0000\"🦉", "": false, "k.1": null }}"#);
+            let bytes = text.as_bytes();
+            let mut expected = json::decode(bytes, fast).unwrap();
+            let flat = Flat::parse_with(bytes, fast).unwrap();
+            for (key, value) in &expected {
+                assert_eq!(flat.get(key).as_ref(), Some(value));
+                let actual = match flat.text(key).unwrap() {
+                    FieldText::JsonString(s) => {
+                        let quoted = [b"\"".as_slice(), s, b"\""].concat();
+                        serde_json::from_slice::<String>(&quoted).unwrap()
+                    }
+                    FieldText::Unquoted(s) => String::from_utf8(s.into_owned()).unwrap(),
+                };
+                assert_eq!(actual, value.text(), "{key} in {text}");
+            }
+            let mut output = Vec::new();
+            let replace = value::Value::from("changed");
+            flat.write(&mut output, Some(("k.1", &replace))).unwrap();
+            expected.insert("k.1".into(), replace);
+            let mut wanted = Vec::new();
+            value::write_row(&mut wanted, &expected).unwrap();
+            wanted.push(b'\n');
+            assert_eq!(output, wanted);
+            assert!(!check(&mut Cache::default(), bytes, fast));
+        }
+    }
+}
+
+#[test]
+fn compact_spaces_do_not_hide_errors_or_private_tags() {
+    for line in [
+        br#"{"k" : 2 ,  }"#.as_slice(),
+        br#"{"k": 0 , "k" : 1}"#,
+        br#"{"": 1, "": 2}"#,
+        br#"{"k" : 1e+ , "n": 2}"#,
+        br#"{"k": -01.0}"#,
+        br#"{"k" : 1 : "a"}"#,
+        br#"{"k": "a\tb", "bad": "\q"}"#,
+        b"{\"k\":1,\x0c\"n\":2}",
+        b"{\"k\":\x0b1}",
+        b"{\"k\":1\x0c}",
+        b"{\"\xff\":1}",
+        b"{\"k\":\"a\\t\xff\"}",
+    ] {
+        assert!(Flat::parse(line).is_none(), "{line:?}");
+    }
+    let line = b" \t{\t\"n\"\r:\t1.0\t,\n\"x\": 3\t}\r";
+    assert!(Flat::parse(line).is_some());
+    assert!(!check(&mut Cache::default(), line, false));
+    json::internal_input(true, || assert!(Flat::parse(line).is_none()));
+    value::intermediate(true, || assert!(Flat::parse(line).is_none()));
+}
+
+#[test]
+fn every_prefix_length_and_mismatch_position_is_checked() {
+    for len in 0..24 {
+        let key = "x".repeat(len);
+        let line = format!(r#"{{"a":-2,"{key}":1}}"#);
+        let mut cache = Cache::default();
+        assert!(!check(&mut cache, line.as_bytes(), false));
+        assert!(check(&mut cache, line.as_bytes(), false));
+        let mut changed = line.clone().into_bytes();
+        let first = br#"{"a":-2,""#.len();
+        for i in first..first + len {
+            changed[i] = b'y';
+            assert!(!check(&mut cache, &changed, false));
+            changed[i] = b'x';
+        }
+        for end in 7..line.len() {
+            assert!(cache.parse(&line.as_bytes()[..end], false).is_none());
+        }
+    }
 }

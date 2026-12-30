@@ -3,25 +3,31 @@
 //! grammar is parsed by the general decoder, never silently discarded.
 #[path = "flat/layout.rs"]
 pub(crate) mod layout;
+#[path = "flat/scalar.rs"]
+mod scalar;
 #[path = "flat/scan.rs"]
 mod scan;
 #[path = "flat/shape.rs"]
 mod shape;
 pub(crate) use shape::Cache;
 
-use crate::expr::{key, Expr};
+use crate::expr::Expr;
 use crate::value::Value;
+use scalar::{scalar, Kind};
 
 #[derive(Clone, Copy, Default)]
 struct Field {
     name: u32,
     value: u32,
     end: u32,
+    name_len: u16,
+    // Containers are only accepted when already canonical.
+    kind: Option<Kind>,
 }
 
 impl Field {
     fn name(self, line: &[u8]) -> &[u8] {
-        &line[self.name as usize..self.value as usize - 2]
+        &line[self.name as usize..self.name as usize + self.name_len as usize]
     }
     fn raw(self, line: &[u8]) -> &[u8] {
         &line[self.value as usize..self.end as usize]
@@ -53,40 +59,18 @@ pub struct Flat<'a> {
     line: &'a [u8],
     fields: [Field; INLINE],
     len: usize,
+    fast: bool,
     // Empty on the common path. On overflow this owns *all* field
     // offsets. Keys and values still borrow the input line.
     wide: Vec<Field>,
 }
 
-// The common short ASCII key needs neither a second UTF-8 check nor an
-// allocation. Use the same Unicode identifier rules as the expression parser.
+// Plain keys already have their canonical spelling. Expressions and
+// key paths decide independently which names can be projected.
 #[inline]
 fn name(input: &[u8]) -> Option<&[u8]> {
-    const IDENTIFIER: [bool; 256] = {
-        let mut table = [false; 256];
-        let mut i = 0;
-        while i < 128 {
-            table[i] = (i as u8).is_ascii_alphanumeric() || i == b'_' as usize;
-            i += 1;
-        }
-        table
-    };
-    let rest = input.strip_prefix(b"\"")?;
-    for (n, &b) in rest.iter().enumerate() {
-        if IDENTIFIER[b as usize] {
-            continue;
-        }
-        match b {
-            b'"' if n > 0 => return Some(&rest[..n]),
-            128.. => {
-                let end = n + memchr::memchr(b'"', &rest[n..])?;
-                let s = std::str::from_utf8(&rest[..end]).ok()?;
-                return key(s).then_some(s.as_bytes());
-            }
-            _ => return None,
-        }
-    }
-    None
+    let end = scan::plain(input)?;
+    Some(&input[1..end - 1])
 }
 
 #[inline]
@@ -131,37 +115,112 @@ fn container(value: &[u8], depth: u8) -> Option<usize> {
 }
 
 #[inline]
+fn space(mut s: &[u8]) -> &[u8] {
+    while matches!(s.first(), Some(b' ' | b'\n' | b'\r' | b'\t')) {
+        s = &s[1..];
+    }
+    s
+}
+
+// Keep the offsets relative to the braces' interior even with CRLF
+// or JSON whitespace around the record.
+#[cold]
+fn padded(line: &[u8]) -> Option<&[u8]> {
+    let mut line = space(line);
+    while matches!(line.last(), Some(b' ' | b'\n' | b'\r' | b'\t')) {
+        line = &line[..line.len() - 1];
+    }
+    line.strip_prefix(b"{")?.strip_suffix(b"}")
+}
+
+// The usual separators need only a byte comparison. Check for
+// whitespace on either side when that compact spelling doesn't match.
+#[cold]
+fn colon(rest: &[u8]) -> Option<&[u8]> {
+    Some(space(space(rest).strip_prefix(b":")?))
+}
+
+#[cold]
+fn comma(rest: &[u8]) -> Option<&[u8]> {
+    let rest = space(rest);
+    if rest.is_empty() {
+        return Some(rest);
+    }
+    let next = space(rest.strip_prefix(b",")?);
+    (!next.is_empty()).then_some(next)
+}
+
+#[inline]
 fn field(len: usize, rest: &[u8]) -> Option<(&[u8], Field, &[u8])> {
     let key = name(rest)?;
-    let value = rest[key.len() + 2..].strip_prefix(b":")?;
-    let n = token(value, 1)?;
-    let offset = len - value.len() - 1;
+    let next = &rest[key.len() + 2..];
+    // JSON tokens always start with a printable ASCII byte.
+    let value = match next {
+        [b':', b'!'..=b'~', ..] => &next[1..],
+        _ => colon(next)?,
+    };
+    let (n, kind) = match value.first()? {
+        b'[' | b'{' => (container(value, 2)?, None),
+        // Commit to a small integer only at a field boundary. A dot
+        // or exponent still needs the full numeric grammar.
+        b'0'..=b'9' => {
+            if let Some(n) =
+                scan::plain_integer(value).filter(|&n| matches!(value.get(n), Some(b',') | None))
+            {
+                (n, Some(Kind::Integer))
+            } else {
+                let (n, kind) = scalar(value)?;
+                (n, Some(kind))
+            }
+        }
+        _ => {
+            let (n, kind) = scalar(value)?;
+            (n, Some(kind))
+        }
+    };
+    let offset = len - value.len();
     let field = Field {
-        name: (len - rest.len()) as u32,
+        name: (len - rest.len() + 1) as u32,
         value: offset as u32,
         end: (offset + n) as u32,
+        name_len: key.len().try_into().ok()?,
+        kind,
     };
-    let mut tail = &value[n..];
-    if !tail.is_empty() {
-        tail = tail.strip_prefix(b",")?;
-        if tail.is_empty() {
-            return None;
-        }
-    }
+    let tail = &value[n..];
+    let tail = if tail.starts_with(b",\"") {
+        &tail[1..]
+    } else if tail.is_empty() {
+        tail
+    } else {
+        comma(tail)?
+    };
     Some((key, field, tail))
 }
 
 impl<'a> Flat<'a> {
     #[inline]
     pub fn parse(line: &'a [u8]) -> Option<Self> {
-        if line.len() > u32::MAX as usize {
+        Self::parse_with(line, false)
+    }
+
+    #[inline]
+    pub fn parse_with(line: &'a [u8], fast: bool) -> Option<Self> {
+        if crate::json::is_internal()
+            || crate::value::is_intermediate()
+            || line.len() > u32::MAX as usize
+        {
             return None;
         }
-        let mut rest = line.strip_prefix(b"{")?.strip_suffix(b"}")?;
+        let line = match line {
+            [b'{', body @ .., b'}'] => body,
+            _ => padded(line)?,
+        };
+        let mut rest = space(line);
         let mut flat = Self {
             line,
             fields: [Field::default(); INLINE],
             len: 0,
+            fast,
             wide: Vec::new(),
         };
         let mut seen = 0u64;
@@ -223,45 +282,36 @@ impl<'a> Flat<'a> {
     }
 
     #[inline]
-    fn raw(&self, k: &str) -> Option<&[u8]> {
+    fn find(&self, k: &str) -> Option<Field> {
         let fields = if self.wide.is_empty() {
             &self.fields[..self.len]
         } else {
             &self.wide
         };
-        let f = fields.iter().find(|f| f.name(self.line) == k.as_bytes())?;
-        Some(f.raw(self.line))
+        fields
+            .iter()
+            .copied()
+            .find(|f| f.name(self.line) == k.as_bytes())
     }
 
     pub fn text(&self, k: &str) -> Option<FieldText<'_>> {
-        let bytes = match self.raw(k).unwrap_or(b"null") {
-            b"null" => &[][..],
-            b"true" => b"1",
-            b"false" => b"0",
-            s if s.starts_with(b"\"") => return Some(FieldText::JsonString(&s[1..s.len() - 1])),
-            [b'[' | b'{', ..] => return None,
-            n => n,
+        let Some(f) = self.find(k) else {
+            return Some(FieldText::Unquoted(std::borrow::Cow::Borrowed(&[])));
         };
-        Some(FieldText::Unquoted(bytes.into()))
+        f.kind?.text(f.raw(self.line), self.fast)
     }
 
     #[inline]
     pub fn get(&self, k: &str) -> Option<Value> {
-        Some(match self.raw(k)? {
-            b"null" => Value::Null,
-            b"true" => true.into(),
-            b"false" => false.into(),
-            s if s.starts_with(b"\"") => std::str::from_utf8(&s[1..s.len() - 1]).ok()?.into(),
-            [b'[' | b'{', ..] => return None,
-            n => scan::integer(n).into(),
-        })
+        let f = self.find(k)?;
+        f.kind?.read(f.raw(self.line), self.fast)
     }
 
     pub fn eval(&self, expr: &Expr) -> Option<crate::expr::Evaluation> {
         expr.evaluate(|k| self.get(k))
     }
 
-    pub fn write(self, out: &mut Vec<u8>, change: Option<(&str, &Value)>) {
+    pub fn write(self, out: &mut Vec<u8>, change: Option<(&str, &Value)>) -> Option<()> {
         self.encode::<true>(out, change)
     }
 
@@ -269,7 +319,7 @@ impl<'a> Flat<'a> {
         mut self,
         out: &mut Vec<u8>,
         change: Option<(&str, &Value)>,
-    ) {
+    ) -> Option<()> {
         let fields = if self.wide.is_empty() {
             &mut self.fields[..self.len]
         } else {
@@ -281,7 +331,7 @@ impl<'a> Flat<'a> {
         let mut change = change;
         out.push(b'{');
         let mut first = true;
-        let mut write = |key: &[u8], old: &[u8], new: Option<&Value>| {
+        let mut write_key = |out: &mut Vec<u8>, key: &[u8]| {
             if !first {
                 out.push(b',');
             }
@@ -289,28 +339,31 @@ impl<'a> Flat<'a> {
             out.push(b'"');
             out.extend_from_slice(key);
             out.extend_from_slice(b"\":");
-            if let Some(v) = new {
-                v.write(out).unwrap();
-            } else {
-                out.extend_from_slice(old);
-            }
         };
         for f in fields {
             if let Some((key, value)) = change {
                 if key.as_bytes() <= f.name(self.line) {
-                    write(key.as_bytes(), &[], Some(value));
+                    write_key(out, key.as_bytes());
+                    value.write(out).ok()?;
                     change = None;
                     if key.as_bytes() == f.name(self.line) {
                         continue;
                     }
                 }
             }
-            write(f.name(self.line), f.raw(self.line), None);
+            write_key(out, f.name(self.line));
+            if let Some(kind) = f.kind {
+                kind.write(f.raw(self.line), self.fast, out)?;
+            } else {
+                out.extend_from_slice(f.raw(self.line));
+            }
         }
         if let Some((k, v)) = change {
-            write(k.as_bytes(), &[], Some(v));
+            write_key(out, k.as_bytes());
+            v.write(out).ok()?;
         }
         out.extend_from_slice(b"}\n");
+        Some(())
     }
 }
 
@@ -320,7 +373,7 @@ fn validate_entire_object() {
         r#"{"x":2,"z":01}"#,
         r#"{"x":2,}"#,
         r#"{"x":2,"x":3}"#,
-        r#"{"x":"a\tb"}"#,
+        r#"{"x":"a\qb"}"#,
         r#"{"x":2,"y":trueX}"#,
         r#"{"x":2,"z":[1,]}"#,
         r#"{"x":2}garbage"#,
@@ -330,7 +383,8 @@ fn validate_entire_object() {
     let mut out = vec![];
     Flat::parse(br#"{"z":false,"a":"abc","b":2}"#)
         .unwrap()
-        .write(&mut out, Some(("c", &3.into())));
+        .write(&mut out, Some(("c", &3.into())))
+        .unwrap();
     assert_eq!(out, b"{\"a\":\"abc\",\"b\":2,\"c\":3,\"z\":false}\n");
 }
 

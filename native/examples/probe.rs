@@ -181,6 +181,7 @@ fn main() {
                         } else {
                             flat.encode::<false>(&mut buf, None)
                         }
+                        .unwrap();
                         black_box(&buf).len()
                     })
                     .sum()

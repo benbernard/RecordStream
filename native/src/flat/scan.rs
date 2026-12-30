@@ -214,7 +214,7 @@ fn digits(s: &[u8], i: &mut usize) -> Option<()> {
     (*i > start).then_some(())
 }
 
-/// Compact objects accept only exactly printable integers. Let the caller
+/// Recognize an exactly printable small integer. Let the caller
 /// check the following delimiter, which also rejects floats and exponents.
 #[inline]
 pub(super) fn plain_integer(s: &[u8]) -> Option<usize> {

@@ -197,8 +197,9 @@ impl Sort {
             } else if let Some(flat) = crate::flat::Flat::parse(line) {
                 if let Some(k) = self.borrowed_key(|name| flat.get(name)) {
                     let mut encoded = Vec::with_capacity(line.len() + 1);
-                    flat.write(&mut encoded, None);
-                    return self.insert(k, encoded);
+                    if flat.write(&mut encoded, None).is_some() {
+                        return self.insert(k, encoded);
+                    }
                 }
             }
         }

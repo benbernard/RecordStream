@@ -3,9 +3,12 @@
 use crate::{expr::Expr, value::Value};
 
 pub(super) fn tag(bytes: &[u8]) -> usize {
-    let head = bytes.first().copied().unwrap_or_default() as usize;
-    let tail = bytes.last().copied().unwrap_or_default() as usize;
-    (head.wrapping_mul(13) ^ tail ^ bytes.len().wrapping_mul(7)) & 63
+    let head = bytes.first().copied().unwrap_or_default() as u32;
+    let tail = bytes.last().copied().unwrap_or_default() as u32;
+    // Mix the length and both ends before selecting six high bits.
+    // Repeated prefixes and numbered suffixes are common in wide rows.
+    let hash = (head << 16) ^ (tail << 8) ^ bytes.len() as u32;
+    (hash.wrapping_mul(2_654_435_761) >> 26) as usize
 }
 
 pub struct Layout {

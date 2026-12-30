@@ -464,11 +464,11 @@ impl Plan {
                     }
                     return Some(());
                 }
-            } else if let Some((flat, v)) =
-                crate::flat::Flat::parse(line).and_then(|f| f.eval(expr).map(|v| (f, v)))
+            } else if let Some((flat, v)) = crate::flat::Flat::parse_with(line, self.fast)
+                .and_then(|f| f.eval(expr).map(|v| (f, v)))
             {
                 if emit(&v.value)? {
-                    flat.write(out, v.change(expr));
+                    flat.write(out, v.change(expr))?;
                 }
                 return Some(());
             }
