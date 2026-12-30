@@ -184,6 +184,91 @@ fn excessive_layouts_fall_back_then_recover() {
 }
 
 #[test]
+fn compact_overflow_checks_every_name_and_value() {
+    for n in [16, 17, 127, 256, super::MAX_FIELDS] {
+        let fields: Vec<_> = (0..n).rev().map(|i| format!(r#""k{i:03}":{i}"#)).collect();
+        let line = format!("{{{}}}", fields.join(","));
+        let bytes = line.as_bytes();
+        for fast in [false, true] {
+            let row = json::decode(bytes, fast).unwrap();
+            for change in [None, Some("k000"), Some("k013"), Some("added")] {
+                let mut expected = row.clone();
+                let flat = Flat::parse(bytes).unwrap();
+                for (key, value) in &row {
+                    assert_eq!(flat.get(key).as_ref(), Some(value));
+                }
+                let mut actual = Vec::new();
+                let replacement: value::Value = "🌙".into();
+                flat.write(&mut actual, change.map(|k| (k, &replacement)));
+                if let Some(k) = change {
+                    expected.insert(k.to_owned(), replacement);
+                }
+                let mut encoded = Vec::new();
+                value::write_row(&mut encoded, &expected).unwrap();
+                encoded.push(b'\n');
+                assert_eq!(actual, encoded);
+            }
+        }
+        if n == super::MAX_FIELDS {
+            let overflow = format!(r#"{{{},"extra":null}}"#, fields.join(","));
+            assert!(Flat::parse(overflow.as_bytes()).is_none());
+        }
+    }
+    let mut line = (0..40).fold(String::from("{"), |s, i| format!(r#"{s}"k{i}":{i},"#));
+    line.push_str(r#""東京":"🌙","#);
+    for tail in [
+        r#""k0":0}"#,
+        r#""k39":0}"#,
+        r#""東京":0}"#,
+        r#""k40":0,}"#,
+        r#""k40":01}"#,
+        r#""k40":"bad\q"}"#,
+        r#""k40":true"#,
+    ] {
+        assert!(Flat::parse(format!("{line}{tail}").as_bytes()).is_none());
+    }
+    line.push_str(r#""k40":false}"#);
+    let flat = Flat::parse(line.as_bytes()).unwrap();
+    assert_eq!(flat.get("東京"), Some("🌙".into()));
+    assert_eq!(flat.get("k40"), Some(false.into()));
+}
+
+#[test]
+fn compact_overflow_bounds_collision_work() {
+    let mut keys: Vec<_> = (0..100_000)
+        .map(|i| format!("key{i}"))
+        .filter(|key| super::bucket(key.as_bytes()) == super::BUCKETS - 1)
+        .take(super::MAX_PROBES + 1)
+        .map(|key| format!(r#""{key}":1"#))
+        .collect();
+    assert_eq!(keys.len(), super::MAX_PROBES + 1);
+    let line = format!("{{{}}}", keys.join(","));
+    assert!(Flat::parse(line.as_bytes()).is_none());
+    assert!(json::decode(line.as_bytes(), false).is_some());
+    keys.pop();
+    let line = format!("{{{}}}", keys.join(","));
+    assert!(Flat::parse(line.as_bytes()).is_some());
+    keys.push(keys.last().unwrap().clone());
+    let line = format!("{{{}}}", keys.join(","));
+    assert!(Flat::parse(line.as_bytes()).is_none());
+}
+
+#[test]
+fn intermittent_hits_do_not_hide_repeated_layout_churn() {
+    let mut cache = Cache::default();
+    let mut hits = 0;
+    for i in 0..512 {
+        let line = format!(r#"{{"id":{i},"v":{},"k{}":true}}"#, i * 3, i / 2);
+        hits += usize::from(check(&mut cache, line.as_bytes(), false));
+    }
+    assert!((32..64).contains(&hits), "{hits} hits");
+    let stable = br#"{"id":1,"v":3,"k0":true}"#;
+    assert!(!check(&mut cache, stable, false));
+    assert!((0..8300).any(|_| cache.parse(stable, false).is_some()));
+    assert!(check(&mut cache, stable, false));
+}
+
+#[test]
 fn corrupt_prefixes_suffixes_and_every_token() {
     let seed =
         r#"{"v":3,"str":"q\n東京\"","n":[-18.54e-10,"\u0000",{"b":true,"a":null}]}"#.as_bytes();
@@ -333,8 +418,11 @@ fn mixed_siblings_only_reuse_validated_spans() {
         // invalidate every sibling's prefix count for the replaced slot.
         for i in 0..200 {
             let line = format!(r#"{{"id":{i},"v":[{},{{"k{i}":null}}]}}"#, i * 3);
-            check(&mut cache, line.as_bytes(), fast);
-            assert!(check(&mut cache, line.as_bytes(), fast));
+            assert!(!check(&mut cache, line.as_bytes(), fast));
+            // Reuse each new shape enough to keep replacing layouts.
+            for _ in 0..16 {
+                assert!(check(&mut cache, line.as_bytes(), fast));
+            }
         }
     }
 }

@@ -92,6 +92,8 @@ struct Shape {
     canonical: bool,
     // Number of identical steps at the start of each sibling template.
     common: [u16; SHAPES],
+    // This shape has a cheap fallback if finding it becomes expensive.
+    compact: bool,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -347,6 +349,9 @@ impl Shape {
             canonical: learn.canonical,
             steps: learn.steps,
             common: [0; SHAPES],
+            compact: learn.nodes <= super::INLINE
+                && input.len() <= 1024
+                && super::Flat::parse(input).is_some(),
         })
     }
 
@@ -395,23 +400,44 @@ pub struct Cache {
     next: [u8; SHAPES],
     last: usize,
     replace: usize,
+    pressure: u16,
     misses: u8,
     skip: u16,
 }
 
 impl Cache {
+    // One full cache of cold misses fits. After warmup, each match
+    // repays one unit of work. A lucky hit between expensive replacements
+    // must not reset the entire counter. For small compact objects, even
+    // repeated searches through many siblings can cost more than Flat.
+    const LEARN: u16 = 16;
+    const LIMIT: u16 = SHAPES as u16 * Self::LEARN;
+
+    fn over_budget(&mut self, cost: u16) -> bool {
+        self.pressure += cost;
+        if self.pressure <= Self::LIMIT && self.misses <= SHAPES as u8 {
+            return false;
+        }
+        self.pressure = 0;
+        self.misses = 0;
+        self.skip = 8191;
+        self.shapes.clear();
+        self.last = 0;
+        self.replace = 0;
+        self.next.fill(0);
+        true
+    }
+
     #[cold]
     fn miss(&mut self, line: &[u8]) {
+        // Isolated unsupported lines (e.g. escaped keys) don't evict
+        // anything. Still back off after a whole cache of misses.
         self.misses += 1;
-        if self.misses > SHAPES as u8 {
-            self.misses = 0;
-            self.skip = 8191;
-            self.shapes.clear();
-            self.last = 0;
-            self.next.fill(0);
+        let shape = Shape::learn(line);
+        if self.over_budget(if shape.is_some() { Self::LEARN } else { 0 }) {
             return;
         }
-        if let Some(mut shape) = Shape::learn(line) {
+        if let Some(mut shape) = shape {
             if shape.steps.len() > self.spans.len() {
                 self.spans.resize(shape.steps.len(), Span::default());
             }
@@ -449,10 +475,17 @@ impl Cache {
         mut previous: usize,
         mut matched: usize,
     ) -> Option<usize> {
+        let mut probes = 0u16;
         for (i, shape) in self.shapes.iter().enumerate() {
             if i != previous && self.shapes[previous].common[i] as usize == matched {
+                probes += 1;
                 match shape.matches(line, &mut self.spans, matched) {
-                    Ok(()) => return Some(i),
+                    Ok(()) => {
+                        if probes > 2 && shape.compact && self.over_budget(probes - 2) {
+                            return None;
+                        }
+                        return Some(i);
+                    }
                     Err(n) => {
                         previous = i;
                         matched = n;
@@ -493,6 +526,7 @@ impl Cache {
         self.next[self.last] = index as u8;
         self.last = index;
         self.misses = 0;
+        self.pressure = self.pressure.saturating_sub(1);
         let shape = &self.shapes[index];
         Some(Record {
             layout: &shape.layout,

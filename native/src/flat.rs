@@ -35,10 +35,27 @@ pub enum FieldText<'a> {
     Unquoted(std::borrow::Cow<'a, [u8]>),
 }
 
+const INLINE: usize = 16;
+const MAX_FIELDS: usize = 512;
+const BUCKETS: usize = 2 * MAX_FIELDS;
+const MAX_PROBES: usize = 24;
+
+fn bucket(key: &[u8]) -> usize {
+    // Mix the last byte too. Adjacent numeric suffixes would otherwise
+    // cluster in the low bits and cause early fallback on wide rows.
+    let hash = key
+        .iter()
+        .fold(0u32, |h, &b| h.wrapping_mul(16_777_619) ^ u32::from(b));
+    (hash.wrapping_mul(2_654_435_761) >> (32 - BUCKETS.ilog2())) as usize
+}
+
 pub struct Flat<'a> {
     line: &'a [u8],
-    fields: [Field; 16],
+    fields: [Field; INLINE],
     len: usize,
+    // Empty on the common path. On overflow this owns *all* field
+    // offsets. Keys and values still borrow the input line.
+    wide: Vec<Field>,
 }
 
 // The common short ASCII key needs neither a second UTF-8 check nor an
@@ -72,6 +89,34 @@ fn name(input: &[u8]) -> Option<&[u8]> {
     None
 }
 
+#[inline]
+fn field(len: usize, rest: &[u8]) -> Option<(&[u8], Field, &[u8])> {
+    let key = name(rest)?;
+    let value = rest[key.len() + 2..].strip_prefix(b":")?;
+    let n = match value.first()? {
+        b'"' => scan::plain(value)?,
+        b'f' if value.starts_with(b"false") => 5,
+        b't' if value.starts_with(b"true") => 4,
+        b'n' if value.starts_with(b"null") => 4,
+        b'-' | b'0'..=b'9' => scan::plain_integer(value)?,
+        _ => return None,
+    };
+    let offset = len - value.len() - 1;
+    let field = Field {
+        name: (len - rest.len()) as u32,
+        value: offset as u32,
+        end: (offset + n) as u32,
+    };
+    let mut tail = &value[n..];
+    if !tail.is_empty() {
+        tail = tail.strip_prefix(b",")?;
+        if tail.is_empty() {
+            return None;
+        }
+    }
+    Some((key, field, tail))
+}
+
 impl<'a> Flat<'a> {
     #[inline]
     pub fn parse(line: &'a [u8]) -> Option<Self> {
@@ -81,51 +126,76 @@ impl<'a> Flat<'a> {
         let mut rest = line.strip_prefix(b"{")?.strip_suffix(b"}")?;
         let mut flat = Self {
             line,
-            fields: [Field::default(); 16],
+            fields: [Field::default(); INLINE],
             len: 0,
+            wide: Vec::new(),
         };
         let mut seen = 0u64;
         while !rest.is_empty() {
-            let key = name(rest)?;
-            // A bit can only prove absence. Resolve collisions with the
-            // full names, including unequal keys sharing a length and prefix.
+            if flat.len == flat.fields.len() {
+                return flat.extend(rest);
+            }
+            let (key, slot, next) = field(line.len(), rest)?;
+            // A bit can prove absence. On a collision compare full names.
             let bit = 1 << ((usize::from(key[0]) ^ key.len()) & 63);
             if seen & bit != 0 && flat.fields[..flat.len].iter().any(|f| f.name(line) == key) {
                 return None;
             }
             seen |= bit;
-            let value = rest[key.len() + 2..].strip_prefix(b":")?;
-            let n = match value.first()? {
-                b'"' => scan::plain(value)?,
-                b'f' if value.starts_with(b"false") => 5,
-                b't' if value.starts_with(b"true") => 4,
-                b'n' if value.starts_with(b"null") => 4,
-                b'-' | b'0'..=b'9' => scan::plain_integer(value)?,
-                _ => return None,
-            };
-            let offset = line.len() - value.len() - 1;
-            *flat.fields.get_mut(flat.len)? = Field {
-                name: (line.len() - rest.len()) as u32,
-                value: offset as u32,
-                end: (offset + n) as u32,
-            };
+            flat.fields[flat.len] = slot;
             flat.len += 1;
-            rest = &value[n..];
-            if !rest.is_empty() {
-                rest = rest.strip_prefix(b",")?;
-                if rest.is_empty() {
-                    return None;
-                }
-            }
+            rest = next;
         }
         Some(flat)
     }
 
+    // Wide rows whose names keep changing cannot amortize a learned
+    // layout. Use a bounded index of 1-based field numbers. The hash
+    // only selects the first probe. Every collision checks the actual
+    // key, and either limit hands the whole row back to the decoder.
+    #[cold]
+    fn extend(mut self, mut rest: &'a [u8]) -> Option<Self> {
+        let mut fields = Vec::with_capacity(128);
+        let mut indices = [0u16; BUCKETS];
+        let mut insert = |key: &[u8], slot: Field| -> Option<()> {
+            if fields.len() == MAX_FIELDS {
+                return None;
+            }
+            let mut pos = bucket(key);
+            for _ in 0..MAX_PROBES {
+                let seen = indices[pos] as usize;
+                if seen == 0 {
+                    fields.push(slot);
+                    indices[pos] = fields.len() as u16;
+                    return Some(());
+                }
+                if fields[seen - 1].name(self.line) == key {
+                    return None;
+                }
+                pos = (pos + 1) % BUCKETS;
+            }
+            None
+        };
+        for f in self.fields {
+            insert(f.name(self.line), f)?;
+        }
+        while !rest.is_empty() {
+            let (key, slot, next) = field(self.line.len(), rest)?;
+            insert(key, slot)?;
+            rest = next;
+        }
+        self.wide = fields;
+        Some(self)
+    }
+
     #[inline]
     fn raw(&self, k: &str) -> Option<&[u8]> {
-        let f = self.fields[..self.len]
-            .iter()
-            .find(|f| f.name(self.line) == k.as_bytes())?;
+        let fields = if self.wide.is_empty() {
+            &self.fields[..self.len]
+        } else {
+            &self.wide
+        };
+        let f = fields.iter().find(|f| f.name(self.line) == k.as_bytes())?;
         Some(f.raw(self.line))
     }
 
@@ -164,7 +234,11 @@ impl<'a> Flat<'a> {
         out: &mut Vec<u8>,
         change: Option<(&str, &Value)>,
     ) {
-        let fields = &mut self.fields[..self.len];
+        let fields = if self.wide.is_empty() {
+            &mut self.fields[..self.len]
+        } else {
+            &mut self.wide
+        };
         if CANONICAL {
             fields.sort_unstable_by_key(|f| f.name(self.line));
         }
