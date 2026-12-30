@@ -18,7 +18,8 @@ import time
 from run import CASES
 
 SHAPES = ("flat", "wide", "deep", "strings", "numbers", "long", "log", "mixed", "unique")
-CHURN = ("nullable", "optional", "events", "arrays", "pairs", "wide-events")
+CHURN = ("nullable", "optional", "events", "arrays", "pairs", "wide-events",
+         "decimals", "spaced", "escaped-events", "rare", "cycle33")
 NATIVE = ("stream", "owned")
 REFERENCE = ("serde_json", "simd-json", "sonic-rs", "simdjson")
 COMMANDS = ("grep", "xform", "eval", "collate", "sort", "tocsv")
@@ -88,8 +89,23 @@ def samples(shape):
             row["new_XXXXXXXX"] = True
         elif shape == "nullable":
             row.update({f"f{j}": i + j if rng.randrange(2) else None for j in range(7)})
-        elif shape == "optional":
+        elif shape in ("optional", "decimals", "spaced"):
+            if shape == "decimals":
+                row["amount"] = i / 8 + .125
             row.update({f"f{j}": i + j for j in range(6) if rng.randrange(2)})
+            if shape == "spaced":
+                yield json.dumps(row).encode() + b"\n", v
+                continue
+        elif shape == "escaped-events":
+            row["text"] = f"line\n{i}"
+            row[f"c{rng.randrange(64)}"] = 1
+        elif shape == "rare":
+            row["amount"] = i / 8 + .125
+            if rng.random() < .2:
+                row[f"u{rng.randrange(5000)}"] = 1
+        elif shape == "cycle33":
+            row["amount"] = i / 8 + .125
+            row[f"c{i % 33}"] = 1
         elif shape == "events":
             kind = rng.randrange(64)
             row.update({f"c{kind}_{j}": f"v{j}" for j in range(6)})
@@ -176,13 +192,18 @@ def command(args, case, corpus, recs):
         ) as proc:
             batches += 1
             sent = 0
-            while first is not None:
-                proc.stdin.write(first)
-                sent += len(first)
-                first = next(blocks, None)
-                if limit and sent >= limit:
-                    break
-            proc.stdin.close()
+            try:
+                while first is not None:
+                    proc.stdin.write(first)
+                    sent += len(first)
+                    first = next(blocks, None)
+                    if limit and sent >= limit:
+                        break
+                proc.stdin.close()
+            except BrokenPipeError as error:
+                status = proc.wait()
+                err.seek(0)
+                raise RuntimeError((case, recs, status, err.read(4096))) from error
             _, status, stats = os.wait4(proc.pid, 0)
             proc.returncode = os.waitstatus_to_exitcode(status)
             cpu += stats.ru_utime + stats.ru_stime

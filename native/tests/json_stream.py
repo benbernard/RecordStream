@@ -199,6 +199,18 @@ def main():
                            for v in numbers * 4)
         for cmd in (COMMANDS[0], COMMANDS[1], COMMANDS[2], COMMANDS[3], COMMANDS[5], COMMANDS[6]):
             compare(cmd, numeric, backend)
+        # Force the layout cache to back off. Exercise scalar projection
+        # and untouched decimal lexemes on the same changing-key rows.
+        irregular = [
+            b'{ "team": "a", "value": ' + v + b', "amount": ' + numbers[-2 - i % 12]
+            + b', "text": "a\\n\\t\\u0000b", "field %d": true }' % i
+            for i, v in enumerate(numbers * 18)
+        ]
+        data = b"\r\n".join(irregular) + b"\r\n"
+        for cmd in [*COMMANDS[:9], ["grep", "--lang", "fast", "1"],
+                    ["tocsv", "-k", "value,text,amount,missing"]]:
+            compare(cmd, data, backend)
+        compare(["fromjsonarray"], b"[" + b",".join(irregular) + b"]\n", backend)
         for obj in [b'{"x":2,"x":3}', b'{"x":2,"\\u0078":3}', b'{"x":{"a":1,"a":2}}']:
             output, err, status = compare(COMMANDS[0], (obj + b"\n") * 10, backend)
             if backend == "XS":
