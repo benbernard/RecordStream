@@ -449,12 +449,18 @@ fn long_decimal(value: &Value) -> bool {
         // 1700000000123456 of an earlier stage.
         return value.wide_decimal() || i.unsigned_abs() >= 1_000_000_000_000_000;
     }
+    if matches!(pair.0, Number::NegativeZero) {
+        // Cpanel::JSON::XS prints -0.0 as the string "0" once it was
+        // read as a number and as text.
+        return true;
+    }
     if !matches!(pair.0, Number::Float(_)) {
         return false;
     }
-    if !value.num().float().is_finite() {
+    let float = value.num().float();
+    if !float.is_finite() || float == 0. && float.is_sign_negative() {
         // 1e400: a reply has no number for it, and Cpanel::JSON::XS
-        // prints null.
+        // prints null. -0.0 is the string "0" to it, as above.
         return true;
     }
     let token = pair.2.as_deref().unwrap_or(&pair.1).as_bytes();
@@ -562,11 +568,9 @@ fn retain_kept(source: &Row, target: &mut Row, paths: &[Value], changed: Option<
         // that was read as text.
         let was = old.num().float();
         let reads_same = |now: f64| {
-            if was.is_finite() {
-                crate::value::decimal(was, false) == crate::value::decimal(now, false)
-            } else {
-                was == now
-            }
+            was == now
+                || was.is_finite()
+                    && crate::value::decimal(was, false) == crate::value::decimal(now, false)
         };
         let same = match new.inner() {
             Value::Number(_) | Value::Literal(_) => reads_same(new.num().float()),

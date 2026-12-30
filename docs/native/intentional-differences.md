@@ -86,7 +86,9 @@ show what each program produced.
   where it copies a field, moves the elements of an array (`shift`,
   `sort`) or rounds a number to the same 15 digits; storing the very
   same number back in its place leaves the spelling. A copy of `1e400`
-  is what Perl's JSON module makes of infinity: `1e999` or null. Inside
+  is what Perl's JSON module makes of infinity: `1e999` or null, and
+  with Cpanel::JSON::XS a copy of an integer of 19 digits that the
+  snippet also read as a float has 15 of them. Inside
   a Perl snippet an integer beyond 64 bits is a string of its digits.
   See [what it costs](#cost-of-keeping-spelling).
 * **Number keys.** Numbers that are equal are one group in `collate`,

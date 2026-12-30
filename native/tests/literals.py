@@ -56,12 +56,16 @@ def check_read_in_perl(exe, env):
     env = dict(env, RECS_SNIPPET_PERL=shutil.which("perl"))
     tokens = ["1234567890123456789", "-1234567890123456789", "18446744073709551615",
               "9999999999999999999", "1700000000.000001", "9007199254740993.0",
-              "1e400", "-1e400", "12", "1.50"]
+              "1e400", "-1e400", "12", "1.50", "-0.0", "-0", "0.0", "1E3"]
     data = "".join('{"a":[%s],"v":%s}\n' % (t, t) for t in tokens)
-    for code in ('{{v}} / 1000 > 1 || 1', '"{{v}}" && ({{v}} / 1000 || 1)',
-                 'my $text = "$r->{a}[0]"; my $part = $r->{a}[0] / 7; 1'):
+    for code in ('{{v}} / 1000 > 1 || 1', 'my $text = "{{v}}"; my $part = {{v}} / 1000; 1',
+                 'my $text = "$r->{a}[0]"; my $part = $r->{a}[0] / 7; 1',
+                 'my $more = {{v}} + 1; my $text = "{{v}}"; 1'):
         out = run([exe, "grep", "my @worker = (1); " + code], data, env)
         assert out == data.splitlines(), (code, out)
+    # The same where the snippet stores another field.
+    out = run([exe, "xform", 'my @worker = (1); my $more = {{v}} + 1; my $text = "{{v}}"; {{w}} = 1'], data, env)
+    assert out == [line[:-1] + ',"w":1}' for line in data.splitlines()], out
     # A string stored where such a number was is a string.
     out = run([exe, "xform", 'my @worker = (1); {{v}} = "1234567890123456789"'],
               '{"v":1234567890123456789}\n', env)

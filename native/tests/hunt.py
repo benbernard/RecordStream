@@ -1096,6 +1096,10 @@ def correctness(tmp):
              '{"a":5,"b":1,"s":"7"}'),
             ("a long number is left alone", "{{b}} = 1", '{"ts":1700000000.000001}',
              '{"b":1,"ts":1700000000.000001}'),
+            ("a long integer read both ways is left alone", '{{c}} = "{{id}}" && {{id}} / 1000 > 1 ? 1 : 0',
+             '{"id":1234567890123456789}', '{"c":1,"id":1234567890123456789}'),
+            ("a string stored over a long integer is a string", '{{id}} = "{{id}}"; {{f}} = "Inf"',
+             '{"f":1e400,"id":1234567890123456789}', '{"f":"Inf","id":"1234567890123456789"}'),
         ):
             out, err, _ = run(["xform", perl + snippet], data + "\n", env=old)
             check(f"before Perl 5.36 {name}", out == want + "\n", out + err)

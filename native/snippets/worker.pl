@@ -563,9 +563,12 @@ sub changed_in {
         my $now=$hash && @$path == 1 ? $record->{$path->[0]} : leaf_at($record,$path);
         # A string the snippet stored is a change also where it reads as
         # the same number.
-        push @changed,$i unless defined($was) && defined($now) && !ref($now) && $now == $was
+        # Before Perl 5.36 its flags say so, and they are read first:
+        # the comparison makes a number of the string too.
+        push @changed,$i unless defined($was) && defined($now) && !ref($now)
             && ($created ? builtin::created_as_number($now)
-                : B::svref_2object(\$now)->FLAGS & (B::SVp_IOK() | B::SVp_NOK()));
+                : B::svref_2object(\$now)->FLAGS & (B::SVp_IOK() | B::SVp_NOK()))
+            && $now == $was;
     }
     return \@changed;
 }
