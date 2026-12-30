@@ -8,7 +8,7 @@ mod scalar;
 #[path = "flat/scan.rs"]
 mod scan;
 #[path = "flat/shape.rs"]
-mod shape;
+pub(crate) mod shape;
 pub(crate) use shape::Cache;
 
 use crate::expr::Expr;

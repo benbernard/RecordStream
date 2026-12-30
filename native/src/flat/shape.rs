@@ -75,7 +75,7 @@ impl Prefix {
     }
 }
 
-enum Node {
+pub(crate) enum Node {
     Scalar(usize),
     Object(Vec<(Box<str>, Node)>),
     Array(Vec<Node>),
@@ -110,6 +110,24 @@ pub(crate) struct Json<'a> {
 impl Json<'_> {
     fn raw(&self, span: Span) -> &[u8] {
         &self.line[span.start as usize..span.end as usize]
+    }
+
+    pub(crate) fn field(&self, index: usize) -> &Node {
+        &self.shape.fields[index]
+    }
+
+    pub(crate) fn plain(&self, i: usize) -> Option<&[u8]> {
+        let raw = self.raw(self.spans[i]);
+        if matches!(self.spans[i].kind, Kind::String) && memchr::memchr(b'\\', raw).is_none() {
+            Some(&raw[1..raw.len() - 1])
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn scalar_at(&self, i: usize) -> Option<Value> {
+        let span = self.spans[i];
+        span.kind.read(self.raw(span), self.fast)
     }
 
     fn emit(&self, node: &Node, out: &mut Vec<u8>) -> Option<()> {
@@ -163,8 +181,7 @@ impl Slots for Json<'_> {
         let Node::Scalar(i) = self.shape.fields[index] else {
             return None;
         };
-        let span = self.spans[i];
-        span.kind.read(self.raw(span), self.fast)
+        self.scalar_at(i)
     }
 
     fn write(&self, index: usize, out: &mut Vec<u8>) -> Option<()> {

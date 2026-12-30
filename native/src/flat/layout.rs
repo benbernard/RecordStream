@@ -47,6 +47,10 @@ impl Layout {
         })
     }
 
+    pub fn len(&self) -> usize {
+        self.names.len()
+    }
+
     pub fn index(&self, key: &str) -> Option<usize> {
         let id = self.names_by_tag[tag(key.as_bytes())] as usize;
         if id == 0 {

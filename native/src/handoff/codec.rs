@@ -1,6 +1,9 @@
 //! A frame resets the shape table. The immediately preceding key sequence
 //! is the only reusable shape. All strings are length-delimited UTF-8.
 use crate::value::{Number, Row, Value};
+mod slots;
+pub(super) use slots::{record, Frames};
+pub(crate) use slots::{Frame, Wire};
 
 fn length(out: &mut Vec<u8>, size: usize) -> Option<()> {
     out.extend(u32::try_from(size).ok()?.to_le_bytes());
@@ -39,19 +42,9 @@ fn boundary(x: f64) -> Option<(f64, usize, bool)> {
     if x.fract() == 0. {
         return Some((x, sign + digits(x.abs() as u64) + 2, false));
     }
-    let sci = format!("{x:.14e}");
-    let rounded = sci.parse::<f64>().ok()?;
-    let (mantissa, exponent) = sci[sign..].split_once('e')?;
-    let exp: i32 = exponent.parse().ok()?;
-    let m = mantissa.trim_end_matches('0').trim_end_matches('.');
-    let n = m.len().saturating_sub(1).max(1);
-    let width = match exp {
-        -4..=-1 => n + 1 + (-exp) as usize,
-        0..=14 if n <= exp as usize + 1 => return Some((rounded, sign + exp as usize + 1, true)),
-        0..=14 => n + 1,
-        _ => m.len() + 4 + usize::from(exp.unsigned_abs() >= 100),
-    };
-    Some((rounded, sign + width, false))
+    let token = crate::value::decimal(x, true);
+    let rounded = token.parse::<f64>().ok()?;
+    Some((rounded, token.len(), !token.contains(['.', 'e'])))
 }
 
 // Count public bytes while encoding. In particular, a one-digit integer
@@ -183,9 +176,12 @@ impl<'a> Cursor<'a> {
     fn length(&mut self) -> Option<usize> {
         Some(u32::from_le_bytes(self.take(4)?.try_into().ok()?) as usize)
     }
-    fn text(&mut self) -> Option<String> {
+    fn string(&mut self) -> Option<&'a str> {
         let len = self.length()?;
-        Some(std::str::from_utf8(self.take(len)?).ok()?.to_owned())
+        std::str::from_utf8(self.take(len)?).ok()
+    }
+    fn text(&mut self) -> Option<String> {
+        Some(self.string()?.to_owned())
     }
     fn object<const REPLAY: bool>(&mut self, depth: u8) -> Option<Row> {
         let mut row = Row::new();

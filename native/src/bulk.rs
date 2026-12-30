@@ -382,15 +382,27 @@ impl Bulk {
             if matches!(&self.kind, Kind::Group(a) if a.shares_stdin()) {
                 crate::handoff::trace("stdin=json reason=shared-stdin");
             } else if let Some(mut reader) = crate::handoff::Reader::open() {
+                let mut projection = None;
                 while let Some(event) = reader.next() {
                     let crate::handoff::Event::Rows(rows) = event else {
                         out.flush()?;
                         continue;
                     };
-                    for row in rows {
+                    for frame in rows {
                         consumed += 1;
-                        if !self.accept(row?, out)? {
+                        let frame = frame?;
+                        if let (Kind::Group(a), Some(plan)) = (&mut self.kind, &mut projection) {
+                            if a.push_record(plan, &frame.record())? {
+                                continue;
+                            }
+                        }
+                        if !self.accept(frame.into_row(), out)? {
                             return Ok(crate::json::invalid_at(b"{}", false, consumed));
+                        }
+                        if consumed == 1 {
+                            if let Kind::Group(a) = &self.kind {
+                                projection = a.projection();
+                            }
                         }
                     }
                 }

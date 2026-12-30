@@ -2,6 +2,7 @@
 //! One frame can be outstanding per edge. The cursor transfers rows to the
 //! reader individually. The ACK lets the writer discard the entire frame.
 mod codec;
+pub(crate) use codec::Wire;
 mod peer;
 mod progress;
 use progress::Progress;
@@ -65,7 +66,9 @@ impl Reader {
     // No acknowledgement for an incomplete or invalid frame. Dropping the
     // stream lets the writer replay that batch on stdout. Always resume fd 0
     // after socket EOF so a writer can also fall back at a batch boundary.
-    pub fn next(&mut self) -> Option<Event<impl Iterator<Item = io::Result<Row>> + '_>> {
+    pub fn next(
+        &mut self,
+    ) -> Option<Event<impl Iterator<Item = io::Result<codec::Frame<'_>>> + '_>> {
         if !peer::socket_ready(&self.stream) {
             return None;
         }
@@ -80,7 +83,7 @@ impl Reader {
         }
         self.bytes.resize(n, 0);
         self.stream.read_exact(&mut self.bytes).ok()?;
-        let mut rows = codec::Rows::<false>::new(&self.bytes);
+        let mut rows = codec::Frames::new(&self.bytes);
         self.in_frame = true;
         let (progress, stream, in_frame) =
             (&mut self.progress, &mut self.stream, &mut self.in_frame);
@@ -128,6 +131,7 @@ pub struct Writer {
     pending: Vec<u8>,
     pending_count: usize,
     last: Option<Row>,
+    keys: Vec<std::ops::Range<usize>>,
     count: usize,
     bytes: Vec<u8>,
 }
@@ -158,6 +162,7 @@ impl Writer {
             pending: vec![],
             pending_count: 0,
             last: None,
+            keys: vec![],
             count: 0,
             bytes: vec![],
         })
@@ -200,11 +205,35 @@ impl Writer {
         Ok(false)
     }
 
+    // On an unrepresentable record the caller restarts on the input
+    // row. Never expose a partial dictionary or an uncommitted prefix.
+    pub fn push_record<S: Wire>(
+        &mut self,
+        row: &crate::flat::layout::Record<'_, S>,
+        edit: Option<(&str, &crate::value::Value)>,
+        out: &mut impl Write,
+    ) -> io::Result<bool> {
+        if self.stream.is_none() {
+            return Ok(false);
+        }
+        let start = self.bytes.len();
+        let size = codec::record(&mut self.bytes, &mut self.keys, row, edit);
+        if let Some(size) = size.filter(|_| self.bytes.len() <= MAX_BYTES) {
+            self.last = None;
+            self.finish_row(size, out)?;
+            return Ok(true);
+        }
+        self.keys.clear();
+        self.bytes.truncate(start);
+        Ok(false)
+    }
+
     pub fn push(&mut self, row: Row, out: &mut impl Write) -> io::Result<()> {
         if self.stream.is_some() {
             let start = self.bytes.len();
             let size = codec::push(&mut self.bytes, &row, self.last.as_ref());
             if let Some(size) = size.filter(|_| self.bytes.len() <= MAX_BYTES) {
+                self.keys.clear();
                 self.last = Some(row);
                 return self.finish_row(size, out);
             }
@@ -274,6 +303,7 @@ impl Writer {
         }
         self.count = 0;
         self.last = None;
+        self.keys.clear();
         Ok(())
     }
     pub fn flush(&mut self, out: &mut impl Write) -> io::Result<()> {

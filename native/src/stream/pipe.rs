@@ -20,11 +20,39 @@ struct Output<'a, W> {
     emitted: bool,
 }
 impl<W: Write> Output<'_, W> {
-    fn push(&mut self, row: Row) -> io::Result<()> {
+    fn connect(&mut self) {
         if !self.attempted {
             self.attempted = true;
             self.writer = Writer::open();
         }
+    }
+
+    fn project<S: handoff::Wire>(
+        &mut self,
+        row: &crate::flat::layout::Record<'_, S>,
+        action: &Action,
+    ) -> io::Result<bool> {
+        let (Action::Grep(expr, _) | Action::Xform(expr)) = action else {
+            return Ok(false);
+        };
+        let Some(result) = row.eval(expr) else {
+            return Ok(false);
+        };
+        if matches!(action, Action::Grep(_, invert) if truth(&result.value) == *invert) {
+            return Ok(true);
+        }
+        self.connect();
+        if let Some(writer) = &mut self.writer {
+            if writer.push_record(row, result.change(expr), self.out)? {
+                self.emitted = true;
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn push(&mut self, row: Row) -> io::Result<()> {
+        self.connect();
         self.emitted = true;
         if let Some(writer) = &mut self.writer {
             return writer.push(row, self.out);
@@ -93,8 +121,12 @@ impl Plan {
                     dest.flush()?;
                     continue;
                 };
-                for row in rows {
-                    let mut row = row?;
+                for frame in rows {
+                    let frame = frame?;
+                    if dest.project(&frame.record(), action)? {
+                        continue;
+                    }
+                    let mut row = frame.into_row();
                     match apply(&mut row) {
                         Some(true) => dest.push(row)?,
                         Some(false) => (),
@@ -121,6 +153,7 @@ impl Plan {
             reader.consume(3);
         }
         let mut line = Vec::new();
+        let mut cache = crate::flat::Cache::default();
         loop {
             line.clear();
             if !regular && !reader.buffer().contains(&b'\n') {
@@ -163,6 +196,11 @@ impl Plan {
                 };
                 row
             } else {
+                if let Some(record) = cache.parse(bytes, false) {
+                    if dest.project(&record, action)? {
+                        continue;
+                    }
+                }
                 let Some(row) = json::decode(bytes, false) else {
                     dest.flush()?;
                     return Ok(Some(json::invalid(bytes, false)));
