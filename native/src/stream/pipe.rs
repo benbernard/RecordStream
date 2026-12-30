@@ -18,6 +18,7 @@ struct Output<'a, W> {
     writer: Option<Writer>,
     attempted: bool,
     emitted: bool,
+    scratch: Vec<u8>,
 }
 impl<W: Write> Output<'_, W> {
     fn connect(&mut self) {
@@ -44,6 +45,15 @@ impl<W: Write> Output<'_, W> {
         self.connect();
         if let Some(writer) = &mut self.writer {
             if writer.push_record(row, result.change(expr), self.out)? {
+                self.emitted = true;
+                return Ok(true);
+            }
+        } else {
+            // Last stage or no downstream peer. Use the same canonical
+            // emitter as the public JSON reader, including escaped keys.
+            self.scratch.clear();
+            if row.write(&mut self.scratch, result.change(expr)).is_some() {
+                self.out.write_all(&self.scratch)?;
                 self.emitted = true;
                 return Ok(true);
             }
@@ -102,6 +112,7 @@ impl Plan {
             attempted: writer.is_some(),
             writer,
             emitted: false,
+            scratch: vec![],
         };
         let filter = matches!(action, Action::Grep(..));
         let apply = |row: &mut Row| -> Option<bool> {
@@ -117,12 +128,11 @@ impl Plan {
         };
         if let Some(mut source) = receiver.take() {
             while let Some(event) = source.next() {
-                let handoff::Event::Rows(rows) = event else {
+                let handoff::Event::Rows(mut rows) = event else {
                     dest.flush()?;
                     continue;
                 };
-                for frame in rows {
-                    let frame = frame?;
+                while let Some(frame) = rows.next()? {
                     if dest.project(&frame.record(), action)? {
                         continue;
                     }

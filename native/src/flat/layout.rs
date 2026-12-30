@@ -18,6 +18,7 @@ pub struct Layout {
     // 1-based candidate index. A collision can only cause a second
     // lookup, since we compare the entire name before using a slot.
     names_by_tag: [u16; 64],
+    pub key_bytes: usize,
 }
 
 impl Layout {
@@ -39,7 +40,18 @@ impl Layout {
         for (i, name) in names.iter().enumerate().rev() {
             names_by_tag[tag(name.as_bytes())] = (i + 1) as u16;
         }
+        // The handoff writer flushes on the equivalent public JSON
+        // byte count. Count the names with quotes and colons once.
+        let mut key_bytes = 0;
+        for key in &names {
+            key_bytes += if escaped {
+                serde_json::to_vec(key).ok()?.len() + 1
+            } else {
+                key.len() + 3
+            };
+        }
         Some(Self {
+            key_bytes,
             names_by_tag,
             names,
             order,

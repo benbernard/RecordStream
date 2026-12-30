@@ -130,13 +130,14 @@ pub(in crate::handoff) fn record<S: Wire>(
         return Some(width);
     }
 
-    let reuse = !previous.names.is_empty()
+    let count = row.layout.len() + usize::from(extra.is_some());
+    let reuse = count != 0
+        && previous.names.len() == count
         && previous
             .names
             .iter()
             .map(|r| &out[r.clone()])
             .eq(ordered(row.layout, edit).map(|(name, _)| name.as_bytes()));
-    let count = row.layout.len() + usize::from(extra.is_some());
     out.push(u8::from(reuse));
     if !reuse {
         previous.names.clear();
@@ -145,14 +146,14 @@ pub(in crate::handoff) fn record<S: Wire>(
     previous.layout = shared.cloned();
     previous.extra = shared.and(extra).map(Into::into);
     previous.order.clear();
-    previous.width = 3 + count.saturating_sub(1);
+    previous.width =
+        3 + count.saturating_sub(1) + row.layout.key_bytes + extra.map_or(0, |k| quoted_len(k) + 1);
     let mut values = 0;
     for (name, source) in ordered(row.layout, edit) {
         if !reuse {
             text(out, name)?;
             previous.names.push(out.len() - name.len()..out.len());
         }
-        previous.width += quoted_len(name) + 1;
         let (index, width) = match source {
             Source::Previous(i) => (i, row.slots.send(i, out)?),
             Source::Edit(value) => (replace.unwrap_or(ADDED), encode(out, value, 64)?),
@@ -191,13 +192,17 @@ impl Slots for &Frame<'_> {
     }
 
     fn write(&self, index: usize, out: &mut Vec<u8>) -> Option<()> {
-        self.values[index].owned().write(out).ok()
+        match &self.values[index] {
+            Cell::Text(text) => serde_json::to_writer(out, text).ok(),
+            Cell::Typed(value) => value.write(out).ok(),
+            nested => nested.owned().write(out).ok(),
+        }
     }
 }
 
 impl Wire for &Frame<'_> {
     fn shared(&self) -> Option<&Rc<Layout>> {
-        Some(&self.layout)
+        Some(self.layout)
     }
     fn send(&self, index: usize, out: &mut Vec<u8>) -> Option<usize> {
         match &self.values[index] {
@@ -270,14 +275,14 @@ impl<'a> Cursor<'a> {
 }
 
 pub(crate) struct Frame<'a> {
-    layout: Rc<Layout>,
-    values: Vec<Cell<'a>>,
+    layout: &'a Rc<Layout>,
+    values: &'a [Cell<'a>],
 }
 
 impl Frame<'_> {
     pub(crate) fn record(&self) -> Record<'_, &Self> {
         Record {
-            layout: &self.layout,
+            layout: self.layout,
             slots: self,
         }
     }
@@ -292,6 +297,7 @@ impl Frame<'_> {
 
 pub(in crate::handoff) struct Frames<'a> {
     input: Cursor<'a>,
+    values: Vec<Cell<'a>>,
     names: Vec<&'a str>,
     shapes: Vec<Rc<Layout>>,
     previous: Option<usize>,
@@ -302,6 +308,7 @@ impl<'a> Frames<'a> {
     pub(in crate::handoff) fn new(bytes: &'a [u8]) -> Self {
         Self {
             input: Cursor(bytes),
+            values: vec![],
             names: vec![],
             shapes: vec![],
             previous: None,
@@ -309,11 +316,14 @@ impl<'a> Frames<'a> {
         }
     }
 
-    fn row(&mut self) -> Option<Frame<'a>> {
+    // Lend one row until the next call. The decoder owns the slot
+    // buffer and dictionary, and the socket reader owns all raw bytes.
+    fn row(&mut self) -> Option<Frame<'_>> {
         if self.count >= super::super::MAX_ROWS {
             return None;
         }
-        let mut values = Vec::new();
+        let values = &mut self.values;
+        values.clear();
         let c = &mut self.input;
         let index = match c.byte()? {
             0 => {
@@ -360,22 +370,18 @@ impl<'a> Frames<'a> {
         self.previous = Some(index);
         self.count += 1;
         Some(Frame {
-            layout: self.shapes[index].clone(),
+            layout: &self.shapes[index],
             values,
         })
     }
-}
 
-impl<'a> Iterator for Frames<'a> {
-    type Item = io::Result<Frame<'a>>;
-    fn next(&mut self) -> Option<Self::Item> {
+    pub(in crate::handoff) fn next(&mut self) -> io::Result<Option<Frame<'_>>> {
         if self.input.0.is_empty() {
-            return None;
+            return Ok(None);
         }
-        Some(self.row().ok_or_else(|| {
-            self.input.0 = &[];
-            io::Error::new(io::ErrorKind::InvalidData, "invalid handoff frame")
-        }))
+        self.row()
+            .map(Some)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid handoff frame"))
     }
 }
 
@@ -408,9 +414,10 @@ mod tests {
         let mut second = Dictionary::default();
         let mut sent = vec![];
         let mut public = vec![];
-        for (i, frame) in Frames::new(&input).enumerate() {
-            let frame = frame.unwrap();
-            let mut row = expected[i].clone();
+        let mut frames = Frames::new(&input);
+        for (i, expected_row) in expected.iter().enumerate() {
+            let frame = frames.next().unwrap().unwrap();
+            let mut row = expected_row.clone();
             let change = [
                 None,
                 Some("x"),
@@ -439,17 +446,69 @@ mod tests {
             )
             .unwrap();
             assert_eq!(width, public.len() - start);
-            assert_eq!(frame.into_row(), expected[i]);
+            assert_eq!(frame.into_row(), *expected_row);
         }
+        assert!(frames.next().unwrap().is_none());
         let mut replay = vec![];
         for row in codec::Rows::<true>::new(&sent) {
             write_row(&mut replay, &row.unwrap()).unwrap();
             replay.push(10);
         }
         assert_eq!(replay, public);
-        for (row, bytes) in Frames::new(&sent).zip(public.split(|b| *b == 10)) {
-            assert_eq!(row.unwrap().into_row(), json::decode(bytes, false).unwrap());
+        let mut frames = Frames::new(&sent);
+        for bytes in public.strip_suffix(b"\n").unwrap().split(|b| *b == 10) {
+            let row = frames.next().unwrap().unwrap();
+            assert_eq!(row.into_row(), json::decode(bytes, false).unwrap());
         }
+        assert!(frames.next().unwrap().is_none());
+    }
+
+    #[test]
+    fn decoded_keys_are_escaped_and_included_in_width() {
+        let row = json::decode(
+            br#"{"a\u0000":1,"b\t":[{"\n":"\u001c"}],"quo\"te":"x","\\slash":"\\","":0}"#,
+            false,
+        )
+        .unwrap();
+        let mut source = vec![];
+        let mut out = vec![];
+        let mut dictionary = Dictionary::default();
+        for i in 0..8 {
+            codec::push(&mut source, &row, (i != 0).then_some(&row)).unwrap();
+        }
+        let mut frames = Frames::new(&source);
+        let mut public = vec![];
+        for i in 0..8 {
+            let frame = frames.next().unwrap().unwrap();
+            let view = frame.record();
+            let mut expected = row.clone();
+            let text = Value::from("🍋\u{0}\n");
+            let change = match i / 2 {
+                0 | 3 => None,
+                1 => Some(("quo\"te", &text)),
+                _ => Some(("new\tkey", &text)),
+            };
+            if let Some((key, value)) = change {
+                expected.insert(key.into(), value.clone());
+            }
+            let start = public.len();
+            write_row(&mut public, &expected).unwrap();
+            public.push(10);
+            let mut bytes = vec![];
+            view.write(&mut bytes, change).unwrap();
+            assert_eq!(bytes, &public[start..]);
+            assert_eq!(
+                record(&mut out, &mut dictionary, &view, change),
+                Some(bytes.len())
+            );
+        }
+        assert!(frames.next().unwrap().is_none());
+        let mut replay = vec![];
+        for row in codec::Rows::<true>::new(&out) {
+            write_row(&mut replay, &row.unwrap()).unwrap();
+            replay.push(10);
+        }
+        assert_eq!(public, replay);
     }
 
     #[test]
@@ -461,17 +520,17 @@ mod tests {
             &[0, 255, 255, 255, 255],
             &[0, 1, 0, 0, 0, 1, 0, 0, 0, b'x', 6, 1, 0, 0, 0],
         ] {
-            assert!(Frames::new(bytes).next().unwrap().is_err());
+            assert!(Frames::new(bytes).next().is_err());
         }
         let data = b"{\"x\":123,\"n\":[true,false,null,{\"a\":\"b\"}]}";
         let row = json::decode(data, false).unwrap();
         let mut bytes = vec![];
         codec::push(&mut bytes, &row, None).unwrap();
         for end in 1..bytes.len() {
-            assert!(Frames::new(&bytes[..end]).next().unwrap().is_err());
+            assert!(Frames::new(&bytes[..end]).next().is_err());
         }
         let mut input = Frames::new(&bytes);
         assert_eq!(input.next().unwrap().unwrap().into_row(), row);
-        assert!(input.next().is_none());
+        assert!(input.next().unwrap().is_none());
     }
 }

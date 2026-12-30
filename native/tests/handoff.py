@@ -328,6 +328,10 @@ def main():
     for backend in ("Cpanel", "PP", "JSONXS"):
         env = dict(ENV, RECS_JSON_BACKEND=backend)
         compare([GREP, XFORM, GREP], DATA * 256, 2, env)
+        special = (b'{"v":23,"\\u0000":0,"a\\tb":{"u":"\\u001b"},"q\\"uote":true}\n'
+                   b'{"v":9.876543210101234,"\\\\slash":"\\n","":[true,null,3.0]}\n')
+        compare([GREP, XFORM, GREP], special * 512, 2, env)
+        compare([GREP, ["xform", "{{v}}={{v}}+1"], XFORM], special * 512, 2, env)
         compare([GREP, XFORM, GROUP], DATA * 256, 2, env)
         compare([GREP, GREP], DATA + b'{"bad":\n', 1, env)
         compare([GREP, GREP], DATA + b'{"bad":"\xff"}\n', 1, env)

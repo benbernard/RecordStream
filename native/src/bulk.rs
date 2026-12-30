@@ -384,13 +384,12 @@ impl Bulk {
             } else if let Some(mut reader) = crate::handoff::Reader::open() {
                 let mut projection = None;
                 while let Some(event) = reader.next() {
-                    let crate::handoff::Event::Rows(rows) = event else {
+                    let crate::handoff::Event::Rows(mut rows) = event else {
                         out.flush()?;
                         continue;
                     };
-                    for frame in rows {
+                    while let Some(frame) = rows.next()? {
                         consumed += 1;
-                        let frame = frame?;
                         if let (Kind::Group(a), Some(plan)) = (&mut self.kind, &mut projection) {
                             if a.push_record(plan, &frame.record())? {
                                 continue;

@@ -432,6 +432,32 @@ mod tests {
     }
 
     #[test]
+    fn decimal_width_and_value_follow_the_public_boundary() {
+        if *crate::value::PURE {
+            return;
+        }
+        let mut state = 7_u64;
+        for n in 0..60_000 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let x = (state as i64 as f64 / i64::MAX as f64) * 10_f64.powi(n % 29 - 13);
+            if x.abs() >= 1e15 {
+                continue;
+            }
+            let public = crate::value::decimal(x, true);
+            let (rounded, width, whole) = boundary(x).unwrap();
+            assert_eq!(width, public.len(), "{x}");
+            assert_eq!(
+                rounded.to_bits(),
+                public.parse::<f64>().unwrap().to_bits(),
+                "{x}"
+            );
+            assert_eq!(whole, !public.contains(['.', 'e']), "{x}");
+        }
+    }
+
+    #[test]
     fn reject_partial_or_unbound_slots() {
         for bytes in [
             &[1][..],

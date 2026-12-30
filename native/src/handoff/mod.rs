@@ -46,6 +46,31 @@ pub struct Reader {
     bytes: Vec<u8>,
 }
 
+// Keep the progress and ACK rules of the original row iterator. The
+// caller must release the borrowed row before advancing the same cursor.
+pub struct Batch<'a> {
+    rows: codec::Frames<'a>,
+    progress: &'a mut Progress<true>,
+    stream: &'a mut UnixStream,
+    in_frame: &'a mut bool,
+}
+
+impl Batch<'_> {
+    pub fn next(&mut self) -> io::Result<Option<codec::Frame<'_>>> {
+        match self.rows.next()? {
+            Some(row) => {
+                self.progress.received();
+                Ok(Some(row))
+            }
+            None => {
+                *self.in_frame = false;
+                let _ = self.stream.write_all(b"A");
+                Ok(None)
+            }
+        }
+    }
+}
+
 impl Reader {
     pub fn open() -> Option<Self> {
         let stream = peer::reader();
@@ -66,9 +91,7 @@ impl Reader {
     // No acknowledgement for an incomplete or invalid frame. Dropping the
     // stream lets the writer replay that batch on stdout. Always resume fd 0
     // after socket EOF so a writer can also fall back at a batch boundary.
-    pub fn next(
-        &mut self,
-    ) -> Option<Event<impl Iterator<Item = io::Result<codec::Frame<'_>>> + '_>> {
+    pub fn next(&mut self) -> Option<Event<Batch<'_>>> {
         if !peer::socket_ready(&self.stream) {
             return None;
         }
@@ -83,22 +106,13 @@ impl Reader {
         }
         self.bytes.resize(n, 0);
         self.stream.read_exact(&mut self.bytes).ok()?;
-        let mut rows = codec::Frames::new(&self.bytes);
         self.in_frame = true;
-        let (progress, stream, in_frame) =
-            (&mut self.progress, &mut self.stream, &mut self.in_frame);
-        Some(Event::Rows(std::iter::from_fn(move || match rows.next() {
-            Some(Ok(row)) => {
-                progress.received();
-                Some(Ok(row))
-            }
-            Some(Err(err)) => Some(Err(err)),
-            None => {
-                *in_frame = false;
-                let _ = stream.write_all(b"A");
-                None
-            }
-        })))
+        Some(Event::Rows(Batch {
+            rows: codec::Frames::new(&self.bytes),
+            progress: &mut self.progress,
+            stream: &mut self.stream,
+            in_frame: &mut self.in_frame,
+        }))
     }
 }
 
