@@ -366,10 +366,38 @@ def file_error(env):
             assert rc == [25 if args else 255, 0] and out and errors == [b"Illegal division by zero"]
 
 
+def layout_turnover(env):
+    # Force layout backoff with unread records still inside the producer's
+    # BufReader. Each edge has its own dictionary and may retire separately.
+    lines = [b'{"k%d":true,"v":%d}\n' % (i, 42 if i == 0 else i % 8) for i in range(400)]
+    prefix = b"\xef\xbb\xbf" + b"".join(lines[:33])
+    stream = prefix + b"".join(lines[33:]).rstrip(b"\n")
+    marker = b"stdout=json reason=layout-turnover"
+    for last in (GREP, GROUP, ["sort", "-k", "v=n"], ["eval", "{{next}} * 2"]):
+        _, _, logs = compare([GREP, XFORM, last], stream, 2, env)
+        assert all(log.count(marker) == 1 for log in logs[:2]), logs
+    # Preserve an early grep match even when the suffix has none.
+    for limit in (9, 99):
+        _, _, logs = compare([["grep", f"{{{{v}}}} > {limit}"], GREP], stream, 1, env)
+        assert logs[0].count(marker) == 1, logs
+    # A second BOM is not the beginning of a fresh input. Preserve the
+    # selected backend's rules and the prefix before a bad line.
+    for suffix in (b'\xef\xbb\xbf{"v":1}\n', b'{"v":\n', b'{"v":"\xff"}\n'):
+        stages = [GREP, GREP]
+        data = prefix + suffix
+        base = run([[OLD, *cmd] for cmd in stages], data, dict(env, RECS_NO_HANDOFF="1"))
+        rc, out, logs = compare(stages, data, 1, env)
+        assert marker in logs[0], logs
+        errors = [b"".join(line for line in log.splitlines(True)
+                           if not line.startswith(b"recs-handoff ")) for log in logs]
+        assert (rc, out, errors) == base, (rc, base[0], errors, base[2])
+
+
 def main():
     for backend in ("Cpanel", "PP", "JSONXS"):
         env = dict(ENV, RECS_JSON_BACKEND=backend)
         file_error(env)
+        layout_turnover(env)
         terminal_consumers(env)
         compare([GREP, XFORM, GREP], DATA * 256, 2, env)
         special = (b'{"v":23,"\\u0000":0,"a\\tb":{"u":"\\u001b"},"q\\"uote":true}\n'

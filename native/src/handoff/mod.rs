@@ -340,4 +340,14 @@ impl Writer {
         }
         Ok(())
     }
+
+    /// Commit or replay the entire prefix before closing the socket. The
+    /// receiver resumes on stdin after EOF, as for an oversized record.
+    pub fn retire(mut self, out: &mut impl Write) -> io::Result<()> {
+        self.flush(out)?;
+        if self.stream.is_some() {
+            trace("stdout=json reason=layout-turnover");
+        }
+        Ok(())
+    }
 }

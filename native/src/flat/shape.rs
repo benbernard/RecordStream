@@ -405,6 +405,13 @@ impl Cache {
     const LEARN: u16 = 16;
     const LIMIT: u16 = SHAPES as u16 * Self::LEARN;
 
+    /// Excessive layout turnover also makes sending a fresh dictionary
+    /// with each row expensive. A pipe writer can retire at a row boundary.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn backing_off(&self) -> bool {
+        self.skip != 0
+    }
+
     fn over_budget(&mut self, cost: u16) -> bool {
         self.pressure += cost;
         if self.pressure <= Self::LIMIT && self.misses <= SHAPES as u8 {

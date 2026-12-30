@@ -9,6 +9,18 @@ use std::{
 
 const INPUT_BUFFER: usize = 128 * 1024;
 
+// The same buffered source can continue through the worker pool even
+// after a socket writer switched to JSON with unread bytes in its buffer.
+type Buffered<S> = BufReader<io::Chain<io::Cursor<Vec<u8>>, Source<S>>>;
+
+fn buffered<S: Read>(source: S) -> Buffered<S> {
+    let source = Source {
+        failure: None,
+        inner: source,
+    };
+    BufReader::with_capacity(INPUT_BUFFER, io::Cursor::new(Vec::new()).chain(source))
+}
+
 /// Do not keep a complete record in the output buffer while the next
 /// input line may block. Flush once per input chunk, not per record.
 pub fn before_line(reader: &BufReader<impl Read>, out: &mut impl Write) -> io::Result<()> {
@@ -824,9 +836,6 @@ impl Plan {
     pub fn run(&self, args: &[String], out: &mut impl Write) -> io::Result<i32> {
         let _source = crate::json::named_input(self.file.is_some());
         let mut progress = Progress::default();
-        // A chain returns its final operation's status. An earlier grep
-        // that drops every row leaves a final xform successful.
-        let filter_status = matches!(self.actions.last(), Some(Action::Grep(..)));
         #[cfg(unix)]
         let (source, checked_bom, ready) = {
             use std::os::fd::AsFd;
@@ -861,24 +870,29 @@ impl Plan {
             let ready: Box<dyn Fn() -> Option<bool>> = Box::new(|| None);
             (Box::new(io::stdin()), false, ready)
         };
-        // One thread reads small blocks: there is nothing to split.
-        let mut pooled = self.pooled() && ready().is_some();
-        // Small blocks keep the sequential loop in the cache. The pool
-        // takes over the source itself and reads its own pieces.
-        let capacity = INPUT_BUFFER;
-        let source = Source {
-            failure: None,
-            inner: source,
-        };
-        let mut reader =
-            BufReader::with_capacity(capacity, io::Cursor::new(Vec::new()).chain(source));
-        let mut seen = 0_u64;
+        let mut reader = buffered(source);
         if !checked_bom && reader.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
             reader.consume(3);
         }
         if matches!(self.actions[0], Action::Array) {
             return array(reader, out);
         }
+        self.run_buffered(args, out, reader, ready, progress)
+    }
+
+    fn run_buffered(
+        &self,
+        args: &[String],
+        out: &mut impl Write,
+        mut reader: Buffered<impl Read + Send + 'static>,
+        ready: impl Fn() -> Option<bool>,
+        mut progress: Progress,
+    ) -> io::Result<i32> {
+        let mut pooled = self.pooled() && ready().is_some();
+        let mut seen = 0_u64;
+        // A chain returns its final operation's status. An earlier grep
+        // that drops every row leaves a final xform successful.
+        let filter_status = matches!(self.actions.last(), Some(Action::Grep(..)));
         let mut extra = vec![];
         // A pipe often supplies only one line per read. Keep the layout
         // across those reads without retaining any input bytes.
@@ -908,7 +922,7 @@ impl Plan {
                 let (_, mut source) = reader.into_inner().into_inner();
                 source.failure = ended.failure;
                 reader = BufReader::with_capacity(
-                    capacity,
+                    INPUT_BUFFER,
                     io::Cursor::new(ended.rest).chain(source),
                 );
                 continue;

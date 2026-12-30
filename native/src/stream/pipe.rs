@@ -1,6 +1,6 @@
 //! Direct record input for a negotiated shell pipeline. The normal reader
 //! remains responsible for all unnegotiated streams and CSV recovery.
-use super::{Action, Plan};
+use super::{Action, Plan, Progress};
 use crate::{
     expr::truth,
     handoff::{self, Reader, Writer},
@@ -9,7 +9,7 @@ use crate::{
 };
 use std::{
     fs::File,
-    io::{self, BufRead, BufReader, Read, Write},
+    io::{self, BufRead, Read, Write},
     os::fd::AsFd,
 };
 
@@ -190,13 +190,30 @@ impl Plan {
         };
         let meta = source.metadata()?;
         let regular = meta.is_file() && meta.len() > 0;
-        let mut reader = BufReader::with_capacity(super::INPUT_BUFFER, source);
+        let ready = crate::parallel::readiness(&source);
+        let mut reader = super::buffered(source);
         if reader.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
             reader.consume(3);
         }
         let mut line = Vec::new();
         let mut cache = crate::flat::Cache::default();
         loop {
+            // Losing the input layout also means allocating a map and
+            // rebuilding a dictionary for most output records. Finish the
+            // last frame once, then give the ordinary compact reader the
+            // buffered suffix. Keep the binding, BOM and grep status.
+            if cache.backing_off() {
+                if let Some(writer) = dest.writer.take() {
+                    writer.retire(dest.out)?;
+                }
+                let progress = Progress {
+                    emitted: dest.emitted,
+                    ..Progress::default()
+                };
+                return self
+                    .run_buffered(args, dest.out, reader, ready, progress)
+                    .map(Some);
+            }
             line.clear();
             if !regular && !reader.buffer().contains(&b'\n') {
                 dest.flush()?;
