@@ -186,6 +186,14 @@ $|=1;
             return '""' unless $v;
             return $ENV{RECS_JSON_BACKEND} eq 'XS37' ? '1' : '"1"';
         }
+        if ($ENV{RECS_JSON_BACKEND} eq 'XS37' && defined($v) && !ref($v)) {
+            # Cpanel::JSON::XS prints a float without a fraction as 4.0.
+            my $flags=B::svref_2object(\$v)->FLAGS;
+            if (($flags & B::SVf_NOK()) && !($flags & (B::SVf_POK() | B::SVf_IOK()))) {
+                my $token=$self->SUPER::value_to_json($_[1]);
+                return $token =~ /^-?[0-9]+$/ ? "$token.0" : $token;
+            }
+        }
         return $self->SUPER::value_to_json($v);
     }
 }
@@ -553,7 +561,11 @@ sub changed_in {
         # Most are fields of the record itself.
         my $path=$paths->[$i];
         my $now=$hash && @$path == 1 ? $record->{$path->[0]} : leaf_at($record,$path);
-        push @changed,$i unless defined($was) && defined($now) && !ref($now) && $now == $was;
+        # A string the snippet stored is a change also where it reads as
+        # the same number.
+        push @changed,$i unless defined($was) && defined($now) && !ref($now) && $now == $was
+            && ($created ? builtin::created_as_number($now)
+                : B::svref_2object(\$now)->FLAGS & (B::SVp_IOK() | B::SVp_NOK()));
     }
     return \@changed;
 }

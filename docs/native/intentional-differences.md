@@ -83,9 +83,11 @@ show what each program produced.
   computes is printed as Perl prints it, with 15 digits, and so is the
   value of an expression, as in `eval '{{ts}}'`. A Perl snippet works
   with Perl's own numbers, so a number it stores is a computed one, also
-  where it copies a field or rounds one to the same 15 digits; storing
-  the very same number back leaves the spelling. Inside a Perl snippet
-  an integer beyond 64 bits is a string of its digits.
+  where it copies a field, moves the elements of an array (`shift`,
+  `sort`) or rounds a number to the same 15 digits; storing the very
+  same number back in its place leaves the spelling. A copy of `1e400`
+  is what Perl's JSON module makes of infinity: `1e999` or null. Inside
+  a Perl snippet an integer beyond 64 bits is a string of its digits.
   See [what it costs](#cost-of-keeping-spelling).
 * **Number keys.** Numbers that are equal are one group in `collate`,
   one join key and one sort position however they are written, and the
@@ -94,7 +96,8 @@ show what each program produced.
   numbers that differ are two, also beyond 15 digits:
   `1.712345678111220992e18` and `1.712345678111223040e18` are counted
   apart. A float is the number its double holds, as it is in
-  arithmetic. Perl grouped by the text of each value, so with an XS
+  arithmetic: the double of `1e23` is not 10 to the 23rd, so `1e23` and
+  `100000000000000000000000` are two groups. Perl grouped by the text of each value, so with an XS
   JSON module the integer and the float were two groups, and whole
   floats that agree in their first 15 digits were one. A number with a
   fraction still groups by its first 15 digits, as Perl's does: `0.1 + 0.2`
@@ -102,7 +105,8 @@ show what each program produced.
 * **Repeated keys.** In `{"a":1,"a":3}` the last value is kept, as in
   Perl, and the first such record is reported once on standard error:
   `recs: a record has the key "a" more than once`. Perl says nothing.
-  The report is the same at every `-j`.
+  The report is the same at every `-j`. Only a run that stops at an
+  error may or may not have read as far as that record.
 * **Exit status.** A command that could not read one of its inputs ends
   with status 1 after it has processed the others. This covers a
   missing file, a directory, an address that `fromxml` or
@@ -277,8 +281,9 @@ than 15 digits is checked for whether the snippet left it alone. For
 `xform 'my @p = split /,/, {{s}}; {{m}} = @p + {{a}}'` on 40,000 records
 that is 12% to 14% more CPU with JSON::PP alone (7.1 s to 8.0 s), and
 38% more where Cpanel::JSON::XS makes the rest of the exchange cheap
-(1.85 s to 2.55 s). Where three fields of each record have 17 digits it
-is 23% (7.7 s to 9.5 s) and 62% (1.9 s to 3.1 s). An expression that
+(1.85 s to 2.55 s). Where three fields of each record have more than 15
+digits, long decimals or integers of 19 digits, it is 19% to 23%
+(7.7 s to 9.5 s) and 57% to 62% (1.9 s to 3.1 s). An expression that
 runs natively, such as `{{a}} > 500`, never starts Perl and pays none of
 it.
 

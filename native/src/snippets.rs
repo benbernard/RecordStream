@@ -436,15 +436,21 @@ fn retain_numbers(source: &Row, target: &mut Row) {
 
 /// Whether Perl's 15 digits may not give this number back: a decimal
 /// the input wrote with more digits than that, or a whole number of
-/// sixteen digits or more that Perl holds as a float.
+/// sixteen digits or more. Perl holds such an integer exactly, but
+/// Cpanel::JSON::XS prints it as a float once it was read as one.
 fn long_decimal(value: &Value) -> bool {
-    let Value::Literal(pair) = value else {
-        return false;
+    let pair = match value {
+        Value::Number(Number::Int(i)) => return i.unsigned_abs() >= 1_000_000_000_000_000,
+        Value::Literal(pair) => pair,
+        _ => return false,
     };
-    if !matches!(pair.0, Number::Float(_)) {
-        // A whole number that Perl holds as a float, such as the product
+    if let Number::Int(i) = pair.0 {
+        // Also one that Perl holds as a float, such as the product
         // 1700000000123456 of an earlier stage.
-        return value.wide_decimal();
+        return value.wide_decimal() || i.unsigned_abs() >= 1_000_000_000_000_000;
+    }
+    if !matches!(pair.0, Number::Float(_)) {
+        return false;
     }
     if !value.num().float().is_finite() {
         // 1e400: a reply has no number for it, and Cpanel::JSON::XS
@@ -487,8 +493,12 @@ fn exact_paths(row: &Row) -> Vec<Value> {
     let mut paths = vec![];
     let mut path = vec![];
     for (key, child) in row {
-        if matches!(child, Value::Null | Value::Bool(_) | Value::String(_) | Value::Number(_)) {
-            continue;
+        match child {
+            Value::Null | Value::Bool(_) | Value::String(_) | Value::Number(Number::Float(_)) => {
+                continue
+            }
+            Value::Number(_) if !long_decimal(child) => continue,
+            _ => (),
         }
         path.push(key.clone().into());
         visit(child, &mut path, &mut paths);
@@ -541,13 +551,27 @@ fn retain_kept(source: &Row, target: &mut Row, paths: &[Value], changed: Option<
         let (Some(old), Some(new)) = (at(old, rest), at_mut(new, rest)) else {
             continue;
         };
-        // The worker's number is this one when both read the same.
-        let same = match new.inner() {
-            Value::Number(_) | Value::Literal(_) => {
-                crate::value::decimal(old.num().float(), false)
-                    == crate::value::decimal(new.num().float(), false)
+        // The places stay from one record to the next, and this record
+        // may have something else there.
+        if !long_decimal(old) {
+            continue;
+        }
+        // The worker's number is this one when both read the same. It
+        // names a place where the snippet stored a string as changed, so
+        // a string here is the number as Cpanel::JSON::XS prints one
+        // that was read as text.
+        let was = old.num().float();
+        let reads_same = |now: f64| {
+            if was.is_finite() {
+                crate::value::decimal(was, false) == crate::value::decimal(now, false)
+            } else {
+                was == now
             }
-            Value::Null => !old.num().float().is_finite(),
+        };
+        let same = match new.inner() {
+            Value::Number(_) | Value::Literal(_) => reads_same(new.num().float()),
+            Value::String(text) => text.parse::<f64>().is_ok_and(reads_same),
+            Value::Null => !was.is_finite(),
             _ => false,
         };
         if same {

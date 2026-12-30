@@ -628,9 +628,12 @@ def members_sorted(data):
     # Each line of records with its members in one order and every number
     # as its token, or None where a line is not JSON.
     token = lambda text: {"\0number": text}
+    # A key that is there twice stays twice.
+    pairs = lambda members: ["\0object", *sorted(members, key=lambda pair: pair[0])]
     try:
-        return [json.dumps(json.loads(line, parse_float=token, parse_int=token, parse_constant=token),
-                           sort_keys=True) for line in data.decode().splitlines()]
+        return [json.dumps(json.loads(line, parse_float=token, parse_int=token, parse_constant=token,
+                                      object_pairs_hook=pairs))
+                for line in data.decode().splitlines()]
     except ValueError:
         return None
 

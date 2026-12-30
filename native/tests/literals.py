@@ -48,6 +48,26 @@ def check_read_only_arithmetic(exe, env):
     assert run([exe, "xform", "{{v}}={{v}}+1"], '{"v":"12"}\n', env, True) == ['{"v":13}']
 
 
+def check_read_in_perl(exe, env):
+    # A Perl snippet that reads a number as a float, as text or as both
+    # leaves it as it was written. Cpanel::JSON::XS printed an integer of
+    # 19 digits that had been read as a float with 15 of them, and one
+    # that had also been read as text as a string.
+    env = dict(env, RECS_SNIPPET_PERL=shutil.which("perl"))
+    tokens = ["1234567890123456789", "-1234567890123456789", "18446744073709551615",
+              "9999999999999999999", "1700000000.000001", "9007199254740993.0",
+              "1e400", "-1e400", "12", "1.50"]
+    data = "".join('{"a":[%s],"v":%s}\n' % (t, t) for t in tokens)
+    for code in ('{{v}} / 1000 > 1 || 1', '"{{v}}" && ({{v}} / 1000 || 1)',
+                 'my $text = "$r->{a}[0]"; my $part = $r->{a}[0] / 7; 1'):
+        out = run([exe, "grep", "my @worker = (1); " + code], data, env)
+        assert out == data.splitlines(), (code, out)
+    # A string stored where such a number was is a string.
+    out = run([exe, "xform", 'my @worker = (1); {{v}} = "1234567890123456789"'],
+              '{"v":1234567890123456789}\n', env)
+    assert out == ['{"v":"1234567890123456789"}'], out
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--report",type=Path)
@@ -64,6 +84,7 @@ def main():
         shutil.copy2(args.binary,exe)
         isolated=dict(PATH=d,HOME=d,RECS_TRACE_BACKEND="1",RECS_JSON_BACKEND=kind)
         check_read_only_arithmetic(exe, isolated)
+        check_read_in_perl(exe, isolated)
         rng=random.Random(20261228)
         stress=TOKENS+[f'{rng.randrange(-10**20,10**20)}.{rng.randrange(10**8):08d}E{rng.randrange(-100,100):+04d}' for _ in range(256)]
         data="".join('{"a":[%s,{"x":%s}],"v":%s}\n'%(t,t,t) for t in stress)
