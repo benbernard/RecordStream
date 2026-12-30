@@ -421,6 +421,8 @@ impl Bulk {
         let mut extra = Vec::new();
         let mut line_number = 0_u64;
         let mut cache = crate::flat::Cache::default();
+        // Bind once, on the first block that can use a projection. Earlier
+        // blocks may already have established the group keys.
         let mut projection = None;
         loop {
             // A pipe can have complete rows available without reaching EOF
@@ -483,17 +485,28 @@ impl Bulk {
                 continue;
             }
             let mut lines = lines.as_slice();
-            if let Kind::Group(a) = &mut self.kind {
+            // Accepted top-level arrays and scalars can warn during decode.
+            // Leave their entire block to the existing reader, including
+            // its diagnostic order when another line in the block fails.
+            let group = match &mut self.kind {
+                Kind::Group(a)
+                    if !matches!(projection, Some(None))
+                        && lines.iter().all(|s| s.trim_ascii_start().starts_with(b"{")) =>
+                {
+                    Some(a)
+                }
+                _ => None,
+            };
+            if let Some(a) = group {
                 if line_number == 0 && !lines.is_empty() {
                     let Some(row) = decode(lines[0], false) else {
                         return Ok(crate::json::invalid_at(lines[0], false, 1));
                     };
                     a.push(&row, out)?;
-                    projection = a.projection();
                     line_number = 1;
                     lines = &lines[1..];
                 }
-                if let Some(plan) = &mut projection {
+                if let Some(plan) = projection.get_or_insert_with(|| a.projection()) {
                     for &line in lines {
                         line_number += 1;
                         if let Some(record) = cache.parse(line, false) {

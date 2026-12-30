@@ -160,6 +160,14 @@ def main():
             {"team": "a", "count": 4, "sum_value": 5, "max_value": 3},
             {"team": "b", "count": 130, "sum_value": 133, "max_value": 4},
         ], (backend, output)
+        # A non-object can warn during block decoding. If a later record
+        # fails, preserve the full sequence of diagnostics from that block.
+        for first, middle in [(b"[]", b"{}"), (b"{}", b" \t[]"), (b"{}", b"[1,2]")]:
+            data = first + b"\n" + middle + b"\n{\n"
+            output, err, status = compare(["collate", "-a", "count"], data, backend)
+            assert not output and status == 255, (backend, status, err)
+            assert b"Odd number of elements in anonymous hash" in err
+            assert b"invalid record:" in err and b"line 3 " in err
         # Negative zero and wide tokens, including fractions that round to
         # integers and whole exponents outside the exact binary64 range.
         numbers = [b"1", b"-0", b"0.0", b"-0.0", b"1e-400", b"1.50", b"1.99e+1",
