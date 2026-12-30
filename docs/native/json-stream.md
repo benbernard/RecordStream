@@ -8,7 +8,9 @@ command interface. No switch is needed.
 
 ## Measurement environment
 
-The runs used enterprise, a shared Intel Core i5-9500 with six physical
+The native comparison starts at `627e3dd0981b7b2f3ae22d571b51cad6c82e8d12`,
+the integrated CLI and Explorer on `fast-recs`. The runs used enterprise,
+a shared Intel Core i5-9500 with six physical
 cores, AVX2, 9 MiB L3 and 30 GiB memory. It ran Ubuntu 26.04.1 LTS,
 Linux 7.0.0-48, the powersave governor, Rust 1.101.0, GCC 15.2 and Python
 3.14.4. Cargo used the release profile with the checked-in lockfiles.
@@ -53,7 +55,8 @@ bandwidth can affect the measured rate.
 These rates are decimal GB per CPU second. The [reference samples](results/json-references.csv)
 include records per CPU second, byte counts, sums, digests and all three
 trials. CPU 4 saw one-minute load averages of 5.21 to 8.26. The owned
-column uses the original recs map decoder. The Rust comparison uses
+column uses the original recs map decoder at `01ac4db5`, before the
+additional commands landed. The Rust comparison uses
 serde_json 1.0.157, simd-json 0.19.0 and sonic-rs 0.5.12. The C++ reader
 uses simdjson 5.6.0. The [initial baseline](results/json-initial.csv)
 records five in-memory trials before parser changes. The streamed runs
@@ -93,8 +96,8 @@ python3 native/bench/json_stream.py --cpu 3 --before .cache/json-before \
   --copies 10 --shapes mixed --cases stream,grep --runs 3 --output ten.csv
 ```
 
-[control.sh](../../native/bench/parsers/control.sh) builds the original
-CLI and parser from `01ac4db59174c4cf33e0f1cb7fcf24a0b04d222a`. Both
+[control.sh](../../native/bench/parsers/control.sh) builds the integrated
+CLI and parser from `627e3dd0981b7b2f3ae22d571b51cad6c82e8d12`. Both
 versions use the same lockfile and process CPU timer. The script uses the
 release profile for both and restores the current executables at the end.
 The separate C++ and Rust references are optional. Omit `build.sh` and
@@ -157,6 +160,9 @@ whole stream. Other commands always use one process per trial.
   layouts per input worker. A layout has at most 512 value nodes, less
   than 64 levels of recursion, at most 16 KiB of structural bytes and a
   1 KiB limit per key. It owns the key table and the output permutation.
+  A 64-entry table suggests an index from the first and last byte and
+  length of a name. Every hit requires a full name comparison. Collisions
+  use a linear scan for up to 12 keys and binary search for larger layouts.
   No value or input slice survives the current record. Each worker
   predicts the successor of the last layout, which also handles a cycle
   of different shapes. Siblings can reuse a validated prefix of this
@@ -174,7 +180,8 @@ whole stream. Other commands always use one process per trial.
   NEON support. A bounded eight-byte check can finish short ASCII
   strings even when many unrelated fields follow them. Only full words
   and vectors are loaded, without padding or alignment requirements.
-  The AVX2 loop checks four vectors together for ordinary ASCII, prefetches within a sufficiently long slice and handles escape
+  The AVX2 loop checks four vectors together for ordinary ASCII,
+  prefetches within a sufficiently long slice and handles escape
   sequences crossing vector boundaries. A high byte requires a UTF-8
   check through the closing quote. Scalar code covers short fields,
   tails and CPUs without the relevant instructions. The compiler emitted
@@ -186,7 +193,10 @@ whole stream. Other commands always use one process per trial.
   operation that needs a whole Row falls back before output or group
   updates. Group binding still runs on a complete first record. A
   projection fetches every required value before changing a bucket.
-  Sort owns its key and encoded record. CSV can borrow plain text.
+  Sort owns its key and encoded record. CSV can borrow unquoted integer
+  tokens and turn validated JSON escapes into CSV escapes directly.
+  It still quotes spaces, UTF-8, controls and delimiters and doubles a
+  literal quote. A failed projection discards the entire partial line.
 * Unchanged canonical JSON can be copied whole only after checking every
   descendant and numeric spelling. Other records are emitted in sorted
   key order. Unchanged strings with canonical escapes can be copied as
@@ -324,9 +334,12 @@ The [pilot samples](results/json-pilots.csv) include regressions. Ratios
 are median CPU seconds for the control divided by those for the trial.
 `original` means the native code at `01ac4db5`. Comparisons to a previous
 prototype are marked separately. `pre-word` is the first candidate
-to cross 2× on every 1 GB stream (`9b4ab325`), before checking the first
+to cross 2× on every 1 GB stream, before checking the first
 word of a string and extending the collate projection to compact rows.
-These experiments used different input lengths and shared-machine loads. The full runs are the primary results.
+`pre-index` includes both changes. `index-pre-landing` includes the name
+table and CSV changes, still on `01ac4db5`. These experiments used
+different input lengths and shared-machine loads. The full runs on the
+integrated CLI are the primary results.
 
 | Trial | What the measurements showed | Decision |
 |---|---|---|
@@ -340,5 +353,8 @@ These experiments used different input lengths and shared-machine loads. The ful
 | Rejected scanner variants | Against the previous candidate, aligning loads by rechecking up to 63 bytes measured 0.99× on long and 0.86× on flat. A cheaper approximate byte filter measured 1.01× and 0.85×. | Keep exact event masks and unaligned loads. |
 | Digit and string scans | Against the previous candidate at 40 MB, testing eight digits at once slowed numbers to 0.84×. Checking short strings eight bytes at a time helped flat at 80 MB but slowed unique to 0.96×. | Keep scalar digits. Checking just the first word before vector dispatch at 120 MB measured 1.19× on flat, 1.08× on mixed, 1.06× on unique and 0.95× on long. Repeat all full measurements with that change. |
 | Compact collate | Letting a never-repeating compact object supply group and aggregate fields directly measured 2.37× on unique against the previous build at 60 MB. Flat measured 1.02× and mixed 1.07×. | Retain the projection. Validate all operands before the first bucket update. |
+| Wider prefixes | Two overlapping word compares for 9–16 bytes improved wide by 11% but slowed long by 9% at 120 MB. Combining those compares with the name table gained 33% on wide and lost 10% on deep. | Keep the name table alone. It improved flat by 5%, wide by 11%, deep by 5%, numbers by 7% and mixed by 4%. |
+| Direct CSV | Translating JSON escapes directly at 100 MB gained 2.48× on long and 1.62× on strings against `pre-index`. Wide, deep and numbers fell to 0.91×, 0.93× and 0.85×. | Combine direct escapes with the name table and unquoted scalar reads. All nine CSV rates then improved by 1.09–2.52× against the same prototype. |
+| Full pre-integration repeat | `pre-index` gained 1.07–12.79× on the 54 command cases. The final prototype on that base parsed the nine streams 2.04–18.17× faster. Long measured 2.28× at 3 GB. | Repeat all native timings after integration with the 12 new commands and Explorer. |
 | Shell pipelines | Eight layouts increased CPU by 17.9% on the mixed pipeline. Sharing validated prefixes among 32 siblings saved 49.3%. After faster numeric output the savings were 62.8% on mixed and 29.1% on CSV. | Share the interpreter's scalar conversion rules so a numeric string need not force a map allocation. |
 | Frame decoder | Borrowed frame strings and nested payloads saved 48.4% on mixed and 37.4% on CSV. Reusing verified dictionary order and decimal widths saved 52.4% and 49.5%. | Test lending the slot buffer between rows and emitting the final public JSON from the same record view. |
