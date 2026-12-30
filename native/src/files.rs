@@ -17,6 +17,34 @@ pub fn is_input(path: &str) -> bool {
     Path::new(path).metadata().is_ok_and(|meta| !meta.is_dir())
 }
 
+/// An input that the fast single-file readers may open. The general
+/// readers warn about any other name and continue with the next file.
+pub fn can_read(path: &str) -> bool {
+    is_input(path) && readable(path)
+}
+
+/// Check permission without opening the path. Opening a named pipe to
+/// probe it would take its writer's only reader away.
+#[cfg(unix)]
+fn readable(path: &str) -> bool {
+    std::ffi::CString::new(path)
+        .is_ok_and(|c| unsafe { libc::access(c.as_ptr(), libc::R_OK) } == 0)
+}
+
+#[cfg(not(unix))]
+fn readable(_path: &str) -> bool {
+    true
+}
+
+/// The reason a named input was skipped, in the words of the warning
+/// that the general readers print for a failed open.
+fn skipped(path: &str) -> String {
+    match File::open(path) {
+        Err(e) => e.to_string(),
+        Ok(_) => "No such file or directory".into(),
+    }
+}
+
 /// Output metadata uses the same field syntax as record assignments.
 pub(crate) fn set_filename(row: &mut crate::value::Row, key: &str, name: &str) -> Option<()> {
     let resolved = key.strip_prefix('@').map(|k| crate::expr::fuzzy(row, k));
@@ -100,8 +128,9 @@ pub fn run(args: &[String], out: &mut impl Write) -> io::Result<Option<i32>> {
             if Path::new(name).is_dir() {
                 continue;
             }
-            if !is_input(name) {
-                eprintln!("Can't open {name}: No such file or directory");
+            if !can_read(name) {
+                // Warn and read the remaining files, as for a missing one.
+                eprintln!("Can't open {name}: {}", skipped(name));
                 continue;
             }
             single.push(name.clone());
@@ -288,7 +317,7 @@ pub fn operations(args: &[String], out: &mut impl Write) -> io::Result<Option<i3
         partial: vec![],
     };
     // Keep the parallel block reader for the common single-file case.
-    if sink.key.is_none() && paths.len() == 1 && paths[0] != "-" && is_input(&paths[0]) {
+    if sink.key.is_none() && paths.len() == 1 && paths[0] != "-" && can_read(&paths[0]) {
         if let Some(plan) = crate::bulk::Bulk::parse(&opts) {
             sink.name = paths[0].clone();
             let _source = crate::json::named_input(true);

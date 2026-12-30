@@ -24,7 +24,7 @@ enum State {
 struct Csv {
     sep: char,
     quote: Option<char>,
-    escape: char,
+    escape: Option<char>,
     strict: bool,
     state: State,
     fields: Vec<String>,
@@ -44,17 +44,17 @@ impl Csv {
         let mut chars = text.strip_suffix('\r').unwrap_or(text).chars().peekable();
         while let Some(c) = chars.next() {
             if self.state == State::Quoted {
-                if c == self.escape && chars.peek() == Some(&'0') {
+                if Some(c) == self.escape && chars.peek() == Some(&'0') {
                     self.value.push('\0');
                     chars.next();
-                } else if c == self.escape
+                } else if Some(c) == self.escape
                     && chars
                         .peek()
-                        .is_some_and(|&n| Some(n) == self.quote || n == self.escape)
+                        .is_some_and(|&n| Some(n) == self.quote || Some(n) == self.escape)
                 {
                     self.value.push(chars.next()?);
                 } else if Some(c) == self.quote {
-                    if eof && !self.strict && c == self.escape && chars.peek().is_none() {
+                    if eof && !self.strict && Some(c) == self.escape && chars.peek().is_none() {
                         // Loose CSV_XS looks ahead for a doubled quote. EOF
                         // before that lookahead is an unterminated field.
                         return None;
@@ -69,26 +69,23 @@ impl Csv {
                                 .find(|&n| n == self.sep || !matches!(n, ' ' | '\t'))
                                 .is_none_or(|n| n == self.sep)
                         {
-                            if *crate::value::PURE {
-                                // CSV_PP discards the closing quote and padding.
-                                self.value.pop();
-                            }
-                            chars.next();
+                            // Only blanks separate the closing quote from
+                            // the delimiter or the end of the line. Loose
+                            // mode trims them, as it does before the quote.
+                            // CSV_XS would keep the quote in the value.
+                            self.value.pop();
                             while chars
                                 .peek()
                                 .is_some_and(|&n| n != self.sep && matches!(n, ' ' | '\t'))
                             {
-                                let space = chars.next()?;
-                                if !*crate::value::PURE {
-                                    self.value.push(space);
-                                }
+                                chars.next();
                             }
                             self.state = State::End;
                         }
                     } else {
                         self.state = State::End;
                     }
-                } else if c == self.escape {
+                } else if Some(c) == self.escape {
                     if self.strict {
                         return None;
                     }
@@ -113,7 +110,7 @@ impl Csv {
                 } else {
                     self.state = State::Quoted;
                 }
-            } else if c == self.escape && Some(c) != self.quote && self.state != State::End {
+            } else if Some(c) == self.escape && Some(c) != self.quote && self.state != State::End {
                 // Text::CSV_XS processes a distinct escape in plain fields,
                 // including an escaped separator or physical line break.
                 if *crate::value::PURE {
@@ -166,7 +163,7 @@ pub(crate) fn strict_csv_line(text: &str) -> Option<Vec<String>> {
     let mut parser = Csv {
         sep: ',',
         quote: Some('"'),
-        escape: '"',
+        escape: Some('"'),
         strict: true,
         state: State::Start,
         fields: vec![],
@@ -182,12 +179,13 @@ fn input(args: &[String], csv: bool, physical: bool) -> Option<Operation> {
     let mut parser = Csv {
         sep: ',',
         quote: Some('"'),
-        escape: '"',
+        escape: Some('"'),
         strict: false,
         state: State::Start,
         fields: vec![],
         value: String::new(),
     };
+    let mut escape_given = false;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
@@ -202,13 +200,21 @@ fn input(args: &[String], csv: bool, physical: bool) -> Option<Operation> {
                 let q = it.next()?;
                 parser.quote = if q.is_empty() { None } else { Some(one(q)?) };
             }
-            "--escape" if csv => parser.escape = one(it.next()?)?,
+            "--escape" if csv => {
+                parser.escape = Some(one(it.next()?)?);
+                escape_given = true;
+            }
             _ => return None,
         }
     }
     let pattern = if csv {
         parser.sep = one(&delim)?;
-        if Some(parser.sep) == parser.quote || parser.sep == parser.escape {
+        if parser.quote.is_none() && !escape_given {
+            // Without quoted fields the default escape, a double quote,
+            // is an ordinary character.
+            parser.escape = None;
+        }
+        if Some(parser.sep) == parser.quote || Some(parser.sep) == parser.escape {
             return None;
         }
         None

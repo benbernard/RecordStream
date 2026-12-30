@@ -84,6 +84,107 @@ pub struct Xml {
     filename: Option<String>,
     current: String,
     remaining: usize,
+    skipped: bool,
+}
+
+/// Resolve the "next" link of an Atom page against the page's own address.
+/// Only a local feed may name local files.
+fn next_link(base: &str, href: &str) -> Option<String> {
+    let remote = |s: &str| s.starts_with("http://") || s.starts_with("https://");
+    if remote(href) {
+        return Some(href.into());
+    }
+    let scheme = href
+        .split_once(':')
+        .is_some_and(|(s, _)| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric()));
+    if !remote(base) {
+        // A local page. Its links are file names beside it.
+        if scheme {
+            return href.starts_with("file:").then(|| href.into());
+        }
+        let page = std::path::Path::new(base.strip_prefix("file:").unwrap_or(base));
+        let name = page.parent().unwrap_or(std::path::Path::new("")).join(href);
+        let name = name.to_str()?;
+        return Some(if base.starts_with("file:") {
+            format!("file:{name}")
+        } else {
+            name.into()
+        });
+    }
+    if scheme {
+        return None;
+    }
+    let base = &base[..base.find(['?', '#']).unwrap_or(base.len())];
+    let authority = base.find("://")? + 3;
+    let origin = base[authority..]
+        .find('/')
+        .map_or(base.len(), |i| authority + i);
+    if let Some(rest) = href.strip_prefix("//") {
+        return Some(format!("{}//{rest}", &base[..authority - 2]));
+    }
+    if href.starts_with('?') || href.starts_with('#') {
+        return Some(format!("{base}{href}"));
+    }
+    let (path, tail) = href.split_at(href.find(['?', '#']).unwrap_or(href.len()));
+    let mut segments: Vec<&str> = if path.starts_with('/') {
+        vec![]
+    } else {
+        let mut parent: Vec<&str> = base[origin..].split('/').skip(1).collect();
+        parent.pop();
+        parent
+    };
+    for segment in path.split('/') {
+        match segment {
+            "." => {}
+            ".." => {
+                segments.pop();
+            }
+            _ => segments.push(segment),
+        }
+    }
+    let segments: Vec<&str> = segments
+        .iter()
+        .enumerate()
+        .filter(|(i, s)| !s.is_empty() || *i + 1 == segments.len())
+        .map(|(_, s)| *s)
+        .collect();
+    Some(format!("{}/{}{tail}", &base[..origin], segments.join("/")))
+}
+
+/// The local file an argument names: a plain path or a file URI, whose
+/// authority may be empty or localhost and whose path may be percent-encoded.
+fn local(path: &str) -> Option<File> {
+    let Some(name) = path.strip_prefix("file:") else {
+        return (!path.contains("://")).then(|| File::open(path).ok()).flatten();
+    };
+    if let Ok(f) = File::open(name) {
+        return Some(f);
+    }
+    let name = match name.strip_prefix("//") {
+        Some(rest) => {
+            let (host, path) = rest.split_at(rest.find('/')?);
+            if !host.is_empty() && !host.eq_ignore_ascii_case("localhost") {
+                return None;
+            }
+            path
+        }
+        None => name,
+    };
+    let mut bytes = Vec::with_capacity(name.len());
+    let mut rest = name.as_bytes();
+    while let [first, tail @ ..] = rest {
+        let hex = |b: u8| (b as char).to_digit(16);
+        if let (b'%', [h, l, after @ ..]) = (*first, tail) {
+            if let (Some(h), Some(l)) = (hex(*h), hex(*l)) {
+                bytes.push((h * 16 + l) as u8);
+                rest = after;
+                continue;
+            }
+        }
+        bytes.push(*first);
+        rest = tail;
+    }
+    File::open(String::from_utf8(bytes).ok()?).ok()
 }
 
 fn invalid(e: impl std::fmt::Display) -> io::Error {
@@ -110,6 +211,7 @@ impl Xml {
             filename: None,
             current: "NONE".into(),
             remaining: usize::MAX,
+            skipped: false,
         };
         if atom {
             plan.elements.push("entry".into())
@@ -161,9 +263,9 @@ impl Xml {
             let Some(path) = self.sources.pop_front() else {
                 break;
             };
-            let source: Option<Box<dyn io::Read>> = if let Some(name) = path.strip_prefix("file:") {
-                File::open(name).ok().map(|f| Box::new(f) as _)
-            } else if path.starts_with("http://") || path.starts_with("https://") {
+            let source: Option<Box<dyn io::Read>> = if path.starts_with("http://")
+                || path.starts_with("https://")
+            {
                 ureq::get(&path)
                     .config()
                     .timeout_global(Some(std::time::Duration::from_secs(180)))
@@ -172,7 +274,7 @@ impl Xml {
                     .ok()
                     .map(|r| Box::new(r.into_body().into_reader()) as _)
             } else {
-                None
+                local(&path).map(|f| Box::new(f) as _)
             };
             self.current = path;
             if let Some(source) = source {
@@ -184,6 +286,9 @@ impl Xml {
                     status = 1;
                 }
             }
+        }
+        if self.skipped {
+            status = 1;
         }
         Ok(status)
     }
@@ -241,7 +346,12 @@ impl Xml {
                     let mut values = Row::new();
                     for attr in tag.attributes() {
                         let attr = attr.map_err(invalid)?;
-                        let value = attr.normalized_value(version).map_err(invalid)?;
+                        let value = attr
+                            .normalized_value_with(version, 1, |name| {
+                                quick_xml::escape::resolve_predefined_entity(name)
+                                    .or_else(|| entities.get(name).map(String::as_str))
+                            })
+                            .map_err(invalid)?;
                         values.insert(attr.key.0.to_owned(), value.as_ref().into());
                     }
                     if self.atom
@@ -251,12 +361,15 @@ impl Xml {
                         && values.get("rel").and_then(Value::as_str) == Some("next")
                     {
                         if let Some(uri) = values.get("href").and_then(Value::as_str) {
-                            // A remote feed cannot grant access to local files.
-                            if self.current.starts_with("file:")
-                                || uri.starts_with("http://")
-                                || uri.starts_with("https://")
-                            {
-                                self.sources.push_back(uri.into());
+                            // Finish this feed before the next argument.
+                            match next_link(&self.current, uri) {
+                                Some(next) => self.sources.push_front(next),
+                                None => {
+                                    // A remote feed cannot grant access to
+                                    // local files. Later pages are missing.
+                                    eprintln!("Cannot follow the next link of this feed, skipping!");
+                                    self.skipped = true;
+                                }
                             }
                         }
                     }
@@ -276,8 +389,12 @@ impl Xml {
                             mixed_text: false,
                         });
                     } else if !self.atom && (depth == 1 || self.nested) {
-                        if let Some(k) = self.elements.iter().find(|e| values.contains_key(*e)) {
-                            attributes.push((depth, k.clone(), values[k].clone()));
+                        // The closing tag pops these, so stack them in reverse
+                        // to emit them in the order they were requested.
+                        for k in self.elements.iter().rev() {
+                            if let Some(v) = values.get(k) {
+                                attributes.push((depth, k.clone(), v.clone()));
+                            }
                         }
                     }
                 }
@@ -349,7 +466,9 @@ impl Xml {
                 Event::End(_) => {
                     // XML::Twig invokes attribute handlers when their owning
                     // element closes, after any nested selected elements.
-                    if attributes.last().is_some_and(|(at, _, _)| *at == depth) {
+                    while self.remaining > 0
+                        && attributes.last().is_some_and(|(at, _, _)| *at == depth)
+                    {
                         let (_, k, v) = attributes.pop().unwrap();
                         self.emit(out, k, v)?;
                     }
@@ -372,15 +491,12 @@ impl Xml {
                         }
                     }
                 }
-                Event::DocType(d) if d.contains("SYSTEM") || d.contains("PUBLIC") => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::PermissionDenied,
-                        "external XML entities are disabled",
-                    ));
-                }
                 Event::DocType(d) => {
                     // Only literal, internal, non-recursive entities. No network
                     // access and no nested substitution of entity definitions.
+                    // An external DTD named by SYSTEM or PUBLIC is never
+                    // fetched. A reference to an entity that only such a
+                    // DTD declares fails later as an unknown entity.
                     for c in declaration.captures_iter(&d) {
                         let text = c.get(2).or_else(|| c.get(3)).unwrap().as_str();
                         if text.len() > 4096 || entities.len() >= 256 {

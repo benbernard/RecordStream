@@ -523,6 +523,7 @@ fn resolve_key(row: &Row, spec: &str, bound: &mut Option<String>) -> Option<Stri
 
 fn normalize(args: &[String]) -> Option<Operation> {
     let (mut epoch, mut strict, mut field, mut threshold) = (false, false, None, None);
+    let mut seconds = None;
     let mut it = args.iter();
     while let Some(flag) = it.next() {
         match flag.as_str() {
@@ -531,7 +532,16 @@ fn normalize(args: &[String]) -> Option<Operation> {
             "-k" | "--key" => field = Some(it.next()?.clone()),
             "-n" | "--n" | "--threshold" => {
                 let raw = it.next()?;
-                threshold = Some((duration(raw)?, raw.parse::<i64>().is_err()));
+                if raw.parse::<i64>().is_err()
+                    && raw.bytes().any(|b| b.is_ascii_digit())
+                    && raw.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+                {
+                    // Digits and dots are a number of seconds, such as 1.5.
+                    seconds = Some(raw.parse::<f64>().ok().filter(|x| *x > 0.0)?);
+                    threshold = Some((1, true));
+                } else {
+                    threshold = Some((duration(raw)?, raw.parse::<i64>().is_err()));
+                }
             }
             _ => return None,
         }
@@ -542,6 +552,7 @@ fn normalize(args: &[String]) -> Option<Operation> {
         return None;
     }
     let mut prior = None;
+    let mut fractional_prior: Option<f64> = None;
     let mut bound = None;
     Some(Box::new(move |line, out| {
         let Some(data) = line else {
@@ -557,8 +568,9 @@ fn normalize(args: &[String]) -> Option<Operation> {
         } else {
             &*crate::expr::path_mut(&mut row, key)?
         };
+        let exact = v.num().float();
         let time = if epoch {
-            v.num().float() as i64
+            exact as i64
         } else if let Some(n) = crate::dates::timestamp(&v.text()).filter(|n| *n != 0) {
             n
         } else {
@@ -572,7 +584,19 @@ fn normalize(args: &[String]) -> Option<Operation> {
         }
         // Date::Manip yields a floating threshold. Comparing the previous
         // period as an integer changes the scalar reused for this row.
-        let value = if fractional && !reuse {
+        let value = if let Some(step) = seconds {
+            // A fractional period needs the unrounded time and threshold.
+            let time = if epoch { exact } else { time as f64 };
+            let current = (time / step).trunc() * step;
+            if strict || fractional_prior != Some(current - step) {
+                fractional_prior = Some(current);
+            }
+            // A whole number of seconds prints without a fraction.
+            match fractional_prior? {
+                whole if whole.fract() == 0.0 && whole.abs() < 9e15 => (whole as i64).into(),
+                other => Value::from(other),
+            }
+        } else if fractional && !reuse {
             Value::from(prior? as f64)
         } else {
             prior?.into()

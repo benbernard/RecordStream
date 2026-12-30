@@ -425,9 +425,18 @@ pub fn records(
         } else {
             Box::new(io::BufReader::new(std::fs::File::open(path)?))
         };
-        for line in input.lines() {
-            if let Ok(v @ Value::Object(_)) = json_value(line?.as_bytes()) {
-                process(v)?;
+        for (number, line) in input.lines().enumerate() {
+            let line = line?;
+            match json_value(line.as_bytes()) {
+                Ok(v @ Value::Object(_)) => process(v)?,
+                _ if line.trim().is_empty() => {}
+                // A chart or conversion of part of the input looks complete.
+                _ => {
+                    return Err(error(format!(
+                        "malformed JSON record on line {}",
+                        number + 1
+                    )))
+                }
             }
         }
     }

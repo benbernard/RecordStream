@@ -681,9 +681,16 @@ def check(case):
         if re.fullmatch(re.escape(number[1]) + build, native[0]):
             expected = (native[0], *perl[1:])
             reason = "Names the native build where Perl prints (fatpacked)"
-    elif case.name == "offline packet payload":
-        expected = (perl[0].decode("latin1").encode(), *perl[1:])
-        reason = "Encode packet payload octets as Unicode U+0000 to U+00FF"
+    elif case.name in ("offline packet payload", "offline packet capture"):
+        # Perl joins seconds and microseconds without padding, which turns
+        # .088858 into .88858. Native prints six digits, as tcpdump does.
+        padded = re.sub(rb'"timestamp":"(\d+)\.(\d{1,5})"',
+                        lambda m: b'"timestamp":"%s.%06d"' % (m[1], int(m[2])), perl[0])
+        reason = "Pad packet microseconds to six digits"
+        if case.name == "offline packet payload":
+            padded = padded.decode("latin1").encode()
+            reason += ". Encode packet payload octets as Unicode U+0000 to U+00FF"
+        expected = (padded, *perl[1:])
     elif (xs := xs_result(case, perl)) is not None:
         if HAVE_XS:
             assert perl == xs, case.name

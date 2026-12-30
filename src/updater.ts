@@ -156,12 +156,8 @@ export async function performUpdateCheck(): Promise<void> {
   const configDir = ensureConfigDir();
   const now = Date.now();
 
-  const lastCheck = getLastCheckTime(configDir);
-  if (now - lastCheck < CHECK_INTERVAL_MS) {
-    return; // Checked recently
-  }
-
-  // Record that we checked
+  // The process that started this one recorded the time of the check
+  // already. Record it here as well for a check that was started by hand.
   setLastCheckTime(configDir, now);
 
   const latest = await fetchLatestRelease();
@@ -274,18 +270,48 @@ export async function selfUpdate(): Promise<void> {
 
 // ── Spawn background check ──────────────────────────────────────
 
+/** Marks the detached process that performs the update check. */
+export const UPDATE_CHECK_CHILD = "RECS_UPDATE_CHECK_CHILD";
+
+/**
+ * Whether this process was started to perform the background check.
+ * A compiled binary receives its embedded script path as the first
+ * argument, so the flag is not always the command. A process that missed
+ * it ran as an ordinary command and started another check, without end.
+ */
+export function isUpdateCheckInvocation(
+  args: string[],
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return Boolean(env[UPDATE_CHECK_CHILD]) || args.includes("--check-update-internal");
+}
+
+/** Whether the caller turned the update check and its notice off. */
+export function updateCheckDisabled(
+  args: string[],
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return Boolean(env["RECS_RUNTIME"]) || Boolean(env["RECS_NO_UPDATE_CHECK"])
+    || args.includes("--no-update-check");
+}
+
 /**
  * Spawn a detached background process to check for updates.
  * The process is fully detached so it doesn't block the parent.
+ *
+ * The time of the check is recorded before the child starts. Whatever
+ * happens to the child, no other check starts until the next interval.
  */
-export function spawnUpdateCheck(): void {
+export function spawnUpdateCheck(start: typeof spawn = spawn): void {
   try {
-    const child = spawn(
+    setLastCheckTime(ensureConfigDir(), Date.now());
+    const child = start(
       process.execPath,
       [join(import.meta.dir, "..", "bin", "recs.ts"), "--check-update-internal"],
       {
         detached: true,
         stdio: "ignore",
+        env: { ...process.env, [UPDATE_CHECK_CHILD]: "1" },
       },
     );
     child.unref();

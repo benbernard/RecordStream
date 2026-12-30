@@ -1026,10 +1026,13 @@ impl Expr {
             if context == Context::Text && *PURE && matches!(v, Value::Number(Number::Int(_))) {
                 *v = v.text().into();
             }
-            // Arithmetic reads a number from a temporary operand. Only
-            // assignment may change the source string's JSON type.
+            // Arithmetic and comparisons read a number from a temporary
+            // operand. Only assignment may change the source string's
+            // JSON type, so a filter returns its input unchanged.
             let context = match context {
-                Context::Arithmetic(_) if matches!(v, Value::String(_)) => return Some(v.clone()),
+                Context::Arithmetic(_) | Context::Numeric(_) if matches!(v, Value::String(_)) => {
+                    return Some(v.clone())
+                }
                 Context::Arithmetic(kind) | Context::Numeric(kind) => kind,
                 _ => return Some(v.clone()),
             };

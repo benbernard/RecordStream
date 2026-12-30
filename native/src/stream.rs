@@ -292,7 +292,7 @@ impl Plan {
             vec![a]
         } else {
             let (path, opts) = flags.split_last()?;
-            if path.starts_with('-') || !crate::files::is_input(path) {
+            if path.starts_with('-') || !crate::files::can_read(path) {
                 return None;
             }
             file = Some(path.to_owned());

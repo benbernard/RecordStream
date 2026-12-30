@@ -79,10 +79,11 @@ impl Axis {
                             .trim_end_matches('*')
                             .trim_start_matches(['*', '+', '-'])
                         {
-                            "n" | "num" | "numeric" => Number::coerce(a)
+                            // nat and natural name the numeric comparison,
+                            // as they do for recs sort.
+                            "n" | "num" | "numeric" | "nat" | "natural" => Number::coerce(a)
                                 .sort_key()
                                 .cmp(&Number::coerce(b).sort_key()),
-                            "nat" | "natural" => crate::pivot::natural(a, b),
                             _ => a.cmp(b),
                         }
                     };
@@ -103,29 +104,6 @@ impl Axis {
         visit(&self.tree, &self.names, &mut vec![], sort, &mut out);
         out
     }
-}
-fn natural(a: &str, b: &str) -> std::cmp::Ordering {
-    let (mut a, mut b) = (a.as_bytes(), b.as_bytes());
-    while !a.is_empty() && !b.is_empty() {
-        if a[0].is_ascii_digit() && b[0].is_ascii_digit() {
-            let i = a.iter().take_while(|x| x.is_ascii_digit()).count();
-            let j = b.iter().take_while(|x| x.is_ascii_digit()).count();
-            let c = i.cmp(&j).then(a[..i].cmp(&b[..j]));
-            if !c.is_eq() {
-                return c;
-            }
-            a = &a[i..];
-            b = &b[j..];
-        } else {
-            let c = a[0].cmp(&b[0]);
-            if !c.is_eq() {
-                return c;
-            }
-            a = &a[1..];
-            b = &b[1..];
-        }
-    }
-    a.len().cmp(&b.len())
 }
 fn fields(specs: &[String], rows: &[Row]) -> std::io::Result<Vec<String>> {
     let mut names = vec![];
@@ -170,17 +148,9 @@ fn labels(axis: &[(usize, Vec<Value>)], n: usize, mut put: impl FnMut(usize, usi
     let mut previous = vec![String::new(); n];
     for (i, (_, values)) in axis.iter().enumerate() {
         for (j, v) in values.iter().enumerate() {
+            // A boolean label prints as 1 or 0. A blank cell would read as
+            // a repeat of the label before it.
             let s = v.text();
-            // With a Cpanel::JSON::XS boolean on the right, Perl's
-            // overloaded ne compares the truth of the previous label.
-            if !*crate::value::PURE {
-                if let Value::Bool(b) = v {
-                    let truth = !previous[j].is_empty() && previous[j] != "0";
-                    if *b == truth {
-                        continue;
-                    }
-                }
-            }
             if previous[j] != s {
                 previous[j] = s.clone();
                 previous[j + 1..].fill(String::new());
@@ -208,12 +178,24 @@ pub fn parse(args: &[String]) -> Option<Operation> {
             "--sort-all-to-end" | "--sa" => all = true,
             "--pin" | "--p" | "-p" | "--sort" => {
                 for pair in it.next()?.split(',') {
-                    let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-                    if a == "--sort" {
-                        orders.insert(k.to_owned(), v.to_owned());
-                    } else {
-                        pins.insert(k.to_owned(), v.to_owned());
+                    if a != "--sort" {
+                        // A pin needs a value. Ignore a bare field name
+                        // instead of pinning it to the empty string.
+                        if let Some((k, v)) = pair.split_once('=') {
+                            pins.insert(k.to_owned(), v.to_owned());
+                        }
+                        continue;
                     }
+                    let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+                    let kind = v.strip_prefix(['+', '-']).unwrap_or(v);
+                    if !matches!(
+                        kind.strip_suffix('*').unwrap_or(kind),
+                        "" | "l" | "lex" | "lexical" | "n" | "num" | "nat" | "natural" | "numeric"
+                    ) {
+                        eprintln!("Not a valid comparator: {kind}");
+                        return None;
+                    }
+                    orders.insert(k.to_owned(), v.to_owned());
                 }
             }
             _ => files.push(a.clone()),

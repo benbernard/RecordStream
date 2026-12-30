@@ -56,6 +56,15 @@ pub fn normalize(args: &mut Vec<String>) {
     let mut out = vec![cmd.clone()];
     let mut it = args[1..].iter();
     while let Some(word) = it.next() {
+        if word == "--"
+            && cmd == "multiplex"
+            && it.clone().next().is_some_and(|w| w.starts_with("recs-"))
+        {
+            // The usage and both examples put this separator before the
+            // child operation. Perl 4.0.25 took it as the script name.
+            out.extend(it.cloned());
+            break;
+        }
         if !word.starts_with('-') || word == "--" || word == "-" || word.starts_with("--help") {
             out.push(word.clone());
             out.extend(it.cloned());
@@ -130,6 +139,26 @@ pub fn normalize(args: &mut Vec<String>) {
                     if rest.len() == 1 {
                         out.extend(it.next().cloned());
                     }
+                    continue;
+                }
+            }
+            // The snippet commands enable Getopt bundling, where a short
+            // option takes the rest of its word as the value: -dTEXT, -kKEY.
+            if perl
+                && matches!(
+                    cmd.as_str(),
+                    "xform" | "grep" | "assert" | "annotate" | "eval" | "generate"
+                )
+                && !word.starts_with("--")
+                && word.len() > 2
+                && word.is_char_boundary(2)
+            {
+                let letter = &word[1..2];
+                if entries(cmd)
+                    .any(|spec| count(spec) == 1 && names(spec).any(|alias| alias == letter))
+                {
+                    out.push(word[..2].to_owned());
+                    out.push(word[2..].to_owned());
                     continue;
                 }
             }
@@ -737,6 +766,16 @@ pub(crate) fn discard_stage_files(cmd: &mut Vec<String>) {
             break;
         };
         if cmd[0] == "collate" && matches!(flag, "-no-bucket" | "-nobucket") {
+            end += 1;
+            continue;
+        }
+        // The snippet language is a native option outside Perl's table.
+        // Explorer adds it to every exported collate stage.
+        if matches!(cmd[end].as_str(), "--lang" | "-l") && end + 1 < cmd.len() {
+            end += 2;
+            continue;
+        }
+        if cmd[end].starts_with("--lang=") {
             end += 1;
             continue;
         }
