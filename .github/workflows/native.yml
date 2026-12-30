@@ -210,6 +210,10 @@ jobs:
         if: ${{ !cancelled() && runner.os == 'Windows' }}
         shell: pwsh
         run: native/tests/install_windows.ps1 recs-${{ matrix.platform }}.tar.gz
+      - name: Install it with Windows PowerShell 5.1 too
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        shell: powershell
+        run: native/tests/install_windows.ps1 recs-${{ matrix.platform }}.tar.gz
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
