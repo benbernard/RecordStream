@@ -4,7 +4,15 @@ Every native command accepts `-j N` (`--jobs N`) and uses at most N threads.
 Without it the limit is every CPU the process may use. The output, the
 diagnostics and the exit status are the same bytes for every N.
 
-@@RESULTS@@
+## What a core buys
+
+The full tables are being measured for this draft. First results on a
+six-core Intel Core i5-9500 that other jobs shared, 1 GB of mixed JSON
+lines in a regular file, fastest of three runs:
+
+| Command | `-j 1` | `-j 2` | `-j 4` | all six | CPU seconds at `-j 1` and at six |
+| --- | --- | --- | --- | --- | --- |
+| `grep '{{value}} > 49'` | 8.2 s | 4.5 s | 3.3 s | 2.7 s | 8.2 and 9.2 |
 
 ## The switch
 
