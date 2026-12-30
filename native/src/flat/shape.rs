@@ -12,25 +12,30 @@ const SHAPES: usize = 32;
 const MAX_NODES: usize = 512;
 const MAX_LITERAL_BYTES: usize = 16 * 1024;
 
-#[derive(Clone, Copy, Eq, PartialEq)]
+#[derive(Clone, Copy, Default)]
 enum Kind {
     String,
     Number,
     Bool,
+    #[default]
     Null,
 }
-impl Kind {
-    #[inline]
-    fn scan(self, s: &[u8]) -> Option<(usize, bool)> {
-        match self {
-            Self::String => Some((scan::string(s)?, true)),
-            Self::Number => scan::number(s),
-            Self::Bool if s.starts_with(b"true") => Some((4, true)),
-            Self::Bool if s.starts_with(b"false") => Some((5, true)),
-            Self::Null if s.starts_with(b"null") => Some((4, true)),
-            _ => None,
+
+// The template fixes delimiters and field names. Each span records
+// the scalar kind seen *on this line*. Seven nullable fields can then
+// use the same layout for all 128 combinations.
+#[inline]
+fn scalar(s: &[u8]) -> Option<(usize, bool, Kind)> {
+    Some(match *s.first()? {
+        b'"' => (scan::string(s)?, true, Kind::String),
+        b't' if s.starts_with(b"true") => (4, true, Kind::Bool),
+        b'f' if s.starts_with(b"false") => (5, true, Kind::Bool),
+        b'n' if s.starts_with(b"null") => (4, true, Kind::Null),
+        _ => {
+            let (size, copy) = scan::number(s)?;
+            (size, copy, Kind::Number)
         }
-    }
+    })
 }
 
 // Compare a short literal in one bounded word load. Bytes after the
@@ -72,12 +77,6 @@ impl Prefix {
     }
 }
 
-#[derive(Eq, PartialEq)]
-struct Step {
-    prefix: Prefix,
-    kind: Kind,
-}
-
 enum Node {
     Scalar(usize),
     Object(Vec<(Box<str>, Node)>),
@@ -87,7 +86,7 @@ enum Node {
 struct Shape {
     layout: Layout,
     fields: Vec<Node>,
-    steps: Vec<Step>,
+    steps: Vec<Prefix>,
     suffix: Box<[u8]>,
     canonical: bool,
     // Number of identical steps at the start of each sibling template.
@@ -101,6 +100,7 @@ struct Span {
     start: u32,
     end: u32,
     copy: bool,
+    kind: Kind,
 }
 
 pub(crate) struct Json<'a> {
@@ -164,7 +164,7 @@ impl Record<'_, Json<'_>> {
         };
         let span = self.slots.spans[i];
         let raw = self.slots.raw(span);
-        let text = match self.slots.shape.steps[i].kind {
+        let text = match span.kind {
             Kind::String => return Some(FieldText::JsonString(&raw[1..raw.len() - 1])),
             Kind::Number if span.copy => raw,
             Kind::Bool => {
@@ -192,7 +192,7 @@ impl Slots for Json<'_> {
         };
         let span = self.spans[i];
         let raw = self.raw(span);
-        Some(match self.shape.steps[i].kind {
+        Some(match span.kind {
             Kind::Number if span.copy => scan::integer(raw).into(),
             Kind::Number => crate::json::number_token(raw, self.fast)?,
             Kind::String if memchr::memchr(b'\\', raw).is_none() => {
@@ -225,7 +225,7 @@ struct Learn<'a> {
     bytes: usize,
     nodes: usize,
     canonical: bool,
-    steps: Vec<Step>,
+    steps: Vec<Prefix>,
 }
 
 impl<'a> Learn<'a> {
@@ -287,7 +287,7 @@ impl<'a> Learn<'a> {
             return None;
         }
         self.space();
-        let kind = match self.input.get(self.pos)? {
+        match self.input.get(self.pos)? {
             b'{' => {
                 let mut fields = self.object(depth + 1)?;
                 fields.sort_unstable_by(|a, b| a.0.cmp(&b.0));
@@ -312,16 +312,13 @@ impl<'a> Learn<'a> {
                 }
                 return Some(Node::Array(items));
             }
-            b'n' => Kind::Null,
-            b'f' | b't' => Kind::Bool,
-            b'"' => Kind::String,
-            _ => Kind::Number,
-        };
+            _ => (),
+        }
         let prefix = Prefix::new(self.literal()?);
-        self.pos += kind.scan(&self.input[self.pos..])?.0;
+        self.pos += scalar(&self.input[self.pos..])?.0;
         self.last = self.pos;
         let i = self.steps.len();
-        self.steps.push(Step { prefix, kind });
+        self.steps.push(prefix);
         Some(Node::Scalar(i))
     }
 }
@@ -347,11 +344,12 @@ impl Shape {
             fields,
             suffix: learn.literal()?.into(),
             canonical: learn.canonical,
-            steps: learn.steps,
             common: [0; SHAPES],
             compact: learn.nodes <= super::INLINE
+                && learn.nodes == learn.steps.len()
                 && input.len() <= 1024
                 && super::Flat::parse(input).is_some(),
+            steps: learn.steps,
         })
     }
 
@@ -368,10 +366,10 @@ impl Shape {
             .zip(&mut spans[from..])
             .enumerate()
         {
-            let Some(value) = step.prefix.strip(rest) else {
+            let Some(value) = step.strip(rest) else {
                 return Err(from + i);
             };
-            let Some((n, copy)) = step.kind.scan(value) else {
+            let Some((n, copy, kind)) = scalar(value) else {
                 return Err(from + i);
             };
             let start = line.len() - value.len();
@@ -379,6 +377,7 @@ impl Shape {
                 start: start as u32,
                 end: (start + n) as u32,
                 copy,
+                kind,
             };
             rest = &value[n..];
         }
@@ -467,8 +466,9 @@ impl Cache {
 
     // A late mismatch should not rescan the prefix (possibly a huge
     // string) for every variant. Only try siblings that agree on every
-    // validated step and differ on the failed one. Prefix bytes AND token
-    // kinds must agree. We never reuse offsets from an earlier line.
+    // validated step and differ on the failed one. Identical prefixes
+    // always use the same scalar scanner. Offsets and kinds are reused
+    // only within the current line.
     fn alternative(
         &mut self,
         line: &[u8],

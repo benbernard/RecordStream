@@ -1,4 +1,4 @@
-//! Borrow unescaped scalars directly from a compact JSON object. Check *all*
+//! Borrow field tokens directly from a compact JSON object. Check *all*
 //! fields, including those after a predicate match. Anything outside this
 //! grammar is parsed by the general decoder, never silently discarded.
 #[path = "flat/layout.rs"]
@@ -90,17 +90,51 @@ fn name(input: &[u8]) -> Option<&[u8]> {
 }
 
 #[inline]
+fn token(value: &[u8], depth: u8) -> Option<usize> {
+    match value.first()? {
+        b'"' => scan::plain(value),
+        b'f' if value.starts_with(b"false") => Some(5),
+        b't' if value.starts_with(b"true") => Some(4),
+        b'n' if value.starts_with(b"null") => Some(4),
+        b'-' | b'0'..=b'9' => scan::plain_integer(value),
+        b'[' | b'{' if depth < 64 => container(value, depth + 1),
+        _ => None,
+    }
+}
+
+// A variable-length array can change the layout on every line. Keep
+// the validated token only if it can be copied verbatim. Nested objects
+// must already be in canonical order with strictly increasing keys.
+fn container(value: &[u8], depth: u8) -> Option<usize> {
+    let object = value[0] == b'{';
+    let end = if object { b'}' } else { b']' };
+    let mut rest = &value[1..];
+    if rest.first() == Some(&end) {
+        return Some(2);
+    }
+    let mut last = &[][..];
+    loop {
+        if object {
+            let key = name(rest)?;
+            if key <= last {
+                return None;
+            }
+            last = key;
+            rest = rest[key.len() + 2..].strip_prefix(b":")?;
+        }
+        rest = &rest[token(rest, depth)?..];
+        if rest.first() == Some(&end) {
+            return Some(value.len() - rest.len() + 1);
+        }
+        rest = rest.strip_prefix(b",")?;
+    }
+}
+
+#[inline]
 fn field(len: usize, rest: &[u8]) -> Option<(&[u8], Field, &[u8])> {
     let key = name(rest)?;
     let value = rest[key.len() + 2..].strip_prefix(b":")?;
-    let n = match value.first()? {
-        b'"' => scan::plain(value)?,
-        b'f' if value.starts_with(b"false") => 5,
-        b't' if value.starts_with(b"true") => 4,
-        b'n' if value.starts_with(b"null") => 4,
-        b'-' | b'0'..=b'9' => scan::plain_integer(value)?,
-        _ => return None,
-    };
+    let n = token(value, 1)?;
     let offset = len - value.len() - 1;
     let field = Field {
         name: (len - rest.len()) as u32,
@@ -137,7 +171,7 @@ impl<'a> Flat<'a> {
             }
             let (key, slot, next) = field(line.len(), rest)?;
             // A bit can prove absence. On a collision compare full names.
-            let bit = 1 << ((usize::from(key[0]) ^ key.len()) & 63);
+            let bit = 1 << layout::tag(key);
             if seen & bit != 0 && flat.fields[..flat.len].iter().any(|f| f.name(line) == key) {
                 return None;
             }
@@ -205,6 +239,7 @@ impl<'a> Flat<'a> {
             b"true" => b"1",
             b"false" => b"0",
             s if s.starts_with(b"\"") => return Some(FieldText::JsonString(&s[1..s.len() - 1])),
+            [b'[' | b'{', ..] => return None,
             n => n,
         };
         Some(FieldText::Unquoted(bytes.into()))
@@ -217,6 +252,7 @@ impl<'a> Flat<'a> {
             b"true" => true.into(),
             b"false" => false.into(),
             s if s.starts_with(b"\"") => std::str::from_utf8(&s[1..s.len() - 1]).ok()?.into(),
+            [b'[' | b'{', ..] => return None,
             n => scan::integer(n).into(),
         })
     }
@@ -286,7 +322,7 @@ fn validate_entire_object() {
         r#"{"x":2,"x":3}"#,
         r#"{"x":"a\tb"}"#,
         r#"{"x":2,"y":trueX}"#,
-        r#"{"x":2,"z":[]}"#,
+        r#"{"x":2,"z":[1,]}"#,
         r#"{"x":2}garbage"#,
     ] {
         assert!(Flat::parse(line.as_bytes()).is_none(), "{line}");

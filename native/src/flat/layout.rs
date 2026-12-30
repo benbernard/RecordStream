@@ -2,6 +2,12 @@
 //! Operators must own everything they retain before the next input arrives.
 use crate::{expr::Expr, value::Value};
 
+pub(super) fn tag(bytes: &[u8]) -> usize {
+    let head = bytes.first().copied().unwrap_or_default() as usize;
+    let tail = bytes.last().copied().unwrap_or_default() as usize;
+    (head.wrapping_mul(13) ^ tail ^ bytes.len().wrapping_mul(7)) & 63
+}
+
 pub struct Layout {
     names: Vec<Box<str>>,
     order: Vec<usize>,
@@ -28,7 +34,7 @@ impl Layout {
         u16::try_from(names.len()).ok()?;
         let mut names_by_tag = [0; 64];
         for (i, name) in names.iter().enumerate().rev() {
-            names_by_tag[Self::tag(name)] = (i + 1) as u16;
+            names_by_tag[tag(name.as_bytes())] = (i + 1) as u16;
         }
         Some(Self {
             names_by_tag,
@@ -38,15 +44,8 @@ impl Layout {
         })
     }
 
-    fn tag(name: &str) -> usize {
-        let bytes = name.as_bytes();
-        let head = bytes.first().copied().unwrap_or_default() as usize;
-        let tail = bytes.last().copied().unwrap_or_default() as usize;
-        (head.wrapping_mul(13) ^ tail ^ bytes.len().wrapping_mul(7)) & 63
-    }
-
     pub fn index(&self, key: &str) -> Option<usize> {
-        let id = self.names_by_tag[Self::tag(key)] as usize;
+        let id = self.names_by_tag[tag(key.as_bytes())] as usize;
         if id == 0 {
             return None;
         }

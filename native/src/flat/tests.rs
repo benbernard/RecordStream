@@ -254,6 +254,69 @@ fn compact_overflow_bounds_collision_work() {
 }
 
 #[test]
+fn nullable_and_changing_scalar_types_share_one_layout() {
+    for fast in [false, true] {
+        let mut cache = Cache::default();
+        let scalars = ["null", "123", "true", r#""abc""#, "1.25e-4", "false", "-0"];
+        for n in 0..1024 {
+            let mut line = String::from("{");
+            for i in 0..8 {
+                let value = if n & (1 << i) == 0 {
+                    "null"
+                } else {
+                    scalars[(n + i) % scalars.len()]
+                };
+                line.push_str(&format!(r#""f{i}":{value},"#));
+            }
+            let v = scalars[n % scalars.len()];
+            line.push_str(&format!(r#""nested":{{"v":[{v}]}}}}"#));
+            assert_eq!(check(&mut cache, line.as_bytes(), fast), n != 0);
+        }
+    }
+}
+
+#[test]
+fn compact_containers_are_validated_and_never_read_as_scalars() {
+    for value in [
+        "[]",
+        "{}",
+        r#"[1,"two",null,false,true,-3]"#,
+        r#"{"a":1,"b":[{"z":"🦉"},[]]}"#,
+        r#"[{},{"k":1,"k1":2},[null],[]]"#,
+    ] {
+        let line = format!(r#"{{"z":{value},"a":2}}"#);
+        let flat = Flat::parse(line.as_bytes()).unwrap();
+        assert!(flat.get("z").is_none());
+        assert!(flat.text("z").is_none());
+        assert_eq!(flat.get("a"), Some(2.into()));
+        for fast in [false, true] {
+            assert!(!check(&mut Cache::default(), line.as_bytes(), fast));
+        }
+    }
+    for value in [
+        "[1,]",
+        "[1",
+        "[tru]",
+        "[null false]",
+        "[01]",
+        "[-0]",
+        "[1.0]",
+        r#"[{"a":1,"a":2}]"#,
+        r#"{"b":1,"a":2}"#,
+        r#"{"x":1,}"#,
+        r#"{"x":"abc}"#,
+        r#"{"x":"\q"}"#,
+        r#"{"x": [2]}"#,
+    ] {
+        let line = format!(r#"{{"a":2,"z":{value}}}"#);
+        assert!(Flat::parse(line.as_bytes()).is_none(), "{value}");
+    }
+    assert!(Flat::parse(b"{\"x\":[\"abc\xff\"]}").is_none());
+    let deep = format!(r#"{{"a":{}0{}}}"#, "[".repeat(65), "]".repeat(65));
+    assert!(Flat::parse(deep.as_bytes()).is_none());
+}
+
+#[test]
 fn intermittent_hits_do_not_hide_repeated_layout_churn() {
     let mut cache = Cache::default();
     let mut hits = 0;
@@ -397,16 +460,17 @@ fn mixed_siblings_only_reuse_validated_spans() {
             // by different structures containing no further values.
             let i = (n * 19 + n / 32) % 32;
             let tail = ["", ",{}", ",[]", ",[{}]"][i % 4];
-            let scalar = match i / 4 % 4 {
+            let scalar = match n / 4 % 4 {
                 0 => "null".to_owned(),
                 1 => n.to_string(),
                 2 => (n % 5 == 1).to_string(),
                 _ => format!(r#""v{n}""#),
             };
             let line = format!(
-                r#"{{"a":"{}","b":{},"c":[{scalar}{tail}]}}"#,
+                r#"{{"a":"{}","b":{},"c{}":[{scalar}{tail}]}}"#,
                 "🌙".repeat(n % 61),
-                if i < 16 { "false" } else { "[]" }
+                if i < 16 { "false" } else { "[]" },
+                i / 4 % 4,
             );
             hits += usize::from(check(&mut cache, line.as_bytes(), fast));
             if n % 29 == 0 && n > 32 {

@@ -1,7 +1,7 @@
 # Streaming JSON records in native recs
 
-The parser learns the field names, order, punctuation and scalar types of
-recurring records. It validates the entire next record into byte ranges,
+The parser learns the field names, order and punctuation of recurring
+records. It validates the entire next record into typed byte ranges,
 then reads the fields the command uses. A new shape goes through the usual
 parsers. All paths keep the existing output order, numeric policies and
 command interface. No switch is needed.
@@ -138,6 +138,9 @@ python3 native/bench/json_stream.py --cpu 3 --bytes 5000000 --runs 1 --output sm
 python3 native/bench/json_stream.py --cpu 3 --before .cache/json-before \
   --cases stream --runs 7 --output parse.csv
 python3 native/bench/json_stream.py --cpu 4 --before .cache/json-before \
+  --shapes nullable,optional,events,arrays,pairs,wide-events \
+  --cases stream --runs 3 --output churn.csv
+python3 native/bench/json_stream.py --cpu 4 --before .cache/json-before \
   --cases grep,xform,eval,collate,sort,tocsv --runs 3 --output cli.csv
 python3 native/bench/json_stream.py --cpu 4 --parser .cache/json-before/parse \
   --cases owned,serde_json,simd-json,sonic-rs,simdjson --runs 3 --output references.csv
@@ -215,16 +218,29 @@ whole stream. Other commands always use one process per trial.
   No value or input slice survives the current record. Each worker
   predicts the successor of the last layout, which also handles a cycle
   of different shapes. Siblings can reuse a validated prefix of this
-  line only if **both** literal bytes and scalar kinds match.
+  line only if the literal bytes before each scalar match exactly.
+  Each slot stores the kind just scanned, so a nullable field changing
+  from a string to null does not multiply the number of layouts.
+  A scalar becoming a container still changes the layout.
 * A successful match checks every byte, including delimiters, whitespace
   and the final suffix. Quoted names with escapes, duplicate names at any
   depth, unsupported escapes in a value, malformed input and limits all
   leave the speculative path. The original decoder handles them and
   retains control of diagnostics. After 33 consecutive misses the cache
-  skips 8,191 records. A separate stack-based reader handles small
-  compact objects with up to 16 fields and verifies duplicate names even
-  on a bit-set collision. This is the common path on the changing-key
-  corpus.
+  skips 8,191 records. A rolling budget also stops expensive replacement
+  when occasional hits interrupt a long series of misses. Each new
+  layout costs 16 units of a 512-unit budget. Each hit recovers one
+  unit. Small compact records also pay one unit per additional sibling
+  probe after the first two. An isolated unsupported record does not
+  charge for a new layout.
+* The [compact reader](../../native/src/flat.rs) keeps 16 fields on the
+  stack and verifies duplicate names on every bit-set collision. This is
+  the common path on the changing-key corpus. For wider objects it stores
+  offsets in a vector and uses a bounded index with exact key comparisons.
+  Exceeding 512 fields or 24 probes for one key sends the whole record to
+  the ordinary decoder. It can also retain an untouched array or object
+  after validating every token and checking canonical key order at each
+  nested level. Reading a container as an operand still needs a Row.
 * [String scanning](../../native/src/flat/scan.rs) checks runtime AVX2 or
   NEON support. A bounded eight-byte check can finish short ASCII
   strings even when many unrelated fields follow them. Only full words

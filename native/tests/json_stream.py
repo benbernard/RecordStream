@@ -140,9 +140,31 @@ def main():
     output, err, status = compare(["grep", "--lang", "fast", "1"], valid)
     assert status == 0 and err == b"recs-backend=rust\n"
     assert list(map(json.loads, valid.splitlines())) == list(map(json.loads, output.splitlines()))
+    # Reuse a field across every scalar kind, including borrowed CSV text
+    # and values that require conversion before arithmetic or output.
+    scalars = [None, False, True, 2, -7, "007", "5.5", 1.75, "a\nb", ""]
+    typed = b"".join(
+        json.dumps(dict(team=f"t{i % 3}", value=v, text=scalars[-i % len(scalars)],
+                        ok=True, pairs=[v, {"v": v}]), separators=(",", ":")).encode() + b"\n"
+        for i, v in enumerate(scalars * 100)
+    )
+    # Keep the compact path active through an unusual or broken last
+    # field. Every earlier field still has a valid number and team.
+    churn = b"".join(
+        b'{"team":"a","value":1,"k%d":[{},{"v":[true,0]}]}\n' % i for i in range(120)
+    )
     for backend in ("XS", "PP", "JSONXS"):
         for cmd in COMMANDS:
             assert compare(cmd, valid, backend)[2] == 0
+            compare(cmd, typed, backend)
+        for tail in (b'[{"a":2,"a":3}]', b'[{"v":[1,]}]', b'["\xff"]', b'[[[0]]'):
+            data = churn + b'{"team":"a","value":2,"last":' + tail + b"}\n"
+            for cmd in (COMMANDS[0], COMMANDS[7], COMMANDS[8], GROUP):
+                output, err, status = compare(cmd, data, backend)
+                if tail.startswith(b'[{"a"') and backend != "XS":
+                    assert status == 0, (backend, cmd, err)
+                else:
+                    assert status != 0, (backend, cmd, err)
         # Switch between cached, compact and full records. A missing
         # operand must restart before updating any part of the group.
         changing = [
