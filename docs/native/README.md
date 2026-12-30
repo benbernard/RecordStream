@@ -13,6 +13,8 @@ are required for the differential tests.
   command names. The [option ledger](results/options.csv) lists the engine,
   reference status, native status and test method for 638 flag spellings.
   [Review notes](review.md) distinguish live comparisons from plan tests.
+* [Streaming JSON measurements](json-stream.md) cover repeated layouts,
+  changing keys, full validation, CLI timings and shell pipelines.
 * [Using more than one core](multicore.md) describes `-j N`, which commands
   run on several threads, what each core buys and what stays on one.
 * [Parser research](parsing.md) compares Rust and handwritten SIMD.

@@ -106,6 +106,20 @@ fn main() {
             .count()
     });
     assert_eq!(n, 100000);
+    let mut cache = flat::Cache::default();
+    let selected = bench("learned layout filter", bytes, || {
+        data.lines()
+            .filter(|s| {
+                let line = s.as_bytes();
+                let value = match cache.parse(line, false) {
+                    Some(row) => row.get("value").unwrap(),
+                    None => flat::Flat::parse(line).unwrap().get("value").unwrap(),
+                };
+                value.num().integral().unwrap() > 49
+            })
+            .count()
+    });
+    assert_eq!(selected, n);
     let sonic = |s: &str| sonic_rs::from_str::<sonic_rs::Value>(s).unwrap();
     bench("sonic parse + filter", bytes, || {
         data.lines()
@@ -167,6 +181,7 @@ fn main() {
                         } else {
                             flat.encode::<false>(&mut buf, None)
                         }
+                        .unwrap();
                         black_box(&buf).len()
                     })
                     .sum()

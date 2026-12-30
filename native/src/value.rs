@@ -1,5 +1,7 @@
 //! Perl numeric context is distinct from a JSON string's original spelling.
 //! Integer operations use the union of the signed and unsigned 64-bit ranges.
+#[path = "value/short.rs"]
+pub(crate) mod short;
 use std::{
     cmp::Ordering,
     collections::BTreeMap,
@@ -150,7 +152,7 @@ impl Value {
     /// XS stores an additional NV after a floating operation on an IV.
     /// Keep the original integer for future keys and arithmetic. Only use
     /// the NV for public JSON when its 15 digits recover the same integer.
-    pub fn cache_float(&mut self) {
+    pub fn cache_float(&mut self) -> bool {
         if let Self::Number(Number::Int(i)) = *self {
             if i.unsigned_abs() >= 1_000_000_000_000_000 {
                 *self = if Number::decimal(&decimal(i as f64, true)).and_then(Number::integral)
@@ -160,8 +162,10 @@ impl Value {
                 } else {
                     Self::ExactKey(i)
                 };
+                return true;
             }
         }
+        false
     }
 
     /// Keep the Perl floating-point spelling of an exact whole result when
@@ -605,6 +609,12 @@ impl fmt::Display for Number {
 // Perl uses 15 significant digits. Rust scientific formatting performs
 // round-to-nearest-even before we place the point or pad the exponent.
 pub fn decimal(x: f64, json: bool) -> String {
+    if let Some(text) = short::encode(x, json, &mut [0; 24]) {
+        return text.to_owned();
+    }
+    decimal_slow(x, json)
+}
+fn decimal_slow(x: f64, json: bool) -> String {
     if !x.is_finite() {
         return if json && *JSON_XS {
             if x.is_nan() {
@@ -809,6 +819,14 @@ impl Number {
             return Self::Int(0);
         }
         let s = s.trim_matches(|c: char| c.is_ascii_whitespace());
+        // A complete decimal with a point always takes the decimal
+        // branch below. Skip the integer and numeric-prefix scans here.
+        // Prefixes such as "3.14 seconds" still use the general grammar.
+        if s.as_bytes().contains(&b'.') {
+            if let Some(n) = Self::decimal(s) {
+                return n;
+            }
+        }
         if let Ok(n) = s.parse::<i128>() {
             if let Some(n) = Self::integer(n) {
                 return n;
@@ -937,9 +955,12 @@ impl Number {
     }
     pub(crate) fn write(self, out: &mut impl Write) -> io::Result<()> {
         match self {
-            Self::Int(i) => write!(out, "{i}"),
+            Self::Int(i) => out.write_all(itoa::Buffer::new().format(i).as_bytes()),
             Self::NegativeZero => out.write_all(b"-0"),
-            Self::Float(x) => out.write_all(decimal(x, true).as_bytes()),
+            Self::Float(x) => match short::encode(x, true, &mut [0; 24]) {
+                Some(text) => out.write_all(text.as_bytes()),
+                None => out.write_all(decimal_slow(x, true).as_bytes()),
+            },
         }
     }
 }

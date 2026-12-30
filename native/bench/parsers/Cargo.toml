@@ -11,3 +11,4 @@ simd-json = "0.19"
 jiter = "0.21"
 csv = "1"
 simd-csv = "0.19"
+rustix = { version = "1", features = ["time"] }

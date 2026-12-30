@@ -134,6 +134,13 @@ impl Sort {
         key(a).cmp(&key(b))
     }
     pub fn push_line(&mut self, line: &[u8]) -> io::Result<bool> {
+        self.push_cached(line, None)
+    }
+    pub fn push_cached(
+        &mut self,
+        line: &[u8],
+        cache: Option<&mut crate::flat::Cache>,
+    ) -> io::Result<bool> {
         // Perl does not evaluate the comparator for a singleton. Delay
         // resolving absent paths until we actually have a second record.
         if self.invalid.is_some() {
@@ -179,23 +186,22 @@ impl Sort {
             }
             self.comparable(first, tag)?;
         }
-        if let Some(flat) = crate::flat::Flat::parse(line).filter(|r| {
-            id.is_none()
-                && self.fields.iter().all(|f| {
-                    key(&f.name)
-                        && r.get(&f.name).is_some_and(|v| {
-                            // The first comparator call may warn about malformed
-                            // strings. Defer that check until there are two records.
-                            !v.is_null() && (!f.numeric || v.as_str().is_none())
-                        })
-                })
-        }) {
-            let Some(k) = self.make_key(|name| flat.get(name)) else {
-                return Ok(false);
-            };
-            let mut encoded = Vec::with_capacity(line.len() + 1);
-            flat.write(&mut encoded, None);
-            return self.insert(k, encoded);
+        if id.is_none() {
+            if let Some(record) = cache.and_then(|c| c.parse(line, false)) {
+                if let Some(k) = self.borrowed_key(|name| record.get(name)) {
+                    let mut encoded = Vec::with_capacity(line.len() + 1);
+                    if record.write(&mut encoded, None).is_some() {
+                        return self.insert(k, encoded);
+                    }
+                }
+            } else if let Some(flat) = crate::flat::Flat::parse(line) {
+                if let Some(k) = self.borrowed_key(|name| flat.get(name)) {
+                    let mut encoded = Vec::with_capacity(line.len() + 1);
+                    if flat.write(&mut encoded, None).is_some() {
+                        return self.insert(k, encoded);
+                    }
+                }
+            }
         }
         let Some(row) = crate::json::decode(line, false) else {
             return Ok(false);
@@ -248,16 +254,30 @@ impl Sort {
         self.push(&row, id)
     }
 
+    // The first comparison may warn about malformed numbers or undef.
+    // Leave those cases on the original path, including singleton delay.
+    fn borrowed_key(&self, get: impl Fn(&str) -> Option<crate::value::Value>) -> Option<Key> {
+        self.build_key(|f| {
+            if !key(&f.name) {
+                return None;
+            }
+            let value = get(&f.name)?;
+            (!value.is_null() && (!f.numeric || value.as_str().is_none())).then_some(value)
+        })
+    }
+    fn make_key(&self, get: impl Fn(&str) -> Option<crate::value::Value>) -> Option<Key> {
+        self.build_key(|field| get(&field.name))
+    }
     // Lexicographically comparable composite keys. Escape NUL and use a
     // smaller terminator so a prefix sorts before any longer field. Flip
     // the sign bit for signed integers and invert descending components.
-    fn make_key(&self, get: impl Fn(&str) -> Option<crate::value::Value>) -> Option<Key> {
+    fn build_key(&self, get: impl Fn(&Field) -> Option<crate::value::Value>) -> Option<Key> {
         if self.numeric {
-            return Some(Key::Number(get(&self.fields[0].name)?.num().sort_key()));
+            return Some(Key::Number(get(&self.fields[0])?.num().sort_key()));
         }
         let mut bytes = vec![];
         for field in &self.fields {
-            let v = get(&field.name)?;
+            let v = get(field)?;
             let start = bytes.len();
             let all = field.all && v.as_str() == Some("ALL");
             if field.all {
@@ -598,7 +618,7 @@ impl Sort {
 impl Keys {
     /// The part of `Sort::push_line` that neither warns nor changes
     /// state: the same key and the same bytes. Anything else stays raw.
-    pub fn prepare(&self, piece: &[u8], batch: &mut Batch) {
+    pub fn prepare(&self, piece: &[u8], batch: &mut Batch, cache: &mut crate::flat::Cache) {
         batch.arena.clear();
         batch.items.clear();
         let mut start = 0;
@@ -607,63 +627,81 @@ impl Keys {
                 break;
             }
             let item = self
-                .ready(&piece[start..end], &mut batch.arena)
+                .ready(&piece[start..end], &mut batch.arena, cache)
                 .unwrap_or(Item::Raw(start, end));
             batch.items.push(item);
             start = end + 1;
         }
     }
-    fn ready(&self, line: &[u8], arena: &mut Vec<u8>) -> Option<Item> {
+    fn ready(
+        &self,
+        line: &[u8],
+        arena: &mut Vec<u8>,
+        cache: &mut crate::flat::Cache,
+    ) -> Option<Item> {
         let sort = &self.0;
-        let mark = arena.len();
-        let flat = crate::flat::Flat::parse(line).filter(|r| {
-            sort.fields.iter().all(|f| {
-                key(&f.name)
-                    && r.get(&f.name)
-                        .is_some_and(|v| !v.is_null() && (!f.numeric || v.as_str().is_none()))
+        if let Some(record) = cache.parse(line, false) {
+            if let Some(key) = sort.borrowed_key(|name| record.get(name)) {
+                return Self::store(arena, key, |out| record.write(out, None));
+            }
+        } else if let Some(flat) = cache.compact(line, false) {
+            if let Some(key) = sort.borrowed_key(|name| flat.get(name)) {
+                return Self::store(arena, key, |out| flat.write(out, None));
+            }
+        }
+        // The general decoder. `comparable` only warns or changes the
+        // record for a key that is missing, null or, under a numeric
+        // comparison, not a number. Those lines stay raw.
+        let row = crate::bulk::quiet(line)?;
+        let plain = sort.fields.iter().all(|f| {
+            lookup(&row, &f.name).is_some_and(|v| {
+                !v.is_null() && (!f.numeric || matches!(v, crate::value::Value::Number(_)))
             })
         });
-        let made = if let Some(flat) = &flat {
-            sort.make_key(|name| flat.get(name))?
-        } else {
-            // The general decoder. `comparable` only warns or changes the
-            // record for a key that is missing, null or, under a numeric
-            // comparison, not a number. Those lines stay raw.
-            let row = crate::bulk::quiet(line)?;
-            let plain = sort.fields.iter().all(|f| {
-                lookup(&row, &f.name).is_some_and(|v| {
-                    !v.is_null() && (!f.numeric || matches!(v, crate::value::Value::Number(_)))
-                })
-            });
-            if !plain {
-                return None;
-            }
-            let made = sort.make_key(|name| lookup(&row, name).cloned())?;
-            match &made {
-                Key::Bytes(bytes) => arena.extend_from_slice(bytes),
-                Key::Number(_) => {}
-            }
-            let from = arena.len();
-            if crate::value::write_tagged(arena, &row, None).is_err() {
-                arena.truncate(mark);
-                return None;
-            }
-            arena.push(10);
-            return Some(match made {
-                Key::Bytes(_) => Item::Bytes(mark, from, arena.len()),
-                Key::Number(n) => Item::Number(n, from, arena.len()),
-            });
-        };
-        match &made {
-            Key::Bytes(bytes) => arena.extend_from_slice(bytes),
-            Key::Number(_) => {}
+        if !plain {
+            return None;
+        }
+        let key = sort.make_key(|name| lookup(&row, name).cloned())?;
+        Self::store(arena, key, |out| {
+            crate::value::write_tagged(out, &row, None).ok()?;
+            out.push(10);
+            Some(())
+        })
+    }
+
+    // The caller can replay an unencodable row in order. Neither a
+    // partial record nor its key should remain in the worker's buffer.
+    fn store(
+        arena: &mut Vec<u8>,
+        key: Key,
+        write: impl FnOnce(&mut Vec<u8>) -> Option<()>,
+    ) -> Option<Item> {
+        let mark = arena.len();
+        if let Key::Bytes(bytes) = &key {
+            arena.extend_from_slice(bytes);
         }
         let from = arena.len();
-        flat?.write(arena, None);
-        Some(match made {
+        if write(arena).is_none() {
+            arena.truncate(mark);
+            return None;
+        }
+        Some(match key {
             Key::Bytes(_) => Item::Bytes(mark, from, arena.len()),
             Key::Number(n) => Item::Number(n, from, arena.len()),
         })
+    }
+}
+
+#[test]
+fn failed_worker_write_discards_the_key_and_the_partial_record() {
+    let mut arena = b"previous row\n".to_vec();
+    for key in [Key::Number(42), Key::Bytes(b"foo".to_vec())] {
+        let item = Keys::store(&mut arena, key, |out| {
+            out.extend_from_slice(b"partial");
+            None
+        });
+        assert!(item.is_none());
+        assert_eq!(&arena, b"previous row\n");
     }
 }
 
@@ -726,5 +764,38 @@ fn external_matches_memory() {
             };
             assert_eq!(run(1), run(RUN_BYTES));
         }
+    }
+}
+
+#[test]
+fn borrowed_keys_and_payloads_survive_external_merge() {
+    for spec in ["x=n", "x,label"] {
+        let args = ["-k".into(), spec.into()];
+        let mut memory = Sort::parse(&args).unwrap();
+        let mut external = Sort::parse(&args).unwrap();
+        // Reuse the input buffer and force two rounds of merging with
+        // tiny rows. Both keys and payloads must be owned before reuse.
+        external.limit = 1;
+        let mut cache = crate::flat::Cache::default();
+        let mut line = Vec::new();
+        for n in 0..2 * FAN_IN + 3 {
+            line.clear();
+            write!(
+                line,
+                r#"{{"x":{},"label":"row\n{n}","nested":{{"z":{n},"a":[8.00e-2,true]}}}}"#,
+                n * 7 % 11
+            )
+            .unwrap();
+            let row = crate::json::decode(&line, false).unwrap();
+            assert!(memory.push(&row, None).unwrap());
+            assert!(external.push_cached(&line, Some(&mut cache)).unwrap());
+        }
+        assert!(memory.runs.is_empty());
+        assert!(!external.runs.is_empty());
+        let mut expected = Vec::new();
+        let mut actual = Vec::new();
+        memory.finish(&mut expected).unwrap();
+        external.finish(&mut actual).unwrap();
+        assert_eq!(actual, expected, "{spec}");
     }
 }

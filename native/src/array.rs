@@ -124,9 +124,12 @@ fn arrays(
                 continue;
             }
             encoded.clear();
-            if let Some(flat) = fields.is_empty().then(|| Flat::parse(&raw)).flatten() {
-                flat.write(&mut encoded, None);
-            } else {
+            let borrowed = fields.is_empty()
+                && Flat::parse(&raw)
+                    .and_then(|flat| flat.write(&mut encoded, None))
+                    .is_some();
+            if !borrowed {
+                encoded.clear();
                 check_encoding(&raw)?;
                 let Some(mut row) = crate::json::array_item(&raw) else {
                     return Ok(false);

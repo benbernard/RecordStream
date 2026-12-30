@@ -103,6 +103,17 @@ CORRECTIONS = {
                      b"1.7123456995e+18       1712345699.5     \n", "silent", 0),
         "reason": SHOWN,
     },
+    REPLAY + "review nine chain names 1": {
+        # With an XS JSON module the stage before prints the float 0 as 0.0.
+        "only_xs": True,
+        "expected": (b"bytes   id   q     bytes_out\n"
+                     b"-----   --   ---   ---------\n"
+                     b"0.0     1    0.0            \n"
+                     b"60      2    60    30       \n"
+                     b"24      3    24    12       \n"
+                     b"0.0     4    0.0            \n", "silent", 0),
+        "reason": SHOWN,
+    },
     REPLAY + "review fifty literal nanoseconds count": {
         "expected": (b'{"dct_v":4}\n', "silent", 0),
         "reason": EQUAL,

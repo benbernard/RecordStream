@@ -545,6 +545,19 @@ enum Operand {
     FloatingLeft,
 }
 
+pub struct Evaluation {
+    pub value: Value,
+    edit: Option<(String, Value)>,
+}
+
+impl Evaluation {
+    pub fn change<'a>(&'a self, expr: &'a Expr) -> Option<(&'a str, &'a Value)> {
+        expr.dest()
+            .map(|key| (key, &self.value))
+            .or_else(|| self.edit.as_ref().map(|(key, value)| (key.as_str(), value)))
+    }
+}
+
 impl Atom {
     fn eval(
         &self,
@@ -968,23 +981,26 @@ impl Expr {
             self.resolve_at(row, k);
         }
     }
-    pub fn evaluate(&self, get: impl Fn(&str) -> Option<Value>) -> Option<Value> {
-        if !self.bound() || self.dest().is_some_and(|s| s.contains('/')) {
+    // A borrowed record has room for a single changed field. On a
+    // second edit or a reread of an edited operand, restart before
+    // emitting anything. Binding and path creation still need a Row.
+    pub fn evaluate(&self, get: impl Fn(&str) -> Option<Value>) -> Option<Evaluation> {
+        if !self.bound() || self.dest().is_some_and(|s| !key(s)) {
             return None;
         }
-        let v = self.result(&mut |k, fuzzy, context| {
-            let v = get(if fuzzy { self.resolution(k) } else { k })?.unspelled();
-            if !self.fast
-                && ((matches!(context, Context::Numeric(_)) && v.as_str().is_some() && !*PURE)
-                    || (context == Context::Text
-                        && *PURE
-                        && matches!(v, Value::Number(Number::Int(_)))))
-            {
+        let value = self.result(&mut |k, fuzzy, _| {
+            let name = if fuzzy { self.resolution(k) } else { k };
+            if name == "$line" {
+                return Some(0.into());
+            }
+            if name.contains('/') {
                 return None;
             }
-            Some(v)
+            Some(get(name)?.unspelled())
         })?;
-        Some(v)
+        // Reading a field never changes the record, so the one change
+        // there can be is the assignment.
+        Some(Evaluation { value, edit: None })
     }
     // Perl annotate reads through a tied hash. FETCH returns a copy, so a
     // numeric read must not change the source field's JSON type or spelling.
@@ -1231,7 +1247,12 @@ pub fn cell(v: &Value) -> Option<String> {
 pub fn shown(v: &Value) -> Option<String> {
     match v.inner() {
         Value::Literal(pair) if !crate::value::TYPESCRIPT.get().copied().unwrap_or_default() => {
-            pair.2.as_deref().map(str::to_owned).or_else(|| scalar(v))
+            // The token JSON output has for it.
+            match &pair.2 {
+                Some(input) => Some(input.to_string()),
+                None if !pair.1.is_empty() => Some(pair.1.clone()),
+                None => scalar(v),
+            }
         }
         _ => cell(v),
     }

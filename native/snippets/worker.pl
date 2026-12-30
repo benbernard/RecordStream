@@ -529,34 +529,36 @@ sub settle {
         $_=!$number ? "$_" : $flags & B::SVf_IOK() ? $_+0 : unpack('F',pack('F',$_));
     }
 }
-# The 17 digits of the number at a path, which give back the same
-# number, or nothing where the path ends in no scalar. The value is
-# copied before it is read, so the scalar in the record keeps its type.
-sub exact_at {
+# The value at a path in a record, copied so that reading it leaves
+# the scalar in the record its type, or nothing where the path ends
+# early.
+sub leaf_at {
     my ($node,$path)=@_;
     for my $k (@$path) {
-        my $type=reftype($node) // return;
-        if ($type eq 'HASH') {
-            return unless exists $node->{$k};
-            $node=$node->{$k};
-        } elsif ($type eq 'ARRAY') {
-            return unless $k =~ /^\d+$/ && $k < @$node;
-            $node=$node->[$k];
-        } else {
-            return;
-        }
+        $node=UNIVERSAL::isa($node,'HASH') ? $node->{$k}
+            : UNIVERSAL::isa($node,'ARRAY') && $k =~ /^\d+$/ ? $node->[$k]
+            : return;
     }
-    return if !defined($node) || ref($node);
-    no warnings;
-    return sprintf('%.17g',$node);
+    return $node;
 }
-# Which of those numbers a record still holds, by their place in the list.
-sub kept_in {
+# Which of the numbers that arrived a record no longer holds, by their
+# place in the list. The same double is the same number.
+sub changed_in {
     my ($record,$paths,$exact)=@_;
-    return [grep {
-        defined($exact->[$_]) && (exact_at($record,$paths->[$_]) // '') eq $exact->[$_]
-    } 0..$#$paths];
+    no warnings;
+    my @changed;
+    my $hash=UNIVERSAL::isa($record,'HASH');
+    for my $i (0..$#$paths) {
+        my $was=$exact->[$i];
+        # Most are fields of the record itself.
+        my $path=$paths->[$i];
+        my $now=$hash && @$path == 1 ? $record->{$path->[0]} : leaf_at($record,$path);
+        push @changed,$i unless defined($was) && defined($now) && !ref($now) && $now == $was;
+    }
+    return \@changed;
 }
+# The places the host named last. They stay until it names others.
+my $exact_paths;
 sub slot {
     # Cached keys still dereference every parent on the current record.
     # A scalar is not the name of a Perl package variable.
@@ -1141,10 +1143,16 @@ while(1){
     }
     # A reply writes a number with 15 digits. Where those do not give the
     # number back, the host cannot tell one the snippet left alone from
-    # one it rounded. It names those numbers and is told which are left.
+    # one it rounded. It names those numbers and is told which changed.
+    $exact_paths=$q->{exact_paths} if exists $q->{exact_paths};
     my $exact;
-    if (my $named=$q->{exact_paths}) {
-        $exact=[map { exact_at($q->{r},$_) } @$named];
+    if ($exact_paths && @$exact_paths) {
+        my $record=$q->{r};
+        my $hash=UNIVERSAL::isa($record,'HASH');
+        $exact=[map {
+            my $leaf=$hash && @$_ == 1 ? $record->{$_->[0]} : leaf_at($record,$_);
+            ref($leaf) ? undef : $leaf
+        } @$exact_paths];
     }
     my $r=$sdk ? RecsSDK->new($q->{r}) : App::RecordStream::Record->new($q->{r});
     # Pre/post hooks have no current input record in the original CLI.
@@ -1306,12 +1314,20 @@ while(1){
         settle($value) if ref $value;
     }
     if ($exact) {
-        my $named=$q->{exact_paths};
+        # Most snippets leave them all alone, and then no place is named.
+        $reply->{checked}=1;
         for my $part (qw(r value output)) {
             my $value=$reply->{$part};
             my $type=reftype($value) // next;
-            $reply->{kept}{$part}=$type eq 'HASH' ? kept_in($value,$named,$exact)
-                : [map { (reftype($_) // '') eq 'HASH' ? kept_in($_,$named,$exact) : [] } @$value];
+            if ($type eq 'HASH') {
+                my $changed=changed_in($value,$exact_paths,$exact);
+                $reply->{changed}{$part}=$changed if @$changed;
+            } elsif ($type eq 'ARRAY') {
+                my @each=map {
+                    (reftype($_) // '') eq 'HASH' ? changed_in($_,$exact_paths,$exact) : []
+                } @$value;
+                $reply->{changed}{$part}=\@each if grep { @$_ } @each;
+            }
         }
     }
     send_result($reply);

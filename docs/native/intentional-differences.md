@@ -243,36 +243,41 @@ needs no copy. Printing got cheaper in the same change, because a kept
 token is written back as it is and other floats are printed from their
 shortest digits.
 
-CPU time (user plus system, one thread, best of three) on 400,000 records
-of eight fields, before and after, on four inputs: integers only, plain
-decimals, a mix with `1.5e-01` and `3.0`, and every number written with
-an exponent.
+CPU seconds (user plus system, one thread, best of three) on 400,000
+records of eight fields, before and after, on four inputs: integers
+only, plain decimals, a mix with `1.5e-01` and `3.0`, and every number
+written with an exponent. Before is the build with the faster JSON
+reader, without this change.
 
 | Command | Integers | Plain decimals | Mixed | Exponents |
 | --- | --- | --- | --- | --- |
-| `grep '{{a}} > 500'` | 0% | −18% | −24% | −30% |
-| `sort -k a=n` | +2% | −18% | −27% | −38% |
-| `xform '{{t}} = {{a}} * {{b}}'` | +1% | −20% | −29% | −38% |
-| `tocsv -k id,a,b,c` | +7% | −19% | −22% | −14% |
-| `collate -k k -a sum,a -a max,b -a avg,c` | +7% | +6% | +20% | +30% |
-| `chain xform \| grep` | +6% | +12% | −2% | −16% |
-| `chain xform \| sort \| collate` | 0% | +25% | +22% | +17% |
+| `grep '{{a}} > 500'` | 0.13 → 0.14 | 0.16 → 0.14 | 0.17 → 0.14 | 0.16 → 0.16 |
+| `sort -k a=n` | 0.26 → 0.25 | 0.40 → 0.35 | 0.39 → 0.34 | 0.40 → 0.36 |
+| `xform '{{t}} = {{a}} * {{b}}'` | 0.17 → 0.17 | 0.35 → 0.29 | 0.33 → 0.30 | 0.36 → 0.32 |
+| `tocsv -k id,a,b,c` | 0.05 → 0.06 | 0.21 → 0.07 | 0.23 → 0.06 | 0.23 → 0.06 |
+| `collate -k k -a sum,a -a max,b -a avg,c` | 0.59 → 0.62 | 0.63 → 0.69 | 0.63 → 0.72 | 0.66 → 0.84 |
+| `chain xform \| grep` | 0.58 → 0.61 | 0.60 → 0.71 | 0.60 → 0.71 | 0.63 → 0.77 |
+| `chain xform \| sort \| collate` | 2.94 → 2.90 | 3.13 → 3.24 | 3.12 → 3.24 | 3.19 → 3.42 |
 
-A command that prints records is as fast as before or faster. `collate`
-reads every number and prints few, so it pays for the tokens without the
-saving. A chain now hands each stage what the stage before would print
-(see **Chain** above), which costs the stages after a computing one about
-as much as reading their input from a pipe.
+A command that prints records is as fast as before or faster, and
+`tocsv` three times as fast on decimals, since a cell is the token as it
+came. `collate` reads every number and prints few, so it pays for the
+tokens without the saving: 5% on integers, up to 27% where every number
+has an exponent. A chain now hands each stage what the stage before
+would print (see **Chain** above), which costs 5% to 22% for a stage
+after a computing one.
 
 Reading without changing costs more in a Perl snippet, where each reply
 is checked for a string that was read as a number, a field the
 record lacks is created only when it is assigned, and a number of more
 than 15 digits is checked for whether the snippet left it alone. For
 `xform 'my @p = split /,/, {{s}}; {{m}} = @p + {{a}}'` on 40,000 records
-that is 6% to 13% more CPU with JSON::PP alone, and 32% more where
-Cpanel::JSON::XS makes the rest of the exchange cheap (1.98 s to
-2.62 s). An expression that runs natively, such as `{{a}} > 500`, never
-starts Perl and pays none of it.
+that is 12% to 14% more CPU with JSON::PP alone (7.1 s to 8.0 s), and
+38% more where Cpanel::JSON::XS makes the rest of the exchange cheap
+(1.85 s to 2.55 s). Where three fields of each record have 17 digits it
+is 23% (7.7 s to 9.5 s) and 62% (1.9 s to 3.1 s). An expression that
+runs natively, such as `{{a}} > 500`, never starts Perl and pays none of
+it.
 
 The [review record](review.md) separates intentional behavior from open
 bugs. An unexpected type change, missing row or unsupported documented

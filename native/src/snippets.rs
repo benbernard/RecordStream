@@ -492,8 +492,9 @@ fn exact_paths(row: &Row) -> Vec<Value> {
     paths
 }
 
-/// Give the numbers the worker reports as left alone their input form.
-fn retain_kept(source: &Row, target: &mut Row, paths: &[Value], kept: &Value) {
+/// Give the long numbers their input form, but for those the worker
+/// reports as changed.
+fn retain_kept(source: &Row, target: &mut Row, paths: &[Value], changed: Option<&Value>) {
     fn at<'a>(mut value: &'a Value, path: &[Value]) -> Option<&'a Value> {
         for part in path {
             value = match (value.inner(), part) {
@@ -516,12 +517,14 @@ fn retain_kept(source: &Row, target: &mut Row, paths: &[Value], kept: &Value) {
         }
         Some(value)
     }
-    let Some(kept) = kept.as_array() else {
-        return;
-    };
-    for index in kept {
-        let Some(Value::Array(path)) = index.text().parse::<usize>().ok().and_then(|i| paths.get(i))
-        else {
+    let changed = changed.and_then(Value::as_array);
+    for (index, path) in paths.iter().enumerate() {
+        if changed.is_some_and(|list| {
+            list.iter().any(|i| i.text().parse::<usize>().ok() == Some(index))
+        }) {
+            continue;
+        }
+        let Value::Array(path) = path else {
             continue;
         };
         let Some((Value::String(name), rest)) = path.split_first() else {
@@ -767,6 +770,9 @@ struct Worker {
     bound: bool,
     chain_size: Option<usize>,
     language: Language,
+    /// The places of long numbers the worker was told last. It keeps
+    /// them until it is told others, as most records have the same.
+    exact_sent: Vec<Value>,
 }
 impl Worker {
     fn shutdown(&mut self) -> io::Result<i32> {
@@ -856,6 +862,7 @@ impl Worker {
             bound: false,
             chain_size: None,
             language: o.language,
+            exact_sent: vec![],
         };
         if o.language == Language::Javascript {
             vm.input
@@ -1084,12 +1091,6 @@ impl Worker {
                 context.insert("chain_keys".into(), bindings.into());
             }
         }
-        if matches!(self.language, Language::Perl | Language::PerlSdk) {
-            let named = exact_paths(row);
-            if !named.is_empty() {
-                context.insert("exact_paths".into(), Value::Array(named));
-            }
-        }
         context.insert("phase".into(), phase.into());
         let mut record = Value::Object(row.clone());
         if let Some(id) = context
@@ -1103,6 +1104,13 @@ impl Worker {
             self.outstanding -= 1;
             self.receive()?
         } else {
+            if matches!(self.language, Language::Perl | Language::PerlSdk) {
+                let named = exact_paths(row);
+                if named != self.exact_sent {
+                    context.insert("exact_paths".into(), Value::Array(named.clone()));
+                    self.exact_sent = named;
+                }
+            }
             self.exchange(&context)?
         };
         self.slurp = reply.contains_key("slurp");
@@ -1118,35 +1126,31 @@ impl Worker {
             }
         }
         if matches!(self.language, Language::Perl | Language::PerlSdk) {
-            let kept = match reply.remove("kept") {
-                Some(Value::Object(kept)) => Some((exact_paths(row), kept)),
-                _ => None,
+            // The worker says that it looked, and which of the long
+            // numbers a record no longer holds as they arrived.
+            let paths = match reply.remove("checked") {
+                Some(_) => exact_paths(row),
+                None => vec![],
             };
-            let kept = |key: &str| {
-                kept.as_ref()
-                    .and_then(|(paths, kept)| Some((paths.as_slice(), kept.get(key)?)))
-            };
+            let changed = reply.remove("changed");
+            let changed = |key: &str| changed.as_ref().and_then(|all| all.as_object()?.get(key));
             for key in ["r", "value"] {
                 if let Some(new) = reply.get_mut(key).and_then(Value::as_object_mut) {
                     retain_numbers(row, new);
-                    if let Some((paths, kept)) = kept(key) {
-                        retain_kept(row, new, paths, kept)
-                    }
+                    retain_kept(row, new, &paths, changed(key));
                 }
             }
             // A record the snippet pushed is most often the one it was
             // given, or a copy of it.
             for key in ["value", "output"] {
                 if let Some(Value::Array(items)) = reply.get_mut(key) {
-                    let each = kept(key).and_then(|(paths, kept)| Some((paths, kept.as_array()?)));
+                    let each = changed(key).and_then(Value::as_array);
                     for (i, new) in items.iter_mut().enumerate() {
                         let Some(new) = new.as_object_mut() else {
                             continue;
                         };
                         retain_numbers(row, new);
-                        if let Some((paths, kept)) = each.and_then(|(p, k)| Some((p, k.get(i)?))) {
-                            retain_kept(row, new, paths, kept)
-                        }
+                        retain_kept(row, new, &paths, each.and_then(|list| list.get(i)));
                     }
                 }
             }
@@ -1175,6 +1179,7 @@ impl Worker {
             buf.push(b'[');
         }
         let mut count = 0;
+        let mut sent = self.exact_sent.clone();
         for (i, (record, name, _)) in rows.iter().enumerate() {
             let mut q = Row::from([
                 ("phase".into(), "code".into()),
@@ -1184,8 +1189,9 @@ impl Worker {
             ]);
             if perl {
                 let named = exact_paths(record);
-                if !named.is_empty() {
-                    q.insert("exact_paths".into(), Value::Array(named));
+                if named != sent {
+                    q.insert("exact_paths".into(), Value::Array(named.clone()));
+                    sent = named;
                 }
             }
             if transform && self.language != Language::Perl {
@@ -1212,6 +1218,7 @@ impl Worker {
         }
         self.input.as_mut().unwrap().write_all(&buf)?;
         self.outstanding = count;
+        self.exact_sent = sent;
         Ok(())
     }
     fn register(&mut self, o: &Options) -> io::Result<u64> {

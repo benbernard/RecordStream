@@ -40,7 +40,12 @@ struct Chunk<'a> {
     failure: Option<(&'a [u8], Option<&'static str>)>,
 }
 impl Chunk<'_> {
-    fn emit(self, out: &mut impl Write, emitted: &mut bool, fast: bool) -> io::Result<Option<i32>> {
+    fn emit(
+        &self,
+        out: &mut impl Write,
+        emitted: &mut bool,
+        fast: bool,
+    ) -> io::Result<Option<i32>> {
         *emitted |= !self.bytes.is_empty();
         out.write_all(&self.bytes)?;
         Ok(self.failure.map(|(line, error)| {
@@ -310,6 +315,37 @@ fn input(line: &[u8], fields: &[String], sep: u8, csv: bool) -> Option<Row> {
     Some(row)
 }
 
+fn borrowed_csv<'a>(
+    out: &mut Vec<u8>,
+    fields: &[String],
+    sep: u8,
+    text: impl Fn(&str) -> Option<crate::flat::FieldText<'a>>,
+) -> bool {
+    use crate::flat::FieldText;
+    debug_assert!(matches!(sep, b',' | b';' | b':' | b'\t'));
+    let start = out.len();
+    for (i, key) in fields.iter().enumerate() {
+        let Some(v) = text(key) else {
+            out.truncate(start);
+            return false;
+        };
+        if i != 0 {
+            out.push(sep);
+        }
+        match v {
+            FieldText::Unquoted(bytes) => out.extend_from_slice(&bytes),
+            FieldText::JsonString(bytes) => {
+                if crate::delimited::csv_token(out, bytes, sep).is_none() {
+                    out.truncate(start);
+                    return false;
+                }
+            }
+        }
+    }
+    out.push(b'\n');
+    true
+}
+
 impl Plan {
     pub fn parse(args: &[String], fast: bool) -> Option<Self> {
         let cmd = args[0].as_str();
@@ -374,7 +410,12 @@ impl Plan {
     }
     /// The record as the next stage reads it from the stage that changed
     /// it: numbers as they are printed, and no value shared by two fields.
-    fn reread(&self, row: &mut Row) -> Option<()> {
+    ///
+    /// A native expression writes one field at most, and every other
+    /// value is as it was read or as an earlier stage left it. Testing
+    /// each of them for every record cost half as much again as the
+    /// two stages themselves.
+    fn reread(&self, row: &mut Row, written: Option<&str>) -> Option<()> {
         fn settled(value: &Value) -> bool {
             match value {
                 // Printed and read again these are what they were.
@@ -387,9 +428,13 @@ impl Plan {
                 _ => false,
             }
         }
+        let only = written
+            .filter(|key| !key.contains(['\\', '@', '#']))
+            .map(|key| key.split('/').next().unwrap_or(key))
+            .filter(|key| row.contains_key(*key));
         let mut line = Vec::new();
-        for value in row.values_mut() {
-            if settled(value) {
+        for (name, value) in row.iter_mut() {
+            if only.is_some_and(|key| key != name) || settled(value) {
                 continue;
             }
             // A computed number, or a value only a chain holds.
@@ -430,7 +475,7 @@ impl Plan {
             }
         }
     }
-    fn record(&self, line: &[u8], out: &mut Vec<u8>) -> Option<()> {
+    fn record(&self, line: &[u8], out: &mut Vec<u8>, cache: &mut crate::flat::Cache) -> Option<()> {
         if self.typescript
             && line.iter().all(u8::is_ascii_whitespace)
             && !matches!(self.actions[0], Action::Input { .. })
@@ -440,17 +485,42 @@ impl Plan {
         if let [Action::Grep(expr, _) | Action::Eval(expr) | Action::Xform(expr)] =
             self.actions.as_slice()
         {
-            if let Some((flat, v)) =
-                crate::flat::Flat::parse(line).and_then(|f| f.eval(expr).map(|v| (f, v)))
-            {
+            let mut emit = |v: &Value| -> Option<bool> {
                 match &self.actions[0] {
-                    Action::Grep(_, invert) if truth(&v) == *invert => {}
+                    Action::Grep(_, invert) if truth(v) == *invert => (),
                     Action::Eval(_) => {
-                        out.extend_from_slice(scalar(&v)?.as_bytes());
+                        out.extend_from_slice(scalar(v)?.as_bytes());
                         out.push(10);
                     }
-                    _ => flat.write(out, expr.dest().map(|k| (k, &v))),
+                    _ => return Some(true),
                 }
+                Some(false)
+            };
+            if let Some(record) = cache.parse(line, self.fast) {
+                if let Some(v) = record.eval(expr) {
+                    if emit(&v.value)? {
+                        record.write(out, v.change(expr))?;
+                    }
+                    return Some(());
+                }
+            } else if let Some((flat, v)) = cache
+                .compact(line, self.fast)
+                .and_then(|f| f.eval(expr).map(|v| (f, v)))
+            {
+                if emit(&v.value)? {
+                    flat.write(out, v.change(expr))?;
+                }
+                return Some(());
+            }
+        } else if let [Action::Csv(fields, sep, _)] = self.actions.as_slice() {
+            let complete = if let Some(record) = cache.parse(line, false) {
+                borrowed_csv(out, fields, *sep, |name| record.text(name))
+            } else {
+                cache
+                    .compact(line, false)
+                    .is_some_and(|flat| borrowed_csv(out, fields, *sep, |name| flat.text(name)))
+            };
+            if complete {
                 return Some(());
             }
         }
@@ -476,13 +546,13 @@ impl Plan {
                         return Some(());
                     }
                     if index < last && e.dest().is_some() && self.piped() {
-                        self.reread(&mut row)?;
+                        self.reread(&mut row, e.dest())?;
                     }
                 }
                 Action::Xform(e) => {
                     self.run_expr(e, &mut row)?;
                     if index < last && self.piped() {
-                        self.reread(&mut row)?;
+                        self.reread(&mut row, e.dest())?;
                     }
                 }
                 Action::Eval(e) => {
@@ -521,9 +591,39 @@ impl Plan {
         json(out, &row)
     }
 
+    // Exercise the same entry point with an empty cache. Any complete
+    // line-aligned piece must work even if no worker saw its predecessor.
+    #[cfg(test)]
     fn chunk<'a>(&self, data: &'a [u8]) -> Chunk<'a> {
+        self.chunk_into(
+            data,
+            &mut crate::flat::Cache::default(),
+            Vec::with_capacity(data.len()),
+            false,
+        )
+    }
+
+    fn chunk_into<'a>(
+        &self,
+        data: &'a [u8],
+        cache: &mut crate::flat::Cache,
+        mut bytes: Vec<u8>,
+        single: bool,
+    ) -> Chunk<'a> {
         crate::json::take_operand_error();
-        let mut bytes = Vec::with_capacity(data.len());
+        bytes.clear();
+        // read_until already found the boundary. A second pass over a
+        // multi-megabyte field would only find the same final newline.
+        if single {
+            let line = data.strip_suffix(b"\n").unwrap_or(data);
+            let failure = if self.record(line, &mut bytes, cache).is_none() {
+                bytes.clear();
+                Some((line, crate::json::take_operand_error()))
+            } else {
+                None
+            };
+            return Chunk { bytes, failure };
+        }
         let mut start = 0;
         for end in memchr::memchr_iter(10, data).chain(std::iter::once(data.len())) {
             if start == data.len() {
@@ -531,7 +631,7 @@ impl Plan {
             }
             let line = &data[start..end];
             let prefix = bytes.len();
-            if self.record(line, &mut bytes).is_none() {
+            if self.record(line, &mut bytes, cache).is_none() {
                 bytes.truncate(prefix);
                 return Chunk {
                     bytes,
@@ -568,9 +668,10 @@ impl Plan {
         Ok(())
     }
 
-    /// One piece on a worker thread. Nothing here may print or keep state.
-    fn work(&self, data: &[u8], piece: &mut Piece) {
-        let chunk = self.chunk(data);
+    /// A worker keeps its own predictions, never references to the
+    /// previous piece. Only the coordinator may report an error.
+    fn work(&self, cache: &mut crate::flat::Cache, data: &[u8], piece: &mut Piece) {
+        let chunk = self.chunk_into(data, cache, std::mem::take(&mut piece.bytes), false);
         piece.failure = chunk.failure.map(|(line, error)| {
             (
                 line.as_ptr() as usize - data.as_ptr() as usize,
@@ -608,7 +709,11 @@ impl Plan {
                 .take()
                 .map(|(start, len, error)| (&data[start..start + len], error)),
         };
-        Ok(match chunk.emit(out, &mut progress.emitted, self.fast)? {
+        let status = chunk.emit(out, &mut progress.emitted, self.fast)?;
+        if chunk.bytes.capacity() <= 4 * 1024 * 1024 {
+            piece.bytes = chunk.bytes;
+        }
+        Ok(match status {
             Some(status) => Verdict::Stop(status),
             None => Verdict::Next,
         })
@@ -672,8 +777,8 @@ impl Plan {
             crate::jobs::threads(),
             Some(file),
             stride,
-            || (),
-            |_: &mut (), data: &[u8], piece: &mut Piece| self.work(data, piece),
+            crate::flat::Cache::default,
+            |cache, data, piece| self.work(cache, data, piece),
             |engine| {
                 let ended = engine.ranges(base, metadata.len(), sink)?;
                 if ended.status.is_some() || ended.handback {
@@ -718,8 +823,8 @@ impl Plan {
             crate::jobs::threads(),
             None,
             parallel::STRIDE,
-            || (),
-            |_: &mut (), data: &[u8], piece: &mut Piece| self.work(data, piece),
+            crate::flat::Cache::default,
+            |cache, data, piece| self.work(cache, data, piece),
             |engine| {
                 engine.stream(
                     source,
@@ -800,6 +905,10 @@ impl Plan {
             return array(reader, out);
         }
         let mut extra = vec![];
+        // A pipe often supplies only one line per read. Keep the layout
+        // across those reads without retaining any input bytes.
+        let mut cache = crate::flat::Cache::default();
+        let mut spare = Vec::new();
 
         loop {
             before_line(&reader, out)?;
@@ -852,10 +961,9 @@ impl Plan {
                 }
             }
             // This loop is sequential. Parallel work goes through the pool.
-            let result = vec![self.chunk(block)];
-            if matches!(self.actions[0], Action::Input { .. })
-                && result.iter().any(|c| c.failure.is_some())
-            {
+            let chunk =
+                self.chunk_into(block, &mut cache, std::mem::take(&mut spare), consumed == 0);
+            if matches!(self.actions[0], Action::Input { .. }) && chunk.failure.is_some() {
                 // Continue the uncommitted block in the stateful Rust
                 // CSV scanner when quoted records span physical lines.
                 let opts = &args[..args.len() - usize::from(self.file.is_some())];
@@ -877,10 +985,11 @@ impl Plan {
             if matches!(self.actions[0], Action::Input { .. }) {
                 progress.lines += lines(block);
             }
-            for chunk in result {
-                if let Some(status) = chunk.emit(out, &mut progress.emitted, self.fast)? {
-                    return Ok(status);
-                }
+            if let Some(status) = chunk.emit(out, &mut progress.emitted, self.fast)? {
+                return Ok(status);
+            }
+            if chunk.bytes.capacity() <= 4 * 1024 * 1024 {
+                spare = chunk.bytes;
             }
             reader.consume(consumed);
             seen += consumed.max(block_len) as u64;
@@ -910,4 +1019,33 @@ fn array(mut r: impl BufRead, out: &mut impl Write) -> io::Result<i32> {
     }
     out.write_all(if first { b"[]\n" } else { b"]\n" })?;
     Ok(0)
+}
+
+#[test]
+fn independent_chunks_keep_their_output_and_error_together() {
+    let plan = Plan::parse(&["grep".into(), "10 / {{v}} > 1".into()], false).unwrap();
+    plan.bind(br#"{"v":2}"#);
+    assert!(plan.bound());
+    let first = br#"{"z":1,"v":2}
+{"z":2,"v":0}
+{"z":3,"v":4}
+"#;
+    let later = br#"{"z":4,"v":2}
+{"z":5,"v":3}
+{"z":6,"v":}"#;
+    let (a, b) = std::thread::scope(|scope| {
+        let worker = scope.spawn(|| plan.chunk(later));
+        (plan.chunk(first), worker.join().unwrap())
+    });
+    assert_eq!(a.bytes, b"{\"v\":2,\"z\":1}\n");
+    assert_eq!(
+        a.failure,
+        Some((
+            br#"{"z":2,"v":0}"#.as_slice(),
+            Some("Illegal division by zero")
+        ))
+    );
+    assert_eq!(b.bytes, b"{\"v\":2,\"z\":4}\n{\"v\":3,\"z\":5}\n");
+    assert_eq!(b.failure, Some((br#"{"z":6,"v":}"#.as_slice(), None)));
+    assert!(crate::json::take_operand_error().is_none());
 }
