@@ -6,13 +6,220 @@ diagnostics and the exit status are the same bytes for every N.
 
 ## What a core buys
 
-The full tables are being measured for this draft. First results on a
-six-core Intel Core i5-9500 that other jobs shared, 1 GB of mixed JSON
-lines in a regular file, fastest of three runs:
+Measured on a six-core Intel Core i5-9500 with 30 GB of memory, with the
+binary of commit `55881ecf`. Later commits change tests and documents only.
+**Other jobs were building on the machine the whole time.** The `Load`
+column is the one-minute load average while the row was measured, the
+measured command included. An idle machine would show 1 for `-j 1` and at
+most 6 for all cores, so a row at 10 or more had about half of the machine.
+The wall times therefore understate what an idle machine gives, and CPU
+seconds are the number to trust. Wall times are the fastest of two or
+three runs, in seconds. Every cell of the 1 GB tables produced the same
+SHA-256 of the output at every thread count. The 10 GB runs were not
+hashed.
 
-| Command | `-j 1` | `-j 2` | `-j 4` | all six | CPU seconds at `-j 1` and at six |
-| --- | --- | --- | --- | --- | --- |
-| `grep '{{value}} > 49'` | 8.2 s | 4.5 s | 3.3 s | 2.7 s | 8.2 and 9.2 |
+Columns: `Before` is the build this branch started from, on one thread and
+on all cores. `Pool on 1` is `-j 1` forced through the splitting and
+reassembly code, so its distance from `-j 1` is what splitting and
+recombining cost. `Gain` is `-j 1` over all six. `Per core` is that gain
+divided by six. `MiB` is peak resident memory.
+
+### 1 GB of mixed JSON lines (CSV for `fromcsv` and `fromsplit`), regular file
+
+| Command | Before, 1 | Before, all | `-j 1` | Pool on 1 | `-j 2` | `-j 4` | All 6 | Gain | Per core | CPU s, 1 to all | MiB, 1 to all | Load |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `grep` | 8.2 | 2.8 | 8.3 | 8.3 | 4.2 | 2.8 | 2.8 | 3.0x | 50% | 8.3 to 9.2 | 16 to 32 | 6 to 7 |
+| `xform` | 12.0 | 4.3 | 11.3 | 11.5 | 6.3 | 4.9 | 4.6 | 2.5x | 41% | 11.3 to 13.0 | 18 to 49 | 7 to 8 |
+| `eval` | 8.2 | 5.3 | 7.6 | 8.0 | 4.2 | 2.8 | 2.6 | 2.9x | 49% | 7.7 to 8.6 | 18 to 25 | 7 to 9 |
+| `tocsv` | 10.2 | 6.2 | 7.7 | 8.2 | 4.5 | 2.5 | 3.0 | 2.5x | 42% | 7.8 to 9.0 | 18 to 29 | 9 to 10 |
+| `fromcsv` | 2.1 | 1.4 | 2.0 | 2.7 | 1.4 | 0.7 | 0.8 | 2.3x | 39% | 2.0 to 2.5 | 18 to 49 | 10 to 10 |
+| `fromsplit` | 2.0 | 1.3 | 1.9 | 1.9 | 1.1 | 1.3 | 0.7 | 2.6x | 44% | 1.9 to 2.4 | 18 to 49 | 9 to 10 |
+| `join` | 16.5 | 4.4 | 15.4 | 15.8 | 8.2 | 6.5 | 5.3 | 2.9x | 49% | 15.3 to 17.0 | 18 to 42 | 7 to 10 |
+| `sort, number` | 13.5 | 12.9 | 13.0 | 12.9 | 7.8 | 5.2 | 5.4 | 2.4x | 40% | 12.9 to 13.2 | 78 to 89 | 6 to 9 |
+| `sort, text` | 17.1 | 15.9 | 16.8 | 17.1 | 9.8 | 6.9 | 7.4 | 2.3x | 38% | 16.9 to 16.2 | 79 to 95 | 6 to 7 |
+| `collate` | 11.1 | 7.1 | 8.7 | 8.8 | 5.3 | 3.3 | 3.0 | 2.9x | 48% | 8.7 to 11.2 | 18 to 63 | 7 to 8 |
+| `collate, 2 keys` | 11.6 | 7.5 | 11.6 | 10.4 | 6.2 | 3.9 | 4.0 | 2.9x | 49% | 11.6 to 12.4 | 18 to 65 | 5 to 8 |
+| `multiplex` | 10.8 | 6.4 | 7.4 | 7.6 | 4.3 | 2.7 | 3.1 | 2.4x | 40% | 7.4 to 9.3 | 16 to 61 | 8 to 11 |
+| `totable` | 14.2 | 17.0 | 10.4 | 10.9 | 7.1 | 6.0 | 6.5 | 1.6x | 27% | 10.5 to 13.6 | 19 to 80 | 6 to 9 |
+
+### The same through a pipe (`cat file | recs ...`)
+
+| Command | Before, 1 | Before, all | `-j 1` | Pool on 1 | `-j 2` | `-j 4` | All 6 | Gain | Per core | CPU s, 1 to all | MiB, 1 to all | Load |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `grep` | 8.9 | 3.2 | 8.3 | 8.2 | 4.2 | 2.2 | 2.0 | 4.1x | 69% | 8.2 to 9.0 | 16 to 18 | 6 to 8 |
+| `xform` | 12.3 | 3.8 | 11.5 | 11.2 | 5.8 | 3.0 | 2.7 | 4.3x | 72% | 11.7 to 12.7 | 18 to 21 | 5 to 7 |
+| `tocsv` | 9.0 | 4.2 | 8.0 | 8.2 | 4.1 | 2.1 | 2.0 | 3.9x | 65% | 8.0 to 8.6 | 18 to 18 | 5 to 7 |
+| `fromcsv` | 2.6 | 1.2 | 1.9 | 1.9 | 1.0 | 0.5 | 0.5 | 3.8x | 64% | 1.9 to 2.2 | 18 to 22 | 5 to 6 |
+| `sort, number` | 13.2 | 13.3 | 12.6 | 12.9 | 7.6 | 5.9 | 5.1 | 2.5x | 41% | 12.6 to 13.5 | 77 to 89 | 5 to 7 |
+| `collate` | 11.5 | 8.7 | 10.2 | 10.8 | 6.4 | 4.7 | 4.8 | 2.1x | 35% | 10.0 to 11.9 | 17 to 69 | 9 to 11 |
+| `totable` | 12.6 | 13.3 | 12.5 | 13.5 | 8.6 | 8.1 | 5.8 | 2.2x | 36% | 11.7 to 13.4 | 18 to 73 | 12 to 15 |
+| `chain` | 10.3 | 3.5 | 11.5 | 10.3 | 5.6 | 4.2 | 3.6 | 3.2x | 53% | 10.3 to 10.6 | 18 to 18 | 9 to 13 |
+
+### What the tables say
+
+* **Splitting and recombining cost little.** Over the 30 cells that have a
+  `Pool on 1` run, its CPU time is between 7% below and 6% above `-j 1`,
+  with a median of 1.5% above. The limit on the gain is the work that
+  stays on one thread, not the reassembly.
+* **`-j 1` is not slower than the build before.** Its CPU time is equal or
+  lower in every cell of these two tables, by up to 25%. Fastest of five
+  interleaved runs on 200 MB, in CPU seconds before and now: `collate` on
+  two keys 2.41 and 2.41, `collate` on one key 2.12 and 1.79, `totable`
+  2.45 and 2.10, `sort` 2.60 and 2.56. On the shapes below, measured at
+  higher load, `grep -j 1` is between 8% below and 6% above the build
+  before. The exception is `long`, a few very long records: 0.34 CPU
+  seconds against 0.24.
+* **Commands that handle each record alone gain most**: `grep`, `xform`,
+  `eval`, `tocsv`, `fromcsv`, `fromsplit`, `join` and a `chain` of them.
+  2.3 to 3.0 times from a file at load 6 to 10, and 3.8 to 4.3 times
+  through a pipe at load 5 to 8. Total CPU rises by 3% to 15% on JSON and
+  by 16% to 27% on CSV input, where half a second is added to two.
+* **`sort` gains 1.0 to 3.5 times, depending on the record size.** Only
+  parsing and key extraction run on the pool. Ordering each run, writing
+  it and the final merge stay on the main thread. With records of about 50
+  bytes (`flat` and `mixed` below) that serial part is half of the work,
+  and six cores gain nothing at 1 GB under load and 1.2 to 1.5 times on a
+  quieter 100 MB run. Where parsing dominates (`wide`, `numbers`, `log`)
+  the gain is 2.6 to 3.5 times. Total CPU rises by 7% or less, and the
+  worst cell equals `-j 1`, so `sort` uses the pool by default. See the
+  follow-ups.
+* **`collate`, `multiplex` and `totable` gain 1.3 to 2.9 times and cost
+  the most.** Workers parse and the main thread aggregates, so rows built
+  on one core are read on another. Total CPU rises by 7% to 32% and peak
+  memory by up to 140 MiB, the decoded rows of at most twelve pieces.
+  `totable` is the weakest: 1.6 to 2.2 times for 15% to 30% more CPU.
+* **Before this change** the stream commands already used all cores, with
+  `RAYON_NUM_THREADS` as the only limit, and from a file they were as
+  fast as now. `tocsv`, `fromcsv`, `collate` and `multiplex` gained about
+  1.6 times, `sort` did not gain (13.5 and 12.9 seconds), and `totable`
+  was slower on all cores than on one (14.2 and 17.0).
+* **Nothing is slower by default.** No command was left on one thread
+  because of these numbers. The three results closest to "not worth it"
+  are `sort` on short records, `totable`, and `collate` on the `unique`
+  shape (1.3 times for 32% more CPU). `-j 1` or `RECS_THREADS=1` turns
+  the pool off for any of them.
+
+### Nine 1 GB JSON shapes, `grep '{{value}} > 49'`, regular file
+
+The shapes are those of [`native/bench/json_stream.py`](json-stream.md) on
+the parser branch. This series and the next ran at load 6 to 20, so compare
+CPU seconds.
+
+| Shape | Before, 1 | Before, all | `-j 1` | Pool on 1 | `-j 2` | `-j 4` | All 6 | Gain | Per core | CPU s, 1 to all | MiB, 1 to all | Load |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `flat` | 6.8 | 3.8 | 9.3 | 8.8 | 5.9 | 3.4 | 2.6 | 3.6x | 59% | 6.5 to 6.5 | 14 to 32 | 17 to 19 |
+| `wide` | 13.7 | 8.1 | 18.5 | 17.2 | 12.8 | 8.9 | 6.0 | 3.1x | 52% | 13.9 to 14.0 | 14 to 37 | 16 to 20 |
+| `deep` | 13.8 | 6.6 | 15.7 | 19.0 | 8.5 | 4.2 | 4.5 | 3.5x | 58% | 10.1 to 10.7 | 14 to 34 | 17 to 19 |
+| `strings` | 4.5 | 2.7 | 4.5 | 5.2 | 3.3 | 3.1 | 2.4 | 1.9x | 31% | 3.9 to 4.2 | 14 to 32 | 16 to 18 |
+| `numbers` | 22.6 | 12.3 | 26.5 | 26.0 | 12.3 | 9.0 | 6.9 | 3.8x | 64% | 21.8 to 21.8 | 14 to 31 | 13 to 18 |
+| `long` | 1.3 | 0.8 | 0.5 | 0.4 | 0.4 | 0.4 | 0.5 | 1.1x | 19% | 0.3 to 0.6 | 14 to 52 | 14 to 15 |
+| `log` | 6.9 | 4.0 | 6.6 | 6.8 | 3.4 | 2.5 | 2.2 | 3.0x | 51% | 6.0 to 6.1 | 14 to 46 | 12 to 14 |
+| `mixed` | 8.8 | 5.2 | 7.1 | 7.1 | 3.6 | 2.4 | 1.9 | 3.7x | 61% | 7.0 to 7.2 | 14 to 31 | 10 to 13 |
+| `unique` | 6.7 | 5.0 | 5.8 | 5.8 | 3.0 | 1.8 | 1.4 | 4.1x | 69% | 5.7 to 5.8 | 14 to 32 | 9 to 10 |
+
+`strings` and `long` are bound by memory traffic and by a few very long
+records: `long` has too little work to share.
+
+### `sort -k value=n` and `collate -k team -a count -a sum,value -a max,value` on the shapes
+
+| Shape, command | `-j 1` | All 6 | Gain | Per core | CPU s, 1 to all | MiB, 1 to all | Load |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| flat, sort | 16.4 | 16.7 | 1.0x | 16% | 15.9 to 17.0 | 81 to 98 | 10 to 10 |
+| flat, collate | 20.3 | 10.7 | 1.9x | 32% | 17.6 to 20.3 | 14 to 118 | 13 to 14 |
+| wide, sort | 17.9 | 6.9 | 2.6x | 43% | 15.9 to 15.7 | 74 to 84 | 12 to 15 |
+| wide, collate | 14.6 | 7.2 | 2.0x | 34% | 12.1 to 13.4 | 14 to 70 | 14 to 15 |
+| deep, sort | 16.0 | 7.9 | 2.0x | 34% | 13.1 to 13.0 | 75 to 85 | 16 to 17 |
+| deep, collate | 12.5 | 6.8 | 1.8x | 31% | 11.5 to 15.0 | 14 to 153 | 13 to 16 |
+| strings, sort | 5.8 | 2.7 | 2.1x | 36% | 6.0 to 5.6 | 74 to 84 | 11 to 13 |
+| strings, collate | 3.6 | 1.7 | 2.1x | 35% | 3.5 to 4.0 | 14 to 23 | 10 to 11 |
+| numbers, sort | 35.2 | 10.1 | 3.5x | 58% | 34.8 to 36.5 | 75 to 84 | 7 to 10 |
+| numbers, collate | 7.4 | 3.7 | 2.0x | 34% | 7.0 to 7.9 | 14 to 45 | 8 to 9 |
+| long, sort | 1.9 | 1.4 | 1.3x | 22% | 1.2 to 1.4 | 74 to 119 | 10 to 10 |
+| long, collate | 0.7 | 0.4 | 1.6x | 26% | 0.7 to 0.8 | 14 to 60 | 10 to 10 |
+| log, sort | 11.3 | 3.6 | 3.1x | 52% | 10.2 to 8.1 | 76 to 91 | 9 to 10 |
+| log, collate | 7.5 | 3.8 | 1.9x | 32% | 6.7 to 7.8 | 14 to 51 | 10 to 10 |
+| mixed, sort | 19.7 | 16.7 | 1.2x | 20% | 17.0 to 17.6 | 81 to 97 | 10 to 12 |
+| mixed, collate | 21.0 | 7.8 | 2.7x | 45% | 18.8 to 20.6 | 14 to 135 | 11 to 14 |
+| unique, sort | 10.3 | 6.6 | 1.6x | 26% | 10.4 to 11.1 | 82 to 96 | 7 to 9 |
+| unique, collate | 12.4 | 9.4 | 1.3x | 22% | 12.4 to 16.3 | 14 to 92 | 6 to 6 |
+
+### 10 GB of mixed JSON lines, regular file, one run each
+
+| Command | `-j 1` | All 6 | Gain | Per core | CPU s, 1 to all | MiB, 1 to all | Load |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `grep` | 98.1 | 40.1 | 2.4x | 41% | 86.1 to 94.0 | 16 to 31 | 10 to 18 |
+| `tocsv` | 116.4 | 57.2 | 2.0x | 34% | 84.4 to 90.3 | 17 to 28 | 13 to 14 |
+| `sort, number` | 505.9 | 367.3 | 1.4x | 23% | 187.5 to 173.3 | 77 to 89 | 11 to 17 |
+| `collate` | 170.6 | 88.9 | 1.9x | 32% | 104.2 to 120.7 | 17 to 70 | 14 to 15 |
+
+The 10 GB `sort` is bound by the disk: it writes 10 GB of runs and reads
+them back, and CPU time is 37% of its wall time on one thread. Its runs
+went to a disk directory through `TMPDIR`. The default temporary directory
+on this machine is memory.
+
+### Small inputs
+
+Average over `grep`, `sort`, `collate` and `tocsv`, from a file and through
+a pipe, fastest of 12 to 40 runs, in milliseconds, at load 13:
+
+| Input | `-j 1` | Default | Pool forced |
+| --- | --- | --- | --- |
+| 64 KiB | 5.0 | 4.8 | 6.1 |
+| 256 KiB | 6.7 | 7.2 | 8.9 |
+| 1 MiB | 14.5 | 14.3 | 12.8 |
+| 2 MiB | 24.9 | 22.4 | 17.9 |
+| 4 MiB | 49.1 | 38.9 | 34.6 |
+| 8 MiB | 104.6 | 64.1 | 54.9 |
+| 16 MiB | 192.2 | 96.8 | 97.0 |
+| 64 MiB | 700.6 | 310.4 | 294.2 |
+
+Starting the pool costs one to two milliseconds, which is a loss up to
+about 256 KiB and a gain from about 1 MiB. So the default starts no thread until
+1 MiB of input has been processed, and below that it runs the same code as
+`-j 1`: the differences in the first two rows are noise. A test counts the
+threads of the process to hold this.
+
+### Commands that stay on one thread, 200 MB
+
+| Command | `-j 1` | All 6 | Gain | Per core | CPU s, 1 to all | MiB, 1 to all | Load |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `tojsonarray` | 0.1 | 0.1 | 1.1x | 19% | 0.1 to 0.1 | 17 to 17 | 9 to 9 |
+| `toptable` | 2.5 | 2.5 | 1.0x | 17% | 2.5 to 2.5 | 1493 to 1492 | 8 to 9 |
+| `tohtml` | 1.8 | 1.9 | 0.9x | 16% | 1.8 to 1.8 | 17 to 18 | 8 to 8 |
+| `topn` | 1.3 | 1.3 | 1.0x | 16% | 1.3 to 1.3 | 18 to 18 | 8 to 8 |
+| `flatten` | 2.2 | 2.2 | 1.0x | 17% | 2.1 to 2.2 | 18 to 18 | 8 to 8 |
+| `annotate` | 2.3 | 2.3 | 1.0x | 17% | 2.3 to 2.2 | 18 to 18 | 8 to 8 |
+| `delta` | 2.0 | 2.0 | 1.0x | 17% | 2.0 to 2.0 | 18 to 18 | 8 to 8 |
+| `decollate` | 11.5 | 11.1 | 1.0x | 17% | 11.3 to 11.2 | 18 to 18 | 8 to 9 |
+| `fromre` | 2.2 | 2.0 | 1.1x | 18% | 2.1 to 2.0 | 19 to 19 | 9 to 9 |
+| `normalizetime` | 2.7 | 3.5 | 0.8x | 13% | 2.4 to 2.3 | 17 to 18 | 14 to 15 |
+| `stream2table` | 7.8 | 6.7 | 1.2x | 19% | 3.4 to 3.5 | 1547 to 1548 | 14 to 17 |
+
+### On top of the faster JSON parser
+
+The parser branch (`recs-json-2x`) makes these commands two to four times
+cheaper on one thread, which leaves less for the pool to share. A trial
+merge of both branches passes the unit tests of both, the thread suite and
+the Perl comparison on the pool. 1 GB of mixed JSON lines, regular file:
+
+| Command | This branch `-j 1` | With the parser `-j 1` | `-j 2` | `-j 4` | All 6 | Gain | CPU s, 1 to all |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `grep` | 8.3 | 2.9 | 1.4 | 0.8 | 0.7 | 4.1x | 2.9 to 3.1 |
+| `xform` | 11.3 | 4.1 | 2.1 | 1.2 | 1.3 | 3.1x | 4.1 to 4.8 |
+| `tocsv` | 7.7 | 2.1 | 1.1 | 0.7 | 0.6 | 3.3x | 2.1 to 2.4 |
+| `fromcsv` | 2.0 | 1.9 | 1.0 | 0.6 | 0.7 | 2.8x | 1.9 to 2.4 |
+| `sort, number` | 13.0 | 6.7 | 4.8 | 4.6 | 4.6 | 1.5x | 6.8 to 7.9 |
+| `sort, text` | 16.8 | 10.9 | 9.2 | 8.7 | 8.7 | 1.3x | 10.4 to 10.9 |
+| `collate` | 8.7 | 2.4 | 1.4 | 1.0 | 1.1 | 2.3x | 2.4 to 2.9 |
+| `collate, 2 keys` | 11.6 | 13.5 | 6.4 | 5.2 | 5.1 | 2.6x | 13.4 to 12.8 |
+| `totable` | 10.4 | 10.0 | 6.4 | 4.2 | 4.9 | 2.0x | 10.0 to 12.1 |
+
+With the parser, `grep` and `tocsv` still gain three to four times. `sort`
+drops to 1.3 to 1.5 times, because ordering and merging are now most of
+its work, and `collate` on one key takes a second on four threads. The
+parallel `sort` follow-up below matters more after the parser lands.
+
+All rows are in [`results/cores.csv`](results/cores.csv).
 
 ## The switch
 
@@ -97,8 +304,10 @@ and emits the results strictly in input order.
   processed as it arrives, as on one thread.
 * **Bounded memory.** At most two pieces per thread are in flight. Reading
   stops until the oldest piece has been emitted, so a slow consumer slows
-  the reader down instead of filling a queue. Buffers are reused. Peak
-  memory grows by about 3 to 12 MiB per thread: see the table.
+  the reader down instead of filling a queue. Buffers are reused. On six
+  threads peak memory grows by 2 to 35 MiB for the stream commands and by
+  45 to 140 MiB for `collate`, `multiplex` and `totable`, which hold the
+  decoded rows of the pieces in flight.
 * **Order.** Pieces carry a sequence number and are emitted by it. `sort`
   numbers records in the same order, so equal keys keep their input order
   and the output does not depend on where pieces were cut or on which run a
@@ -139,6 +348,9 @@ python3 native/bench/cores.py --generator native/bench/json_stream.py \
 python3 native/bench/cores.py --recs old/recs --legacy --jobs 1,0 ...
 ```
 
+`json_stream.py` is on the parser branch. Set `TMPDIR` to a disk directory
+for `sort` cases when `/tmp` is memory.
+
 * Level `N` passes `-j N`. Level `0` passes nothing. Level `p1` is `-j 1`
   with `RECS_JOBS_FORCE=1`: the whole splitting and reassembly machinery on
   a single thread. Its distance from level `1` is the cost of splitting and
@@ -158,9 +370,11 @@ spent its time.
 ## Tests
 
 * [`native/tests/threads.py`](../../native/tests/threads.py) counts the
-  threads of the running process against `-j`, and runs 39 command lines on files and standard input at seven combinations of thread
-  count and piece size, down to 61-byte pieces, and compares standard
-  output, standard error and the exit status with `-j 1`. It covers inputs
+  threads of the running process against `-j`, and runs 40 command lines
+  on files and standard input at seven combinations of thread count and
+  piece size, down to 61-byte pieces, and compares standard output,
+  standard error and the exit status with `-j 1`. A command line that
+  produces no output fails the suite. It covers inputs
   without a final newline, CRLF, blank lines, a byte order mark, quoted CSV
   fields that contain line feeds, records longer than a piece, five kinds of
   bad line at four positions, a reader that closes early, a slow producer,
@@ -169,9 +383,30 @@ spent its time.
   that runs with the unit tests on Linux, macOS and Windows.
 * The unit tests of [`parallel.rs`](../../native/src/parallel.rs) check the
   order, a stop in the middle, hand-back of unconsumed bytes, record
-  boundaries of file pieces, an overlong record and a failing writer.
+  boundaries of file pieces, an overlong record, a failing writer, a
+  failing read and a 40 MiB record.
+* Thread sanitizer: the unit tests, `threads.rs` and 162 runs of the
+  pooled commands at three piece sizes and three thread counts report no
+  data race. The pool shares state only through a mutex, a condition
+  variable and channels of the standard library, and has no `unsafe` code
+  apart from three system calls on the main thread. The run needs a
+  nightly toolchain and is not part of CI:
+  `RUSTFLAGS=-Zsanitizer=thread cargo +nightly test -Zbuild-std --target x86_64-unknown-linux-gnu`.
 * CI repeats the Perl comparison suite with `RECS_THREADS=3` and 777-byte
   pieces, so each of its cases also runs on the pool.
+
+## Changes beside the thread count
+
+* A line that cannot be decoded in `sort`, `collate`, `multiplex` or
+  `totable` input is reported once, in input order. A block of input used
+  to be decoded twice in some cases, and the warning printed twice.
+* A parse error of `fromcsv` names the physical line of the input. It used
+  to count from the block in which the quoted field began.
+* `tocsv` in TypeScript mode writes its header once on input without
+  records.
+* `sort` writes its runs to the temporary directory, as before. Where
+  `/tmp` is memory, set `TMPDIR` to a disk directory for inputs larger
+  than memory.
 
 ## Follow-ups
 
