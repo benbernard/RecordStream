@@ -18,6 +18,29 @@ pub(super) fn string(bytes: &[u8]) -> Option<usize> {
 #[inline]
 fn quoted<const ESCAPES: bool>(bytes: &[u8]) -> Option<usize> {
     let text = bytes.strip_prefix(b"\"")?;
+    // Short text can have a long suffix of unrelated fields. Check
+    // the first word before dispatching to a vector implementation.
+    // High bits flag non-ASCII. Subtracting 32 flags controls, and
+    // subtracting one after XOR flags quote and backslash. No byte
+    // before the first event can borrow, so its position is exact.
+    let mut skip = 0;
+    if let Some(word) = text.first_chunk::<8>() {
+        const ONES: u64 = 0x0101_0101_0101_0101;
+        let x = u64::from_le_bytes(*word);
+        let mark = (x
+            | x.wrapping_sub(32 * ONES)
+            | (x ^ (34 * ONES)).wrapping_sub(ONES)
+            | (x ^ (92 * ONES)).wrapping_sub(ONES))
+            & (128 * ONES);
+        if mark != 0 {
+            let at = mark.trailing_zeros() as usize / 8;
+            if word[at] == b'"' {
+                return Some(at + 2);
+            }
+        } else {
+            skip = 8;
+        }
+    }
     if text.len() >= 32 {
         #[cfg(all(target_arch = "x86_64", not(feature = "scalar-json")))]
         if std::arch::is_x86_feature_detected!("avx2") {
@@ -30,7 +53,7 @@ fn quoted<const ESCAPES: bool>(bytes: &[u8]) -> Option<usize> {
             return unsafe { neon::<ESCAPES>(text) };
         }
     }
-    scalar::<ESCAPES>(text, 0, false)
+    scalar::<ESCAPES>(text, skip, false)
 }
 
 #[inline]

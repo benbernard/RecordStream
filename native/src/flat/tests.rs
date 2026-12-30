@@ -93,6 +93,33 @@ fn neither_duplicate_names_nor_internal_tags_are_speculative() {
 }
 
 #[test]
+fn excessive_layouts_fall_back_then_recover() {
+    for line in [
+        format!(r#"{{"{}":1}}"#, "k".repeat(1025)),
+        format!(r#"{{"n":{}0}}"#, " ".repeat(16 * 1024)),
+        format!(r#"{{"n":[{}0]}}"#, "0,".repeat(512)),
+        format!(r#"{{"n":{}0{}}}"#, "[".repeat(64), "]".repeat(64)),
+    ] {
+        let mut cache = Cache::default();
+        assert!(json::decode(line.as_bytes(), false).is_some());
+        for _ in 0..2 {
+            assert!(cache.parse(line.as_bytes(), false).is_none());
+        }
+    }
+    let mut cache = Cache::default();
+    for i in 0..100 {
+        let bytes = format!(r#"{{"abc":2,"abd":3,"k{i}":4}}"#);
+        assert!(!check(&mut cache, bytes.as_bytes(), false));
+    }
+    let duplicate = br#"{"abc":1,"abd":2,"abc":3}"#;
+    assert!(cache.parse(duplicate, false).is_none());
+    assert!(Flat::parse(duplicate).is_none());
+    let fixed = br#"{"x":1,"y":"ok"}"#;
+    assert!((0..8300).any(|_| cache.parse(fixed, false).is_some()));
+    assert!(check(&mut cache, fixed, false));
+}
+
+#[test]
 fn corrupt_prefixes_suffixes_and_every_token() {
     let seed =
         r#"{"v":3,"str":"q\n東京\"","n":[-18.54e-10,"\u0000",{"b":true,"a":null}]}"#.as_bytes();
