@@ -69,6 +69,7 @@ def run(args, data=None, path=None, env=None, timeout=120):
     result = sp.run(
         [RECS] + args + ([str(path)] if path else []),
         input=data, capture_output=True, timeout=timeout, env=environment,
+        **({} if data is not None else {"stdin": sp.DEVNULL}),
     )
     # Perl prints the address of a reference used as a key. The emulation
     # draws a new one on every run, whatever the thread count.
@@ -77,14 +78,17 @@ def run(args, data=None, path=None, env=None, timeout=120):
 
 
 def differ(expected, got):
-    """The first difference, briefly."""
+    """Every part that differs, briefly."""
+    parts = []
     for name, a, b in zip(("stdout", "stderr", "status"), expected, got):
         if a != b:
             if isinstance(a, int):
-                return f"{name} {a} != {b}"
+                parts.append(f"{name} {a} != {b}")
+                continue
             at = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
-            return f"{name} at byte {at} of {len(a)}/{len(b)}: {a[max(0, at - 30):at + 50]!r} != {b[max(0, at - 30):at + 50]!r}"
-    return "nothing"
+            parts.append(f"{name} at byte {at} of {len(a)}/{len(b)}: "
+                         f"{a[max(0, at - 30):at + 80]!r} != {b[max(0, at - 30):at + 80]!r}")
+    return "; ".join(parts) or "nothing"
 
 
 def with_jobs(args, threads):
@@ -96,7 +100,10 @@ def compare(name, args, data, directory, failures, settings=SETTINGS):
     path = directory / "input"
     path.write_bytes(data)
     count = 0
-    for mode in ("file", "stdin"):
+    # chain and multiplex take their input from standard input only: a
+    # trailing word belongs to the inner command.
+    modes = ("stdin",) if args[0] in ("chain", "multiplex") else ("file", "stdin")
+    for mode in modes:
         feed = dict(path=path) if mode == "file" else dict(data=data)
         expected = run(with_jobs(args, 1), **feed)
         for threads, grain in settings:
@@ -106,8 +113,9 @@ def compare(name, args, data, directory, failures, settings=SETTINGS):
             if got != expected:
                 failures.append(f"{name} [{mode} -j {threads} grain {grain}]: {differ(expected, got)}")
         # The environment variable is the same limit, and -j overrides it.
-        if run(args, env={"RECS_THREADS": "3", "RECS_JOBS_GRAIN": "500"}, **feed) != expected:
-            failures.append(f"{name} [{mode} RECS_THREADS=3] differs")
+        got = run(args, env={"RECS_THREADS": "3", "RECS_JOBS_GRAIN": "500"}, **feed)
+        if got != expected:
+            failures.append(f"{name} [{mode} RECS_THREADS=3]: {differ(expected, got)}")
         count += 1
     return count
 
@@ -133,7 +141,7 @@ COMMANDS = [
     ["collate", "-k", "team", "--incremental", "-a", "count"],
     ["totable", "-k", "id,team,value"],
     ["totable", "--no-header", "-k", "id,host"],
-    ["multiplex", "-k", "host", "--", "recs", "collate", "-a", "count"],
+    ["multiplex", "-k", "host", "recs-collate", "-a", "count"],
     ["topn", "-n", "3", "-k", "host"],
     ["flatten", "-k", "nested"],
     ["annotate", "-k", "host", "{{seen}} = 1"],
@@ -146,14 +154,15 @@ COMMANDS = [
     ["normalizetime", "-k", "id", "-n", "60", "-e"],
     ["stream2table", "-f", "host"],
     ["join", "host", "host", "{db}"],
-    ["chain", "grep", "{{value}} > 20", "|", "sort", "-k", "value=n", "|", "tocsv", "-k", "id,value"],
+    ["chain", "recs-grep", "{{value}} > 20", "|", "recs-sort", "-k", "value=n", "|", "recs-tocsv", "-k", "id,value"],
+    ["chain", "recs-grep", "{{value}} > 20", "|", "recs-xform", "{{twice}} = {{value}} * 2"],
 ]
 CSV_COMMANDS = [
     ["fromcsv", "-k", "id,team,value,host"],
     ["fromcsv", "--header"],
     ["fromsplit", "-d", ",", "-k", "id,team,value,host"],
     ["fromsplit", "-d", "-j", "-k", "a,b"],
-    ["fromre", r"^(\d+),(\w*)", "-k", "id,team"],
+    ["fromre", "-k", "id,team", r"^(\d+),(\w*)"],
 ]
 
 
@@ -164,11 +173,15 @@ def equivalence(directory, failures):
     db = directory / "db"
     db.write_bytes(jsonl({"host": f"h{i}", "site": f"s{i}"} for i in range(4)))
     count = 0
-    for args in COMMANDS:
-        args = [str(db) if a == "{db}" else a for a in args]
-        count += compare(" ".join(args), args, data, directory, failures)
-    for args in CSV_COMMANDS:
-        count += compare(" ".join(args), args, table, directory, failures)
+    for commands, text in ((COMMANDS, data), (CSV_COMMANDS, table)):
+        for args in commands:
+            args = [str(db) if a == "{db}" else a for a in args]
+            count += compare(" ".join(args), args, text, directory, failures)
+            # A command line that fails the same way at every thread count
+            # compares equal and tests nothing.
+            out, err, status = run(with_jobs(args, 1), data=text)
+            if status or not out:
+                failures.append(f"{' '.join(args)}: no output to compare, status {status}: {err[-120:]!r}")
     return count
 
 
@@ -378,8 +391,10 @@ def switch(directory, failures):
     # A chain stage that is another program keeps its own -j.
     check("a shell stage keeps -j", run(["chain", "recs-grep", "-j", "2", "{{id}} == 1", "|", "echo", "-j", "2"],
                                         data=data)[0] == b"-j 2\n")
-    inner = ["chain", "recs-multiplex", "-k", "host", "--", "recs-collate", "-a", "count"]
-    check("a multiplex inside a chain", run(inner[:6] + ["-j", "2"] + inner[6:], data=data) == run(inner, data=data))
+    inner = ["chain", "recs-multiplex", "-k", "host", "recs-collate", "-a", "count"]
+    plain = run(inner, data=data)
+    check("a multiplex inside a chain", plain[0] and plain[2] == 0
+          and run(inner[:5] + ["-j", "2"] + inner[5:], data=data) == plain)
     check("an optional value written apart", run(["toprettyprint", "--aligned", "left", "-j", "2"], data=data)
           == run(["toprettyprint", "--aligned", "left"], data=data))
     listing = run(["--list-commands"])[0].decode().split() or run(["-l"])[0].decode().split()

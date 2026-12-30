@@ -97,6 +97,10 @@ def trial(recs, case, path, cpus, jobs, mode, db, digest, parts=(), legacy=False
         if case == "multi-file":
             stages[0] += [str(p) for p in parts]
             source = sp.DEVNULL
+        elif mode == "file" and case == "multiplex":
+            # multiplex has no file operand: the regular file is its
+            # standard input.
+            source = path.open("rb")
         elif mode == "file":
             stages[0].append(str(path))
             source = sp.DEVNULL
