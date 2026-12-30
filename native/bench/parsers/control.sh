@@ -27,5 +27,8 @@ if [[ ${CALLGRIND:-0} == 1 ]]; then
     cp "$target/release/examples/parse" "$dest/parse-ir"
 fi
 git rev-parse "$base" > "$dest/base"
-# Restore both current artifacts before returning.
-cargo build --locked --release --manifest-path native/Cargo.toml --target-dir "$target" --bin recs --example parse
+# Build separately, as for the control. A combined build would also
+# enable the example's rustix/time feature on the CLI.
+current=(--locked --release --manifest-path native/Cargo.toml --target-dir "$target")
+cargo build "${current[@]}" --example parse
+cargo build "${current[@]}" --bin recs

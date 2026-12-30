@@ -164,7 +164,7 @@ def parse(args, case, corpus, parser):
     binary = (parser if case in NATIVE else ".cache/parser/simdjson" if case == "simdjson"
               else "native/bench/parsers/target/release/reference")
     with sp.Popen([binary, case], stdin=sp.PIPE, stdout=sp.PIPE,
-                  preexec_fn=lambda: os.sched_setaffinity(0, {args.cpu})) as proc:
+                  preexec_fn=lambda: os.sched_setaffinity(0, args.affinity)) as proc:
         for piece in corpus.blocks(args.copies):
             proc.stdin.write(piece)
         proc.stdin.close()
@@ -177,6 +177,9 @@ def parse(args, case, corpus, parser):
 
 def command(args, case, corpus, recs):
     env = dict(os.environ, RECS_TRACE_BACKEND="1")
+    argv = list(CASES[case])
+    if len(args.affinity) > 1:
+        argv[1:1] = ["-j", str(len(args.affinity))]
     limit = args.sort_batch if case == "sort" else 0
     batches = 0
     cpu = 0
@@ -187,8 +190,8 @@ def command(args, case, corpus, recs):
     first = next(blocks, None)
     while first is not None:
         with tempfile.TemporaryFile() as err, sp.Popen(
-            [recs, *CASES[case]], stdin=sp.PIPE, stdout=sp.DEVNULL, stderr=err, env=env,
-            preexec_fn=lambda: os.sched_setaffinity(0, {args.cpu})
+            [recs, *argv], stdin=sp.PIPE, stdout=sp.DEVNULL, stderr=err, env=env,
+            preexec_fn=lambda: os.sched_setaffinity(0, args.affinity)
         ) as proc:
             batches += 1
             sent = 0
@@ -216,7 +219,8 @@ def command(args, case, corpus, recs):
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--cpu", type=int, default=min(os.sched_getaffinity(0)))
+    cli.add_argument("--cpu", default=str(min(os.sched_getaffinity(0))),
+                     help="one CPU, or for commands only a list such as 2,3 to run both builds with -j 2")
     cli.add_argument("--runs", type=int, default=3)
     cli.add_argument("--bytes", type=int, default=10**9)
     cli.add_argument("--copies", type=int, default=1)
@@ -241,9 +245,18 @@ def main():
         for block in Corpus(shapes[0], args.bytes).blocks(args.copies):
             sys.stdout.buffer.write(block)
         return
-    if args.cpu not in os.sched_getaffinity(0):
+    try:
+        args.affinity = set(map(int, args.cpu.split(",")))
+    except ValueError:
+        cli.error("expected CPU numbers separated by commas")
+    if not args.affinity <= os.sched_getaffinity(0):
         cli.error("CPU outside this process's affinity mask")
-    os.environ.update(RECS_THREADS="1", RAYON_NUM_THREADS="1", HARNESS_ACTIVE="1", RECS_JSON_BACKEND="XS")
+    if len(args.affinity) > 1 and set(cases) - set(COMMANDS):
+        cli.error("the parser and reference cases require one CPU")
+    args.cpu = ",".join(map(str, sorted(args.affinity)))
+    threads = str(len(args.affinity))
+    os.environ.update(RECS_THREADS=threads, RAYON_NUM_THREADS=threads,
+                      HARNESS_ACTIVE="1", RECS_JSON_BACKEND="XS")
     for name in ("RECS_JOBS_GRAIN", "RECS_JOBS_FORCE", "RECS_TRACE_JOBS"):
         os.environ.pop(name, None)
     for key in ("RECS_PIPE_HANDOFF", "RECS_CHAIN_HANDOFF"):
