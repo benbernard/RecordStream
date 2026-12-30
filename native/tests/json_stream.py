@@ -182,8 +182,10 @@ def main():
             data = churn + b'{"team":"a","value":2,"last":' + tail + b"}\n"
             for cmd in (COMMANDS[0], COMMANDS[7], COMMANDS[8], GROUP):
                 output, err, status = compare(cmd, data, backend)
-                if tail.startswith(b'[{"a"') and backend != "XS":
-                    assert status == 0, (backend, cmd, err)
+                if tail.startswith(b'[{"a"'):
+                    # A repeated key keeps its last value, and that is
+                    # reported. Perl with an XS JSON module refused it.
+                    assert status == 0 and b"more than once" in err, (backend, cmd, err)
                 else:
                     assert status != 0, (backend, cmd, err)
         # Switch between cached, compact and full records. A missing
@@ -234,11 +236,10 @@ def main():
         compare(["fromjsonarray"], b"[" + b",".join(irregular) + b"]\n", backend)
         for obj in [b'{"x":2,"x":3}', b'{"x":2,"\\u0078":3}', b'{"x":{"a":1,"a":2}}']:
             output, err, status = compare(COMMANDS[0], (obj + b"\n") * 10, backend)
-            if backend == "XS":
-                assert status == 255 and not output and b"duplicate record key" in err
-            else:
-                assert status == 0 and err == b"recs-backend=rust\n"
-                assert list(map(json.loads, output.splitlines())) == [json.loads(obj)] * 10
+            # The last value is kept, and that is reported once. Perl
+            # with an XS JSON module refused the record.
+            assert status == 0 and err.count(b"more than once") == 1, (backend, err)
+            assert list(map(json.loads, output.splitlines())) == [json.loads(obj)] * 10
         for trial, (invalid, data) in enumerate(failures(rng, args.mutations)):
             # A late failure must preserve the entire valid output prefix,
             # the diagnostic text, and the correct nonzero exit status.

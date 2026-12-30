@@ -10,12 +10,13 @@ pub struct Inputs {
     lookup: Option<String>,
     // Program source and database files are not JSON records.
     additional: Vec<String>,
-    remote: bool,
+    // The command reads its own input, a URL or an archive, not the stream.
+    own_input: bool,
 }
 
 impl Inputs {
     pub fn reads_stream(&self) -> bool {
-        (!self.remote && self.sources.is_empty()) || self.sources.iter().any(|s| s == "-")
+        (!self.own_input && self.sources.is_empty()) || self.sources.iter().any(|s| s == "-")
     }
 
     pub fn records(&self) -> impl Iterator<Item = &String> {
@@ -126,6 +127,24 @@ pub fn file_operands(cfg: &V) -> io::Result<Inputs> {
         "expandjson" | "parsedate" | "fromxls" => {
             inputs.sources = crate::extensions::input_files(op, &words[1..])?;
         }
+        // The observations are a second input beside the stream, as a
+        // join table is. asofjoin takes exactly one such file, last.
+        "asofjoin" => {
+            let file = words[1..]
+                .last()
+                .filter(|s| !s.starts_with('-'))
+                .ok_or_else(bad_args)?;
+            inputs.lookup = Some(file.clone());
+        }
+        // An archive replaces the stream and is not a file of records.
+        "fromarchive" => {
+            let file = words[1..]
+                .last()
+                .filter(|s| !s.starts_with('-'))
+                .ok_or_else(bad_args)?;
+            inputs.additional.push(file.clone());
+            inputs.own_input = true;
+        }
         "tochart" => inputs.sources = crate::chart::input_files(&words[1..])?,
         "tognuplot" | "togdgraph" => {
             inputs.sources = crate::graph::Graph::parse(op, &words[1..])
@@ -140,7 +159,7 @@ pub fn file_operands(cfg: &V) -> io::Result<Inputs> {
                 if let Some(path) = source.strip_prefix("file:") {
                     inputs.sources.push(path.to_owned());
                 } else if source.starts_with("http://") || source.starts_with("https://") {
-                    inputs.remote = true;
+                    inputs.own_input = true;
                 } else {
                     return Err(invalid("Use file:PATH or a URL for an XML source"));
                 }
@@ -218,6 +237,8 @@ mod tests {
             ("substream --begin 'r.get(1)' data", false, vec!["data"]),
             ("substream -b s -e e - data", true, vec!["data"]),
             ("parsedate -E -k date -o field - a", true, vec!["a"]),
+            ("asofjoin --time t -f p obs", true, vec!["obs"]),
+            ("fromarchive logs.zip", false, vec!["logs.zip"]),
         ] {
             let files = file_operands(&parse_stage(line).unwrap()).unwrap();
             assert_eq!(files.reads_stream(), stream, "{line}");
@@ -255,6 +276,8 @@ mod tests {
             ),
             ("todb --sqlite db table", vec![]),
             ("explorer --match-json file '1'", vec![]),
+            ("asofjoin --time t --by h --field p obs", vec!["obs"]),
+            ("fromarchive --match '*.jsonl' logs.zip", vec!["logs.zip"]),
             ("!join a b file", vec![]),
         ] {
             let inputs = file_operands(&parse_stage(line).unwrap()).unwrap();

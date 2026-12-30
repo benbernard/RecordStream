@@ -54,6 +54,100 @@ show what each program produced.
   few complete pairs for `corr` or `linreg` gets null. `delta` gives null only
   when a value is missing: from 0 to 5 it is 5, where Perl tested truth
   and printed null. `ct` still counts every record.
+* **Reading a record.** Reading never changes a record; only an
+  assignment does. `{{x}}` on a record without `x` is undefined and adds
+  nothing, in a snippet, a key, a join or a sort. Perl added `"x":null`,
+  and a nested read such as `{{a/b}}` created `a`. `has_key_spec` says
+  whether the field is there and creates nothing. `frommultire` flushes
+  the record it has as it is: Perl looked for the field of the matching
+  line first, and so flushed `{"x":null}`. A quoted number read
+  as a number stays quoted, and a number read as text stays a number, in
+  native expressions and in Perl snippets alike. A Perl older than 5.36
+  cannot say how a value was made: there the type a field arrived with
+  holds while its value does, and a value the snippet stored and then
+  read both ways is what Perl's JSON module writes for it, mostly a
+  string; a record the
+  snippet copied, as in `$r = {%$r}`, is one it stored. A snippet that
+  uses a missing field as a container, `@{ {{x}} }`, creates it, which
+  is Perl's own doing. An aggregator that
+  picks one of the values (`first`, `last`, `min`, `max`, `perc`,
+  `percmap`, `array`, `uarray`) hands it back with its type and spelling:
+  with an XS JSON module Perl made the largest of `"99.295"` and `3` a
+  number. Assigning still creates what it needs: `{{a/b}} = 1` makes `a`.
+* **Number spelling.** A number that no command changed is printed as
+  the input wrote it: `1.50`, `1E3`, `-0`, `0.1234567890123456789` and a
+  30-digit integer all come out as they went in, also when a snippet read
+  them. Perl printed `1.5`, `1000`, `0` and `0.123456789012346`, and
+  made the long integer a string or an approximation, by which JSON
+  module it had. A cell of `tocsv`, `totable`, `tohtml` or `toptable`
+  and a column of `todb` show the same spelling: Perl wrote
+  `1700000000.123456` to CSV as `1700000000.12346`. A number a command
+  computes is printed as Perl prints it, with 15 digits, and so is the
+  value of an expression, as in `eval '{{ts}}'`. A Perl snippet works
+  with Perl's own numbers, so a number it stores is a computed one, also
+  where it copies a field, moves the elements of an array (`shift`,
+  `sort`) or rounds a number to the same 15 digits; storing the very
+  same number back in its place leaves the spelling. A copy of `1e400`
+  is what Perl's JSON module makes of infinity: `1e999` or null, and
+  with Cpanel::JSON::XS a copy of an integer of 19 digits that the
+  snippet also read as a float has 15 of them. Inside
+  a Perl snippet an integer beyond 64 bits is a string of its digits.
+  See [what it costs](#cost-of-keeping-spelling).
+* **Number keys.** Numbers that are equal are one group in `collate`,
+  one join key and one sort position however they are written, and the
+  group shows the spelling it met first: `3000000000000000` and `3e15`
+  are one group, and so are `1e20` and `100000000000000000000`. Whole
+  numbers that differ are two, also beyond 15 digits:
+  `1.712345678111220992e18` and `1.712345678111223040e18` are counted
+  apart. A float is the number its double holds, as it is in
+  arithmetic: the double of `1e23` is not 10 to the 23rd, so `1e23` and
+  `100000000000000000000000` are two groups. Perl grouped by the text of each value, so with an XS
+  JSON module the integer and the float were two groups, and whole
+  floats that agree in their first 15 digits were one. A number with a
+  fraction still groups by its first 15 digits, as Perl's does: `0.1 + 0.2`
+  and `0.3` are one group.
+* **Repeated keys.** In `{"a":1,"a":3}` the last value is kept, as in
+  Perl, and the first such record is reported once on standard error:
+  `recs: a record has the key "a" more than once`. Perl says nothing.
+  The report is the same at every `-j`. Only a run that stops at an
+  error may or may not have read as far as that record.
+* **Exit status.** A command that could not read one of its inputs ends
+  with status 1 after it has processed the others. This covers a
+  missing file, a directory, an address that `fromxml` or
+  `fromatomfeed` could not fetch, and an option the command does not have,
+  such as `sort --revrse -k a file`: Perl takes the word for a file name,
+  says `Can't open --revrse` and ends with 0. Native says the same, adds
+  that an option must be one the command has, and ends with 1.
+* **Field names.** `{{n}}` names the field `n` when the record has it,
+  whatever its value. Where `n` was null Perl went on to search for
+  another field starting with `n`, so `{{n}} = 1` on
+  `{"n":null,"name":"John"}` overwrote `name`.
+* **Tables.** `tocsv`, `totable`, `tohtml`, `toprettyprint` and
+  `toptable` take a column they chose from the records by its name: a
+  field named `a/b` or `@x` is shown under its own heading. Perl read
+  the name as a key spec, looked for `b` inside `a` and left the cell
+  empty. A key written by the user, `-k a/b`, is a key spec as
+  everywhere else, and is the field named `a/b` only where the record
+  has nothing at that path. An array or a hash in a cell is written as
+  JSON; Perl printed `HASH(0x55d0c8a3)`, and `toptable --records` puts
+  the value itself in its records. `totable` shows a field named `#0`,
+  which Perl refused as an index. `totable -k a/b` no longer shares the
+  lookup of a field named `a-b`. `tohtml` shows a `0`: Perl printed
+  `value || ''` and left the cell empty. `todb` stores an array or a
+  hash as JSON as well.
+* **`grep` context.** `-A`, `-B` and `-C` print each record once, in
+  input order. Perl printed a record again for every match whose context
+  reached it.
+* **`flatten`.** An empty array or hash stays as it is, and a field that
+  is not there is left out. A flattened name that the record already has
+  is an error naming the field: Perl overwrote that field and dropped
+  the empty value. Another `--separator` avoids the clash.
+* **Database options.** `todb` and `fromdb` read their options wherever
+  they stand before the first input, as the examples in their help write
+  them: `todb --dbfile F --table T --drop` writes to `T` and drops it
+  first. Perl stopped reading at `--dbfile` or `--type`, took the rest
+  for input files and wrote to the table `recs`. An unknown option is an
+  error that names it.
 * **Group keys.** In `collate`, `multiplex` and `topn` a key written out
   in full, such as `-k n/x`, groups every record, with an empty value
   where the field is missing. Perl takes the key list from the first
@@ -65,24 +159,41 @@ show what each program produced.
   padding, as blanks before an opening quote are: `1,"2" ` reads as `2`.
   Text::CSV_XS kept the quote in the value. `--quote ''` turns quoting
   off, so a quote character is ordinary text.
-* **Chain.** A stage that cannot be run, because its command is missing
-  or may not be executed, ends the chain with status 1. Perl prints
-  `Can't exec` and passes the records on unfiltered with status 0. `substream` ends once:
-  in Perl a stage inside a chain cannot stop its input, so with no
-  `--begin` it passes every record after the end. `flatten` opens a record
-  made by `collate -a firstrec`, which Perl sees as an object and not as
-  a hash. The value of a stage's last option is never an input file.
+* **Chain.** `recs chain A | B | C` prints what the same commands print
+  when a shell pipe joins them. Each stage has its own snippet
+  interpreter, its own guesses for a short field name, and its own
+  `$filename` and `$line`: a stage after the first reads the stage
+  before it, so its file name is `-`. A stage that names input files
+  reads them, and a file it cannot open is an error, as in a pipe. Perl
+  ran the stages in one interpreter on shared records. A later stage's
+  edit showed up in the records an earlier `annotate` or `collate` had
+  kept, a short name such as `{{by}}` resolved in one stage chose the
+  field for every other stage, a variable set in one snippet was visible
+  in the next, and file names after a later stage were dropped without
+  a word. The chain ends at the first stage that fails, with the status
+  that command has alone: a wrong aggregator in a later `collate` ends
+  with 255 and its own message, where Perl printed the usage of `chain`
+  and ended with 1. A number a stage computes reaches the next stage as
+  it would be printed, to 15 digits, so a chain and its pipe agree to
+  the last digit. A stage that cannot be run, because its command is
+  missing or may not be executed, ends the chain with status 1. Perl
+  prints `Can't exec` and passes the records on unfiltered with status
+  0. `substream` ends once: in Perl a stage inside a chain cannot stop
+  its input, so with no `--begin` it passes every record after the end.
+  The value of a stage's last option is never an input file.
 * **Joins.** `join --accumulate-right` without `--left` prints the
   database records that matched, with the input records accumulated onto
   them. Perl prints nothing.
 * **Options.** `multiplex` takes the `--` its usage shows before the
   child command. `recs -V` and `recs -v` print the version. A help option
   is recognized anywhere among the options. `toptable --sort FIELD=nat`
-  sorts numerically, an unknown sort type is an error, and a true or
-  false value labels its row or column `1` or `0` (`true` or `false`
-  with `--ts`).
+  sorts numerically, `--sort a/b` sorts by the nested field where Perl
+  left the rows as they came, an unknown sort type is an error, and a
+  true or false value labels its row or column `1` or `0` (`true` or
+  `false` with `--ts`).
 * **Unreadable files.** A file that cannot be opened is reported and the
-  remaining files are read, as for a missing file. `tochart`,
+  remaining files are read, as for a missing file, and the command then
+  ends with status 1: see Exit status above. `tochart`,
   `expandjson` and `parsedate` stop at a malformed line with status 1.
   `fromtcpdump` names the file it cannot read and says whether it is
   missing, a pcapng capture, not Ethernet or not a capture. A snippet
@@ -133,6 +244,52 @@ show what each program produced.
   `push_output` in a pre-snippet pass through subsequent stages, as do
   ordinary input records. Perl can cache an early output destination and
   bypass the remaining transformations or a join.
+
+## Cost of keeping spelling
+
+Keeping a number as written costs one pass over its digits when a record
+is read, and a copy of the token for a number that would be printed
+otherwise (`1.50`, `1E3`). A decimal of up to 15 digits such as `12.5`
+needs no copy. Printing got cheaper in the same change, because a kept
+token is written back as it is and other floats are printed from their
+shortest digits.
+
+CPU seconds (user plus system, one thread, best of three) on 400,000
+records of eight fields, before and after, on four inputs: integers
+only, plain decimals, a mix with `1.5e-01` and `3.0`, and every number
+written with an exponent. Before is the build with the faster JSON
+reader, without this change.
+
+| Command | Integers | Plain decimals | Mixed | Exponents |
+| --- | --- | --- | --- | --- |
+| `grep '{{a}} > 500'` | 0.13 → 0.14 | 0.16 → 0.14 | 0.17 → 0.14 | 0.16 → 0.16 |
+| `sort -k a=n` | 0.26 → 0.25 | 0.40 → 0.35 | 0.39 → 0.34 | 0.40 → 0.36 |
+| `xform '{{t}} = {{a}} * {{b}}'` | 0.17 → 0.17 | 0.35 → 0.29 | 0.33 → 0.30 | 0.36 → 0.32 |
+| `tocsv -k id,a,b,c` | 0.05 → 0.06 | 0.21 → 0.07 | 0.23 → 0.06 | 0.23 → 0.06 |
+| `collate -k k -a sum,a -a max,b -a avg,c` | 0.59 → 0.62 | 0.63 → 0.69 | 0.63 → 0.72 | 0.66 → 0.84 |
+| `chain xform \| grep` | 0.58 → 0.61 | 0.60 → 0.71 | 0.60 → 0.71 | 0.63 → 0.77 |
+| `chain xform \| sort \| collate` | 2.94 → 2.90 | 3.13 → 3.24 | 3.12 → 3.24 | 3.19 → 3.42 |
+
+A command that prints records is as fast as before or faster, and
+`tocsv` three times as fast on decimals, since a cell is the token as it
+came. `collate` reads every number and prints few, so it pays for the
+tokens without the saving: 5% on integers, up to 27% where every number
+has an exponent. A chain now hands each stage what the stage before
+would print (see **Chain** above), which costs 5% to 22% for a stage
+after a computing one.
+
+Reading without changing costs more in a Perl snippet, where each reply
+is checked for a string that was read as a number, a field the
+record lacks is created only when it is assigned, and a number of more
+than 15 digits is checked for whether the snippet left it alone. For
+`xform 'my @p = split /,/, {{s}}; {{m}} = @p + {{a}}'` on 40,000 records
+that is 12% to 14% more CPU with JSON::PP alone (7.1 s to 8.0 s), and
+38% more where Cpanel::JSON::XS makes the rest of the exchange cheap
+(1.85 s to 2.55 s). Where three fields of each record have more than 15
+digits, long decimals or integers of 19 digits, it is 19% to 23%
+(7.7 s to 9.5 s) and 57% to 62% (1.9 s to 3.1 s). An expression that
+runs natively, such as `{{a}} > 500`, never starts Perl and pays none of
+it.
 
 The [review record](review.md) separates intentional behavior from open
 bugs. An unexpected type change, missing row or unsupported documented

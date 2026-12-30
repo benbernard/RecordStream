@@ -479,6 +479,16 @@ impl Factory {
         Ok(())
     }
 }
+/// Whether a stage hands its records to the next one with their private
+/// identities. Only the TypeScript chain does: there the stages share
+/// record objects. In the default mode a stage writes what it would
+/// write to a pipe, so a chain gives exactly what the same commands
+/// joined by pipes give. Perl 4.0.25 shared references between stages,
+/// which let a later stage change what an earlier one had kept.
+fn connected() -> bool {
+    crate::groups::TYPESCRIPT.get().copied().unwrap_or_default()
+}
+
 fn feed(stages: &mut [Stage], line: &[u8], out: &mut impl Write, typed: bool) -> io::Result<Flow> {
     feed_record(stages, line, out, typed, None)
 }
@@ -500,7 +510,7 @@ fn feed_record(
         return Ok(Flow::Next);
     };
     let mut buf = vec![];
-    let internal = !matches!(
+    let internal = connected() && !matches!(
         tail.first(),
         None | Some(Stage::Program(..) | Stage::Sink(_, _, false))
     );
@@ -537,6 +547,9 @@ fn feed_record(
     if tail.is_empty() {
         out.write_all(&buf)?;
     } else {
+        // The next stage reads this one, not a named file: its errors end
+        // with the status the command gives on standard input.
+        let _piped = (!connected()).then(|| crate::json::named_input(false));
         for next in buf.split_inclusive(|b| *b == 10) {
             feed_record(
                 tail,
@@ -631,9 +644,9 @@ impl<W: Write> Write for ChainInput<'_, W> {
 }
 
 pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32> {
-    // Register static key paths while constructing every stage. Flatten
-    // can bind a colliding hyphenated name before the first later read.
-    crate::expr::in_chain(ts, || plan_chain(args, out, ts))
+    // Each stage binds its own keys, as the same commands joined by
+    // pipes do. Perl 4.0.25 shared one key cache between the stages.
+    plan_chain(args, out, ts)
 }
 
 /// Whether exec could find this program: a path that exists, or a name
@@ -708,6 +721,38 @@ fn plan_chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32
         eprintln!("First chained command must be standard recs command not shell command!");
         crate::help::show(&["chain".into(), "--help".into()])?;
         return Ok(1);
+    }
+    // A stage that names its own input reads it, as the same command does
+    // at the end of a pipe: nothing reaches it from the stages before it.
+    // Perl 4.0.25 dropped the names without a word, so an option written
+    // after the expression (`recs-grep EXPR -C 1`) or mistyped had no
+    // effect and the chain still ended with status 0.
+    let mut args = args;
+    if !ts && !dry && !show {
+        let is_recs = |stage: &[String]| {
+            stage
+                .first()
+                .and_then(|name| name.strip_prefix("recs-"))
+                .is_some_and(known)
+        };
+        let names_input = |stage: &[String]| {
+            normal(stage).is_some_and(|cmd| {
+                let mut options = cmd.clone();
+                crate::arguments::discard_stage_files(&mut options);
+                let files = &cmd[options.len().min(cmd.len())..];
+                !files.is_empty() && !files.iter().any(|name| name == "-")
+            })
+        };
+        let (mut start, mut restart, mut connected) = (0, 0, false);
+        for stage in args.split(|word| word == "|") {
+            let recs = is_recs(stage);
+            if connected && recs && names_input(stage) {
+                restart = start;
+            }
+            connected = recs;
+            start += stage.len() + 1;
+        }
+        args = &args[restart..];
     }
     let mut stages = vec![];
     let mut delayed = Vec::new();
@@ -825,14 +870,16 @@ fn plan_chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32
             continue;
         }
         let mut cmd = normal(stage).ok_or_else(invalid)?;
+        if !ts && i > 0 && !matches!(stages.last(), Some(Stage::Program(..))) {
+            // A later stage reads the stage before it, as a command in a
+            // pipe reads standard input: that is its $filename.
+            current = Rc::new(RefCell::new("-".to_owned()));
+        }
         if !ts && matches!(cmd[0].as_str(), "decollate" | "collate") {
             if let Some(code) = crate::arguments::registry_error(&cmd[0], &cmd[1..])? {
-                // Chain catches an unknown aggregator during construction.
-                // Arity errors already printed the specific entry's help.
-                if code == 255 {
-                    crate::help::show(&["chain".into(), "--help".into()])?;
-                    return Ok(1);
-                }
+                // An unknown aggregator ends the chain as it ends the
+                // command alone. Perl 4.0.25 printed chain's own usage
+                // to standard output and ended with status 1.
                 return Ok(code);
             }
         }
@@ -866,17 +913,8 @@ fn plan_chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32
                 return Ok(code);
             }
         }
-        if ts
-            && !name.starts_with("recs-")
-            && matches!(
-                name.as_str(),
-                "xform" | "eval" | "annotate" | "grep" | "assert" | "substream" | "join"
-            )
-            && !stage
-                .iter()
-                .any(|s| s == "--lang" || s == "-l" || s.starts_with("--lang="))
-        {
-            cmd.splice(1..1, ["--lang".to_string(), "js".to_string()]);
+        if ts && !name.starts_with("recs-") {
+            crate::javascript_default(&mut cmd);
         }
         // Each shell command ends a connected segment. The first recs
         // command after it can have its own ARGV, replacing the pipe
@@ -970,7 +1008,10 @@ fn plan_chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32
         }
         let substream = Rc::new(std::cell::Cell::new(false));
         let parse = |cmd: &[String]| {
-            ChainPerl::within((!ts).then(|| perl.clone()), || {
+            // Each stage has its own interpreter, as each command of a
+            // pipe has: a stage sees no variable another stage set.
+            let _ = &perl;
+            ChainPerl::within(None, || {
                 if !ts && cmd[0] == "substream" {
                     Ok(
                         ordered::substream_stage(&cmd[1..], current.clone(), substream.clone())
@@ -1339,7 +1380,10 @@ fn run_chain(
                     )?
                 } else {
                     match File::open(&name) {
-                        Ok(f) if f.metadata().is_ok_and(|m| m.is_dir()) => continue,
+                        Ok(f) if f.metadata().is_ok_and(|m| m.is_dir()) => {
+                            crate::files::cannot_open(&name, "Is a directory");
+                            continue;
+                        }
                         Ok(f) => {
                             let _file = crate::json::named_input(true);
                             pump(&mut stages, f, out, false, Some((&source, &name)), None)?
@@ -1350,7 +1394,7 @@ fn run_chain(
                             return Ok(2);
                         }
                         Err(e) => {
-                            eprintln!("Can't open {name}: {e}");
+                            crate::files::cannot_open(&name, e);
                             continue;
                         }
                     }
@@ -1411,7 +1455,7 @@ fn finish_chain(
             crate::expr::reset_chain_keys();
         }
         parent &= typed;
-        let internal = !matches!(
+        let internal = connected() && !matches!(
             stages.first(),
             None | Some(Stage::Program(..) | Stage::Sink(_, _, false))
         );
@@ -1446,10 +1490,13 @@ fn finish_chain(
                     pump(stages, &mut spool, out, false, source, None)?
                 } else {
                     match File::open(&name) {
-                        Ok(file) if file.metadata().is_ok_and(|m| m.is_dir()) => continue,
+                        Ok(file) if file.metadata().is_ok_and(|m| m.is_dir()) => {
+                            crate::files::cannot_open(&name, "Is a directory");
+                            continue;
+                        }
                         Ok(file) => pump(stages, file, out, false, source, None)?,
                         Err(e) => {
-                            eprintln!("Can't open {name}: {e}");
+                            crate::files::cannot_open(&name, e);
                             continue;
                         }
                     }

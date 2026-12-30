@@ -70,7 +70,7 @@ fn convert(text: &str, kind: &str) -> Option<Value> {
                 }
                 Value::from(n as i64)
             } else {
-                Value::Literal(Box::new((Number::Float(n), text.to_owned())))
+                Value::Literal(Box::new((Number::Float(n), text.to_owned(), None)))
             }
         }
         _ => return None,

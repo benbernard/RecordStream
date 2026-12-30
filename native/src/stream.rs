@@ -1,6 +1,6 @@
 use crate::expr::{key, scalar, truth, Expr, Row};
 use crate::parallel::{self, Verdict};
-use crate::value::Value;
+use crate::value::{Number, Value};
 use std::{
     collections::HashMap,
     fs::File,
@@ -221,15 +221,8 @@ fn action(cmd: &str, args: &[String], fast: bool) -> Option<Action> {
             }
             let f = File::open(file).ok()?;
             for line in BufReader::new(f).split(b'\n') {
-                let mut row = decode(&line.ok()?, false)?;
-                // Like the ordered join, Perl takes a reference to both
-                // keys before merging, so absent keys become explicit nulls.
-                if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default()
-                    && !row.contains_key(right)
-                {
-                    row.insert(right.clone(), Value::Null);
-                }
-                db.entry(scalar(row.get(right).unwrap_or(&Value::Null))?)
+                let row = decode(&line.ok()?, false)?;
+                db.entry(row.get(right).unwrap_or(&Value::Null).key_text())
                     .or_default()
                     .push(row);
             }
@@ -410,8 +403,54 @@ impl Plan {
             crate::json::operand_error(error);
         }
     }
+    /// In the default mode the stages of a chain are the commands of a
+    /// pipe: each reads what the one before it printed.
+    fn piped(&self) -> bool {
+        !self.fast && !self.typescript
+    }
+    /// The record as the next stage reads it from the stage that changed
+    /// it: numbers as they are printed, and no value shared by two fields.
+    ///
+    /// A native expression writes one field at most, and every other
+    /// value is as it was read or as an earlier stage left it. Testing
+    /// each of them for every record cost half as much again as the
+    /// two stages themselves.
+    fn reread(&self, row: &mut Row, written: Option<&str>) -> Option<()> {
+        fn settled(value: &Value) -> bool {
+            match value {
+                // Printed and read again these are what they were.
+                Value::Null | Value::Bool(_) | Value::String(_) => true,
+                Value::Number(Number::Int(i)) => *i != i64::MIN as i128,
+                Value::Number(Number::Float(x)) => crate::value::prints_plain(*x),
+                Value::Literal(pair) => pair.2.is_some(),
+                Value::Array(list) => list.iter().all(settled),
+                Value::Object(map) => map.values().all(settled),
+                _ => false,
+            }
+        }
+        let only = written
+            .filter(|key| !key.contains(['\\', '@', '#']))
+            .map(|key| key.split('/').next().unwrap_or(key))
+            .filter(|key| row.contains_key(*key));
+        let mut line = Vec::new();
+        for (name, value) in row.iter_mut() {
+            if only.is_some_and(|key| key != name) || settled(value) {
+                continue;
+            }
+            // A computed number, or a value only a chain holds.
+            line.clear();
+            line.extend_from_slice(b"{\"v\":");
+            value.write(&mut line).ok()?;
+            line.push(b'}');
+            *value = decode(&line, false)?.remove("v")?;
+        }
+        Some(())
+    }
     fn run_expr(&self, expr: &Expr, row: &mut Row) -> Option<Value> {
         if self.actions.len() == 1 {
+            return expr.run(row);
+        }
+        if self.piped() {
             return expr.run(row);
         }
         let value = crate::value::intermediate(true, || expr.run(row))?;
@@ -499,15 +538,22 @@ impl Plan {
         } else {
             decode(line, self.fast)?
         };
-        for step in &self.actions {
+        let last = self.actions.len() - 1;
+        for (index, step) in self.actions.iter().enumerate() {
             match step {
                 Action::Grep(e, invert) => {
                     if truth(&self.run_expr(e, &mut row)?) == *invert {
                         return Some(());
                     }
+                    if index < last && e.dest().is_some() && self.piped() {
+                        self.reread(&mut row, e.dest())?;
+                    }
                 }
                 Action::Xform(e) => {
                     self.run_expr(e, &mut row)?;
+                    if index < last && self.piped() {
+                        self.reread(&mut row, e.dest())?;
+                    }
                 }
                 Action::Eval(e) => {
                     out.extend_from_slice(scalar(&e.run(&mut row)?)?.as_bytes());
@@ -522,7 +568,7 @@ impl Plan {
                         }
                         crate::delimited::csv_field(
                             out,
-                            &scalar(row.get(k).unwrap_or(&Value::Null))?,
+                            &crate::expr::shown(row.get(k).unwrap_or(&Value::Null))?,
                             char::from(*sep),
                         );
                     }
@@ -530,10 +576,7 @@ impl Plan {
                     return Some(());
                 }
                 Action::Join(key, db) => {
-                    if let Some(matches) = db.get(&scalar(row.get(key).unwrap_or(&Value::Null))?) {
-                        if !self.typescript && !row.contains_key(key) {
-                            row.insert(key.clone(), Value::Null);
-                        }
+                    if let Some(matches) = db.get(&row.get(key).unwrap_or(&Value::Null).key_text()) {
                         for r in matches {
                             let mut merged = row.clone();
                             merged.extend(r.clone());

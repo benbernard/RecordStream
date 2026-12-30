@@ -40,14 +40,13 @@ recs fromdb --table orders --type pg --user analyst --db warehouse --host localh
 recs fromdb --sql 'SELECT * FROM orders' --type mysql --user analyst --dbname warehouse --host localhost
 ```
 
-Place operation options before the connection options. Perl treats arguments
-following `todb --dbfile FILE` as input filenames. Put `fromdb --sql` or
-`--table` before `--type` and `--dbfile` too. The default CLI rejects a
-query supplied only after those connection options, before opening a
-database. A late `--table` or
-`--drop` therefore produces a file warning and leaves the table alone when
-there are no readable input files. The `--ts` dialect and the SQLite
-shorthand accept the table option after the database path.
+An option is read wherever it stands before the first input file, so
+`recs todb --dbfile events.sqlite --table events --drop` writes to `events`
+and drops it first, and `recs fromdb --dbfile events.sqlite --sql QUERY`
+runs the query. Perl 4.0.25 stopped reading at the first connection option:
+it took the words after `todb --dbfile FILE` for input files and wrote to
+the table `recs`, and `fromdb` said it had no table or query. An option
+the command does not have is an error that names it.
 
 With the Perl syntax the default SQLite file is `testDb`. Insertions infer
 the first record's keys, create an auto-increment id and default untyped

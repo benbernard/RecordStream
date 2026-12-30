@@ -53,14 +53,15 @@ def exercise(engine, kind, directory):
                             env=dict(os.environ, RECS_RUNTIME=str(Path.cwd())))
     assert result.returncode == 0 and json.loads(result.stdout) == {"v": 1}, result
     if prefix:
-        # Archive members bypass the generic file reader. A downstream
-        # buffered operation sees NONE, while the archive knows its own path.
+        # The archive knows its own path. The stage after it reads the
+        # stage before, as a command in a pipe reads standard input: its
+        # file name is "-". In Perl's chain it had none.
         command = [*engine, "chain", "recs-fromarchive", "--fk", "archive", path, "|",
                    "recs-sort", "--fk", "source", "-k", "v"]
         result = subprocess.run(command, input=b"", capture_output=True, timeout=60,
                                 env=dict(os.environ, RECS_RUNTIME=str(Path.cwd())))
         assert result.returncode == 0 and json.loads(result.stdout) == {
-            "v": 1, "archive": str(path), "source": "NONE"}, result
+            "v": 1, "archive": str(path), "source": "NONE" if engine[0] == "perl" else "-"}, result
     child = ["recs-fromarchive"] if prefix else ["--", "fromarchive"]
     for args in [["fromarchive", path, "--name-key", "f"],
                  ["multiplex", "-k", "q", *child, path],

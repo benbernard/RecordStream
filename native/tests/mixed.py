@@ -6,13 +6,16 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import shutil
 import statistics
 import subprocess as sp
 import sys
 import tempfile
+import types
 
 from arithmetic import restore_strings
+import rules
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'bench'))
 from run import BINS, CASES, FORMATS, SIZES, command, generate
@@ -63,7 +66,45 @@ def main():
                 by_id = {r["id"]: r for r in map(json.loads, blob.splitlines())}
                 rows = [by_id[json.loads(line)["id"]] for line in p[0].splitlines()]
                 expected = restore_strings(rows, p[0], "value")
-            output_ok = expected == n[0]
+            if name == "xform {{copy}} = {{missing}}":
+                # Reading a field the record lacks does not add it.
+                expected = re.sub(rb',"missing":null|"missing":null,', b"", expected)
+            # A number no command changed is printed as the input wrote it,
+            # where Perl prints its own 15 digits: compare those by value.
+            case = types.SimpleNamespace(
+                data=blob if isinstance(blob, bytes) else blob.encode(), args=[])
+            output_ok = expected == n[0] or (
+                rules.numbers_as_values(expected) == rules.numbers_as_values(n[0])
+                and rules.spelled_as_input(case, expected, n[0]))
+            if name == "collate" and not output_ok:
+                # max hands back the value its record has, quoted or not and
+                # as written. Perl with an XS JSON module makes it a number.
+                rows = list(map(json.loads, blob.splitlines()))
+                theirs = list(map(json.loads, expected.splitlines()))
+                mine = list(map(json.loads, n[0].splitlines()))
+                output_ok = len(theirs) == len(mine)
+                for perl_row, row in zip(theirs, mine):
+                    largest = max((r["value"] for r in rows if r["team"] == row["team"]), key=float)
+                    output_ok &= (type(row["max_value"]) is type(largest)
+                                  and row["max_value"] == largest
+                                  and math.isclose(float(perl_row.pop("max_value")),
+                                                   float(row.pop("max_value")), rel_tol=1e-14)
+                                  and perl_row == row)
+            if name == "pipe" and not output_ok:
+                # The second command computes from what the first printed.
+                # Perl's first command rounded every number to 15 digits,
+                # so its sums differ from the exact ones in the last digit.
+                def close(a, b):
+                    if isinstance(a, dict) and isinstance(b, dict):
+                        return list(a) == list(b) and all(close(a[k], b[k]) for k in a)
+                    if isinstance(a, list) and isinstance(b, list):
+                        return len(a) == len(b) and all(map(close, a, b))
+                    if isinstance(a, float) and isinstance(b, float):
+                        return math.isclose(a, b, rel_tol=1e-13)
+                    return type(a) is type(b) and a == b
+                theirs, mine = expected.splitlines(), n[0].splitlines()
+                output_ok = len(theirs) == len(mine) and all(
+                    close(json.loads(a), json.loads(b)) for a, b in zip(theirs, mine))
             if name == "collate -a var,value":
                 values = [Fraction(str(r["value"])) for r in map(json.loads, blob.splitlines())]
                 actual = json.loads(n[0])

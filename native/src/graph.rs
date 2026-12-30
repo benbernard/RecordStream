@@ -202,7 +202,7 @@ impl Graph {
                     match std::fs::File::open(&path) {
                         Ok(file) => Box::new(BufReader::new(file)),
                         Err(error) => {
-                            eprintln!("Can't open {path}: {error}");
+                            crate::files::cannot_open(&path, error);
                             return None;
                         }
                     }

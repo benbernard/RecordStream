@@ -2,6 +2,7 @@
 package main;
 use JSON::PP;
 use Scalar::Util qw(reftype);
+use B ();
 use utf8;
 no strict;
 no warnings;
@@ -185,6 +186,14 @@ $|=1;
             return '""' unless $v;
             return $ENV{RECS_JSON_BACKEND} eq 'XS37' ? '1' : '"1"';
         }
+        if ($ENV{RECS_JSON_BACKEND} eq 'XS37' && defined($v) && !ref($v)) {
+            # Cpanel::JSON::XS prints a float without a fraction as 4.0.
+            my $flags=B::svref_2object(\$v)->FLAGS;
+            if (($flags & B::SVf_NOK()) && !($flags & (B::SVf_POK() | B::SVf_IOK()))) {
+                my $token=$self->SUPER::value_to_json($_[1]);
+                return $token =~ /^-?[0-9]+$/ ? "$token.0" : $token;
+            }
+        }
         return $self->SUPER::value_to_json($v);
     }
 }
@@ -323,9 +332,10 @@ my $init=$codec->decode(read_request());
                 # An integral NV still has a floating representation. The
                 # receiving stage distinguishes it from an integer token.
                 $token.='.0' if $token =~ /^-?[0-9]+$/;
-                # A computed wide NV must not enter the CLI's exact
-                # decimal-literal recovery path on the receiving end.
-                $token.="\t" if abs($v) >= 9007199254740992;
+                # A computed NV is not a token of the input. The receiving
+                # end neither recovers decimal digits from it nor keeps
+                # its spelling.
+                $token.="\t" unless $token =~ /^-?(?:Inf|NaN)$/i;
                 return $token;
             }
         }
@@ -426,6 +436,157 @@ sub record_writes {
     return $node;
 }
 my %bound;
+# A field the record does not have. Reading it gives undef and leaves the
+# record as it is. Assigning to it, or using it as an array or a hash,
+# creates it. Perl 4.0.25 created the field, and any missing parent, as
+# soon as {{field}} was read.
+{
+    package RecsAbsent;
+    # The record, the names that lead to the field, and the field once
+    # an assignment has made it.
+    sub TIESCALAR { bless [@_[1,2]],$_[0] }
+    sub FETCH { $_[0][2] ? ${$_[0][2]} : undef }
+    sub STORE {
+        my ($self,$value)=@_;
+        if (!$self->[2]) {
+            my $slot=\$self->[0];
+            $slot=ref($_) ? \($$slot->[$_->[0]]) : \($$slot->{$_}) for @{$self->[1]};
+            $self->[2]=$slot;
+        }
+        ${$self->[2]}=$value;
+    }
+}
+# A field keeps the type it has. A number that a snippet printed or
+# matched as text is still a number, and a numeric string that it compared
+# as a number is still a string: only an assignment changes the type.
+# Perl's JSON modules go by what a scalar was used as, so settle every
+# scalar that was used as both before a reply is written. Since Perl 5.36
+# a number that was read as text is still a number to them, and the one
+# scalar that changes is a string of digits that was read as a number.
+# That is found without looking at the scalar's flags, which costs more
+# than the rest of the reply. Before 5.36 the type is the one the scalar
+# arrived with while its value is the one it arrived with. A value the
+# snippet stored and then read both ways is a string there, as Perl
+# itself wrote it.
+my $created=defined(&builtin::created_as_number) && defined(&builtin::is_bool);
+# What a scalar was when its record arrived: the scalar itself, held
+# weakly, its value, and whether it was a number. An entry counts only
+# while its scalar is alive, so a scalar the snippet makes later at the
+# same address is not taken for it.
+my %noted;
+my $noted_limit=4096;
+sub arrived {
+    my ($value,$seen)=(@_,{});
+    my $type=reftype($value) // return;
+    return if $seen->{Scalar::Util::refaddr($value)}++;
+    for ($type eq 'HASH' ? values %$value : $type eq 'ARRAY' ? @$value : ()) {
+        if (ref) {
+            arrived($_,$seen);
+        } elsif (defined) {
+            my $flags=B::svref_2object(\$_)->FLAGS;
+            my $number=!($flags & B::SVp_POK()) ? 1
+                : !($flags & (B::SVp_IOK() | B::SVp_NOK())) ? 0
+                : next;
+            my $entry=$noted{Scalar::Util::refaddr(\$_)}=[\$_,$_,$number];
+            Scalar::Util::weaken($entry->[0]);
+        }
+    }
+}
+# Whether the encoder of the replies writes a number that was read as
+# text as a number still. JSON::PP does when it goes by its own test and
+# not by the scalar's flags, and so does Cpanel::JSON::XS 4.40.
+my $numbers_stay;
+sub settle {
+    no warnings;
+    my ($value,$seen)=@_;
+    $numbers_stay //= do {
+        my $number=7;
+        my $text="$number";
+        (eval { $codec->encode([$number]) } // '') eq '[7]' ? 1 : 0;
+    };
+    my $class=ref($value) or return;
+    return unless $class eq 'HASH' || $class eq 'ARRAY' || $class eq 'App::RecordStream::Record';
+    my $type=reftype($value);
+    return unless $type eq 'HASH' || $type eq 'ARRAY';
+    return if $seen && $seen->{Scalar::Util::refaddr($value)};
+    return if $type eq 'HASH' ? tied(%$value) : tied(@$value);
+    for ($type eq 'HASH' ? values %$value : @$value) {
+        if (ref) {
+            # Most records hold no other container, and need no list of
+            # the ones already visited.
+            $seen //= {};
+            $seen->{Scalar::Util::refaddr($value)}=1;
+            settle($_,$seen);
+            next;
+        }
+        next unless defined;
+        my $number;
+        if ($created) {
+            next if builtin::is_bool($_);
+            if ($number=builtin::created_as_number($_)) {
+                next if $numbers_stay;
+            } elsif (!utf8::is_utf8($_)) {
+                # Perl takes & for the numeric one only where an operand
+                # has been a number.
+                $_="$_" if length((my $none='') & $_);
+                next;
+            }
+        }
+        my $flags=B::svref_2object(\$_)->FLAGS;
+        next unless $flags & B::SVp_POK() && $flags & (B::SVp_IOK() | B::SVp_NOK());
+        if (!$created) {
+            # An assignment keeps the scalar and its address. The type
+            # it arrived with holds only while the value is the same.
+            # A changed value has the type Perl itself would write.
+            my $entry=$noted{Scalar::Util::refaddr(\$_)};
+            my $same=$entry && defined($entry->[0]) && $entry->[1] eq "$_";
+            $number=$same && $entry->[2];
+            # The result of a comparison has all three types, and is
+            # left to Perl. So has a quoted number after a division,
+            # which is still the string that arrived.
+            next if !$same && $flags & B::SVp_IOK() && $flags & B::SVp_NOK();
+        }
+        # An integer that was also read as a float is still the integer.
+        $_=!$number ? "$_" : $flags & B::SVf_IOK() ? $_+0 : unpack('F',pack('F',$_));
+    }
+}
+# The value at a path in a record, copied so that reading it leaves
+# the scalar in the record its type, or nothing where the path ends
+# early.
+sub leaf_at {
+    my ($node,$path)=@_;
+    for my $k (@$path) {
+        $node=UNIVERSAL::isa($node,'HASH') ? $node->{$k}
+            : UNIVERSAL::isa($node,'ARRAY') && $k =~ /^\d+$/ ? $node->[$k]
+            : return;
+    }
+    return $node;
+}
+# Which of the numbers that arrived a record no longer holds, by their
+# place in the list. The same double is the same number.
+sub changed_in {
+    my ($record,$paths,$exact)=@_;
+    no warnings;
+    my @changed;
+    my $hash=UNIVERSAL::isa($record,'HASH');
+    for my $i (0..$#$paths) {
+        my $was=$exact->[$i];
+        # Most are fields of the record itself.
+        my $path=$paths->[$i];
+        my $now=$hash && @$path == 1 ? $record->{$path->[0]} : leaf_at($record,$path);
+        # A string the snippet stored is a change also where it reads as
+        # the same number.
+        # Before Perl 5.36 its flags say so, and they are read first:
+        # the comparison makes a number of the string too.
+        push @changed,$i unless defined($was) && defined($now) && !ref($now)
+            && ($created ? builtin::created_as_number($now)
+                : B::svref_2object(\$now)->FLAGS & (B::SVp_IOK() | B::SVp_NOK()))
+            && $now == $was;
+    }
+    return \@changed;
+}
+# The places the host named last. They stay until it names others.
+my $exact_paths;
 sub slot {
     # Cached keys still dereference every parent on the current record.
     # A scalar is not the name of a Perl package variable.
@@ -437,23 +598,35 @@ sub slot {
         die "Cannot look for $path->[0] in scalar: undef\n";
     }
     my $prefix='';
+    # The names this lookup resolves to, and whether every one is there.
+    my (@names,$absent);
     for my $part (@$path) {
+        my $value=$absent ? undef : $$ref;
         if(ref($part)) {
             $prefix.="/#$part->[0]";
-            $ref=\($$ref->[$part->[0]]);
+            push @names,$part;
+            if ($absent) {
+            } elsif (defined $value && (reftype($value)||'') ne 'ARRAY') {
+                # Not an array: fail as the dereference always has.
+                $ref=\($$ref->[$part->[0]]);
+            } elsif (defined $value && $part->[0] < @$value) {
+                $ref=\($value->[$part->[0]]);
+            } else {
+                $absent=1;
+            }
         } else {
             my $key=$part;
             if (!$sdk && !$exact) {
                 $prefix.='/'.length($part).":$part";
                 if (!exists $bound{$prefix}) {
-                    my $value=$$ref;
                     if (defined $value && (reftype($value)||'') eq 'ARRAY') {
                         die "Cannot select non-numeric index: $part\n";
                     }
                     if (defined $value && (reftype($value)||'') ne 'HASH') {
                         die "Cannot look for $part in scalar\n";
                     }
-                    if (defined $value && !defined $value->{$part}) {
+                    # A field with this exact name is the match, null or not.
+                    if (defined $value && !exists $value->{$part}) {
                         my @names=reverse sort keys %$value;
                         my ($first)=grep { /^\Q$part\E/i } @names;
                         ($first)=grep { /$part/i } @names unless defined $first;
@@ -464,10 +637,25 @@ sub slot {
                 $key=$bound{$prefix};
             }
             $part=$key if $capture;
-            $ref=\($$ref->{$key});
+            push @names,$key;
+            if ($absent) {
+            } elsif (!defined $value) {
+                $absent=1;
+            } elsif (ref($value) eq 'HASH' || (reftype($value)||'') eq 'HASH') {
+                if (exists $value->{$key}) {
+                    $ref=\($value->{$key});
+                } else {
+                    $absent=1;
+                }
+            } else {
+                # Not a hash: fail as the dereference always has.
+                $ref=\($$ref->{$key});
+            }
         }
     }
-    return $ref;
+    return $ref unless $absent;
+    tie my $missing,'RecsAbsent',$node,\@names;
+    return \$missing;
 }
 # Default Perl code expands {{...}} into this call before compilation.
 # Evaluate qq{} in the user's lexical scope, then split the resulting
@@ -708,6 +896,16 @@ while(1){
         my $msg=read_request();
         last unless defined $msg;
         my $input=$codec->decode($msg);
+        if (!$created) {
+            # A record in a window of -A or -B, or one the snippet keeps,
+            # arrived with an earlier message. What was noted of it stays
+            # while it lives, and the rest is dropped now and then.
+            if (keys(%noted) > $noted_limit) {
+                delete @noted{grep { !defined $noted{$_}[0] } keys %noted};
+                $noted_limit=2*keys(%noted)+4096;
+            }
+            arrived($input);
+        }
         @queue=ref($input) eq 'ARRAY' ? @$input : ($input);
     }
     my $q=shift @queue;
@@ -977,6 +1175,19 @@ while(1){
             $retained{$id}=$q->{r};
         }
     }
+    # A reply writes a number with 15 digits. Where those do not give the
+    # number back, the host cannot tell one the snippet left alone from
+    # one it rounded. It names those numbers and is told which changed.
+    $exact_paths=$q->{exact_paths} if exists $q->{exact_paths};
+    my $exact;
+    if ($exact_paths && @$exact_paths) {
+        my $record=$q->{r};
+        my $hash=UNIVERSAL::isa($record,'HASH');
+        $exact=[map {
+            my $leaf=$hash && @$_ == 1 ? $record->{$_->[0]} : leaf_at($record,$_);
+            ref($leaf) ? undef : $leaf
+        } @$exact_paths];
+    }
     my $r=$sdk ? RecsSDK->new($q->{r}) : App::RecordStream::Record->new($q->{r});
     # Pre/post hooks have no current input record in the original CLI.
     $r=undef if !$sdk && $mode eq 'xform' && $q->{phase} ne 'code';
@@ -1129,6 +1340,28 @@ while(1){
         for my $field (qw(r value output input)) {
             my $v=$reply->{$field};
             RecsStageJSON::keep_nested($_) for ref($v) eq 'ARRAY' ? @$v : ($v);
+        }
+    }
+    for my $part (qw(r value output input changes history)) {
+        # Looked up one at a time: a slice in a loop would add the keys.
+        my $value=$reply->{$part};
+        settle($value) if ref $value;
+    }
+    if ($exact) {
+        # Most snippets leave them all alone, and then no place is named.
+        $reply->{checked}=1;
+        for my $part (qw(r value output)) {
+            my $value=$reply->{$part};
+            my $type=reftype($value) // next;
+            if ($type eq 'HASH') {
+                my $changed=changed_in($value,$exact_paths,$exact);
+                $reply->{changed}{$part}=$changed if @$changed;
+            } elsif ($type eq 'ARRAY') {
+                my @each=map {
+                    (reftype($_) // '') eq 'HASH' ? changed_in($_,$exact_paths,$exact) : []
+                } @$value;
+                $reply->{changed}{$part}=\@each if grep { @$_ } @each;
+            }
         }
     }
     send_result($reply);

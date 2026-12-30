@@ -59,7 +59,13 @@ pub enum Value {
     ExactKey(i128),
     // Only validated number tokens enter here. Their JSON spelling and their
     // arithmetic value live independently so even a nested copy round-trips.
-    Literal(Box<(Number, String)>),
+    /// A number with the token it is written as. The third part is the
+    /// token the input used, kept where printing the number would not
+    /// give it back, so that a value no command changes is printed as it
+    /// came in. With an empty second part the value is otherwise a plain
+    /// number, and with the same token twice it is an integer too long
+    /// for the machine, which Perl reads as a string of its digits.
+    Literal(Box<(Number, String, Option<Box<str>>)>),
     String(String),
     Array(Vec<Value>),
     Object(Row),
@@ -114,6 +120,30 @@ macro_rules! numbers {
 }
 numbers!(u8, i32, i64, u32, u64, usize);
 impl Value {
+    /// The value without the spelling its input gave it, for arithmetic.
+    pub fn unspelled(self) -> Self {
+        match self {
+            Self::Literal(pair) if pair.2.is_some() => {
+                if pair.1.is_empty() {
+                    Self::Number(pair.0)
+                } else if pair.2.as_deref() == Some(pair.1.as_str()) {
+                    Self::String(pair.1)
+                } else {
+                    Self::Literal(Box::new((pair.0, pair.1, None)))
+                }
+            }
+            other => other,
+        }
+    }
+
+    /// The digits of an input integer that no machine integer holds.
+    pub fn long_integer(&self) -> Option<&str> {
+        match self {
+            Self::Literal(pair) if pair.2.as_deref() == Some(pair.1.as_str()) => Some(&pair.1),
+            _ => None,
+        }
+    }
+
     pub fn wide_decimal(&self) -> bool {
         matches!(self, Self::Literal(pair) if matches!(pair.0, Number::Int(_))
             && pair.1.contains(['.', 'e', 'E']))
@@ -150,7 +180,7 @@ impl Value {
             }
             let token = decimal(n.float(), true);
             if Number::decimal(&token) == Some(n) {
-                return Self::Literal(Box::new((n, token)));
+                return Self::Literal(Box::new((n, token, None)));
             }
         }
         n.into()
@@ -345,6 +375,32 @@ impl Value {
                     | 0x4000_0000_0000;
                 format!("{kind}(0x{tag:x})")
             }
+            _ => self.key_text(),
+        }
+    }
+    /// The text a value has as a group key or a join key. Equal numbers
+    /// have one text however they are written: 3e15 and 1e20 are the keys
+    /// 3000000000000000 and 100000000000000000000. Perl made a key of
+    /// the text of each value, which for a float of sixteen digits or
+    /// more is 3e+15, so an integer and a float of the same value fell
+    /// into two groups with its XS JSON modules and into one with JSON::PP.
+    pub fn key_text(&self) -> String {
+        if TYPESCRIPT.get().copied().unwrap_or_default() {
+            return self.text();
+        }
+        match self {
+            // 3e18 is held as the integer it is, and printed as a float.
+            Self::Number(Number::Int(i)) => i.to_string(),
+            Self::Literal(pair) if self.long_integer().is_none() => match pair.0 {
+                Number::Int(i) => i.to_string(),
+                // A float is the number its double holds, here and in
+                // arithmetic: 1e20 is 100000000000000000000 exactly.
+                Number::Float(x) if x.fract() == 0. && x.abs() >= 1e15 => format!("{x:.0}"),
+                _ => self.text(),
+            },
+            Self::Number(Number::Float(x)) if x.fract() == 0. && x.abs() >= 1e15 => {
+                format!("{x:.0}")
+            }
             _ => self.text(),
         }
     }
@@ -359,6 +415,8 @@ impl Value {
             // exact digits for arithmetic and JSON, but stringify them like
             // Perl so a key also matches its computed floating counterpart.
             Self::Literal(pair) if self.wide_decimal() => decimal(pair.0.float(), false),
+            // An integer too long for the machine is its own digits.
+            Self::Literal(pair) if self.long_integer().is_some() => pair.1.clone(),
             Self::Literal(pair) => pair.0.to_string(),
             Self::String(s) => s.clone(),
             Self::PerlRef(_) => operand("text", self, &Self::Null)
@@ -416,12 +474,10 @@ impl Value {
                     return write!(out, "{x:.1}\t");
                 }
                 serde_json::to_writer(&mut *out, x)?;
-                // Match the Perl worker's tag. A computed NV cannot be
-                // converted back to an exact decimal source literal.
-                if x.abs() >= 9_007_199_254_740_992.0 {
-                    out.write_all(b"\t")?;
-                }
-                Ok(())
+                // Match the Perl worker's tag. A computed NV is not a
+                // token of the input: the reader neither recovers decimal
+                // digits from it nor keeps its spelling.
+                out.write_all(b"\t")
             }
             Self::ExactKey(i) if WIRE => write!(out, "{i}\t\t"),
             Self::ExactKey(i) => Number::Int(*i).write(out),
@@ -446,7 +502,14 @@ impl Value {
             {
                 write!(out, "{}.0", pair.0)
             }
-            Self::Literal(pair) => out.write_all(pair.1.as_bytes()),
+            // Perl is sent what the input said, to read as it would have.
+            Self::Literal(pair) => out.write_all(
+                match &pair.2 {
+                    Some(input) if !WIRE || pair.1.is_empty() => input.as_ref(),
+                    _ => pair.1.as_str(),
+                }
+                .as_bytes(),
+            ),
             Self::String(s) => Ok(serde_json::to_writer(out, s)?),
             Self::Record(row) if WIRE => {
                 encode_row::<WIRE>(out, row)?;
@@ -576,7 +639,12 @@ fn decimal_slow(x: f64, json: bool) -> String {
     if x.is_sign_negative() && (x != 0. || (json && (!*PURE || *JSON_XS))) {
         s.push('-');
     }
-    let sci = format!("{:.14e}", x.abs());
+    // The shortest digits that give the number back are also its first
+    // fifteen when there are no more than fifteen of them, and they cost
+    // a fraction of rounding to fifteen places.
+    let mut short = [0u8; 32];
+    let mut rounded = String::new();
+    let sci = fifteen(x.abs(), &mut short, &mut rounded, true);
     let (mantissa, exp) = sci.split_once('e').unwrap();
     let exp: i32 = exp.parse().unwrap();
     let mantissa = mantissa.trim_end_matches('0').trim_end_matches('.');
@@ -616,6 +684,81 @@ fn decimal_slow(x: f64, json: bool) -> String {
         }
     }
     s
+}
+/// The first fifteen significant digits of a positive float, as 1.5e2.
+/// `shortest` takes them from the shortest digits where those suffice.
+fn fifteen<'a>(x: f64, short: &'a mut [u8; 32], rounded: &'a mut String, shortest: bool) -> &'a str {
+    let length = {
+        use std::io::Write;
+        let mut rest = &mut short[..];
+        write!(rest, "{x:e}").unwrap();
+        32 - rest.len()
+    };
+    let short = std::str::from_utf8(&short[..length]).unwrap();
+    // A subnormal number has fewer bits, and its shortest digits can
+    // differ from its first fifteen.
+    if shortest && x >= f64::MIN_POSITIVE && short.find('e').is_some_and(|end| end <= 16) {
+        short
+    } else {
+        *rounded = format!("{x:.14e}");
+        rounded
+    }
+}
+#[test]
+fn whole_numbers_have_one_key() {
+    assert_eq!(Value::from(1e20).key_text(), "100000000000000000000");
+    assert_eq!(Value::from(-9.3e18).key_text(), "-9300000000000000000");
+    assert_eq!(Value::from(3e15).key_text(), "3000000000000000");
+    assert_eq!(Value::from(2.5).key_text(), "2.5");
+}
+#[test]
+fn shortest_digits_are_the_first_fifteen() {
+    // A fixed sequence of bit patterns and of decimals of 1 to 17 digits.
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    let trimmed = |text: &str| {
+        let (mantissa, exp) = text.split_once('e').unwrap();
+        let mantissa = mantissa.trim_end_matches('0').trim_end_matches('.');
+        (mantissa.to_owned(), exp.parse::<i32>().unwrap())
+    };
+    for round in 0..200_000 {
+        let x = if round % 2 == 0 {
+            f64::from_bits(next()).abs()
+        } else {
+            let digits = 1 + next() % 17;
+            let whole = next() % 10_u64.pow(digits as u32);
+            let scale = (next() % 40) as i32 - 20;
+            format!("{whole}e{scale}").parse::<f64>().unwrap()
+        };
+        if !x.is_finite() || x == 0. {
+            continue;
+        }
+        let (mut a, mut b, mut c, mut d) = ([0u8; 32], String::new(), [0u8; 32], String::new());
+        assert_eq!(
+            trimmed(fifteen(x, &mut a, &mut b, true)),
+            trimmed(fifteen(x, &mut c, &mut d, false)),
+            "{x:e}"
+        );
+    }
+}
+/// Whether a float is printed as a decimal that is read back as the same
+/// float: one with a fraction, of at most fifteen digits, written without
+/// an exponent. See `json::plain_decimal` for the token.
+pub fn prints_plain(x: f64) -> bool {
+    if !(x.is_finite() && x.fract() != 0. && (1e-4..1e15).contains(&x.abs())) {
+        return false;
+    }
+    let mut short = [0u8; 32];
+    let mut rest = &mut short[..];
+    use std::io::Write;
+    write!(rest, "{:e}", x.abs()).unwrap();
+    let length = 32 - rest.len();
+    short[..length].iter().position(|c| *c == b'e').is_some_and(|end| end <= 16)
 }
 impl Number {
     pub fn integer(n: i128) -> Option<Self> {
@@ -810,7 +953,7 @@ impl Number {
             _ => return None,
         }))
     }
-    fn write(self, out: &mut impl Write) -> io::Result<()> {
+    pub(crate) fn write(self, out: &mut impl Write) -> io::Result<()> {
         match self {
             Self::Int(i) => out.write_all(itoa::Buffer::new().format(i).as_bytes()),
             Self::NegativeZero => out.write_all(b"-0"),

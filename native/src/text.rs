@@ -1,7 +1,7 @@
 //! Line-oriented input and presentation commands.
 use crate::value::Value;
 use crate::{
-    expr::{scalar, truth, Row},
+    expr::{scalar, Row},
     ordered::{json, Flow, Operation},
     stream::{decode, keys},
 };
@@ -246,12 +246,11 @@ pub fn multi(args: &[String], ts: bool) -> Option<Operation> {
                     .get(n)
                     .cloned()
                     .unwrap_or_else(|| format!("{index}-{n}"));
-                // Perl's lvalue lookup creates a null entry even on a miss.
                 if !clobber
                     && (if ts {
                         row.contains_key(&k)
                     } else {
-                        !crate::expr::path_mut(&mut row, &k)?.is_null()
+                        !crate::expr::read(&row, &k)?.is_null()
                     })
                 {
                     pre = true;
@@ -395,7 +394,9 @@ fn table(args: &[String], format: TableFormat) -> Option<Operation> {
     }
     // Auto-detected headings are literal JSON keys, including @station,
     // profile/team and #0. Only a user's -k expression is a KeySpec.
-    let inferred = literal && fields.is_empty();
+    // Without -k the columns are the fields of the first record, by name.
+    let inferred = fields.is_empty()
+        && (literal || !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default());
     let mut first = true;
     Some(Box::new(move |data, out| {
         let Some(data) = data else {
@@ -421,7 +422,7 @@ fn table(args: &[String], format: TableFormat) -> Option<Operation> {
             if fields.is_empty() {
                 fields.extend(row.keys().cloned())
             } else {
-                fields = match crate::groups::available(&fields.join(","), &row) {
+                fields = match crate::groups::columns(&fields.join(","), || crate::groups::available(&fields.join(","), &row)) {
                     Ok(fields) => fields,
                     Err(err) => {
                         eprintln!("{err}");
@@ -468,7 +469,7 @@ fn table(args: &[String], format: TableFormat) -> Option<Operation> {
                         return Some(Flow::Exit(255));
                     }
                 }
-                crate::expr::lookup(&row, k)
+                crate::expr::column(&row, k)
             }
             .unwrap_or(&Value::Null);
             if csv {
@@ -477,12 +478,14 @@ fn table(args: &[String], format: TableFormat) -> Option<Operation> {
                 }
                 crate::delimited::csv_field(out, &cell(v)?, sep);
             } else {
+                // A 0 is shown. Perl 4.0.25 printed `value || ''`, which
+                // left its cell empty.
                 let text = if literal {
                     escape_html(&cell(v)?)
-                } else if truth(v) {
-                    scalar(v)?
-                } else {
+                } else if v.is_null() {
                     String::new()
+                } else {
+                    crate::expr::shown(v)?
                 };
                 writeln!(out, "    <td {td}>{text}</td>").ok()?;
             }
@@ -607,7 +610,7 @@ fn pretty(args: &[String], literal: bool) -> Option<Operation> {
         let mut names = if fields.is_empty() {
             row.keys().cloned().collect()
         } else {
-            match groups.select(&fields, &mut row) {
+            match crate::groups::columns(&fields.join(","), || groups.select(&fields, &mut row)) {
                 Ok(keys) => keys,
                 Err(error) => {
                     eprintln!("{error}");
@@ -626,7 +629,10 @@ fn pretty(args: &[String], literal: bool) -> Option<Operation> {
         // KeyGroups takes a reference for each selected leaf before
         // printing any parent. A selected missing array element or hash
         // entry must therefore appear as null inside the parent too.
-        if !literal && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+        // Without -k the fields are printed by name, whatever the name is.
+        let by_name = fields.is_empty()
+            && (literal || !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default());
+        if !literal && !by_name && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
             for name in &names {
                 // A regex walk can yield the literal #index marker.
                 // Perl fails on access after printing preceding leaves.
@@ -638,7 +644,7 @@ fn pretty(args: &[String], literal: bool) -> Option<Operation> {
                         eprintln!("{error}");
                         return Some(Flow::Exit(255));
                     }
-                    crate::expr::path_mut(&mut row, name)?;
+                    crate::expr::read(&row, name)?;
                 }
             }
         }
@@ -657,14 +663,14 @@ fn pretty(args: &[String], literal: bool) -> Option<Operation> {
         }
         writeln!(out, "{:-<70}", "").ok()?;
         for k in &names {
-            let v = if literal && fields.is_empty() {
+            let v = if by_name {
                 row.get(k)
             } else {
                 if let Err(error) = crate::groups::check_index(k, &row) {
                     eprintln!("{error}");
                     return Some(Flow::Exit(255));
                 }
-                crate::expr::lookup(&row, k)
+                crate::expr::column(&row, k)
             };
             fmt.print(out, 0, k, v.unwrap_or(&Value::Null))?;
         }

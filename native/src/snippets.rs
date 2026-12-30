@@ -400,7 +400,7 @@ fn record_method(
 }
 // A codec can round a wide operand or lose a decimal flag before the
 // snippet even runs. Preserve original numbers when the returned value
-// equals that projection. Never retype a string or reinsert a deleted key.
+// is the same number. Never retype a string or reinsert a deleted key.
 fn retain_numbers(source: &Row, target: &mut Row) {
     fn restore(input: &Value, output: &mut Value) {
         match (input.inner(), output.inner_mut()) {
@@ -410,20 +410,16 @@ fn retain_numbers(source: &Row, target: &mut Row) {
                     restore(a, b);
                 }
             }
+            // Perl reads an integer beyond 64 bits as a string of its digits.
+            (input, Value::String(digits)) if input.long_integer() == Some(digits.as_str()) => {
+                *output = input.clone();
+            }
             (
                 Value::Literal(_) | Value::Number(Number::Float(_)),
                 Value::Number(_) | Value::Literal(_),
             ) => {
-                if input == output {
-                    return;
-                }
-                let n = input.num();
-                let m = output.num();
-                if n.cmp_numeric(m) == Some(std::cmp::Ordering::Equal)
-                    || (matches!(input, Value::Literal(_))
-                        && matches!(m, Number::Float(_))
-                        && crate::value::decimal(n.float(), false)
-                            == crate::value::decimal(m.float(), false))
+                if input != output
+                    && input.num().cmp_numeric(output.num()) == Some(std::cmp::Ordering::Equal)
                 {
                     *output = input.clone();
                 }
@@ -434,6 +430,156 @@ fn retain_numbers(source: &Row, target: &mut Row) {
     for (name, new) in target.iter_mut() {
         if let Some(old) = source.get(name) {
             restore(old, new)
+        }
+    }
+}
+
+/// Whether Perl's 15 digits may not give this number back: a decimal
+/// the input wrote with more digits than that, or a whole number of
+/// sixteen digits or more. Perl holds such an integer exactly, but
+/// Cpanel::JSON::XS prints it as a float once it was read as one.
+fn long_decimal(value: &Value) -> bool {
+    let pair = match value {
+        Value::Number(Number::Int(i)) => return i.unsigned_abs() >= 1_000_000_000_000_000,
+        Value::Literal(pair) => pair,
+        _ => return false,
+    };
+    if let Number::Int(i) = pair.0 {
+        // Also one that Perl holds as a float, such as the product
+        // 1700000000123456 of an earlier stage.
+        return value.wide_decimal() || i.unsigned_abs() >= 1_000_000_000_000_000;
+    }
+    if matches!(pair.0, Number::NegativeZero) {
+        // Cpanel::JSON::XS prints -0.0 as the string "0" once it was
+        // read as a number and as text.
+        return true;
+    }
+    if !matches!(pair.0, Number::Float(_)) {
+        return false;
+    }
+    let float = value.num().float();
+    if !float.is_finite() || float == 0. && float.is_sign_negative() {
+        // 1e400: a reply has no number for it, and Cpanel::JSON::XS
+        // prints null. -0.0 is the string "0" to it, as above.
+        return true;
+    }
+    let token = pair.2.as_deref().unwrap_or(&pair.1).as_bytes();
+    let mantissa = token
+        .iter()
+        .take_while(|c| !matches!(c, b'e' | b'E'))
+        .filter(|c| c.is_ascii_digit())
+        .skip_while(|c| **c == b'0');
+    mantissa.count() > 15
+}
+
+/// The places of the numbers in a record that a reply of 15 digits
+/// would not give back. The worker is asked which of them the snippet
+/// left as they were, because a number it rounded reads the same.
+fn exact_paths(row: &Row) -> Vec<Value> {
+    fn visit(value: &Value, path: &mut Vec<Value>, paths: &mut Vec<Value>) {
+        match value.inner() {
+            Value::Object(map) | Value::Record(map) => {
+                for (key, child) in map {
+                    path.push(key.clone().into());
+                    visit(child, path, paths);
+                    path.pop();
+                }
+            }
+            Value::Array(list) => {
+                for (index, child) in list.iter().enumerate() {
+                    path.push(index.into());
+                    visit(child, path, paths);
+                    path.pop();
+                }
+            }
+            leaf if long_decimal(leaf) => paths.push(Value::Array(path.clone())),
+            _ => (),
+        }
+    }
+    let mut paths = vec![];
+    let mut path = vec![];
+    for (key, child) in row {
+        match child {
+            Value::Null | Value::Bool(_) | Value::String(_) | Value::Number(Number::Float(_)) => {
+                continue
+            }
+            Value::Number(_) if !long_decimal(child) => continue,
+            _ => (),
+        }
+        path.push(key.clone().into());
+        visit(child, &mut path, &mut paths);
+        path.pop();
+    }
+    paths
+}
+
+/// Give the long numbers their input form, but for those the worker
+/// reports as changed.
+fn retain_kept(source: &Row, target: &mut Row, paths: &[Value], changed: Option<&Value>) {
+    fn at<'a>(mut value: &'a Value, path: &[Value]) -> Option<&'a Value> {
+        for part in path {
+            value = match (value.inner(), part) {
+                (Value::Object(map) | Value::Record(map), Value::String(key)) => map.get(key)?,
+                (Value::Array(list), part) => list.get(part.text().parse::<usize>().ok()?)?,
+                _ => return None,
+            };
+        }
+        Some(value)
+    }
+    fn at_mut<'a>(mut value: &'a mut Value, path: &[Value]) -> Option<&'a mut Value> {
+        for part in path {
+            value = match (value.inner_mut(), part) {
+                (Value::Object(map) | Value::Record(map), Value::String(key)) => {
+                    map.get_mut(key)?
+                }
+                (Value::Array(list), part) => list.get_mut(part.text().parse::<usize>().ok()?)?,
+                _ => return None,
+            };
+        }
+        Some(value)
+    }
+    let changed = changed.and_then(Value::as_array);
+    for (index, path) in paths.iter().enumerate() {
+        if changed.is_some_and(|list| {
+            list.iter().any(|i| i.text().parse::<usize>().ok() == Some(index))
+        }) {
+            continue;
+        }
+        let Value::Array(path) = path else {
+            continue;
+        };
+        let Some((Value::String(name), rest)) = path.split_first() else {
+            continue;
+        };
+        let (Some(old), Some(new)) = (source.get(name), target.get_mut(name)) else {
+            continue;
+        };
+        let (Some(old), Some(new)) = (at(old, rest), at_mut(new, rest)) else {
+            continue;
+        };
+        // The places stay from one record to the next, and this record
+        // may have something else there.
+        if !long_decimal(old) {
+            continue;
+        }
+        // The worker's number is this one when both read the same. It
+        // names a place where the snippet stored a string as changed, so
+        // a string here is the number as Cpanel::JSON::XS prints one
+        // that was read as text.
+        let was = old.num().float();
+        let reads_same = |now: f64| {
+            was == now
+                || was.is_finite()
+                    && crate::value::decimal(was, false) == crate::value::decimal(now, false)
+        };
+        let same = match new.inner() {
+            Value::Number(_) | Value::Literal(_) => reads_same(new.num().float()),
+            Value::String(text) => text.parse::<f64>().is_ok_and(reads_same),
+            Value::Null => !was.is_finite(),
+            _ => false,
+        };
+        if same {
+            *new = old.clone();
         }
     }
 }
@@ -493,6 +639,22 @@ fn restore_record_classes(response: &mut Row) {
     }
 }
 
+/// Whether an encoded message has a tag other than a float's. A float is
+/// written with a point or an exponent, as serde_json writes it, and one
+/// tab. A tagged integer has neither, or two tabs.
+fn tagged(message: &[u8]) -> bool {
+    memchr::memchr_iter(b'\t', message).any(|at| {
+        let token = message[..at]
+            .iter()
+            .rev()
+            .take_while(|c| c.is_ascii_digit() || matches!(c, b'.' | b'e' | b'E' | b'+' | b'-'))
+            .count();
+        let float = message[at - token..at]
+            .iter()
+            .any(|c| matches!(c, b'.' | b'e' | b'E'));
+        !float || message.get(at + 1) == Some(&b'\t')
+    })
+}
 // A non-finite literal cannot appear as a bare word in the RPC protocol.
 // The exponent communicates infinity without confusing it with user text.
 fn write_message(buf: &mut Vec<u8>, msg: &Row) -> io::Result<()> {
@@ -500,7 +662,8 @@ fn write_message(buf: &mut Vec<u8>, msg: &Row) -> io::Result<()> {
     crate::value::write_operands(buf, msg)?;
     // No user string contains a literal tab after JSON encoding.
     // Restore private scalar and record tags after Perl decodes the JSON.
-    if memchr::memchr(b'\t', &buf[start..]).is_some() {
+    // The tag of a float is not one of those: Perl reads past it.
+    if tagged(&buf[start..]) {
         fn visit(
             v: &Value,
             path: &mut Vec<Value>,
@@ -645,6 +808,9 @@ struct Worker {
     bound: bool,
     chain_size: Option<usize>,
     language: Language,
+    /// The places of long numbers the worker was told last. It keeps
+    /// them until it is told others, as most records have the same.
+    exact_sent: Vec<Value>,
 }
 impl Worker {
     fn shutdown(&mut self) -> io::Result<i32> {
@@ -734,6 +900,7 @@ impl Worker {
             bound: false,
             chain_size: None,
             language: o.language,
+            exact_sent: vec![],
         };
         if o.language == Language::Javascript {
             vm.input
@@ -975,6 +1142,13 @@ impl Worker {
             self.outstanding -= 1;
             self.receive()?
         } else {
+            if matches!(self.language, Language::Perl | Language::PerlSdk) {
+                let named = exact_paths(row);
+                if named != self.exact_sent {
+                    context.insert("exact_paths".into(), Value::Array(named.clone()));
+                    self.exact_sent = named;
+                }
+            }
             self.exchange(&context)?
         };
         self.slurp = reply.contains_key("slurp");
@@ -990,9 +1164,32 @@ impl Worker {
             }
         }
         if matches!(self.language, Language::Perl | Language::PerlSdk) {
+            // The worker says that it looked, and which of the long
+            // numbers a record no longer holds as they arrived.
+            let paths = match reply.remove("checked") {
+                Some(_) => exact_paths(row),
+                None => vec![],
+            };
+            let changed = reply.remove("changed");
+            let changed = |key: &str| changed.as_ref().and_then(|all| all.as_object()?.get(key));
             for key in ["r", "value"] {
                 if let Some(new) = reply.get_mut(key).and_then(Value::as_object_mut) {
-                    retain_numbers(row, new)
+                    retain_numbers(row, new);
+                    retain_kept(row, new, &paths, changed(key));
+                }
+            }
+            // A record the snippet pushed is most often the one it was
+            // given, or a copy of it.
+            for key in ["value", "output"] {
+                if let Some(Value::Array(items)) = reply.get_mut(key) {
+                    let each = changed(key).and_then(Value::as_array);
+                    for (i, new) in items.iter_mut().enumerate() {
+                        let Some(new) = new.as_object_mut() else {
+                            continue;
+                        };
+                        retain_numbers(row, new);
+                        retain_kept(row, new, &paths, each.and_then(|list| list.get(i)));
+                    }
                 }
             }
         }
@@ -1020,6 +1217,7 @@ impl Worker {
             buf.push(b'[');
         }
         let mut count = 0;
+        let mut sent = self.exact_sent.clone();
         for (i, (record, name, _)) in rows.iter().enumerate() {
             let mut q = Row::from([
                 ("phase".into(), "code".into()),
@@ -1027,6 +1225,13 @@ impl Worker {
                 ("filename".into(), name.clone().into()),
                 ("r".into(), record.clone().into()),
             ]);
+            if perl {
+                let named = exact_paths(record);
+                if named != sent {
+                    q.insert("exact_paths".into(), Value::Array(named.clone()));
+                    sent = named;
+                }
+            }
             if transform && self.language != Language::Perl {
                 q.insert("before".into(), Value::Array(vec![]));
                 q.insert("after".into(), Value::Array(vec![]));
@@ -1051,6 +1256,7 @@ impl Worker {
         }
         self.input.as_mut().unwrap().write_all(&buf)?;
         self.outstanding = count;
+        self.exact_sent = sent;
         Ok(())
     }
     fn register(&mut self, o: &Options) -> io::Result<u64> {
@@ -1752,7 +1958,10 @@ impl Runner {
         let Some(mut options) = Options::parse(args)? else {
             return Ok(None);
         };
-        options.stage = true;
+        // In the default mode a stage is the command it would be in a
+        // pipe: its own interpreter, and what it prints is what the next
+        // stage reads. With --ts the stages pass records directly.
+        options.stage = options.typescript;
         let (vm, scope) = ChainPerl::compile(&options)?;
         Ok(Some(Self::with_interpreter(options, vm, scope)))
     }
@@ -1981,7 +2190,7 @@ impl Runner {
                         .unwrap_or_default()
                 } else {
                     crate::groups::check_index(&k, &annotated)?;
-                    let v = crate::expr::path_mut(&mut annotated, &k).ok_or_else(|| {
+                    let v = crate::expr::read(&annotated, &k).ok_or_else(|| {
                         crate::key_error(format!("Cannot look for {k} in annotation key"))
                     })?;
                     reference |= v.is_fresh_container();
@@ -2241,7 +2450,9 @@ impl Runner {
                             self.rejected = Some(mutated);
                             return Ok(());
                         }
-                        if o.before != 0 {
+                        // A record printed as the context after one match
+                        // is not held to be printed again before the next.
+                        if o.before != 0 && self.forced == 0 {
                             self.before.push_back(selected.clone());
                             self.before_ids.push_back(id);
                             if self.before.len() > o.before {
@@ -2540,10 +2751,13 @@ impl Runner {
                     .unwrap_or(std::path::Path::new(""))
                     .join(&name);
                 match File::open(path) {
-                    Ok(f) if f.metadata().is_ok_and(|m| m.is_dir()) => continue,
+                    Ok(f) if f.metadata().is_ok_and(|m| m.is_dir()) => {
+                        crate::files::cannot_open(&name, "Is a directory");
+                        continue;
+                    }
                     Ok(f) => Box::new(f),
                     Err(e) => {
-                        eprintln!("Can't open {name}: {e}");
+                        crate::files::cannot_open(&name, e);
                         continue;
                     }
                 }

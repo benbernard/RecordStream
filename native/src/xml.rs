@@ -300,6 +300,7 @@ impl Xml {
             } else {
                 // URI user info and query strings can contain credentials.
                 eprintln!("GET uri failed, skipping!");
+                crate::files::source_failed();
                 if self.atom {
                     status = 1;
                 }

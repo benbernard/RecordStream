@@ -239,6 +239,34 @@ def errors(directory, failures):
     return count
 
 
+def repeated_keys(directory, failures):
+    """A key written twice keeps its last value and is reported once. The
+    key named is that of the first such line of the input, for every
+    thread count, although a later piece may be parsed first."""
+    rows = list(records(3000, seed=9))
+    lines = jsonl(rows).splitlines(True)
+    count = 0
+    for first, second in ((0, 2999), (1500, 1501), (2999, 40), (700, 2100)):
+        data = list(lines)
+        data[first] = b'{"id":1,"value":3,"team":"t1","host":"h1","value":77}\n'
+        data[second] = b'{"id":2,"team":"t0","team":"t2","value":5,"host":"h2"}\n'
+        data = b"".join(data)
+        for args in (["grep", "{{value}} > 20"], ["xform", "{{n}} = {{value}} + 1"],
+                     ["tocsv", "-k", "id,team,value"], ["sort", "-k", "value=n"],
+                     ["collate", "-k", "team", "-a", "count", "-a", "sum,value"],
+                     ["totable", "-k", "id,team,value"],
+                     ["chain", "recs-grep", "{{value}} > 20", "|", "recs-xform", "{{n}} = 1"]):
+            count += compare(f"repeated keys at {first} and {second}: {' '.join(args)}", args,
+                             data, directory, failures, settings=[(4, None), (3, 61), (5, 3000)])
+            expected = run(with_jobs(args, 1), data=data)
+            named = b'"value"' if first < second else b'"team"'
+            if expected[1].count(b"more than once") != 1 or named not in expected[1]:
+                failures.append(f"repeated keys at {first} and {second}: {' '.join(args)}: "
+                                f"expected one report naming {named!r}, got {expected[1][:200]!r}")
+            count += 1
+    return count
+
+
 def early_close(directory, failures):
     """A reader that stops early ends the command the same way."""
     path = directory / "big"
@@ -441,6 +469,7 @@ def main():
         counts["equivalence"] = equivalence(directory, failures)
         counts["shapes"] = shapes(directory, failures)
         counts["errors"] = errors(directory, failures)
+        counts["repeated keys"] = repeated_keys(directory, failures)
         counts["csv"] = csv_error(directory, failures)
         counts["limit"] = limit(directory, failures)
         counts["early close"] = early_close(directory, failures)

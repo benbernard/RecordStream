@@ -32,42 +32,37 @@ sub sort {
     return @$list[@$indices];
 }
 sub get_key_list_for_spec { main::record_method('keys',@_) }
-# has_key_spec uses a throwing, vivifying lookup. The first miss
-# creates an undef slot and stops if an intermediate key was absent.
-# A successfully resolved path then uses the same accessor on later rows.
-my %checked_path;
+# Whether the record has the field a spec names. Asking changes nothing:
+# Perl 4.0.25 added the field, said yes to a missing top-level name and
+# died on a path through a number.
 sub has_key_spec {
     my ($r,$spec)=@_;
-    my $parts=$checked_path{$spec} // main::record_method('vivify',$r,$spec);
-    my $slot=\$r;
-    for my $key (@$parts) {
-        if (defined $$slot && !ref $$slot) {
-            require Data::Dumper;
-            die "Cannot look for $key in scalar: ".Data::Dumper::Dumper($$slot);
+    my $node=$r;
+    for my $key (@{main::record_method('vivify',$r,$spec)}) {
+        my $type=Scalar::Util::reftype($node) // return 0;
+        if ($type eq 'ARRAY') {
+            return 0 unless $key =~ /^#(\d+)$/ && $1 < @$node;
+            $node=$node->[$1];
+        } elsif ($type eq 'HASH') {
+            return 0 unless exists $node->{$key};
+            $node=$node->{$key};
+        } else {
+            return 0;
         }
-        return 0 if !defined $$slot && !$checked_path{$spec};
-        if (ref($$slot) eq 'ARRAY' && $key !~ /^#\d+$/) {
-            require Data::Dumper;
-            die "Cannot select non-numeric index: $key (did you forget to prefix with a '#'?) for array: ".Data::Dumper::Dumper($$slot);
-        }
-        $slot=$key =~ /^#(\d+)$/ ? \($$slot->[$1]) : \($$slot->{$key});
     }
-    $checked_path{$spec}=$parts;
     return 1;
 }
+# A reference to the field a spec names. Reading through it leaves the
+# record as it is. Assigning through it creates the field.
 sub guess_key_from_spec {
     my ($r,$spec,$no_vivify,$throw)=@_;
-    my $parts=main::record_method(($no_vivify || $throw)?'keys':'vivify',$r,$spec);
-    if(!@$parts) {
-        die "NoSuchKey: $spec" if $throw;
-        my $null;
-        return \$null;
-    }
-    my $ref=\$r;
-    for my $key (@$parts) {
-        $ref= $key =~ /^#(\d+)$/ ? \($$ref->[$1]) : \($$ref->{$key});
-    }
-    return $ref;
+    my @path=map { /^#(\d+)$/ ? [0+$1] : $_ } @{main::record_method('vivify',$r,$spec)};
+    my $ref=@path ? main::slot($r,\@path,1,0) : undef;
+    return $ref if $ref && !tied $$ref;
+    die "NoSuchKey: $spec" if $throw;
+    return $ref if $ref && !$no_vivify;
+    my $null;
+    return \$null;
 }
 sub get_keys_for_group {
     my ($r,$spec,$rerun)=@_;

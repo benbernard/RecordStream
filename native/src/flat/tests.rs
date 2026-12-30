@@ -592,8 +592,11 @@ fn projected_decimals_match_public_numeric_decoder() {
         let mut buf = [0; 24];
         if let Some(fast) = value::short::literal(token, &mut buf) {
             expected.clear();
+            // The printer gives the form of a computed number, not the
+            // spelling an untouched one keeps.
             json::number_token(token, false)
                 .unwrap()
+                .unspelled()
                 .write(&mut expected)
                 .unwrap();
             assert_eq!(fast, expected, "{text}");
@@ -634,7 +637,9 @@ fn compact_fields_obey_public_number_and_string_policies() {
                     }
                     FieldText::Unquoted(s) => String::from_utf8(s.into_owned()).unwrap(),
                 };
-                assert_eq!(actual, value.text(), "{key} in {text}");
+                // A cell shows a number as the input wrote it.
+                let shown = if fast { value.text() } else { crate::expr::shown(value).unwrap() };
+                assert_eq!(actual, shown, "{key} in {text}");
             }
             let mut output = Vec::new();
             let replace = value::Value::from("changed");

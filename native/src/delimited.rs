@@ -2,7 +2,7 @@
 //! This scanner owns quote state across physical lines and rejects malformed strict input.
 use crate::value::Value;
 use crate::{
-    expr::{scalar, Row},
+    expr::Row,
     ordered::{json, Flow, Operation},
     stream::decode,
 };
@@ -462,11 +462,13 @@ fn output(args: &[String]) -> Option<Operation> {
         return None;
     }
     let mut first = true;
+    // Without -k the columns are the fields of the first record, by name.
+    let mut inferred = false;
     Some(Box::new(move |data, out| {
         let Some(line) = data else {
             return Some(Flow::Next);
         };
-        let mut row = decode(line, false)?;
+        let row = decode(line, false)?;
         let unblessed = crate::json::unblessed(line);
         if first && unblessed && !fields.is_empty() {
             eprintln!("Can't call method on unblessed reference");
@@ -474,9 +476,10 @@ fn output(args: &[String]) -> Option<Operation> {
         }
         if first {
             if fields.is_empty() {
+                inferred = true;
                 fields.extend(row.keys().cloned());
             } else {
-                fields = match crate::groups::available(&fields.join(","), &row) {
+                fields = match crate::groups::columns(&fields.join(","), || crate::groups::available(&fields.join(","), &row)) {
                     Ok(f) => f,
                     Err(e) => {
                         eprintln!("{e}");
@@ -495,7 +498,7 @@ fn output(args: &[String]) -> Option<Operation> {
                     if let Some((parent, _)) = field.split_once('/') {
                         if crate::expr::chain_alias(field).is_some_and(|k| k != *field)
                             && !crate::groups::missing_tied(&row, field, id)
-                            && crate::expr::path_mut(&mut row, field).is_some()
+                            && crate::expr::read(&row, field).is_some()
                         {
                             crate::snippets::ChainPerl::patch(
                                 tag,
@@ -530,7 +533,7 @@ fn output(args: &[String]) -> Option<Operation> {
             eprintln!("Can't call method on unblessed reference");
             return Some(Flow::Exit(255));
         }
-        if let Err(e) = fields.iter().try_for_each(|k| {
+        if let Err(e) = fields.iter().filter(|_| !inferred).try_for_each(|k| {
             crate::groups::check_index(k, &row)?;
             if k.is_empty() && !crate::value::TYPESCRIPT.get().copied().unwrap_or_default() {
                 eprintln!("Use of uninitialized value $key in hash element");
@@ -551,7 +554,14 @@ fn output(args: &[String]) -> Option<Operation> {
             }
             csv_field(
                 out,
-                &scalar(crate::expr::lookup(&row, k).unwrap_or(&Value::Null))?,
+                &crate::expr::shown(
+                    if inferred {
+                        row.get(k)
+                    } else {
+                        crate::expr::column(&row, k)
+                    }
+                    .unwrap_or(&Value::Null),
+                )?,
                 sep,
             );
         }

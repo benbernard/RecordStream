@@ -78,8 +78,11 @@ def main():
                     )
 
                 p, n = run(False), run(True)
+                # An address that cannot be read is an input that was not
+                # read: the status says so, where Perl ended with 0.
+                want = (1, *p[1:]) if base + "/bad" in args else p
                 assert (
-                    p == n and len(list(map(json.loads, p[1].splitlines()))) == expected
+                    want == n and len(list(map(json.loads, p[1].splitlines()))) == expected
                 ), (args, p, n)
         finally:
             server.shutdown()

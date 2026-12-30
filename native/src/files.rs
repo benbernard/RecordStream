@@ -47,6 +47,34 @@ fn readable(_path: &str) -> bool {
 
 /// The reason a named input was skipped, in the words of the warning
 /// that the general readers print for a failed open.
+static UNREADABLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Report an input that cannot be read. The command goes on with its
+/// other inputs, as cat does, and then ends with status 1.
+pub(crate) fn cannot_open(path: &str, reason: impl std::fmt::Display) {
+    if path.starts_with('-') {
+        // Options come first. A word after the first operand, or an
+        // option the command does not have, is taken as a file name.
+        eprintln!("Can't open {path}: {reason}. An option must be one the command has and come before its operands");
+    } else {
+        eprintln!("Can't open {path}: {reason}");
+    }
+    UNREADABLE.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// A source that is not a file, such as a URL, could not be read and
+/// has been reported.
+pub(crate) fn source_failed() {
+    UNREADABLE.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether an input named on the command line could not be read.
+pub fn unreadable_input() -> bool {
+    UNREADABLE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+const DIRECTORY: &str = "Is a directory";
+
 fn skipped(path: &str) -> String {
     match File::open(path) {
         Err(e) => e.to_string(),
@@ -136,11 +164,12 @@ pub fn run(args: &[String], out: &mut impl Write) -> io::Result<Option<i32>> {
         CURRENT.set(Some(name.clone()));
         if name != "-" {
             if Path::new(name).is_dir() {
+                cannot_open(name, DIRECTORY);
                 continue;
             }
             if !can_read(name) {
-                // Warn and read the remaining files, as for a missing one.
-                eprintln!("Can't open {name}: {}", skipped(name));
+                // Report it and read the remaining files.
+                cannot_open(name, skipped(name));
                 continue;
             }
             single.push(name.clone());
@@ -249,14 +278,17 @@ pub fn delimited(args: &[String], out: &mut impl Write) -> io::Result<Option<i32
             resume(op, args, out, io::stdin())?
         } else {
             match File::open(&path) {
-                Ok(f) if f.metadata().is_ok_and(|m| m.is_dir()) => continue,
+                Ok(f) if f.metadata().is_ok_and(|m| m.is_dir()) => {
+                    cannot_open(&path, DIRECTORY);
+                    continue;
+                }
                 Ok(f) => crate::ordered::resume_named(op, args, out, f, &filename)?,
                 Err(e) => {
                     if args[0] == "fromcsv" {
                         eprintln!("Could not open file: {e}");
                         return Ok(Some(2));
                     }
-                    eprintln!("Can't open {path}: {e}");
+                    cannot_open(&path, e);
                     continue;
                 }
             }
@@ -362,10 +394,13 @@ pub fn operations(args: &[String], out: &mut impl Write) -> io::Result<Option<i3
             Box::new(io::stdin())
         } else {
             match File::open(&path) {
-                Ok(f) if f.metadata().is_ok_and(|m| m.is_dir()) => continue,
+                Ok(f) if f.metadata().is_ok_and(|m| m.is_dir()) => {
+                    cannot_open(&path, DIRECTORY);
+                    continue;
+                }
                 Ok(f) => Box::new(f),
                 Err(e) => {
-                    eprintln!("Can't open {path}: {e}");
+                    cannot_open(&path, e);
                     continue;
                 }
             }

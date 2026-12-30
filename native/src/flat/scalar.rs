@@ -29,6 +29,10 @@ pub(super) fn scalar(s: &[u8]) -> Option<(usize, Kind)> {
     })
 }
 
+fn typescript() -> bool {
+    crate::value::TYPESCRIPT.get().copied().unwrap_or_default()
+}
+
 impl Kind {
     pub(super) fn verbatim(self) -> bool {
         !matches!(self, Self::Number)
@@ -55,6 +59,8 @@ impl Kind {
             Self::Bool if raw.len() == 4 => b"1",
             Self::Bool => b"0",
             Self::Null => &[][..],
+            // A cell shows a number as the input wrote it.
+            Self::Number if !fast && !typescript() => raw,
             Self::Number => {
                 let s = self.read(raw, fast)?.text();
                 return Some(FieldText::Unquoted(s.into_bytes().into()));
@@ -65,7 +71,9 @@ impl Kind {
 
     #[inline]
     pub(super) fn write(self, raw: &[u8], fast: bool, out: &mut Vec<u8>) -> Option<()> {
-        if self.verbatim() || fast {
+        // A number no command changed is printed as the input wrote it:
+        // 1.50, 1E3 and -0 stay as they are. Perl 4.0.25 respelled them.
+        if self.verbatim() || fast || !typescript() {
             out.extend_from_slice(raw);
         } else if let Some(bytes) = crate::value::short::literal(raw, &mut [0; 24]) {
             out.extend_from_slice(bytes);

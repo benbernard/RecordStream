@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Compare original JSON tokens separately from the result of arithmetic."""
+"""Check that JSON tokens stay as written, and compare arithmetic with Perl."""
 import argparse
 import json
 import os
 from pathlib import Path
 import random
+import re
 import shutil
 import subprocess
 import tempfile
@@ -47,6 +48,30 @@ def check_read_only_arithmetic(exe, env):
     assert run([exe, "xform", "{{v}}={{v}}+1"], '{"v":"12"}\n', env, True) == ['{"v":13}']
 
 
+def check_read_in_perl(exe, env):
+    # A Perl snippet that reads a number as a float, as text or as both
+    # leaves it as it was written. Cpanel::JSON::XS printed an integer of
+    # 19 digits that had been read as a float with 15 of them, and one
+    # that had also been read as text as a string.
+    env = dict(env, RECS_SNIPPET_PERL=shutil.which("perl"))
+    tokens = ["1234567890123456789", "-1234567890123456789", "18446744073709551615",
+              "9999999999999999999", "1700000000.000001", "9007199254740993.0",
+              "1e400", "-1e400", "12", "1.50", "-0.0", "-0", "0.0", "1E3"]
+    data = "".join('{"a":[%s],"v":%s}\n' % (t, t) for t in tokens)
+    for code in ('{{v}} / 1000 > 1 || 1', 'my $text = "{{v}}"; my $part = {{v}} / 1000; 1',
+                 'my $text = "$r->{a}[0]"; my $part = $r->{a}[0] / 7; 1',
+                 'my $more = {{v}} + 1; my $text = "{{v}}"; 1'):
+        out = run([exe, "grep", "my @worker = (1); " + code], data, env)
+        assert out == data.splitlines(), (code, out)
+    # The same where the snippet stores another field.
+    out = run([exe, "xform", 'my @worker = (1); my $more = {{v}} + 1; my $text = "{{v}}"; {{w}} = 1'], data, env)
+    assert out == [line[:-1] + ',"w":1}' for line in data.splitlines()], out
+    # A string stored where such a number was is a string.
+    out = run([exe, "xform", 'my @worker = (1); {{v}} = "1234567890123456789"'],
+              '{"v":1234567890123456789}\n', env)
+    assert out == ['{"v":"1234567890123456789"}'], out
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--report",type=Path)
@@ -63,6 +88,7 @@ def main():
         shutil.copy2(args.binary,exe)
         isolated=dict(PATH=d,HOME=d,RECS_TRACE_BACKEND="1",RECS_JSON_BACKEND=kind)
         check_read_only_arithmetic(exe, isolated)
+        check_read_in_perl(exe, isolated)
         rng=random.Random(20261228)
         stress=TOKENS+[f'{rng.randrange(-10**20,10**20)}.{rng.randrange(10**8):08d}E{rng.randrange(-100,100):+04d}' for _ in range(256)]
         data="".join('{"a":[%s,{"x":%s}],"v":%s}\n'%(t,t,t) for t in stress)
@@ -81,12 +107,16 @@ def main():
                     # agree. These two input tokens lose digits in Perl.
                     precision=t in ["9007199254740993.0","1.000000000000000001e18"]
                     coerced=op=="increment" and t in ["1e18","1e+18","1.0","-0.0","18446744073709551615"]
+                    # A field no expression assigns is printed as the input
+                    # wrote it, in both engines. Perl respells most of these.
+                    # What the expression computed is compared with Perl.
+                    computed=lambda line:re.search(r'"a":([^,}]+)',line)[1]
+                    assert native==preserve or op=="increment",(kind,op,t,native,preserve)
+                    assert native.endswith(',"v":'+t+'}'),(kind,op,t,native)
                     if not (precision or coerced):
-                        assert native==perl,(kind,op,t,native,perl)
+                        assert computed(native)==computed(perl),(kind,op,t,native,perl)
                     if op=="untouched":
                         assert preserve=='{"a":1,"v":'+t+'}'
-                        if precision:
-                            assert json.loads(native,parse_float=Decimal)["v"]==Decimal(t)
                     else:
                         n=Decimal(t.strip('"'))
                         if n==int(n) and -2**63<=n<2**64-1:

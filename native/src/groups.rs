@@ -1,5 +1,4 @@
 //! Expand key groups only when their binding record becomes available.
-use crate::expr::fuzzy;
 pub use crate::value::TYPESCRIPT;
 use crate::value::{Row, Value};
 use std::{cell::RefCell, collections::HashMap, io, rc::Rc};
@@ -102,29 +101,6 @@ pub fn select_keys(spec: &str, row: &mut Row, bind: bool) -> io::Result<Vec<Stri
             if bind && !key.starts_with('@') {
                 crate::expr::bind_chain_key(key, key);
             }
-            let resolved = key.strip_prefix('@').map(|s| {
-                let name = fuzzy(row, s);
-                if !s.contains('/') && crate::expr::literal_probed(s) && name != s {
-                    crate::expr::path_mut(row, s);
-                }
-                name
-            });
-            let name = resolved.as_deref().unwrap_or(key);
-            // has_key_spec first probes the escaped literal. The
-            // resulting group name is then joined without escaping.
-            if name.contains(r"\/") && container_exists(row, name)? {
-                crate::expr::path_mut(row, name);
-            }
-            for (i, _) in name.match_indices('/') {
-                let prefix = &name[..i];
-                if prefix.ends_with('\\') {
-                    continue;
-                }
-                if crate::expr::lookup(row, prefix).is_none_or(|v| v.is_null()) {
-                    crate::expr::path_mut(row, prefix);
-                    break;
-                }
-            }
         }
     }
     Ok(fields)
@@ -156,7 +132,7 @@ impl RecordKeys {
 
 pub fn expand(spec: &str, row: &Row) -> io::Result<Vec<String>> {
     let mut result = vec![];
-    let mut probe = std::borrow::Cow::Borrowed(row);
+    let probe = std::borrow::Cow::Borrowed(row);
     for key in spec.split(',') {
         if !key.starts_with('!') {
             let key = canonical_key(key);
@@ -164,9 +140,6 @@ pub fn expand(spec: &str, row: &Row) -> io::Result<Vec<String>> {
                 .strip_prefix('@')
                 .map(|s| crate::expr::group_guess(&probe, s))
                 .unwrap_or_else(|| key.to_owned());
-            if spec.contains(",@") && !TYPESCRIPT.get().copied().unwrap_or_default() {
-                crate::expr::path_mut(probe.to_mut(), &name);
-            }
             result.push(name);
             continue;
         }
@@ -317,6 +290,24 @@ pub fn written_out<T>(select: impl FnOnce() -> T) -> T {
     result
 }
 
+thread_local! {
+    static COLUMNS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Select the columns of a table from the keys in `spec`. There a field
+/// with exactly the name of a key is that key, as it is when the cell is
+/// read.
+pub fn columns<T>(spec: &str, select: impl FnOnce() -> T) -> T {
+    let typed = spec
+        .split(',')
+        .filter(|part| !part.starts_with('!') && (part.contains('/') || part.starts_with('@')));
+    crate::expr::write_columns(typed);
+    let before = COLUMNS.replace(true);
+    let result = select();
+    COLUMNS.set(before);
+    result
+}
+
 fn available_unbound(spec: &str, row: &Row) -> io::Result<Vec<String>> {
     let mut fields = expand(spec, row)?;
     if TYPESCRIPT.get().copied().unwrap_or_default() {
@@ -337,6 +328,7 @@ fn available_unbound(spec: &str, row: &Row) -> io::Result<Vec<String>> {
         let mut found = (spec.contains('!') && row.contains_key(&field))
             || field.ends_with("/#index")
             || field.contains("/#index/")
+            || (COLUMNS.get() && field.contains('/') && row.contains_key(&field))
             || container_exists(row, &field)?
             || literal;
         if field.contains('/') && !spec.contains(['!', '@', '\\']) {

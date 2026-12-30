@@ -152,53 +152,7 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
                 return Ok(1);
             }
         }
-        if args.first().is_some_and(|s| {
-            matches!(
-                s.as_str(),
-                "eval"
-                    | "grep"
-                    | "xform"
-                    | "assert"
-                    | "annotate"
-                    | "generate"
-                    | "substream"
-                    | "join"
-                    | "collate"
-            )
-        }) && !args
-            .iter()
-            .any(|s| s == "--lang" || s.starts_with("--lang=") || s == "-l" || s == "--shell")
-        {
-            args.splice(1..1, ["--lang".to_owned(), "js".to_owned()]);
-        }
-        // The command multiplex runs for each group is a TypeScript
-        // command as well, so its snippet is JavaScript.
-        if args.first().is_some_and(|s| s == "multiplex") {
-            if let Some(child) = args.iter().position(|s| s == "--").map(|at| at + 1) {
-                if args.get(child).is_some_and(|s| {
-                    matches!(
-                        s.as_str(),
-                        "eval"
-                            | "grep"
-                            | "xform"
-                            | "assert"
-                            | "annotate"
-                            | "generate"
-                            | "substream"
-                            | "join"
-                            | "collate"
-                    )
-                }) && !args[child..]
-                    .iter()
-                    .any(|s| s == "--lang" || s.starts_with("--lang=") || s == "-l")
-                {
-                    args.splice(
-                        child + 1..child + 1,
-                        ["--lang".to_owned(), "js".to_owned()],
-                    );
-                }
-            }
-        }
+        javascript_default(&mut args);
     }
     if !ts {
         arguments::hoist_help(&mut args);
@@ -330,13 +284,7 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
         }
         if let Some(mut plan) = stream::Plan::parse(&args, fast) {
             plan.typescript = ts;
-            // The ordered binding pass of a fused chain must share
-            // successful lookups in exactly the same way as general stages.
-            let code = if command == "chain" {
-                expr::in_chain(ts, || plan.run(&args, &mut out))?
-            } else {
-                plan.run(&args, &mut out)?
-            };
+            let code = plan.run(&args, &mut out)?;
             out.flush()?;
             return Ok(code);
         }
@@ -426,6 +374,10 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
             .flatten()
         {
             eprintln!("{message}");
+        } else if let Some(option) = database::Database::unknown_option(command, flags)
+            .filter(|_| matches!(command, "todb" | "fromdb"))
+        {
+            eprintln!("Unknown option: {}", option.trim_start_matches('-'));
         } else {
             eprintln!("recs: invalid arguments for {command}");
         }
@@ -495,6 +447,46 @@ fn key_error(message: impl Into<String>) -> io::Error {
     io::Error::other(KeyError(json::record_error(), message.into()))
 }
 
+/// With --ts every snippet is JavaScript unless the command names a
+/// language, at any depth: the command itself, a chain stage, and the
+/// command multiplex runs for each group.
+pub(crate) fn javascript_default(args: &mut Vec<String>) {
+    let snippet = |name: &str| {
+        matches!(
+            name.strip_prefix("recs-").unwrap_or(name),
+            "eval"
+                | "grep"
+                | "xform"
+                | "assert"
+                | "annotate"
+                | "generate"
+                | "substream"
+                | "join"
+                | "collate"
+        )
+    };
+    let named = |words: &[String]| {
+        words
+            .iter()
+            .any(|s| s == "--lang" || s.starts_with("--lang=") || s == "-l" || s == "--shell")
+    };
+    let Some(name) = args.first().cloned() else {
+        return;
+    };
+    if snippet(&name) && !named(args) {
+        args.splice(1..1, ["--lang".to_owned(), "js".to_owned()]);
+    } else if name.strip_prefix("recs-").unwrap_or(&name) == "multiplex" {
+        if let Some(child) = args.iter().position(|s| s == "--").map(|at| at + 1) {
+            if args.get(child).is_some_and(|s| snippet(s)) && !named(&args[child..]) {
+                args.splice(
+                    child + 1..child + 1,
+                    ["--lang".to_owned(), "js".to_owned()],
+                );
+            }
+        }
+    }
+}
+
 fn main() {
     if env::var_os("RECS_TRACE_BACKEND").is_some() {
         eprintln!("recs-backend=rust");
@@ -506,6 +498,9 @@ fn main() {
         })
         .collect::<io::Result<_>>();
     let status = match args.and_then(run) {
+        // A command that could not read one of its inputs did not succeed,
+        // whatever it made of the others.
+        Ok(0) if files::unreadable_input() => 1,
         Ok(n) => n,
         Err(e) if exit_code(&e).is_some() => exit_code(&e).unwrap(),
         Err(e) if e.kind() == io::ErrorKind::BrokenPipe => {
