@@ -497,7 +497,13 @@ impl Bulk {
                     for &line in lines {
                         line_number += 1;
                         if let Some(record) = cache.parse(line, false) {
-                            if a.push_record(plan, &record)? {
+                            if a.push_projected(plan, |key| record.get(key))? {
+                                continue;
+                            }
+                        } else if let Some(flat) = crate::flat::Flat::parse(line) {
+                            // A stream with a new key on every record can
+                            // still supply the same small set of operands.
+                            if a.push_projected(plan, |key| flat.get(key))? {
                                 continue;
                             }
                         }

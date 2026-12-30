@@ -2,10 +2,7 @@
 //! always runs through ordinary key binding. Resolve *all* input slots
 //! before touching a bucket, so a fallback can never count a row twice.
 use super::{Aggregate, Cell, Input, Level, Op};
-use crate::{
-    flat::layout::{Record, Slots},
-    value::{Row, Value},
-};
+use crate::value::{Row, Value};
 use std::io;
 
 pub(crate) struct Projection {
@@ -71,14 +68,14 @@ impl Aggregate {
         })
     }
 
-    pub(crate) fn push_record<S: Slots>(
+    pub(crate) fn push_projected(
         &mut self,
         projection: &mut Projection,
-        record: &Record<'_, S>,
+        get: impl Fn(&str) -> Option<Value>,
     ) -> io::Result<bool> {
         projection.values.clear();
         for name in &projection.names {
-            let Some(value) = record.get(name) else {
+            let Some(value) = get(name) else {
                 return Ok(false);
             };
             projection.values.push(value);
