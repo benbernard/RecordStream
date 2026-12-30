@@ -2,7 +2,7 @@
 //! One frame can be outstanding per edge. The cursor transfers rows to the
 //! reader individually. The ACK lets the writer discard the entire frame.
 mod codec;
-pub(crate) use codec::Wire;
+pub(crate) use codec::{Frame, Wire};
 mod peer;
 mod progress;
 use progress::Progress;

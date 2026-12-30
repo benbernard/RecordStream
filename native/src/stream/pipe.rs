@@ -83,7 +83,10 @@ impl Plan {
         if !handoff::enabled()
             || self.fast
             || self.typescript
-            || !matches!(args[0].as_str(), "grep" | "xform" | "fromcsv" | "fromsplit")
+            || !matches!(
+                args[0].as_str(),
+                "grep" | "xform" | "eval" | "fromcsv" | "fromsplit"
+            )
         {
             return Ok(None);
         }
@@ -96,6 +99,34 @@ impl Plan {
         } else {
             None
         };
+        if let Action::Eval(expr) = action {
+            // Eval is a scalar sink. Never negotiate a record writer on
+            // stdout, even if another native reader follows it.
+            if let Some(mut source) = receiver.take() {
+                while let Some(event) = source.next() {
+                    let handoff::Event::Rows(mut rows) = event else {
+                        out.flush()?;
+                        continue;
+                    };
+                    while let Some(frame) = rows.next()? {
+                        let value = match frame.record().eval(expr) {
+                            Some(v) => Some(v.value),
+                            None => expr.run(&mut frame.into_row()),
+                        };
+                        let Some(v) = value else {
+                            out.flush()?;
+                            return Ok(Some(json::invalid(b"{}", false)));
+                        };
+                        writeln!(out, "{}", v.text())?;
+                    }
+                }
+                drop(source);
+                out.flush()?;
+            }
+            // The ordinary plan handles an unnegotiated stdin or the
+            // JSON suffix after a record exceeds the frame size.
+            return Ok(None);
+        }
         let writer = if receiver.is_none() {
             if !handoff::ready(self.file.is_some()) {
                 return Ok(None);

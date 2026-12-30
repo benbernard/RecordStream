@@ -324,9 +324,37 @@ def late():
         assert (rc, out) == baseline[:2] and b"stdout=socket" not in logs[0], (script, rc, out, logs)
 
 
+def terminal_consumers(env):
+    # These commands never write frames. Compare both the output and
+    # diagnostics with a real JSON pipe, including a switch back to stdin.
+    large = b'{"v":2,"text":"' + b"x" * 100_000 + b'"}\n'
+    ordered = b'{"v":3,"k":"a"}\n{"v":3}\n{"v":1,"k":"b"}\n'
+    cases = [
+        (["eval", "{{v}} * 2"], DATA * 128),
+        (["eval", "{{v}}"], DATA + large + DATA),
+        (["eval", "1 / {{v}}"], b'{"v":2}\n{"v":0}\n'),
+        (["sort", "-k", "v=n"], DATA * 128),
+        (["sort", "-k", "v=n"], DATA + large + DATA),
+        (["sort", "-r", "-k", "v=n,k"], ordered),
+        (["sort", "-k", "missing"], b'{"v":1}\n'),
+        (["sort", "-k", "v=bad"], ordered),
+    ]
+    for consumer, data in cases:
+        stages = [[RECS, *GREP], [RECS, *consumer]]
+        base = run([[OLD, *args[1:]] for args in stages], data, dict(env, RECS_NO_HANDOFF="1"))
+        rc, out, logs = run(stages, data, env, ready=True)
+        assert b"stdout=socket" in logs[0] and b"stdin=socket" in logs[1], logs
+        assert b"stdout=socket" not in logs[1], logs
+        errors = [b"".join(line for line in log.splitlines(True)
+                           if not line.startswith(b"recs-handoff ")) for log in logs]
+        assert (rc, out, errors) == base, (consumer, rc, base[0], out[:80], base[1][:80],
+                                           errors, base[2])
+
+
 def main():
     for backend in ("Cpanel", "PP", "JSONXS"):
         env = dict(ENV, RECS_JSON_BACKEND=backend)
+        terminal_consumers(env)
         compare([GREP, XFORM, GREP], DATA * 256, 2, env)
         special = (b'{"v":23,"\\u0000":0,"a\\tb":{"u":"\\u001b"},"q\\"uote":true}\n'
                    b'{"v":9.876543210101234,"\\\\slash":"\\n","":[true,null,3.0]}\n')

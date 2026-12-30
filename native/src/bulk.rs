@@ -378,7 +378,7 @@ impl Bulk {
     pub fn run(mut self, _args: &[String], out: &mut impl Write) -> io::Result<i32> {
         let mut consumed = 0;
         #[cfg(target_os = "linux")]
-        if self.file.is_none() && !matches!(self.kind, Kind::Sort(_)) && crate::handoff::enabled() {
+        if self.file.is_none() && crate::handoff::enabled() {
             if matches!(&self.kind, Kind::Group(a) if a.shares_stdin()) {
                 crate::handoff::trace("stdin=json reason=shared-stdin");
             } else if let Some(mut reader) = crate::handoff::Reader::open() {
@@ -390,6 +390,12 @@ impl Bulk {
                     };
                     while let Some(frame) = rows.next()? {
                         consumed += 1;
+                        if let Kind::Sort(sort) = &mut self.kind {
+                            if !sort.push_frame(frame)? {
+                                return Ok(crate::json::invalid_at(b"{}", false, consumed));
+                            }
+                            continue;
+                        }
                         if let (Kind::Group(a), Some(plan)) = (&mut self.kind, &mut projection) {
                             let record = frame.record();
                             if a.push_projected(plan, |key| record.get(key))? {

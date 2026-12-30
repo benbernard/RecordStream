@@ -141,20 +141,55 @@ impl Sort {
         line: &[u8],
         cache: Option<&mut crate::flat::Cache>,
     ) -> io::Result<bool> {
-        // Perl does not evaluate the comparator for a singleton. Delay
-        // resolving absent paths until we actually have a second record.
-        if self.invalid.is_some() {
-            // The comparator is only invoked during finalization. Continue
-            // validating input, but retain at most the singleton result.
-            let Some(row) = crate::json::decode(line, false) else {
-                return Ok(false);
-            };
-            if self.seq == 0 {
-                self.first = Some((row, crate::json::frame_id(line)));
+        let id = crate::json::frame_id(line);
+        if self.invalid.is_none() {
+            self.prepare(id)?;
+            if id.is_none() {
+                if let Some(record) = cache.and_then(|c| c.parse(line, false)) {
+                    if let Some(result) = self.insert_slots(&record, line.len() + 1) {
+                        return result;
+                    }
+                } else if let Some(flat) = crate::flat::Flat::parse(line) {
+                    if let Some(k) = self.borrowed_key(|name| flat.get(name)) {
+                        let mut encoded = Vec::with_capacity(line.len() + 1);
+                        if flat.write(&mut encoded, None).is_some() {
+                            return self.insert(k, encoded);
+                        }
+                    }
+                }
             }
-            self.seq += 1;
-            return Ok(true);
         }
+        let Some(row) = crate::json::decode(line, false) else {
+            return Ok(false);
+        };
+        self.push_decoded(row, id)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn push_frame(&mut self, frame: crate::handoff::Frame<'_>) -> io::Result<bool> {
+        if self.invalid.is_none() {
+            self.prepare(None)?;
+            if let Some(result) = self.insert_slots(&frame.record(), 0) {
+                return result;
+            }
+        }
+        self.push_decoded(frame.into_row(), None)
+    }
+
+    // The key and encoded output must both outlive the input buffer.
+    // Use the same comparison and emission path for JSON and frames.
+    fn insert_slots<S: crate::flat::layout::Slots>(
+        &mut self,
+        record: &crate::flat::layout::Record<'_, S>,
+        capacity: usize,
+    ) -> Option<io::Result<bool>> {
+        let k = self.borrowed_key(|name| record.get(name))?;
+        let mut encoded = Vec::with_capacity(capacity);
+        record.write(&mut encoded, None)?;
+        Some(self.insert(k, encoded))
+    }
+
+    fn prepare(&mut self, id: Option<u64>) -> io::Result<()> {
         // A prior chain stage can bind a short key to a longer name.
         // Use the same name for both flat and general object decoders.
         if self.seq == 0 && self.first.is_none() {
@@ -164,7 +199,6 @@ impl Sort {
                 }
             }
         }
-        let id = crate::json::frame_id(line);
         let plain = |tag: &u64| *tag & crate::json::UNBLESSED != 0;
         if self
             .first
@@ -186,26 +220,19 @@ impl Sort {
             }
             self.comparable(first, tag)?;
         }
-        if id.is_none() {
-            if let Some(record) = cache.and_then(|c| c.parse(line, false)) {
-                if let Some(k) = self.borrowed_key(|name| record.get(name)) {
-                    let mut encoded = Vec::with_capacity(line.len() + 1);
-                    if record.write(&mut encoded, None).is_some() {
-                        return self.insert(k, encoded);
-                    }
-                }
-            } else if let Some(flat) = crate::flat::Flat::parse(line) {
-                if let Some(k) = self.borrowed_key(|name| flat.get(name)) {
-                    let mut encoded = Vec::with_capacity(line.len() + 1);
-                    if flat.write(&mut encoded, None).is_some() {
-                        return self.insert(k, encoded);
-                    }
-                }
+        Ok(())
+    }
+
+    fn push_decoded(&mut self, row: Row, id: Option<u64>) -> io::Result<bool> {
+        // Delay unresolved paths and comparator diagnostics until a
+        // second record. An invalid comparator still validates all input.
+        if self.invalid.is_some() {
+            if self.seq == 0 {
+                self.first = Some((row, id));
             }
+            self.seq += 1;
+            return Ok(true);
         }
-        let Some(row) = crate::json::decode(line, false) else {
-            return Ok(false);
-        };
         if self.seq == 0 {
             self.first = Some((row, id));
             return Ok(true);
