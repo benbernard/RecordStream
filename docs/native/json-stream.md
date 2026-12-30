@@ -1,4 +1,45 @@
-# Native JSONL benchmark
+# Streaming JSON records in native recs
+
+The parser learns the field names, order, punctuation and scalar types of
+recurring records. It validates the entire next record into byte ranges,
+then reads the fields the command uses. A new shape goes through the usual
+parsers. All paths keep the existing output order, numeric policies and
+command interface. No switch is needed.
+
+## Measurement environment
+
+The runs used enterprise, a shared Intel Core i5-9500 with six physical
+cores, AVX2, 9 MiB L3 and 30 GiB memory. It ran Ubuntu 26.04.1 LTS,
+Linux 7.0.0-48, the powersave governor, Rust 1.101.0, GCC 15.2 and Python
+3.14.4. Cargo used the release profile with the checked-in lockfiles.
+Only the consumer was pinned. Runs alternated the order of the old and new
+executables. The CPU clock excludes time waiting to be scheduled. Cache,
+memory, frequency and kernel costs can still vary under load.
+
+## Library controls
+
+These rates are decimal GB per CPU second. The [reference samples](results/json-references.csv)
+include records per CPU second, byte counts, sums, digests and all three
+trials. CPU 4 saw one-minute load averages of 5.21 to 8.26. The owned
+column uses the original recs map decoder. The Rust comparison uses
+serde_json 1.0.157, simd-json 0.19.0 and sonic-rs 0.5.12. The C++ reader
+uses simdjson 5.6.0. The [initial baseline](results/json-initial.csv)
+records five in-memory trials before parser changes. The streamed runs
+use the same corpus digests and remove the need for fixture files.
+
+| Input | Owned Row | serde_json | simd-json | sonic-rs | simdjson |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| flat | 0.156 | 0.139 | 0.242 | 0.263 | 0.716 |
+| wide | 0.102 | 0.097 | 0.358 | 0.729 | 1.199 |
+| deep | 0.131 | 0.104 | 0.184 | 0.496 | 0.857 |
+| strings | 0.353 | 0.415 | 0.910 | 0.560 | 1.171 |
+| numbers | 0.190 | 0.244 | 0.282 | 0.400 | 0.558 |
+| long | 2.083 | 4.016 | 2.833 | 5.314 | 5.364 |
+| log | 0.342 | 0.328 | 0.640 | 0.842 | 1.571 |
+| mixed | 0.142 | 0.131 | 0.204 | 0.248 | 0.679 |
+| unique | 0.186 | 0.156 | 0.288 | 0.332 | 0.841 |
+
+## Reproduce the comparison
 
 Use a full clone on Linux. The log fixture needs the parents of
 `405f7d6d`. Run at the checkout root with Python 3.10+, Rust, GCC, G++
@@ -7,12 +48,25 @@ Select a CPU in the process affinity mask.
 
 ```sh
 export CARGO_BUILD_JOBS=2
-cargo build --locked --release --manifest-path native/Cargo.toml --bin recs --example parse
+bash native/bench/parsers/control.sh .cache/json-before
 bash native/bench/parsers/build.sh
 python3 native/bench/json_stream.py --cpu 3 --bytes 5000000 --runs 1 --output smoke.csv
-python3 native/bench/json_stream.py --cpu 3 --runs 3 --output baseline.csv
-python3 native/bench/json_stream.py --cpu 3 --runs 3 --copies 10 --shapes mixed --cases stream,grep --output ten.csv
+python3 native/bench/json_stream.py --cpu 3 --before .cache/json-before \
+  --cases stream --runs 7 --output parse.csv
+python3 native/bench/json_stream.py --cpu 4 --before .cache/json-before \
+  --cases grep,xform,eval,collate,sort,tocsv --runs 3 --output cli.csv
+python3 native/bench/json_stream.py --cpu 4 --parser .cache/json-before/parse \
+  --cases owned,serde_json,simd-json,sonic-rs,simdjson --runs 3 --output references.csv
+python3 native/bench/json_stream.py --cpu 3 --before .cache/json-before \
+  --copies 10 --shapes mixed --cases stream,grep --runs 3 --output ten.csv
 ```
+
+[control.sh](../../native/bench/parsers/control.sh) builds the original
+CLI and parser from `01ac4db59174c4cf33e0f1cb7fcf24a0b04d222a`. Both
+versions use the same lockfile and process CPU timer. The script uses the
+release profile for both and restores the current executables at the end.
+The separate C++ and Rust references are optional. Omit `build.sh` and
+the reference cases when comparing just the two native builds.
 
 The [driver](../../native/bench/json_stream.py) reuses the command
 lines from [run.py](../../native/bench/run.py). A producer feeds each
@@ -34,7 +88,8 @@ whole stream. Other commands always use one process per trial.
 ## What the timing covers
 
 * Each reader takes the same bytes in batches of 32 MB rounded up
-  to the next record boundary and splits at LF before starting the clocks. It warms up on at most 128 lines. Each measured pass
+  to the next record boundary and splits at LF before starting the clocks.
+  It warms up on at most 128 lines. Each measured pass
   parses every object and looks up the top-level integer `value`.
   Both record count and integer sum must match the generator. There is
   no output conversion. Input GB include separators. The denominator
@@ -46,8 +101,8 @@ whole stream. Other commands always use one process per trial.
   always builds the full recs Row. The four DOM controls use serde_json,
   simd-json, sonic-rs and C++ simdjson. simd-json reuses scratch space
   but pays for the mutable copy. simdjson reuses its parser and borrows
-  the padded file. The references have different number and duplicate
-  key policies. Checksums exercise lookup, not behavioral parity.
+  the padded batch. The references have different number and duplicate
+  key policies. Checksums exercise lookup. The tests below check behavioral parity.
 * Command timings include startup, framing, computation, serialization,
   spills and writes to the null device. Linux wait4 supplies user plus
   system CPU. Each command must succeed and report only the Rust engine.
@@ -63,3 +118,138 @@ whole stream. Other commands always use one process per trial.
   with hash, month, byte length, subject, timestamp, parents and optional
   body and merge fields. Mixed cycles four layouts. Unique varies a late
   field name on **every line**, including across block boundaries.
+
+## Where the work went
+
+* [The layout cache](../../native/src/flat/shape.rs) holds at most 32
+  layouts per input worker. A layout has at most 512 value nodes, less
+  than 64 levels of recursion, at most 16 KiB of structural bytes and a
+  1 KiB limit per key. It owns the key table and the output permutation.
+  No value or input slice survives the current record. Each worker
+  predicts the successor of the last layout, which also handles a cycle
+  of different shapes. Siblings can reuse a validated prefix of this
+  line only if **both** literal bytes and scalar kinds match.
+* A successful match checks every byte, including delimiters, whitespace
+  and the final suffix. Quoted names with escapes, duplicate names at any
+  depth, unsupported escapes in a value, malformed input and limits all
+  leave the speculative path. The original decoder handles them and
+  retains control of diagnostics. After 33 consecutive misses the cache
+  skips 8,191 records. A separate stack-based reader handles small
+  compact objects with up to 16 fields and verifies duplicate names even
+  on a bit-set collision. This is the common path on the changing-key
+  corpus.
+* [String scanning](../../native/src/flat/scan.rs) checks runtime AVX2 or
+  NEON support. Only full vectors are loaded, without padding or alignment
+  requirements. The AVX2 loop checks four vectors together for ordinary
+  ASCII, prefetches within a sufficiently long slice and handles escape
+  sequences crossing vector boundaries. A high byte requires a UTF-8
+  check through the closing quote. Scalar code covers short fields,
+  tails and CPUs without the relevant instructions. The compiler emitted
+  the needed loads, byte shuffles, comparisons and masks from intrinsics.
+* [Slots](../../native/src/flat/layout.rs) supply the same scalar reads to
+  grep, xform, eval, sort and simple collate plans. An expression can
+  return one field edit, including a change of type caused by reading
+  a scalar. A second edit, an unresolved name, a nested path or an
+  operation that needs a whole Row falls back before output or group
+  updates. Group binding still runs on a complete first record. A
+  projection fetches every required value before changing a bucket.
+  Sort owns its key and encoded record. CSV can borrow plain text.
+* Unchanged canonical JSON can be copied whole only after checking every
+  descendant and numeric spelling. Other records are emitted in sorted
+  key order. Unchanged strings with canonical escapes can be copied as
+  tokens. The [short number formatter](../../native/src/value/short.rs)
+  uses exact integer scaling and ties-to-even rounding for common
+  binary64 exponents. Validated decimals of at most 15 significant digits
+  within its range can be emitted by moving the point. Zero, precision
+  limits and exceptional exponents retain the original conversion path.
+
+## Instruction counts
+
+Build both examples with the libc clock path for Valgrind. Use Callgrind
+on Linux with libc debug symbols. The script counts guest instructions
+only inside `parse::driver::measure` and its callees. It excludes input,
+line splitting, warmup and timing calls. Each 2 MB sample ends at a
+complete record. The counts distinguish CPU work from time lost to
+scheduling, though they cannot measure memory latency or replace a
+native timing run.
+
+```sh
+CALLGRIND=1 bash native/bench/parsers/control.sh .cache/json-before
+cargo build --locked --release --manifest-path native/Cargo.toml \
+  --features rustix/use-libc --example parse
+cp native/target/release/examples/parse .cache/parse-ir
+python3 native/bench/json_instructions.py --cpu 3 --runs 3 \
+  --before .cache/json-before/parse-ir --current .cache/parse-ir \
+  --keep .cache/profiles > instructions.csv
+callgrind_annotate --auto=no .cache/profiles/unique-current
+cargo build --locked --release --manifest-path native/Cargo.toml --bin recs --example parse
+```
+
+## Correctness checks
+
+Run at the checkout root after building both native binaries. For
+`diff.py` also build the TypeScript CLI and install the reference
+dependencies described in the [native guide](README.md). Its optional
+`--native-before` runs the saved executable in a second isolated bin
+directory. It compares complete native stderr and exit status in addition
+to output, with the suite's existing address and live-process exceptions.
+The usual Perl, TypeScript and mathematical checks run as well.
+
+```sh
+cargo test --release --locked --manifest-path native/Cargo.toml
+python3 native/tests/json_stream.py --before .cache/json-before/recs --rows 8192 --mutations 512
+python3 native/diff.py --jobs 1 --native-before .cache/json-before/recs
+python3 native/diff.py --jobs 1 --native-before .cache/json-before/recs --group fuzz
+python3 native/diff.py --jobs 1 --native-before .cache/json-before/recs --group drivers
+```
+
+For [JSONTestSuite](https://github.com/nst/JSONTestSuite/tree/1ef36fa01286573e846ac449e8683f8833c5b26a/test_parsing)
+use the pinned `test_parsing` directory. Each value is wrapped in a
+one-field record. The test checks all 95 required accepts and 188
+required rejects under the selected duplicate-name policy. Two legal
+duplicate names are rejected by Cpanel XS and accepted by PP and JSONXS.
+For the 35 implementation-defined cases, compare any speculative result
+against the native decoder.
+
+```sh
+export RECS_JSON_TEST_SUITE=/path/to/JSONTestSuite/test_parsing
+for backend in PP XS JSONXS; do
+  RECS_JSON_BACKEND=$backend cargo test --locked --release --manifest-path native/Cargo.toml \
+    --example parse -- --include-ignored
+done
+RECS_JSON_BACKEND=PP cargo test --locked --release --manifest-path native/Cargo.toml \
+  --features scalar-json --example parse -- --include-ignored
+```
+
+To run the isolated scanner with AddressSanitizer, use a Rust toolchain
+supporting `-Zsanitizer=address` and the matching release build of
+`simdutf8`. The two tests compare scalar and dispatched results for all
+byte values, offsets, truncated escapes, vector boundaries and tails.
+
+```sh
+printf '#[path="%s/native/src/flat/scan.rs"] mod scan;\n' "$PWD" > .cache/sanitize.rs
+rustc --edition 2021 --test -O -Zsanitizer=address \
+  --extern simdutf8="$(find native/target/release/deps -name 'libsimdutf8-*.rlib' | head -1)" \
+  .cache/sanitize.rs -o .cache/scan-asan
+.cache/scan-asan
+```
+
+## Experiments that changed the design
+
+The [pilot samples](results/json-pilots.csv) include regressions. Ratios
+are median CPU seconds for the control divided by those for the trial.
+`original` means the native code at `01ac4db5`. Comparisons to a previous
+prototype are marked separately. These experiments used different input
+lengths and shared-machine loads. The full runs are the primary results.
+
+| Trial | What the measurements showed | Decision |
+|---|---|---|
+| Learned layouts, 30 MB | Flat 2.50×, wide 17.61× and deep 14.62×. Strings reached 1.70×. Long fell to 0.94× and unique to 0.83×. | Keep layout prediction, bound failed learning and improve the scanner and compact fallback. |
+| Compact fields | Byte offsets on the stack and exact duplicate checks brought unique to 2.10× at 30 MB. One 1 GB run still gave 1.97×. | Add a short ASCII name table and a separate narrow integer scan. The next 1 GB unique run reached 2.43×. |
+| AVX2 and prefetch | Checking a group of four vectors reached 1.80× on long lines. Prefetching 2 KiB ahead after an uninterrupted group reached 2.10×. | Retain the bounded prefetch for large ASCII spans. |
+| Short prefixes | Against the previous prototype, masked eight-byte comparisons gained 29% on flat, 24% on deep and 18% on mixed at 60 MB. Unique fell 6%. | Check the 1 GB worst case separately. It still measured 2.39× over the original. |
+| Numeric output | Early number-heavy xform reached only 1.02× and sort 0.95× at 20 MB. Exact scaled rounding brought those to 2.83× and 2.56×. | Keep the exact fallback. Direct short-decimal output later gained a further 2.24× and 2.17× against the pre-decimal prototype at 30 MB. |
+| CSV and serial buffers | CSV initially measured 0.96× for strings and 0.95× for unique. Borrowing fields and copying runs between escapes reached 1.29× and 2.53×. Reuse and skipping the second LF scan improved all six long-line commands at 250 MB. | Reuse serial output capacity up to 4 MiB. |
+| Rejected scanner variants | Against the previous candidate, aligning loads by rechecking up to 63 bytes measured 0.99× on long and 0.86× on flat. A cheaper approximate byte filter measured 1.01× and 0.85×. | Keep exact event masks and unaligned loads. |
+| Shell pipelines | Eight layouts increased CPU by 17.9% on the mixed pipeline. Sharing validated prefixes among 32 siblings saved 49.3%. After faster numeric output the savings were 62.8% on mixed and 29.1% on CSV. | Share the interpreter's scalar conversion rules so a numeric string need not force a map allocation. |
+| Frame decoder | Borrowed frame strings and nested payloads saved 48.4% on mixed and 37.4% on CSV. Reusing verified dictionary order and decimal widths saved 52.4% and 49.5%. | Test lending the slot buffer between rows and emitting the final public JSON from the same record view. |
