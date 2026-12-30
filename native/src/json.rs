@@ -18,6 +18,107 @@ pub(crate) fn internal_input<T>(enabled: bool, run: impl FnOnce() -> T) -> T {
     result
 }
 
+static REPEATED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+thread_local! {
+    /// Set while this thread decodes a piece of input for the pool.
+    static IN_PIECE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The first repeated key of that piece, if no report was made yet.
+    static FIRST_REPEATED: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Run the pool's work on one piece of input. A piece may be decoded
+/// before an earlier one, so it does not report a repeated key itself:
+/// the key comes back, and the coordinator passes it to `report_repeated`
+/// when the piece's turn comes. The report is then the same for every
+/// thread count.
+pub fn piece<T>(work: impl FnOnce() -> T) -> (T, Option<String>) {
+    let outer = IN_PIECE.replace(true);
+    let result = work();
+    IN_PIECE.set(outer);
+    (result, FIRST_REPEATED.take())
+}
+
+/// Report the first repeated key of the input, once per process.
+pub fn report_repeated(name: &str) {
+    if !REPEATED.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        eprintln!(
+            "recs: a record has the key {name:?} more than once. The last value is kept, in this and in any later record"
+        );
+    }
+}
+
+/// Whether a number token is a decimal that every encoder prints as it
+/// stands: digits on both sides of the point, the last of them not 0, at
+/// most 15 significant ones, and no smaller than 0.0001. Those are the
+/// numbers that fifteen digits hold exactly and that are not written
+/// with an exponent. It saves printing each number to compare it with
+/// its token.
+fn plain_decimal(token: &[u8]) -> bool {
+    let digits = token.strip_prefix(b"-").unwrap_or(token);
+    let Some(point) = digits.iter().position(|c| *c == b'.') else {
+        return false;
+    };
+    let (whole, fraction) = (&digits[..point], &digits[point + 1..]);
+    if fraction.last().is_none_or(|c| *c == b'0') || !fraction.iter().all(u8::is_ascii_digit) {
+        return false;
+    }
+    if whole == b"0" {
+        let zeros = fraction.iter().take_while(|c| **c == b'0').count();
+        zeros <= 3 && fraction.len() - zeros <= 15
+    } else {
+        whole.len() + fraction.len() <= 15
+    }
+}
+
+#[test]
+fn plain_decimals_print_as_written() {
+    let mut state = 0x2545_f491_4f6c_dd1d_u64;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    let mut plain = 0;
+    for _ in 0..200_000 {
+        let whole = next() % 10_u64.pow((next() % 17) as u32);
+        let places = (next() % 19) as usize;
+        let fraction = next() % 10_u64.pow(places.min(18) as u32);
+        let sign = if next() % 4 == 0 { "-" } else { "" };
+        let token = format!("{sign}{whole}.{fraction:0places$}");
+        if places == 0 || !plain_decimal(token.as_bytes()) {
+            continue;
+        }
+        plain += 1;
+        let number = Number::decimal(&token).unwrap();
+        assert!(matches!(number, Number::Float(_)), "{token}");
+        assert_eq!(number.to_string(), token);
+        assert!(crate::value::prints_plain(number.float()), "{token}");
+    }
+    assert!(plain > 20_000);
+    for token in ["1.50", "0.00001", "1234567890.123456", "1e3", "7", "-0.0", "1.", "0.0", "12.0"] {
+        assert!(!plain_decimal(token.as_bytes()), "{token}");
+    }
+    for token in ["1.5", "-0.0001", "123456789.123456", "0.123456789012345"] {
+        assert!(plain_decimal(token.as_bytes()), "{token}");
+    }
+}
+
+fn repeated_name(name: &str) {
+    if REPEATED.load(std::sync::atomic::Ordering::Acquire) {
+        return;
+    }
+    if IN_PIECE.get() {
+        FIRST_REPEATED.with_borrow_mut(|first| {
+            first.get_or_insert_with(|| name.to_owned());
+        });
+    } else {
+        report_repeated(name);
+    }
+}
+
 struct Parser<'a> {
     rest: &'a str,
     fast: bool,
@@ -54,7 +155,54 @@ impl<'a> Parser<'a> {
         self.rest = &s[end + 1..];
         Some(value)
     }
+    /// A number, with the token it was written as where printing the
+    /// number would not give that token back: 1.50, 1E3, -0 and an
+    /// integer beyond 64 bits. A value no command changes is printed as
+    /// it came in. Perl 4.0.25 respelled each of these, or made the long
+    /// integer a string.
     fn number(&mut self) -> Option<Value> {
+        let start = self.rest;
+        let value = self.number_value()?;
+        let raw = &start[..start.len() - self.rest.len()];
+        // A number that a stage or a snippet computed carries a tag: it
+        // has no spelling of its own to keep.
+        if self.fast
+            || raw.ends_with('\t')
+            || crate::value::TYPESCRIPT.get().copied().unwrap_or_default()
+        {
+            return Some(value);
+        }
+        let integer = raw.bytes().all(|c| c.is_ascii_digit() || c == b'-');
+        let spelled = |number, token: String| {
+            Some(Value::Literal(Box::new((number, token, Some(raw.into())))))
+        };
+        match value {
+            Value::Number(Number::Int(_)) if integer && raw != "-0" => Some(value),
+            // The usual decimal, such as 12.5, is printed as written.
+            Value::Number(Number::Float(_)) if plain_decimal(raw.as_bytes()) => Some(value),
+            // Any other is given its token to print. Seldom is that the
+            // token it would have anyway, as for 1e-05.
+            Value::Number(n @ Number::Float(_)) => spelled(n, String::new()),
+            Value::Number(n) => {
+                let mut printed = [0u8; 48];
+                let mut out = std::io::Cursor::new(&mut printed[..]);
+                let same = n.write(&mut out).is_ok() && {
+                    let end = out.position() as usize;
+                    &printed[..end] == raw.as_bytes()
+                };
+                if same {
+                    Some(value)
+                } else {
+                    spelled(n, String::new())
+                }
+            }
+            Value::Literal(pair) if pair.1 != raw => spelled(pair.0, pair.1),
+            // Perl's XS decoders make a string of an integer they cannot hold.
+            Value::String(digits) => spelled(Number::Float(raw.parse().ok()?), digits),
+            other => Some(other),
+        }
+    }
+    fn number_value(&mut self) -> Option<Value> {
         let original = self.rest;
         self.take("-");
         if !self.take("0") {
@@ -91,6 +239,7 @@ impl<'a> Parser<'a> {
             return Some(Value::Literal(Box::new((
                 Number::decimal(raw)?,
                 raw.to_owned(),
+                None,
             ))));
         }
         if !float {
@@ -104,6 +253,7 @@ impl<'a> Parser<'a> {
                 return Some(Value::Literal(Box::new((
                     Number::decimal(raw)?,
                     raw.to_owned(),
+                    None,
                 ))));
             }
             // XS preserves an out-of-range integer as a string. JSON::PP
@@ -124,7 +274,7 @@ impl<'a> Parser<'a> {
                 } else {
                     raw.to_owned()
                 };
-                return Some(Value::Literal(Box::new((n, token))));
+                return Some(Value::Literal(Box::new((n, token, None))));
             }
             n => return Some(n.into()),
         };
@@ -134,7 +284,7 @@ impl<'a> Parser<'a> {
                 // original NV flag survives string context. A bare IV may
                 // instead become quoted after a string comparison.
                 return Some(if raw.contains('.') {
-                    Value::Literal(Box::new((n, n.to_string())))
+                    Value::Literal(Box::new((n, n.to_string(), None)))
                 } else {
                     n.into()
                 });
@@ -161,8 +311,17 @@ impl<'a> Parser<'a> {
                     return None;
                 }
                 let value = self.value(depth)?;
-                if map.insert(name, value).is_some() && (self.fast || !*PURE) {
-                    return None;
+                // A name written twice keeps its last value, as JSON::PP,
+                // JavaScript and Python read it. Say so once, because the
+                // record that comes out has lost the earlier value.
+                match map.entry(name) {
+                    std::collections::btree_map::Entry::Occupied(mut slot) => {
+                        repeated_name(slot.key());
+                        slot.insert(value);
+                    }
+                    std::collections::btree_map::Entry::Vacant(slot) => {
+                        slot.insert(value);
+                    }
                 }
                 self.space();
                 if self.take("}") {
@@ -395,7 +554,7 @@ pub fn invalid_at(line: &[u8], fast: bool, line_number: u64) -> i32 {
     let pp = *PURE && !*crate::value::JSON_XS;
     let text = std::str::from_utf8(line).unwrap().trim_end();
     match serde_json::from_str::<serde_json::Value>(text) {
-        Ok(serde_json::Value::Object(_)) => eprintln!("invalid field path or duplicate record key"),
+        Ok(serde_json::Value::Object(_)) => eprintln!("invalid field path in record"),
         Ok(_) => eprintln!("JSON text must be an object or array"),
         Err(error) => {
             let reason = error.to_string();
@@ -441,9 +600,7 @@ pub fn invalid_at(line: &[u8], fast: bool, line_number: u64) -> i32 {
 #[test]
 fn check_json() {
     for bad in [
-        &br#"{"a":1,"a":3}"#[..],
-        br#"{"a":{"x":1,"\u0078":2}}"#,
-        br#"{"a":"\uD800"}"#,
+        &br#"{"a":"\uD800"}"#[..],
         b"{\"a\":\"\xff\"}",
         br#"{"a":1}!"#,
         br#"{"a":0,"b":01}"#,
@@ -457,6 +614,11 @@ fn check_json() {
     assert_eq!(
         decode(br#"{"a":"\uD83C\uDF19\u00e9"}"#, false).unwrap()["a"],
         "🌙é".into()
+    );
+    assert_eq!(decode(br#"{"a":1,"a":3}"#, true).unwrap()["a"], 3_i64.into());
+    assert_eq!(
+        decode(br#"{"a":{"x":1,"\u0078":2}}"#, false).unwrap()["a"],
+        Value::Object(Row::from([("x".into(), 2_i64.into())]))
     );
     assert_eq!(
         decode(br#"{"a":-9223372036854775808}"#, false).unwrap()["a"],

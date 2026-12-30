@@ -1,5 +1,5 @@
 //! Stateful streaming operations retain only operation state and the current line.
-use crate::value::{Number, Value};
+use crate::value::Value;
 use crate::{
     expr::{scalar, truth, Expr, Row},
     stream::decode,
@@ -162,41 +162,55 @@ fn select(args: &[String]) -> Option<Vec<String>> {
     Some(names)
 }
 
-fn flatten(row: &mut Row, name: String, value: Value, depth: i32, sep: &str) -> Option<()> {
+/// Put a value back into the record under `name`, one field for each
+/// member down to `depth`. An empty array or hash has no members and
+/// stays as the value of `name`. A name the record already has is an
+/// error: Perl 4.0.25 overwrote that field and dropped the empty value.
+fn flatten(
+    row: &mut Row,
+    name: String,
+    value: Value,
+    depth: i32,
+    sep: &str,
+) -> Result<Option<()>, String> {
     if depth != 0 {
         match value {
             Value::Shared(_, v) => return flatten(row, name, *v, depth, sep),
             // A record made by an earlier chain stage is a hash as well.
-            Value::Object(obj) | Value::Record(obj) => {
+            Value::Object(obj) | Value::Record(obj) if !obj.is_empty() => {
                 for (k, v) in obj {
-                    flatten(
-                        row,
-                        format!("{name}{sep}{k}"),
-                        v,
-                        depth.saturating_sub(1),
-                        sep,
-                    )?;
+                    if flatten(row, format!("{name}{sep}{k}"), v, depth.saturating_sub(1), sep)?
+                        .is_none()
+                    {
+                        return Ok(None);
+                    }
                 }
-                return Some(());
+                return Ok(Some(()));
             }
-            Value::Array(arr) => {
+            Value::Array(arr) if !arr.is_empty() => {
                 for (i, v) in arr.into_iter().enumerate() {
-                    flatten(
-                        row,
-                        format!("{name}{sep}{i}"),
-                        v,
-                        depth.saturating_sub(1),
-                        sep,
-                    )?;
+                    if flatten(row, format!("{name}{sep}{i}"), v, depth.saturating_sub(1), sep)?
+                        .is_none()
+                    {
+                        return Ok(None);
+                    }
                 }
-                return Some(());
+                return Ok(Some(()));
             }
             _ => {}
         }
     }
     let name = crate::expr::flattened_name(name);
-    *crate::expr::path_mut(row, &name)? = value;
-    Some(())
+    if crate::expr::path(row, &name).is_some() {
+        return Err(format!(
+            "recs flatten: the record already has a field {name}. Choose another --separator"
+        ));
+    }
+    let Some(slot) = crate::expr::path_mut(row, &name) else {
+        return Ok(None);
+    };
+    *slot = value;
+    Ok(Some(()))
 }
 
 fn transform(args: &[String]) -> Option<Operation> {
@@ -240,11 +254,6 @@ fn transform(args: &[String]) -> Option<Operation> {
                 *bound = Some(if spec.contains(['/', '@']) {
                     crate::groups::select_keys(spec, &mut row, false).ok()?
                 } else {
-                    // Flatten deletes a direct key without compiling a
-                    // reader. A later fuzzy lookup still resolves anew.
-                    for key in spec.split(',').filter(|key| !key.starts_with('!')) {
-                        crate::expr::probe_literal(key);
-                    }
                     crate::groups::available(spec, &row).ok()?
                 });
                 crate::groups::annotation_keys(&row, bound.as_mut()?, id);
@@ -257,40 +266,29 @@ fn transform(args: &[String]) -> Option<Operation> {
                             return Some(Flow::Exit(255));
                         }
                     }
-                    if crate::expr::absent_parent(&row, k).is_some()
-                        && crate::expr::chain_alias(k).is_some_and(|alias| alias != *k)
-                    {
-                        flatten(&mut row, k.clone(), Value::Null, *d, &sep)?;
+                    // A field the record does not have is left out.
+                    if crate::expr::path(&row, k).is_none() {
                         continue;
                     }
                     let node = crate::expr::path_mut(&mut row, parent)?;
-                    if node.is_null() {
-                        *node = Row::new().into();
-                    }
                     let Some(obj) = node.as_object_mut() else {
                         eprintln!("Cannot flatten into non-hash reference, skipping spec {k}");
                         continue;
                     };
                     obj.remove(leaf)
-                } else if !binding
-                    && !row.contains_key(k)
-                    && row.contains_key("")
-                    && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default()
-                {
-                    // Once the group has bound, a missing path yields an
-                    // empty component list. Perl pops undef and deletes
-                    // the empty-string key, if present.
-                    row.remove("")
                 } else {
                     row.remove(k)
                 };
-                let value = val.unwrap_or(Value::Null);
-                // Only a scalar or null writes the selected key back.
-                // Never cache every child name from an arbitrary schema.
-                if *d == 0 || !matches!(value.inner(), Value::Object(_) | Value::Array(_)) {
-                    crate::expr::bind_chain_key(k, k);
+                let Some(value) = val else {
+                    continue;
+                };
+                match flatten(&mut row, k.clone(), value, *d, &sep) {
+                    Ok(done) => done?,
+                    Err(message) => {
+                        eprintln!("{message}");
+                        return Some(Flow::Exit(255));
+                    }
                 }
-                flatten(&mut row, k.clone(), value, *d, &sep)?;
             }
         }
         // A later write through a lookbehind reference must see the
@@ -372,34 +370,19 @@ fn top(args: &[String]) -> Option<Operation> {
                 selected
             };
             crate::groups::annotation_keys(&row, &mut fields, crate::json::row_id(data));
-            bind_group_names(&mut fields, &mut row)?;
+            bind_group_names(&mut fields);
             bound = true;
         }
         let mut group = String::new();
         let mut reference = false;
         for k in &fields {
-            let mut missing = Value::Null;
-            let value = if crate::json::row_id(data).is_some_and(Value::is_annotation)
-                && !k.contains('/')
-                && !row.contains_key(k)
-            {
-                &mut missing
-            } else {
-                crate::expr::path_mut(&mut row, k)?
-            };
+            let value = crate::expr::read(&row, k)?;
             if value.is_null() {
                 eprintln!("Use of uninitialized value in concatenation (.) or string");
             }
             reference |= value.is_fresh_container();
-            let str_value = value.text();
+            let str_value = value.key_text();
             group.push_str(&str_value);
-            if matches!(value, Value::Compared(_) | Value::ExactKey(_))
-                || matches!(value, Value::Number(Number::Float(n)) if !n.is_finite())
-                || *crate::value::PURE
-                    && matches!(value, Value::Number(crate::value::Number::Int(_)))
-            {
-                *value = str_value.into();
-            }
             group.push_str(&sep);
         }
         // Each record owns fresh references. Reusing an allocation
@@ -421,10 +404,9 @@ fn top(args: &[String]) -> Option<Operation> {
 
 // KeyGroups probes a literal on the first row before returning
 // the path cached by an earlier in-memory snippet.
-fn bind_group_names(names: &mut [String], row: &mut Row) -> Option<()> {
+fn bind_group_names(names: &mut [String]) -> Option<()> {
     for name in names {
         if let Some(resolved) = crate::expr::chain_alias(name) {
-            crate::expr::path_mut(row, name)?;
             *name = resolved;
         } else {
             crate::expr::bind_chain_key(name, name);
@@ -453,7 +435,7 @@ fn delta(args: &[String]) -> Option<Operation> {
             if !bound {
                 fields = crate::groups::select(&fields.join(","), &mut last).ok()?;
                 crate::groups::annotation_keys(&last, &mut fields, id);
-                bind_group_names(&mut fields, &mut last)?;
+                bind_group_names(&mut fields)?;
                 bound = true;
             }
             repeated = id.is_some() && id == current;
@@ -461,7 +443,7 @@ fn delta(args: &[String]) -> Option<Operation> {
                 crate::snippets::consume_revision(&mut last, id);
             }
             for k in &fields {
-                let next = crate::expr::path_mut(&mut row, k)?;
+                let next = crate::expr::read(&row, k)?;
                 let old = crate::expr::path_mut(&mut last, k)?;
                 // Perl tested truth here, so a counter at 0 lost its
                 // delta. Only a missing value has no difference.
@@ -586,11 +568,7 @@ fn normalize(args: &[String]) -> Option<Operation> {
         let name = resolve_key(&row, &k, &mut bound);
         let key = name.as_deref().unwrap_or(&k);
         crate::expr::bind_chain_key(k.trim_start_matches('@'), key);
-        let v = if crate::groups::missing_tied(&row, key, id) {
-            &Value::Null
-        } else {
-            &*crate::expr::path_mut(&mut row, key)?
-        };
+        let v = crate::expr::read(&row, key)?;
         let exact = v.num().float();
         let time = if epoch {
             exact as i64
@@ -846,11 +824,6 @@ fn annotate(args: &[String]) -> Option<Operation> {
     let expr = Expr::ordered(code)?;
     expr.dest()?;
 
-    let escaped: Vec<_> = fields
-        .iter()
-        .filter(|k| !k.starts_with(['!', '@']) && k.contains(r"\/"))
-        .map(|k| (k.clone(), k.replace(r"\/", "/")))
-        .collect();
     struct Annotation {
         values: Vec<(String, Value)>,
         id: Option<u64>,
@@ -866,27 +839,20 @@ fn annotate(args: &[String]) -> Option<Operation> {
         // Perl probes the literal before joining its path components.
         // A missing escaped leaf appears as null even when the regrouped
         // selector reads a different nested field for the cache key.
-        for (literal, joined) in &escaped {
-            if keys.contains(joined)
-                && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default()
-            {
-                crate::expr::path_mut(&mut row, literal)?;
-            }
-        }
         let mut reference = false;
         let group = keys
             .iter()
             .map(|k| {
                 crate::groups::check_index(k, &row).ok()?;
-                let v = crate::expr::path_mut(&mut row, k)?;
+                let v = crate::expr::read(&row, k)?;
                 reference |= v.is_fresh_container();
-                scalar(v)
+                Some(v.key_text())
             })
             .collect::<Option<Vec<_>>>()?
             .join("\x1e");
         if reference && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
             line += 1;
-            let value = expr.annotation(&mut row, line, &mut vec![])?;
+            let value = expr.annotation(&mut row, line)?;
             *crate::expr::path_mut(&mut row, expr.dest()?)? = value;
             return json(out, &row);
         }
@@ -918,7 +884,7 @@ fn annotate(args: &[String]) -> Option<Operation> {
                     crate::snippets::tie_fields(&row, tag);
                 }
                 let mut stores = Vec::new();
-                let value = expr.annotation(&mut row, line, &mut stores)?;
+                let value = expr.annotation(&mut row, line)?;
                 let dest = expr.dest()?;
                 stores.push(
                     crate::expr::absent_parent(&row, dest)
@@ -990,7 +956,7 @@ fn pivot(args: &[String]) -> Option<Operation> {
             let removed;
             let value = if is_spec {
                 let key = resolve_key(&row, &k, &mut bound);
-                &*crate::expr::path_mut(&mut row, key.as_deref().unwrap_or(&k))?
+                crate::expr::read(&row, key.as_deref().unwrap_or(&k))?
             } else {
                 removed = if let Some(alias) = crate::expr::chain_alias(&k) {
                     let value = crate::expr::lookup(&row, &alias)
@@ -1416,11 +1382,9 @@ fn join(args: &[String]) -> Option<Operation> {
                 let alias = crate::expr::chain_alias(name);
                 let name = alias.as_deref().unwrap_or(name);
                 if let Some(value) = crate::expr::lookup(row, name) {
-                    return scalar(value);
+                    return Some(value.key_text());
                 }
-                if !ts {
-                    crate::expr::path_mut(row, name)?;
-                }
+                crate::expr::read(row, name)?;
                 Some(String::new())
             })
             .collect::<Option<Vec<_>>>()
@@ -1525,8 +1489,8 @@ fn join(args: &[String]) -> Option<Operation> {
     }))
 }
 
-// Context selection must be serial, including overlaps. Perl queues a
-// forced trailing row again when it is in the next match's leading context.
+// Context selection must be serial, including overlaps. A record that
+// is both after one match and before the next is printed once.
 fn ordered_snippet(cmd: &str, opts: &[String]) -> Option<Operation> {
     use std::collections::VecDeque;
     let fast_opts = crate::arguments::fast_options(opts);
@@ -1624,10 +1588,11 @@ fn ordered_snippet(cmd: &str, opts: &[String]) -> Option<Operation> {
         match cmd.as_str() {
             "grep" if truth(&result) == invert => {
                 if forced > 0 {
+                    // Printed as the context after a match, so not held
+                    // to be printed again before the next one.
                     json(out, &row)?;
                     forced -= 1;
-                }
-                if before > 0 {
+                } else if before > 0 {
                     if previous.len() == before {
                         previous.pop_front();
                     }

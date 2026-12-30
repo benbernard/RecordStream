@@ -341,6 +341,92 @@ fn deferred_snippet(s: &str, js: bool) -> Option<std::borrow::Cow<'_, str>> {
     }
     Some(captured_body(snippet_text(s)).into())
 }
+/// The body of a JavaScript for_field factory, with its parameters
+/// written $f1 and $f2 as a body names the matched fields. It reads
+/// `f => sum(f)`, `(a, b) => cov(a, b)`, a braced body that returns the
+/// aggregator, and the same written with `function`.
+fn javascript_factory(template: &str) -> String {
+    let template = template.trim();
+    let (head, body) = if let Some(rest) = template.strip_prefix("function") {
+        match rest.split_once(')') {
+            Some((head, body)) => (head.trim_start_matches(|c| c != '('), body),
+            None => return template.into(),
+        }
+    } else {
+        match template.split_once("=>") {
+            Some(parts) => parts,
+            None => return template.into(),
+        }
+    };
+    let names: Vec<&str> = head
+        .trim()
+        .trim_start_matches('(')
+        .trim_end_matches(')')
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .collect();
+    let mut body = body.trim();
+    if let Some(block) = body.strip_prefix('{').and_then(|b| b.strip_suffix('}')) {
+        let block = block.trim();
+        body = block
+            .strip_prefix("return")
+            .unwrap_or(block)
+            .trim()
+            .trim_end_matches(';')
+            .trim_end();
+    }
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let mut out = String::with_capacity(body.len());
+    let mut rest = body;
+    let mut quote = None;
+    let mut member = false;
+    while let Some(c) = rest.chars().next() {
+        if let Some(q) = quote {
+            let len = if c == '\\' {
+                c.len_utf8() + rest[1..].chars().next().map_or(0, char::len_utf8)
+            } else {
+                c.len_utf8()
+            };
+            if c == q {
+                quote = None;
+            }
+            out.push_str(&rest[..len]);
+            rest = &rest[len..];
+        } else if word(c) {
+            let len = rest.find(|c| !word(c)).unwrap_or(rest.len());
+            match names.iter().position(|name| *name == &rest[..len]) {
+                Some(at) if !member && at < 2 => out.push_str(["$f1", "$f2"][at]),
+                _ => out.push_str(&rest[..len]),
+            }
+            member = false;
+            rest = &rest[len..];
+        } else {
+            if matches!(c, '"' | '\'' | '`') {
+                quote = Some(c);
+            }
+            member = c == '.';
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    out
+}
+
+#[test]
+fn javascript_factories() {
+    for (template, body) in [
+        ("f => sum(f)", "sum($f1)"),
+        ("(a, b) => cov(a,b)", "cov($f1,$f2)"),
+        ("(f) => { return perc(90, f); }", "perc(90, $f1)"),
+        ("function (f) { return sum(f) }", "sum($f1)"),
+        ("f => concat(\"f\", f)", "concat(\"f\", $f1)"),
+        ("sum('x')", "sum('x')"),
+    ] {
+        assert_eq!(javascript_factory(template), body, "{template}");
+    }
+}
+
 fn snippet_text(s: &str) -> &str {
     let s = s.trim();
     s.strip_prefix("<<")
@@ -848,7 +934,11 @@ impl Function {
                 }
                 ("xform", [child, expr]) => {
                     let code = if js {
-                        snippet_text(expr).replace("$a", "{{__result}}")
+                        // TypeScript reads {{key}} from the aggregate's
+                        // result, which is also $a.
+                        snippet_text(expr)
+                            .replace("{{", "{{__result/")
+                            .replace("$a", "{{__result}}")
                     } else {
                         let body = deferred_snippet(expr, false)?;
                         // Binding the actual value keeps @$r, %$r, $#$r,
@@ -905,12 +995,8 @@ impl Function {
                     // and single quotes defer $f to the per-field factory.
                     let evaluated;
                     let body = if js {
-                        snippet_text(
-                            template
-                                .split_once("=>")
-                                .map(|(_, body)| body)
-                                .unwrap_or(template),
-                        )
+                        evaluated = javascript_factory(template);
+                        snippet_text(&evaluated)
                     } else if template.starts_with('"') && template.ends_with('"') {
                         evaluated = crate::domain::interpolate(&format!("{init} {template}"))?;
                         &evaluated
@@ -1451,6 +1537,26 @@ impl Cell {
         } else {
             f.x.get_for_fields(row, fields)?
         };
+        // An aggregator that computes works on the number alone. One that
+        // picks a value out hands on the value as it was written.
+        let x = if matches!(
+            f.op,
+            First | Last | Array | Unique | Min | Max | Percentile | Percentiles
+        ) || x.as_number().is_none()
+        {
+            x
+        } else {
+            match &*x {
+                // The common case, without a copy of the token.
+                Value::Literal(pair) if pair.2.is_some() && pair.1.is_empty() => {
+                    std::borrow::Cow::Owned(Value::Number(pair.0))
+                }
+                Value::Literal(pair) if pair.2.is_some() => {
+                    std::borrow::Cow::Owned(x.into_owned().unspelled())
+                }
+                _ => x,
+            }
+        };
         if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
             // These aggregators put the scalar into a hash, compare it or
             // stringify it. Unlike sum/count they warn for a missing value.
@@ -1556,10 +1662,14 @@ impl Cell {
                 self.quoted_extremum |= floating_comparison
                     && matches!(&self.value,
                     Value::String(s) if Number::coerce(s).float().abs() >= 1e15);
-                if compared && !self.quoted_extremum {
+                // The extreme value is the value its record has, with its
+                // type and spelling. Comparing it does not make a quoted
+                // number a number: Perl with an XS JSON module did.
+                let retyped = crate::groups::TYPESCRIPT.get().copied().unwrap_or_default();
+                if compared && !self.quoted_extremum && retyped {
                     promote(&mut self.value);
                 }
-                if floating_comparison {
+                if floating_comparison && retyped {
                     self.value.cache_float();
                 }
             }
@@ -1803,6 +1913,17 @@ impl Cell {
                         .get(if i == len { i.saturating_sub(1) } else { i })
                         .cloned()
                         .unwrap_or_default();
+                    // A percentile is one of the values, with its type and
+                    // spelling. Sorting does not make a quoted number a
+                    // number: Perl with an XS JSON module did.
+                    if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+                        // A whole number a snippet computed is an integer.
+                        let computed = !matches!(f.x, Input::Key(_) | Input::Field(_));
+                        return match v {
+                            Value::Number(Number::Float(x)) if len > 1 && computed => exact(x),
+                            v => v,
+                        };
+                    }
                     if len > 1 {
                         if let Value::Number(Number::Float(x)) = v {
                             v = exact(x);
@@ -2304,7 +2425,7 @@ impl Bucket {
                         self.count += 1;
                         GroupKey::Reference(self.count)
                     } else {
-                        GroupKey::Text(value.text())
+                        GroupKey::Text(value.key_text())
                     };
                     if !self.groups.contains_key(&k) {
                         let mut keys = self.keys.clone();
@@ -2332,8 +2453,7 @@ impl Bucket {
                                 "".into()
                             } else if capacity.is_none()
                                 && (matches!(value, Value::Compared(_) | Value::ExactKey(_))
-                                    || matches!(value, Value::Number(Number::Float(x)) if !x.is_finite())
-                                    || *PURE && matches!(value, Value::Number(Number::Int(_))))
+                                    || matches!(value, Value::Number(Number::Float(x)) if !x.is_finite()))
                             {
                                 value.text().into()
                             } else {
@@ -2698,7 +2818,7 @@ impl Aggregate {
                         self.plan.replaced.push(parent.into_owned());
                     }
                 }
-                let mut probe = std::borrow::Cow::Borrowed(row);
+                let probe = std::borrow::Cow::Borrowed(row);
                 for f in &mut self.plan.functions {
                     for value in [&mut f.x, &mut f.y] {
                         if let Input::Key(k) = value {
@@ -2706,7 +2826,6 @@ impl Aggregate {
                             if let Some(spec) = key.strip_prefix('@') {
                                 let name = crate::expr::fuzzy(&probe, spec);
                                 crate::expr::bind_chain_key(spec, &name);
-                                crate::expr::path_mut(probe.to_mut(), &name);
                                 *k = name;
                             } else {
                                 crate::expr::bind_chain_key(key, key);
@@ -2759,25 +2878,17 @@ impl Aggregate {
                 });
             self.bound = true;
         }
-        let mut missing = vec![];
+        // An aggregator reads its field. A record that lacks the field
+        // stays as it is, also where firstrec or records prints it.
         for key in &self.record_keys {
             if lookup(&record, key).is_none() {
                 let name = key
                     .strip_prefix('@')
                     .map(|k| crate::expr::fuzzy(&record, k));
                 let path = name.as_deref().unwrap_or(key);
-                if crate::groups::missing_tied(&record, path, source) {
-                    continue;
-                }
-                if source.is_some() {
-                    missing.push(path.to_owned());
-                }
-                path_mut(record.to_mut(), path)
+                crate::expr::read(&record, path)
                     .ok_or_else(|| crate::key_error(format!("Cannot look for {key} in scalar")))?;
             }
-        }
-        if let Some(id) = source.filter(|_| !missing.is_empty()) {
-            crate::snippets::ChainPerl::patch(id, &record, missing.iter())?;
         }
         // One record can be selected by several aggregates or visited
         // through multiple cube levels. Retain its identity in a chain.

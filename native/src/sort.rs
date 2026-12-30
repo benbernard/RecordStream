@@ -1,6 +1,6 @@
 //! Stable external sort. Sequence numbers break ties across runs, including
 //! when -r reverses Perl's final (already stable) sequence.
-use crate::expr::{key, lookup, path_mut, scalar, Row};
+use crate::expr::{key, lookup, scalar, Row};
 use std::{
     cmp::Ordering,
     collections::BinaryHeap,
@@ -206,7 +206,7 @@ impl Sort {
         }
         self.comparable(row, id)
     }
-    fn comparable(&mut self, mut row: Row, id: Option<u64>) -> io::Result<bool> {
+    fn comparable(&mut self, row: Row, id: Option<u64>) -> io::Result<bool> {
         // A later key is only read if the preceding keys tie. It is
         // safe to sort with missing inputs represented by null, but
         // creating those paths eagerly would change the emitted records.
@@ -232,8 +232,7 @@ impl Sort {
                 eprintln!("Use of uninitialized value in comparison");
                 continue;
             }
-            let create = id.filter(|_| name.contains('/') && lookup(&row, name).is_none());
-            let Some(v) = path_mut(&mut row, name) else {
+            let Some(v) = crate::expr::read(&row, name) else {
                 continue;
             };
             if v.is_null() {
@@ -244,11 +243,6 @@ impl Sort {
                     // Perl's <=> returns undef when either operand is NaN.
                     eprintln!("Use of uninitialized value $val in numeric ne (!=)");
                 }
-            }
-            if let Some(tag) = create {
-                // Taking the sort key's reference can create its parents.
-                // A later stage may still own this record in Perl.
-                crate::snippets::ChainPerl::patch(tag, &row, std::iter::once(&name.to_owned()))?;
             }
         }
         self.push(&row, id)
@@ -460,7 +454,7 @@ impl Sort {
                                 let v = if crate::groups::missing_tied(row, name, id) {
                                     crate::value::Value::Null
                                 } else {
-                                    path_mut(row, name).cloned().unwrap_or_default()
+                                    crate::expr::read(row, name).cloned().unwrap_or_default()
                                 };
                                 if i > 0 && v.is_null() {
                                     eprintln!("Use of uninitialized value in comparison");

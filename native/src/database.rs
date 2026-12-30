@@ -98,6 +98,42 @@ impl Database {
         self.inputs.clear();
     }
 
+    /// The first option of fromdb or todb that the command does not have.
+    pub fn unknown_option<'a>(command: &str, flags: &'a [String]) -> Option<&'a str> {
+        let insert = command == "todb";
+        let mut it = flags.iter().map(String::as_str);
+        while let Some(word) = it.next() {
+            let name = if word.starts_with("--") {
+                word.split_once('=').map_or(word, |(name, _)| name)
+            } else {
+                word
+            };
+            match name {
+                "--sqlite" | "--dbfile" | "--type" | "--table" | "--db" | "--dbname" | "--host"
+                | "--port" | "--user" | "--password" | "--filename-key" | "--fk" => {
+                    if name == word {
+                        it.next();
+                    }
+                }
+                "--sql" if !insert => {
+                    if name == word {
+                        it.next();
+                    }
+                }
+                "-k" | "--key" | "-f" | "--fields" if insert => {
+                    if name == word {
+                        it.next();
+                    }
+                }
+                "--drop" | "--debug" if insert => (),
+                "-" | "--" => return None,
+                _ if name.starts_with('-') => return Some(name),
+                _ => (),
+            }
+        }
+        None
+    }
+
     pub fn parse(args: &[String], ts: bool) -> Option<Self> {
         let insert = match args[0].as_str() {
             "fromdb" => false,
@@ -113,7 +149,6 @@ impl Database {
         };
         let mut has_table = false;
         let mut has_path = false;
-        let mut sqlite_connection = false;
         let mut it = args[1..].iter().map(String::as_str);
         while let Some(a) = it.next() {
             let (k, v) = if a.starts_with("--") {
@@ -121,42 +156,19 @@ impl Database {
             } else {
                 (a, None)
             };
-            // Getopt stops parsing operation options when the connection
-            // parser takes over. Unknown words then name input files. In
-            // particular a late --drop must never delete an existing table.
-            if insert
-                && sqlite_connection
-                && !matches!(k, "--dbfile" | "--user" | "--password" | "--type")
-            {
-                d.inputs.push(a.to_owned());
-                d.inputs.extend(it.map(str::to_owned));
-                break;
-            }
             let mut next = || v.or_else(|| it.next());
             match k {
                 "--sqlite" | "--dbfile" => {
                     d.path = next()?.into();
                     d.easy = k == "--sqlite";
+                    // Options are read in any order, as the examples in
+                    // the help write them: --dbfile F --table T names T.
+                    // Perl 4.0.25 took everything after --dbfile as input
+                    // files and wrote to the table recs.
                     has_path = true;
-                    // Perl parses the operation before DBHandle. Once
-                    // --dbfile consumes its value, trailing arguments belong
-                    // to ARGV, even if they look like --drop or --table.
-                    if !ts && k == "--dbfile" && d.driver == "sqlite" {
-                        if insert {
-                            d.inputs.extend(it.map(str::to_owned));
-                        }
-                        break;
-                    }
                 }
                 "--type" => {
                     d.driver = next()?.into();
-                    sqlite_connection = !ts && !d.easy && d.driver == "sqlite";
-                    if !ts && !insert && !has_table && d.sql.is_none() && !d.easy {
-                        // Perl parses query options before it delegates the
-                        // connection flags to DBHandle. A later --sql must
-                        // never be interpreted as a query to execute.
-                        return None;
-                    }
                 }
                 "--sql" if !insert => d.sql = Some(next()?.into()),
                 "--table" => {
@@ -195,11 +207,14 @@ impl Database {
                     d.table = table.into();
                     has_table = true
                 }
-                // DBHandle consumes connection options and leaves positional
-                // arguments in ARGV. The Perl fromdb reader needs no input.
-                // Both Perl parsers use pass_through. Even an
-                // unrecognized switch can be an SQLite input filename.
-                _ if insert && !ts && !d.easy && d.driver == "sqlite" => {
+                // The first word that is not an option starts the input
+                // files. An unknown option is an error, not a file name.
+                _ if insert
+                    && !ts
+                    && !d.easy
+                    && d.driver == "sqlite"
+                    && (!a.starts_with('-') || a == "-" || a == "--") =>
+                {
                     if a != "--" {
                         d.inputs.push(a.into());
                     }
@@ -268,8 +283,15 @@ impl Database {
         self.fields
             .iter()
             .map(|(k, t)| {
-                let value = scalar(crate::expr::lookup(row, k).unwrap_or(&Value::Null))
-                    .ok_or_else(|| io::Error::other("invalid field"))?;
+                // An array or a hash is stored as JSON. Perl 4.0.25 stored
+                // the address it had in memory, HASH(0x55d0c8a3).
+                let field = crate::expr::lookup(row, k).unwrap_or(&Value::Null);
+                let value = if crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+                    scalar(field)
+                } else {
+                    crate::expr::cell(field)
+                }
+                .ok_or_else(|| io::Error::other("invalid field"))?;
                 Ok(if t.is_empty() {
                     value.chars().take(255).collect()
                 } else {
@@ -511,7 +533,7 @@ impl Database {
                         &mut file
                     }
                     Err(e) => {
-                        eprintln!("Can't open {path}: {e}");
+                        crate::files::cannot_open(&path, e);
                         continue;
                     }
                 }
@@ -630,6 +652,7 @@ impl Database {
                     Value::Literal(pair) => {
                         match pair.0.integral().and_then(|i| i64::try_from(i).ok()) {
                             Some(i) => SqlValue::Integer(i),
+                            None if pair.1.is_empty() => SqlValue::Real(pair.0.float()),
                             None => SqlValue::Text(pair.1.clone()),
                         }
                     }
@@ -650,10 +673,15 @@ impl Database {
 
 #[test]
 fn sqlite_input_switches() {
-    let args = ["todb", "--bogus", "--drop"].map(str::to_owned);
+    // An option is read wherever it stands before the first input file.
+    // Perl 4.0.25 stopped at --dbfile and took the rest for file names.
+    let args = ["todb", "--dbfile", "x.db", "--table", "t", "--drop", "in"].map(str::to_owned);
     let db = Database::parse(&args, false).unwrap();
-    assert_eq!(db.inputs, ["--bogus", "--drop"]);
-    assert!(!db.drop_table);
+    assert_eq!(db.inputs, ["in"]);
+    assert_eq!(db.table, "t");
+    assert!(db.drop_table);
+    let args = ["todb", "--bogus", "--drop"].map(str::to_owned);
+    assert!(Database::parse(&args, false).is_none());
     assert!(Database::parse(&args, true).is_none());
 }
 

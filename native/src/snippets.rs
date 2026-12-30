@@ -410,6 +410,10 @@ fn retain_numbers(source: &Row, target: &mut Row) {
                     restore(a, b);
                 }
             }
+            // Perl reads an integer beyond 64 bits as a string of its digits.
+            (input, Value::String(digits)) if input.long_integer() == Some(digits.as_str()) => {
+                *output = input.clone();
+            }
             (
                 Value::Literal(_) | Value::Number(Number::Float(_)),
                 Value::Number(_) | Value::Literal(_),
@@ -493,6 +497,22 @@ fn restore_record_classes(response: &mut Row) {
     }
 }
 
+/// Whether an encoded message has a tag other than a float's. A float is
+/// written with a point or an exponent, as serde_json writes it, and one
+/// tab. A tagged integer has neither, or two tabs.
+fn tagged(message: &[u8]) -> bool {
+    memchr::memchr_iter(b'\t', message).any(|at| {
+        let token = message[..at]
+            .iter()
+            .rev()
+            .take_while(|c| c.is_ascii_digit() || matches!(c, b'.' | b'e' | b'E' | b'+' | b'-'))
+            .count();
+        let float = message[at - token..at]
+            .iter()
+            .any(|c| matches!(c, b'.' | b'e' | b'E'));
+        !float || message.get(at + 1) == Some(&b'\t')
+    })
+}
 // A non-finite literal cannot appear as a bare word in the RPC protocol.
 // The exponent communicates infinity without confusing it with user text.
 fn write_message(buf: &mut Vec<u8>, msg: &Row) -> io::Result<()> {
@@ -500,7 +520,8 @@ fn write_message(buf: &mut Vec<u8>, msg: &Row) -> io::Result<()> {
     crate::value::write_operands(buf, msg)?;
     // No user string contains a literal tab after JSON encoding.
     // Restore private scalar and record tags after Perl decodes the JSON.
-    if memchr::memchr(b'\t', &buf[start..]).is_some() {
+    // The tag of a float is not one of those: Perl reads past it.
+    if tagged(&buf[start..]) {
         fn visit(
             v: &Value,
             path: &mut Vec<Value>,
@@ -993,6 +1014,15 @@ impl Worker {
             for key in ["r", "value"] {
                 if let Some(new) = reply.get_mut(key).and_then(Value::as_object_mut) {
                     retain_numbers(row, new)
+                }
+            }
+            // A record the snippet pushed is most often the one it was
+            // given, or a copy of it.
+            for key in ["value", "output"] {
+                if let Some(Value::Array(items)) = reply.get_mut(key) {
+                    for new in items.iter_mut().filter_map(Value::as_object_mut) {
+                        retain_numbers(row, new)
+                    }
                 }
             }
         }
@@ -1752,7 +1782,10 @@ impl Runner {
         let Some(mut options) = Options::parse(args)? else {
             return Ok(None);
         };
-        options.stage = true;
+        // In the default mode a stage is the command it would be in a
+        // pipe: its own interpreter, and what it prints is what the next
+        // stage reads. With --ts the stages pass records directly.
+        options.stage = options.typescript;
         let (vm, scope) = ChainPerl::compile(&options)?;
         Ok(Some(Self::with_interpreter(options, vm, scope)))
     }
@@ -1981,7 +2014,7 @@ impl Runner {
                         .unwrap_or_default()
                 } else {
                     crate::groups::check_index(&k, &annotated)?;
-                    let v = crate::expr::path_mut(&mut annotated, &k).ok_or_else(|| {
+                    let v = crate::expr::read(&annotated, &k).ok_or_else(|| {
                         crate::key_error(format!("Cannot look for {k} in annotation key"))
                     })?;
                     reference |= v.is_fresh_container();
@@ -2241,7 +2274,9 @@ impl Runner {
                             self.rejected = Some(mutated);
                             return Ok(());
                         }
-                        if o.before != 0 {
+                        // A record printed as the context after one match
+                        // is not held to be printed again before the next.
+                        if o.before != 0 && self.forced == 0 {
                             self.before.push_back(selected.clone());
                             self.before_ids.push_back(id);
                             if self.before.len() > o.before {
@@ -2540,10 +2575,13 @@ impl Runner {
                     .unwrap_or(std::path::Path::new(""))
                     .join(&name);
                 match File::open(path) {
-                    Ok(f) if f.metadata().is_ok_and(|m| m.is_dir()) => continue,
+                    Ok(f) if f.metadata().is_ok_and(|m| m.is_dir()) => {
+                        crate::files::cannot_open(&name, "Is a directory");
+                        continue;
+                    }
                     Ok(f) => Box::new(f),
                     Err(e) => {
-                        eprintln!("Can't open {name}: {e}");
+                        crate::files::cannot_open(&name, e);
                         continue;
                     }
                 }

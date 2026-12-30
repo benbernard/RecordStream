@@ -39,7 +39,7 @@ struct Table {
     clear: bool,
 }
 fn table_text(row: &Row, key: &str) -> io::Result<String> {
-    let v = crate::expr::lookup(row, key).unwrap_or(&Value::Null);
+    let v = crate::expr::column(row, key).unwrap_or(&Value::Null);
     match v.inner() {
         // totable JSON-encodes all references, including nested recs
         // records. A user object can throw while being serialized.
@@ -65,49 +65,22 @@ impl Table {
             self.widths.clear();
         }
         self.first = false;
-        let mut probe = std::borrow::Cow::Borrowed(row);
+        let probe = std::borrow::Cow::Borrowed(row);
         for pattern in &mut self.patterns {
             if let Some(k) = pattern.strip_prefix('@') {
                 *pattern = crate::expr::group_guess(&probe, k);
-                if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
-                    crate::expr::path_mut(probe.to_mut(), pattern);
-                }
             }
             let mut new_names = if pattern == "!.!returnrefs!sort" {
                 row.keys().filter(|k| !k.is_empty()).cloned().collect()
             } else {
-                crate::groups::available(pattern, row)?
+                crate::groups::columns(pattern, || crate::groups::available(pattern, row))?
             };
-            // KeyGroups first checks a cached accessor (indexed by
-            // hyphen-joined components), then walks the actual path to
-            // get its column name. A previously selected literal can
-            // satisfy that check even when the path has no parent.
-            if new_names.is_empty()
-                && pattern.contains('/')
-                && !pattern.starts_with('!')
-                && !pattern.contains('\\')
-                && self.names.contains(&pattern.replace('/', "-"))
-                && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default()
-            {
-                if !self.names.iter().any(String::is_empty) {
-                    eprintln!("Use of uninitialized value $key in hash element");
-                }
-                new_names.push(String::new());
-            }
             if pattern.starts_with('!')
                 && !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default()
             {
                 // A literal key such as "h/v" is selected by the regex
                 // walk, then read back as a path. This can also change
                 // the displayed value of the parent column.
-                for key in &new_names {
-                    if key.contains('/')
-                        && row.contains_key(key)
-                        && !crate::groups::missing_tied(row, key, id)
-                    {
-                        crate::expr::path_mut(probe.to_mut(), key);
-                    }
-                }
             }
             crate::groups::annotation_keys(row, &mut new_names, id);
             for name in new_names {

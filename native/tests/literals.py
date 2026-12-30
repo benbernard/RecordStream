@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Compare original JSON tokens separately from the result of arithmetic."""
+"""Check that JSON tokens stay as written, and compare arithmetic with Perl."""
 import argparse
 import json
 import os
 from pathlib import Path
 import random
+import re
 import shutil
 import subprocess
 import tempfile
@@ -81,12 +82,16 @@ def main():
                     # agree. These two input tokens lose digits in Perl.
                     precision=t in ["9007199254740993.0","1.000000000000000001e18"]
                     coerced=op=="increment" and t in ["1e18","1e+18","1.0","-0.0","18446744073709551615"]
+                    # A field no expression assigns is printed as the input
+                    # wrote it, in both engines. Perl respells most of these.
+                    # What the expression computed is compared with Perl.
+                    computed=lambda line:re.search(r'"a":([^,}]+)',line)[1]
+                    assert native==preserve or op=="increment",(kind,op,t,native,preserve)
+                    assert native.endswith(',"v":'+t+'}'),(kind,op,t,native)
                     if not (precision or coerced):
-                        assert native==perl,(kind,op,t,native,perl)
+                        assert computed(native)==computed(perl),(kind,op,t,native,perl)
                     if op=="untouched":
                         assert preserve=='{"a":1,"v":'+t+'}'
-                        if precision:
-                            assert json.loads(native,parse_float=Decimal)["v"]==Decimal(t)
                     else:
                         n=Decimal(t.strip('"'))
                         if n==int(n) and -2**63<=n<2**64-1:

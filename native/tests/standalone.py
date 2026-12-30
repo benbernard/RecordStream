@@ -31,16 +31,8 @@ def records(s):
 
 def run(case, exe, work, env):
     args = list(map(str, case['args']))
-    if args[0] == "fromdb" and args[1] == "--dbfile":
-        # OperationHelper bypasses the outer CLI's connection argument
-        # parser. Check the literal CLI error before replaying the query.
-        assert len(args) == 5 and args[3] in ("--sql", "--table")
-        rejected = subprocess.run([exe, *args], cwd=work, env=env,
-                                  input=case["input"].encode(), capture_output=True, timeout=10)
-        if (rejected.returncode != 1 or b"Recs from DB will execute" not in rejected.stdout
-                or not rejected.stderr.removeprefix(b"recs-backend=rust\n")):
-            return "fromdb accepted a query after the connection options"
-        args = [args[0], *args[3:], *args[1:3]]
+    # fromdb --dbfile F --sql Q runs as it is written: an option is read
+    # wherever it stands. The Perl CLI stopped reading at --dbfile.
     if args[:2] == ["collate", "-A"] and args[2].startswith("result=last("):
         # The aggregator suite invokes the implementation directly. The
         # CLI parses last as Perl loop control and exposes _last instead.
@@ -59,7 +51,8 @@ def run(case, exe, work, env):
                                  capture_output=True, timeout=10)
         if not literal.stderr.removeprefix(b"recs-backend=rust\n") or b'"fn":' in literal.stdout:
             return "late filename option was not treated as input"
-        if literal.returncode != (0 if args[0] == "xform" else 2):
+        # A file that cannot be opened is an error. Perl's xform ended with 0.
+        if literal.returncode != (1 if args[0] == "xform" else 2):
             return f"unexpected missing-file exit {literal.returncode}"
         args = [args[0], *args[-2:], *args[1:-2]]
     cmd = [exe, *args]

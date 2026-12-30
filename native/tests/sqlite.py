@@ -13,7 +13,7 @@ def main():
         work = Path(tmp)
         exe = work/'recs'
         shutil.copy2('native/target/release/recs',exe)
-        def call(*args,rows=(),error=False,warn=False):
+        def call(*args,rows=(),error=False):
             p = subprocess.run([exe,*args],cwd=work,env={'PATH':tmp,'HOME':tmp,'RECS_TRACE_BACKEND':'1'},
                                input=''.join(json.dumps(v,ensure_ascii=False)+'\n' for v in rows).encode(),
                                capture_output=True,timeout=10)
@@ -21,10 +21,7 @@ def main():
             if error:
                 assert p.returncode!=0 and b'sqlite error:' in p.stderr,(args,p.stderr)
                 return p.stderr
-            if warn:
-                assert p.returncode == 0 and b"Can't open --table:" in p.stderr, (args,p.stderr)
-            else:
-                assert p.returncode==0 and p.stderr==b'recs-backend=rust\n',(args,p.stderr)
+            assert p.returncode==0 and p.stderr==b'recs-backend=rust\n',(args,p.stderr)
             return [json.loads(line) for line in p.stdout.splitlines()]
         sample={'id':7,'名':'Zoë 🌙','a/b':'001','n':3.25,'tags':['a',1,False],'child':{'x':1},'active':True,'empty':None}
         call('todb','sample.sqlite',rows=[sample])
@@ -51,31 +48,40 @@ def main():
         assert call('fromdb','--table','recs','--dbfile','legacy.sqlite')==[{'id':1,'s':text[:255]},{'id':2,'s':''}]
         with sqlite3.connect(work/'required.db') as db:
             db.execute('CREATE TABLE recs (id INTEGER PRIMARY KEY, field TEXT NOT NULL)')
-        # In the Perl CLI a late --drop is an input filename. Even a
-        # populated database must remain untouched in that case.
+        # An option is read wherever it stands before the first input, as
+        # the examples in the help write them. The Perl CLI stopped at
+        # --dbfile or --type, took --table and --drop for input files and
+        # wrote to the table recs.
         call('todb','--table','sample','--dbfile','guard.db',rows=[{'s':'keep'}])
         late = subprocess.run([exe,'fromdb','--dbfile','late.db','--table','t'],cwd=work,
                               capture_output=True,timeout=10)
-        assert late.returncode == 1 and b'Must define' in late.stderr, late
+        assert late.returncode == 2 and b'no such table: t' in late.stderr, late
         assert (work/'late.db').read_bytes() == b''
-        # A late query is not an operation option in the Perl CLI.
         for opts in ([], ['--type','sqlite']):
-            bad = subprocess.run([exe,'fromdb',*opts,'--dbfile','guard.db','--sql','DROP TABLE sample'],
-                                 cwd=work,env={'PATH':tmp,'HOME':tmp},capture_output=True,timeout=10)
-            assert bad.returncode == 1 and bad.stderr, bad
+            assert call('fromdb',*opts,'--dbfile','guard.db','--sql','SELECT s FROM sample')==[{'s':'keep'}]
+            assert call('fromdb',*opts,'--dbfile','guard.db','--table','sample')==[{'id':1,'s':'keep'}]
         assert call('--ts','fromdb','--dbfile','guard.db','--sql','SELECT s FROM sample')==[{'s':'keep'}]
-        call('todb','--dbfile','guard.db','--table','sample','--drop',rows=[{'s':'replace'}],warn=True)
+        call('todb','--dbfile','guard.db','--table','other',rows=[{'s':'aside'}])
         with sqlite3.connect(work/'guard.db') as conn:
             assert conn.execute('select s from sample').fetchall()==[('keep',)]
+            assert conn.execute('select s from other').fetchall()==[('aside',)]
+        call('todb','--dbfile','guard.db','--table','sample','--drop',rows=[{'s':'replace'}])
+        with sqlite3.connect(work/'guard.db') as conn:
+            assert conn.execute('select s from sample').fetchall()==[('replace',)]
         (work/'one.json').write_bytes(b'{"s":"first"}')
         (work/'two.json').write_bytes(b'{"s":"second"}\n')
         call('todb','--table','sample','--dbfile','guard.db','one.json','two.json')
         with sqlite3.connect(work/'guard.db') as conn:
-            assert conn.execute('select s from sample order by id').fetchall()==[('keep',),('first',),('second',)]
+            assert conn.execute('select s from sample order by id').fetchall()==[('replace',),('first',),('second',)]
         call('todb','--type','sqlite','one.json')
-        call('todb','--type','sqlite','--table','q','--drop','two.json',warn=True)
-        assert call('fromdb','--table','recs','--type','sqlite') == [
-            {'id':1, 's':'first'}, {'id':2, 's':'second'}]
+        call('todb','--type','sqlite','--table','q','--drop','two.json')
+        assert call('fromdb','--table','recs','--type','sqlite') == [{'id':1, 's':'first'}]
+        assert call('fromdb','--type','sqlite','--table','q') == [{'id':1, 's':'second'}]
+        unknown = subprocess.run([exe,'todb','--dbfile','guard.db','--tabel','sample'],cwd=work,
+                                 input=b'{"s":"lost"}\n',capture_output=True,timeout=10)
+        assert unknown.returncode == 1 and b'Unknown option: tabel' in unknown.stderr, unknown
+        with sqlite3.connect(work/'guard.db') as conn:
+            assert conn.execute('select count(*) from sample').fetchone()==(3,)
         for db, status in [(':memory:',255),('testDb',2)]:
             for opts in [('--table','absent'),('--sql','select * from absent')]:
                 missing = subprocess.run([exe,'fromdb',*opts,'--dbfile',db],cwd=work,

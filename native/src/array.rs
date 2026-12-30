@@ -142,7 +142,7 @@ fn arrays(
                             projection_error.get_or_insert(error);
                             break;
                         }
-                        let value = crate::expr::path_mut(&mut row, path)
+                        let value = crate::expr::read(&row, path)
                             .cloned()
                             .unwrap_or(Value::Null);
                         selected.insert(k.clone(), value);

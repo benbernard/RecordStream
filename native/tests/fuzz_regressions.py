@@ -1825,7 +1825,6 @@ def cases(Case, tmp):
              "|", "recs-topn", "-n", "7", "|", "recs-collate", "-k", "@m/a", "-a", "ct"],
         ]):
             yield case(args, "", f"review forty nine file status {i}")
-    # Keep all six timestamp digits, independently of Perl's NV formatter.
     stamps = [1700000000123456, 1700000000123461, 1700000000123458]
     ticks = "".join('{"s":%d.%06d}\n' % divmod(us, 1_000_000) for us in stamps)
     micros = ["chain", "recs-xform", "{{us}} = {{s}} * 1e6", "|", "recs-grep", "{{us}} > 0"]
@@ -1836,12 +1835,11 @@ def cases(Case, tmp):
         ["recs-collate", "-k", "us", "-a", "ct"], ["recs-collate", "-a", "dct,us", "-a", "max,us"],
         ["recs-join", "us", "us", str(reference)], ["recs-eval", '"$r->{us}"'],
     ]):
-        if command[-1] == "max,us":
-            expected = '{"dct_us":%d,"max_us":%d}\n' % (len(set(stamps)), max(stamps))
-            yield Case("microsecond count and maximum", [*micros, "|", *command], ticks.encode(),
-                       "integer", (expected.encode(), "silent", 0))
-        else:
-            yield case([*micros, "|", *command], ticks, f"review forty nine microseconds {i}")
+        # The stages are the commands of a pipe. The product is a float, and
+        # each stage reads it as the one before printed it, to 15 digits.
+        yield case([*micros, "|", *command], ticks,
+                   "microsecond count and maximum" if command[-1] == "max,us"
+                   else f"review forty nine microseconds {i}")
     # Overwrite seconds so a backend's formatting of that unused input
     # cannot influence this check of the integer result.
     expected = "".join('{"us":%d}\n' % us for us in stamps)

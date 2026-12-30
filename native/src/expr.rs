@@ -465,6 +465,39 @@ pub fn path_mut<'a>(row: &'a mut Row, k: &str) -> Option<&'a mut Value> {
     }
     Some(v)
 }
+/// The value a command reads at a key: null where the record has no such
+/// field. None where the path cannot exist, as for `path_mut`. A read
+/// never adds the field to the record. Perl 4.0.25 read through a
+/// reference to the hash element, which created it and its parents.
+pub fn read<'a>(row: &'a Row, k: &str) -> Option<&'a Value> {
+    static NULL: Value = Value::Null;
+    let mut parts = components(k);
+    let Some(mut v) = row.get(parts.next()?.as_ref()) else {
+        return Some(&NULL);
+    };
+    // Once a part is missing the rest is checked against null, so that a
+    // path no record could hold is refused whether or not this one has it.
+    for part in parts {
+        let next = if let Some(i) = part.strip_prefix('#') {
+            if !i.bytes().all(|c| c.is_ascii_digit()) && v.as_object().is_some() {
+                v.as_object()?.get(part.as_ref())
+            } else {
+                let i = i.parse::<usize>().ok().filter(|i| *i <= 1_000_000)?;
+                if v.is_null() {
+                    None
+                } else {
+                    v.as_array()?.get(i)
+                }
+            }
+        } else if v.is_null() {
+            None
+        } else {
+            v.as_object()?.get(part.as_ref())
+        };
+        v = next.unwrap_or(&NULL);
+    }
+    Some(v)
+}
 pub(crate) fn path<'a>(row: &'a Row, k: &str) -> Option<&'a Value> {
     let mut parts = components(k);
     let mut v = row.get(parts.next()?.as_ref())?;
@@ -940,7 +973,7 @@ impl Expr {
             return None;
         }
         let v = self.result(&mut |k, fuzzy, context| {
-            let v = get(if fuzzy { self.resolution(k) } else { k })?;
+            let v = get(if fuzzy { self.resolution(k) } else { k })?.unspelled();
             if !self.fast
                 && ((matches!(context, Context::Numeric(_)) && v.as_str().is_some() && !*PURE)
                     || (context == Context::Text
@@ -956,21 +989,14 @@ impl Expr {
     // Perl annotate reads through a tied hash. FETCH returns a copy, so a
     // numeric read must not change the source field's JSON type or spelling.
     // Only an explicit STORE changes the row and is replayed on cache hits.
-    pub fn annotation(&self, row: &mut Row, line: u64, stores: &mut Vec<String>) -> Option<Value> {
+    pub fn annotation(&self, row: &mut Row, line: u64) -> Option<Value> {
         let value = self.result(&mut |k, create, _| {
             let k = if create { self.resolve_at(row, k) } else { k };
             if k == "$line" {
                 return Some(line.into());
             }
-            // FETCH alone does not modify a tied leaf. Descending into
-            // a missing parent, however, stores an untied subtree.
-            if create {
-                if let Some(prefix) = absent_parent(row, k) {
-                    stores.push(prefix.to_owned());
-                    path_mut(row, k)?;
-                }
-            }
-            Some(path(row, k).cloned().unwrap_or_default())
+            // A read stores nothing, whether the leaf or a parent is missing.
+            Some(path(row, k).cloned().unwrap_or_default().unspelled())
         })?;
         self.bind_target(row);
         Some(value)
@@ -1009,26 +1035,19 @@ impl Expr {
             if !create && context == Context::Scalar {
                 return Some(path(row, k).cloned().unwrap_or_default());
             }
-            if !create && path(row, k).is_none() {
-                return Some(Value::Null);
-            }
-            // Taking a reference to a missing leaf in a tied hash
-            // runs FETCH only. A missing parent still needs a STORE.
-            if tied.is_some_and(|missing| missing(row, k)) {
-                return Some(Value::Null);
-            }
-            let v = path_mut(row, k)?;
-            // FETCH on an annotation's first tied record returns a
-            // copy. Numeric and string conversions cannot change it.
+            // Reading a field never changes the record: a field that is
+            // not there stays absent, and one that is there keeps its
+            // type and spelling. Only an assignment writes. Perl 4.0.25
+            // created the field it read and respelled the one it used.
+            // A path through a scalar is an error, which Perl reports.
+            let found = if create { read(row, k)? } else { path(row, k).unwrap_or(&Value::Null) };
+            let mut operand = found.clone().unspelled();
             if tied.is_some() {
-                return Some(v.clone());
+                return Some(operand);
             }
-            if context == Context::Text && *PURE && matches!(v, Value::Number(Number::Int(_))) {
-                *v = v.text().into();
-            }
-            // Arithmetic and comparisons read a number from a temporary
-            // operand. Only assignment may change the source string's
-            // JSON type, so a filter returns its input unchanged.
+            // What follows shapes the operand alone, so that the result
+            // of the expression is spelled as Perl spells it.
+            let v = &mut operand;
             let context = match context {
                 Context::Arithmetic(_) | Context::Numeric(_) if matches!(v, Value::String(_)) => {
                     return Some(v.clone())
@@ -1086,7 +1105,7 @@ impl Expr {
                     _ => {}
                 }
             }
-            Some(v.clone())
+            Some(operand)
         };
         let mut v = if json {
             self.root.assigned(&mut read)?
@@ -1138,6 +1157,68 @@ pub fn scalar(v: &Value) -> Option<String> {
     Some(v.text())
 }
 
+/// The keys a table command was given written out, such as a/b in
+/// `-k a/b`. Every other column name comes from the records themselves.
+static WRITTEN: std::sync::RwLock<Option<std::collections::HashSet<String>>> =
+    std::sync::RwLock::new(None);
+
+/// Record the column names the user wrote as keys.
+pub fn write_columns<'a>(names: impl Iterator<Item = &'a str>) {
+    if let Ok(mut written) = WRITTEN.write() {
+        for name in names {
+            written.get_or_insert_default().insert(name.to_owned());
+        }
+    }
+}
+
+fn written(name: &str) -> bool {
+    WRITTEN
+        .read()
+        .is_ok_and(|names| names.as_ref().is_some_and(|names| names.contains(name)))
+}
+
+/// The field a table column shows.
+///
+/// A column the command took from the records, as tocsv does without
+/// `-k`, is the field with exactly that name, whatever characters the
+/// name has: Perl 4.0.25 read a field named a/b as b inside a and left
+/// the cell empty, and showed the field crew under the heading @crew.
+/// A key the user wrote out is a key spec, as it is everywhere else, so
+/// `-k a/b` is b inside a. Only where the record has nothing there is it
+/// the field named a/b.
+pub fn column<'a>(row: &'a Row, name: &str) -> Option<&'a Value> {
+    if !name.contains('/') && !name.starts_with('@') {
+        return lookup(row, name);
+    }
+    let typed = written(name);
+    let Some(exact) = row.get(name) else {
+        // A field named @a is not a search for a field that starts with a.
+        return (typed || !name.starts_with('@'))
+            .then(|| lookup(row, name))
+            .flatten();
+    };
+    if !typed {
+        return Some(exact);
+    }
+    match lookup(row, name) {
+        Some(value) if !value.is_null() => Some(value),
+        _ => Some(exact),
+    }
+}
+
+/// The text of a table cell. An array or a hash is written as JSON:
+/// Perl 4.0.25 printed the address of the reference, HASH(0x55d0c8a3).
+pub fn cell(v: &Value) -> Option<String> {
+    match v.inner() {
+        Value::Object(_) | Value::Record(_) | Value::Array(_) => {
+            let mut text = Vec::new();
+            v.write(&mut text).ok()?;
+            String::from_utf8(text).ok()
+        }
+        _ => scalar(v),
+    }
+}
+
 #[test]
 fn conservative_parse() {
     for s in [
@@ -1157,7 +1238,8 @@ fn conservative_parse() {
             .run(&mut row)
             .unwrap()
     ));
-    assert_eq!(row["x"], Value::Null);
+    // Reading a field the record does not have leaves the record alone.
+    assert!(!row.contains_key("x"));
     row.insert("x".into(), 4.into());
     assert_eq!(
         Expr::parse(".a=.x*2", true).unwrap().run(&mut row),
@@ -1203,15 +1285,10 @@ pub fn fuzzy_name(row: &Row, k: &str) -> String {
         }
         let mut chosen = part;
         if let Some(map) = object {
-            // In TypeScript a field of exactly this name is the match
-            // even when its value is null. Perl tests defined, so
-            // {{n}} = 1 on {"n":null,"name":"x"} writes name.
-            let exact = if crate::value::TYPESCRIPT.get().copied().unwrap_or_default() {
-                map.contains_key(part)
-            } else {
-                map.get(part).is_some_and(|v| !v.is_null())
-            };
-            if !exact {
+            // A field of exactly this name is the match even when its
+            // value is null. Perl 4.0.25 tested defined, so {{n}} = 1 on
+            // {"n":null,"name":"x"} wrote name.
+            if !map.contains_key(part) {
                 let lower = part.to_lowercase();
                 let matching = map
                     .keys()
@@ -1270,13 +1347,6 @@ struct ChainKeys {
 }
 thread_local! {
     static CHAIN_KEYS: std::cell::RefCell<Option<ChainKeys>> = const { std::cell::RefCell::new(None) };
-}
-
-pub fn in_chain<T>(ts: bool, run: impl FnOnce() -> T) -> T {
-    let outer = CHAIN_KEYS.replace((!ts).then(ChainKeys::default));
-    let result = run();
-    CHAIN_KEYS.replace(outer);
-    result
 }
 
 pub fn reset_chain_keys() {
@@ -1371,21 +1441,6 @@ pub(crate) fn selection_cached(key: &str, available: bool) -> bool {
         }
         keys.selected.contains(key)
     })
-}
-
-// has_key_spec caches its own accessor with throw_error enabled.
-// It may vivify a literal on a later @ lookup even though the actual
-// group name is still resolved against the new shape.
-pub fn probe_literal(key: &str) {
-    CHAIN_KEYS.with_borrow_mut(|keys| {
-        if let Some(keys) = keys {
-            keys.probes.insert(key.to_owned());
-        }
-    });
-}
-
-pub fn literal_probed(key: &str) -> bool {
-    CHAIN_KEYS.with_borrow(|keys| keys.as_ref().is_some_and(|keys| keys.probes.contains(key)))
 }
 
 pub fn chain_alias(k: &str) -> Option<String> {

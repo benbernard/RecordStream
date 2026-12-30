@@ -1,7 +1,7 @@
 //! One encounter-ordered tree per pivot axis. Only observed tuples exist.
 //! The last observation at an intersection supplies its displayed value.
 use crate::{
-    expr::{lookup, Row},
+    expr::Row,
     ordered::{json, Flow, Operation},
     stream::decode,
     value::{Number, Value},
@@ -28,10 +28,11 @@ impl Axis {
             let v = if k == "FIELD" {
                 field.into()
             } else {
-                if !crate::groups::container_exists(row, k).unwrap_or(true) {
+                if !row.contains_key(k) && !crate::groups::container_exists(row, k).unwrap_or(true)
+                {
                     "".into()
                 } else {
-                    lookup(row, k).cloned().unwrap_or_default()
+                    crate::expr::column(row, k).cloned().unwrap_or_default()
                 }
             };
             if v.is_null() {
@@ -39,11 +40,7 @@ impl Axis {
             }
             // The cloned value lives in the same stack slot on each call.
             // Take a reference's identity from the original retained row.
-            let key = if v.is_container() {
-                lookup(row, k).unwrap().text()
-            } else {
-                v.text()
-            };
+            let key = crate::expr::cell(&v).unwrap_or_default();
             node = &mut node
                 .children
                 .entry(key)
@@ -68,9 +65,9 @@ impl Axis {
                 return;
             };
             let mut values = node.children.iter().collect::<Vec<_>>();
-            // Perl sorts synthetic records with a literal field name.
-            // A nested key spec sees no parent in those records, hence a tie.
-            if let Some(mode) = sort.get(name).filter(|_| !name.contains('/')) {
+            // A nested field is sorted as any other. Perl 4.0.25 looked for
+            // it in records that held only the labels, and found a tie.
+            if let Some(mode) = sort.get(name) {
                 values.sort_by(|(a, _), (b, _)| {
                     let order = if mode.ends_with('*') && (*a == "ALL" || *b == "ALL") {
                         (*a == "ALL").cmp(&(*b == "ALL"))
@@ -109,7 +106,7 @@ fn fields(specs: &[String], rows: &[Row]) -> std::io::Result<Vec<String>> {
     let mut names = vec![];
     for row in rows {
         for spec in specs {
-            for name in crate::groups::available(spec, row)? {
+            for name in crate::groups::columns(spec, || crate::groups::available(spec, row))? {
                 if !names.contains(&name) {
                     names.push(name)
                 }
@@ -127,7 +124,7 @@ fn place(row: &mut Row, names: &[String], tuple: &[Value], value: Value) -> Opti
             .entry(k.clone())
             .or_insert_with(|| Row::new().into())
             .as_object_mut()?;
-        let label = tuple[0].text();
+        let label = crate::expr::cell(&tuple[0]).unwrap_or_default();
         if tail.is_empty() {
             cells.insert(label, value);
         } else {
@@ -155,7 +152,7 @@ fn labels(axis: &[(usize, Vec<Value>)], n: usize, mut put: impl FnMut(usize, usi
                 Value::Bool(b) if crate::value::TYPESCRIPT.get().copied().unwrap_or_default() => {
                     b.to_string()
                 }
-                _ => v.text(),
+                _ => crate::expr::cell(v).unwrap_or_default(),
             };
             if previous[j] != s {
                 previous[j] = s.clone();
@@ -230,7 +227,7 @@ pub fn parse(args: &[String]) -> Option<Operation> {
                         rows.push(decode(line, false)?)
                     }
                 }
-                Err(e) => eprintln!("Can't open {path}: {e}"),
+                Err(e) => crate::files::cannot_open(path, e),
             }
         }
         if crate::snippets::has_revisions() {
@@ -278,13 +275,8 @@ pub fn parse(args: &[String]) -> Option<Operation> {
                 .collect::<std::collections::HashSet<_>>();
             rows.iter()
                 .flat_map(|r| r.keys())
-                .filter(|k| {
-                    !used.contains(k.as_str())
-                        && (!k.contains('/')
-                            || rows
-                                .iter()
-                                .any(|r| crate::groups::container_exists(r, k).unwrap_or(false)))
-                })
+                // Every other field is a value, by name: a/b too.
+                .filter(|k| !used.contains(k.as_str()))
                 .cloned()
                 .collect::<std::collections::BTreeSet<_>>()
                 .into_iter()
@@ -298,7 +290,7 @@ pub fn parse(args: &[String]) -> Option<Operation> {
                 if k == "FIELD" {
                     return false;
                 }
-                let value = lookup(&row, k);
+                let value = crate::expr::column(&row, k);
                 if value.is_none_or(Value::is_null)
                     && crate::groups::container_exists(&row, k).unwrap_or(false)
                 {
@@ -310,7 +302,8 @@ pub fn parse(args: &[String]) -> Option<Operation> {
             }
             // A regex may discover a nested column only on a later row.
             // Check all rows under the final schema before rendering.
-            for k in x.names.iter().chain(&y.names).chain(&values) {
+            let named = if vs.is_empty() { &[][..] } else { &values[..] };
+            for k in x.names.iter().chain(&y.names).chain(named) {
                 if let Err(error) = crate::groups::container_exists(&row, k) {
                     eprintln!("{error}");
                     return Some(Flow::Exit(255));
@@ -323,7 +316,7 @@ pub fn parse(args: &[String]) -> Option<Operation> {
                 // Field selection above scans the entire input. Once any
                 // row binds the key, absent parents contribute a null
                 // cell and still create the row and column coordinates.
-                let v = lookup(&row, k).cloned().unwrap_or_default();
+                let v = crate::expr::column(&row, k).cloned().unwrap_or_default();
                 cells.insert((x.touch(&row, k), y.touch(&row, k)), v);
             }
         }
@@ -337,9 +330,7 @@ pub fn parse(args: &[String]) -> Option<Operation> {
                     .iter()
                     .cloned()
                     .zip(tuple.iter().map(|v| {
-                        if *crate::value::PURE && matches!(v, Value::Number(Number::Int(_))) {
-                            Value::String(v.text())
-                        } else {
+                        {
                             v.clone()
                         }
                     }))
@@ -381,7 +372,7 @@ pub fn parse(args: &[String]) -> Option<Operation> {
                     if v.is_null() {
                         eprintln!("Use of uninitialized value $l in numeric gt (>)");
                     }
-                    table[top + r][left + c] = v.text()
+                    table[top + r][left + c] = crate::expr::cell(v).unwrap_or_default()
                 }
             }
         }

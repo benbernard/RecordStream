@@ -10,6 +10,8 @@ import http.server
 import json
 import os
 from pathlib import Path
+import shutil
+import sqlite3
 import stat
 import struct
 import subprocess as sp
@@ -95,14 +97,15 @@ def unreadable(tmp):
             (["eval", "{{a}}"], "1\n2\n"),
             (["sort", "-k", "a"], '{"a":1}\n{"a":2}\n'),
         ):
+            # The other files are still read, and the command ends with 1.
             expect(f"unreadable file among several, {args[0]}", args + files, b"",
-                   want, stderr="Can't open no: Permission denied", cwd=tmp)
+                   want, status=1, stderr="Can't open no: Permission denied", cwd=tmp)
         for args in (["xform", "{{b}}=1"], ["grep", "1"], ["sort", "-k", "a"],
                      ["fromsplit"]):
             out, err, code = run(args + ["no"], cwd=tmp)
             check(f"unreadable only file, {args[0]}",
                   out == "" and "Can't open no: Permission denied" in err
-                  and code == (1 if args[0] == "grep" else 0), (out, err, code))
+                  and code == 1, (out, err, code))
     finally:
         (tmp / "no").chmod(0o600)
 
@@ -770,6 +773,266 @@ def installer(tmp):
               (result.returncode, got and oct(got), result.stderr[-300:]))
 
 
+def correctness(tmp):
+    """Where native is right and Perl 4.0.25 was not. See
+    docs/native/intentional-differences.md."""
+    # A chain prints what the same commands print through pipes. One stage
+    # used to see the records another stage had changed.
+    expect("annotate in a chain keeps each row's own later edits",
+           ["chain", "recs-annotate", "-k", "g", "{{k}} = 1", "|",
+            "recs-xform", "{{v}} = {{v}} + 10"],
+           '{"g":"a","v":1}\n{"g":"a","v":11}\n{"g":"b","v":21}\n{"g":"a","v":31}\n',
+           '{"g":"a","k":1,"v":11}\n{"g":"a","k":1,"v":21}\n'
+           '{"g":"b","k":1,"v":31}\n{"g":"a","k":1,"v":41}\n')
+    expect("a short name bound in one stage does not redirect the next",
+           ["chain", "recs-grep", '{{n}} eq "x"', "|", "recs-xform",
+            "{{n2}} = 1; $r->{n} = 7", "|", "recs-xform", "{{n}} = 9"],
+           '{"name":"x"}\n', '{"n":9,"n2":1,"name":"x"}\n')
+    stages = [["recs-xform", "{{p}} = {{q}} || 0"], ["recs-sort", "-k", "p=n"],
+              ["recs-xform", "{{q}} = {{p}} + 1; my $seen = $r"],
+              ["recs-collate", "-k", "q", "-a", "count"]]
+    data = b'{"q":3}\n{"q":1}\n{"z":2}\n'
+    piped = data
+    for stage in stages:
+        piped = sp.run([RECS, stage[0][5:], *stage[1:]], input=piped,
+                       capture_output=True, timeout=30).stdout
+    chained = [word for stage in stages for word in ["|", *stage]][1:]
+    expect("a chain prints what its pipe prints", ["chain", *chained], data, piped.decode())
+
+    (tmp / "named").write_text('{"a":1}\n')
+    expect("a later stage reads the stage before it, not the first stage's file",
+           ["chain", "recs-xform", "{{f}} = $filename", "named", "|", "recs-xform",
+            "{{g}} = $filename", "|", "recs-sort", "--fk", "h", "-k", "a"], b"",
+           '{"a":1,"f":"named","g":"-","h":"-"}\n', cwd=tmp)
+    expect("a wrong aggregator ends a chain as it ends collate alone",
+           ["chain", "recs-grep", "1", "|", "recs-collate", "-a", "nosuch,x"], '{"a":1}\n',
+           "", status=255, stderr="Bad aggregator")
+    expect("a later stage that fails gives the status it has in a pipe",
+           ["chain", "recs-grep", "1", "named", "|", "recs-collate", "-k", "a/b", "-a", "count"],
+           b"", "", status=255, stderr="Cannot look for b in scalar", cwd=tmp)
+
+    # --ts: JavaScript in the aggregator language and in chain stages.
+    times = '{"time":3,"v":1,"w":4}\n{"time":10,"v":2,"w":3}\n{"time":13,"v":3,"w":2}\n'
+    for factory in ("f => sum(f)", "(f) => sum(f)", "function (f) { return sum(f); }",
+                    "f => { return sum(f); }"):
+        expect(f"--ts for_field takes {factory}",
+               ["--ts", "collate", "--dlaggregator", f"x=for_field(/^v$/, {factory})"],
+               times, '{"x":{"v":6}}\n')
+    expect("--ts xform reads the aggregate with {{...}}",
+           ["--ts", "collate", "--dlaggregator",
+            'd=xform(recs(), "{{1/time}} - {{0/time}}")'], times, '{"d":7}\n')
+    expect("--ts xform still takes $a",
+           ["--ts", "collate", "--dlaggregator", 'd=xform(sum("time"), "$a * 2")'],
+           times, '{"d":52}\n')
+    out, _, _ = expect("--ts chain runs a JavaScript generate",
+                       ["--ts", "chain", "grep", "true", "|", "generate",
+                        "[1,2].map(x => ({x}))"], '{"a":1}\n', stderr="")
+    check("--ts chain generate makes its records", [r["x"] for r in rows(out)] == [1, 2], out)
+    expect("--ts chain runs JavaScript under multiplex",
+           ["--ts", "chain", "multiplex", "-k", "k", "--", "eval", '"5" + r.get("v")'],
+           '{"k":1,"v":2}\n', "52\n")
+
+    # A key written twice keeps its last value, and says so once.
+    out, err, _ = expect("a repeated key keeps its last value", ["grep", "1"],
+                         '{"a":1,"a":3}\n{"b":1,"b":2}\n', '{"a":3}\n{"b":2}\n',
+                         stderr="more than once")
+    check("the repeated key is reported once", err.count("more than once") == 1, err)
+    expect("a repeated nested key keeps its last value", ["sort", "-k", "x/a=n"],
+           '{"x":{"a":1,"a":2}}\n', '{"x":{"a":2}}\n', stderr="more than once")
+
+    # An input that cannot be read is an error, whatever the others gave.
+    (tmp / "ok").write_text('{"a":1}\n')
+    for args in (["sort", "-k", "a"], ["xform", "{{b}} = 1"], ["collate", "-a", "count"],
+                 ["tocsv", "-k", "a"], ["fromsplit"], ["fromkv"]):
+        out, err, code = run([*args, "ok", "absent"], cwd=tmp)
+        check(f"{args[0]} ends with 1 for a missing file",
+              code == 1 and "Can't open absent" in err and out != "", (out, err, code))
+    out, err, code = run(["chain", "recs-grep", "1", "ok", "absent", "|", "recs-sort", "-k", "a"],
+                         cwd=tmp)
+    check("a chain ends with 1 for a missing file",
+          code == 1 and "Can't open absent" in err and out == '{"a":1}\n', (out, err, code))
+    out, err, code = run(["sort", "--kye", "a", "ok"], cwd=tmp)
+    check("a mistyped option after the first is an error",
+          code == 1 and "--kye" in err and "option" in err, (out, err, code))
+    out, err, code = run(["sort", "-k", "a", "."], cwd=tmp)
+    check("a directory is not an input", code == 1 and "directory" in err, (out, err, code))
+
+    # Reading a field the record lacks leaves the record as it is.
+    one = '{"a":1}\n'
+    for args in (["grep", "{{zz}} > 1 || 1"], ["grep", "my $x = {{zz}}; 1"],
+                 ["grep", "!{{q/r/#2}}"], ["xform", "my $x = {{q/r}} . {{l/#3}}; 1"],
+                 ["xform", "{{zz}}"], ["sort", "-k", "zz"], ["sort", "-k", "q/r=n"],
+                 ["topn", "-n", "1", "-k", "zz"], ["annotate", "-k", "zz", "1"],
+                 ["flatten", "-k", "zz"], ["flatten", "--deep", "q/r"],
+                 ["chain", "recs-grep", "{{zz}} || 1", "|", "recs-sort", "-k", "yy"]):
+        out, _, _ = run(args, one)
+        check(f"{' '.join(args)} adds no field", out == one, out)
+    (tmp / "db").write_text('{"name":"x","d":1}\n')
+    expect("join adds no key to either record", ["join", "zz", "zz", "db"],
+           '{"v":0}\n', '{"d":1,"name":"x","v":0}\n', cwd=tmp)
+    expect("assigning to a missing field still creates it",
+           ["xform", "{{q/r}} = 2; {{l/#1}} = 3; push @{ {{arr}} }, 4; {{c}}++"], one,
+           '{"a":1,"arr":[4],"c":1,"l":[null,3],"q":{"r":2}}\n')
+    expect("a path through a number is still an error", ["xform", "{{a/b}}"], one,
+           status=255, stderr="field path")
+
+    # A field with the exact name is the field, null or not.
+    for code in ("{{n}} = 1", "my $x; {{n}} = 1"):
+        expect(f"{code} writes the field n that is null", ["xform", code],
+               '{"n":null,"name":"John"}\n', '{"n":1,"name":"John"}\n')
+
+    # todb reads its options wherever they stand.
+    (tmp / "rows").write_text('{"a":1,"b":"x"}\n')
+    expect("todb honours --table after --dbfile",
+           ["todb", "--dbfile", "t.db", "--table", "mine", "--key", "a", "rows"], b"", cwd=tmp)
+    expect("fromdb reads the named table", ["fromdb", "--dbfile", "t.db", "--table", "mine"],
+           b"", '{"a":"1","id":1}\n', cwd=tmp)
+    expect("todb refuses an option it does not have",
+           ["todb", "--dbfile", "t.db", "--bogus", "rows"], b"", status=1, stderr="Unknown option: bogus",
+           cwd=tmp)
+
+    # Tables: a field named a/b, and nested values.
+    odd = '{"a/b":1,"n":{"x":[1,2]},"s":"q"}\n'
+    out, _, _ = run(["totable"], odd)
+    check("totable shows a field named a/b", out.splitlines()[2].split() == ["1", '{"x":[1,2]}', "q"], out)
+    expect("tocsv shows a field named a/b and a nested value as JSON",
+           ["tocsv", "-k", "a/b,n,s"], odd, 'a/b,n,s\n1,"{""x"":[1,2]}",q\n')
+    out, _, _ = run(["tohtml"], odd)
+    check("tohtml shows both", "<td >1</td>" in out and '<td >{"x":[1,2]}</td>' in out, out)
+    out, _, _ = run(["toptable", "-x", "s", "-y", "a/b", "-v", "n"], odd)
+    check("toptable shows both", '|1  | |{"x":[1,2]}|' in out, out)
+    out, _, _ = run(["toprettyprint"], odd)
+    check("toprettyprint shows a field named a/b", "a/b = 1" in out, out)
+    expect("a/b is still a path where no field has that name", ["tocsv", "-k", "a/b"],
+           '{"a":{"b":5}}\n', "a/b\n5\n")
+    # A column taken from the records is the field of that name. A key
+    # the user wrote is a key spec, and the field of that name only where
+    # the record has nothing at that path.
+    both = ('{"@crew":"shift-b","a":1,"a/b":2,"crew":"chief","profile":{"team":"ops"},'
+            '"profile/team":"catering"}\n{"a/b":5}\n')
+    expect("tocsv without -k reads every field by its name", ["tocsv"], both,
+           '@crew,a,a/b,crew,profile,profile/team\n'
+           'shift-b,1,2,chief,"{""team"":""ops""}",catering\n,,5,,,\n')
+    expect("a written key is a path first", ["tocsv", "-k", "profile/team,@cr"], both,
+           "profile/team,crew\nops,chief\n,\n")
+    out, _, _ = run(["totable"], both)
+    check("totable without -k reads every field by its name",
+          out.splitlines()[2].split() == ["shift-b", "1", "2", "chief", '{"team":"ops"}', "catering"]
+          and out.splitlines()[3].split() == ["5"], out)
+    out, _, _ = run(["tohtml", "--noheader"], both)
+    check("tohtml without -k reads every field by its name",
+          [line.strip()[5:-5] for line in out.splitlines() if "<td" in line][:6]
+          == ["shift-b", "1", "2", "chief", '{"team":"ops"}', "catering"], out)
+    out, _, _ = run(["toprettyprint", "--one"], both)
+    check("toprettyprint without -k reads every field by its name",
+          '@crew = "shift-b"' in out and "a/b = 2" in out and 'profile/team = "catering"' in out,
+          out)
+    out, _, _ = run(["toptable", "-x", "a"], '{"a":1,"a/b":2}\n')
+    check("toptable takes a field named a/b for a value", "|2|" in out, out)
+    nested = '{"n":{"k":"z"},"v":1}\n{"n":{"k":"c"},"v":2}\n{"n":{"k":"a"},"v":3}\n'
+    out, _, _ = run(["toptable", "-y", "n/k", "-v", "v", "--sort", "n/k"], nested)
+    check("toptable sorts by a nested field",
+          [line.split("|")[1].strip() for line in out.splitlines() if line.startswith("|")][1:]
+          == ["a", "c", "z"], out)
+
+    # grep context prints a record once.
+    five = "".join('{"id":%d}\n' % n for n in range(1, 8))
+    expect("grep -C prints a record between two matches once",
+           ["grep", "-C", "1", "{{id}} == 2 || {{id}} == 4"], five,
+           "".join('{"id":%d}\n' % n for n in range(1, 6)))
+    expect("grep -B -A with a Perl snippet does the same",
+           ["grep", "-B", "1", "-A", "2", "my $n = {{id}}; $n == 2 || $n == 4"], five,
+           "".join('{"id":%d}\n' % n for n in range(1, 7)))
+
+    # flatten: an empty value stays, and no field is overwritten.
+    expect("flatten keeps an empty hash and an empty array",
+           ["flatten", "--deep", "e,l,a"], '{"a":{"b":{},"c":[]},"e":{},"l":[]}\n',
+           '{"a-b":{},"a-c":[],"e":{},"l":[]}\n')
+    expect("flatten refuses to overwrite a field", ["flatten", "-k", "a"],
+           '{"a":{"b":1},"a-b":5}\n', "", status=255, stderr="already has a field a-b")
+    expect("flatten with another separator has no clash",
+           ["flatten", "--separator", ":", "-k", "a"], '{"a":{"b":1},"a-b":5}\n',
+           '{"a-b":5,"a:b":1}\n')
+
+    # A field changes type only when it is assigned.
+    typed = '{"f":"3.50","i":7,"l":[1,"2"],"s":"12"}\n'
+    for code in ("my $t = {{s}} + {{f}} + {{l/#1}}; 1",
+                 'my $t = "{{i}}{{l/#0}}"; $t =~ /7/; 1',
+                 '{{s}} > 5 and {{i}} eq "7" and {{f}} == 3.5 and {{i}} =~ /7/'):
+        for command in ("grep", "xform"):
+            out, _, _ = run([command, code], typed)
+            check(f"{command} {code} leaves every type", out == typed, out)
+    for args in (["sort", "-k", "i"], ["sort", "-k", "s=n"], ["topn", "-n", "1", "-k", "i"],
+                 ["annotate", "-k", "i", 'my $q = "{{i}}" . ({{s}} + 1); 1']):
+        out, _, _ = run(args, typed)
+        check(f"{' '.join(args)} leaves every type", out == typed, out)
+    expect("an assignment changes the type",
+           ["xform", 'my $q; {{n}} = {{s}} + 0; {{m}} = "" . {{i}}'], typed,
+           '{"f":"3.50","i":7,"l":[1,"2"],"m":"7","n":12,"s":"12"}\n')
+    expect("a group key keeps its type", ["collate", "-k", "i,s", "-a", "count"], typed,
+           '{"count":1,"i":7,"s":"12"}\n')
+
+    # A number no command changes is printed as the input wrote it.
+    spelled = ('{"big":123456789012345678901234567890,"e":1E3,"f":1.50,"h":1e400,"i":7,'
+               '"m":-0,"t":3.0,"x":0.1234567890123456789,"z":-0.0}\n')
+    for args in (["grep", "1"], ["grep", "{{i}} > 1"], ["grep", "my $q = {{f}} + {{big}}; 1"],
+                 ["xform", "my $q = \"$r->{f}$r->{big}$r->{x}\"; 1"], ["sort", "-k", "f=n"],
+                 ["topn", "-n", "1", "-k", "f"], ["xform", "-A", "1", "push_output($r)"],
+                 ["chain", "recs-grep", "1", "|", "recs-sort", "-k", "e=n"]):
+        out, _, _ = run(args, spelled)
+        check(f"{' '.join(args)} keeps every number as written", out == spelled, out)
+    expect("arithmetic still gives a number of its own",
+           ["xform", "{{f}} = {{f}} * 2; {{n}} = {{e}} + {{i}}"], '{"e":1E3,"f":1.50,"i":7}\n',
+           '{"e":1E3,"f":3,"i":7,"n":1007}\n')
+    expect("a long integer is a number, and its own digits as text",
+           ["eval", "{{big}}"], spelled, "123456789012345678901234567890\n")
+    expect("equal numbers written differently are one group",
+           ["collate", "-k", "f", "-a", "count"], '{"f":1.50}\n{"f":1.5}\n{"f":15e-1}\n',
+           '{"count":3,"f":1.50}\n')
+    expect("an integer and the float equal to it are one group",
+           ["collate", "-k", "v", "-a", "count"],
+           '{"v":3000000000000000}\n{"v":3e15}\n{"v":3000000000000000000}\n{"v":3e18}\n',
+           '{"count":2,"v":3000000000000000}\n{"count":2,"v":3000000000000000000}\n')
+    expect("wide numbers that differ are counted apart",
+           ["collate", "-a", "dct,v"],
+           '{"v":1.712345678111220992e18}\n{"v":1.712345678111223040e18}\n{"v":1712345678111220992}\n',
+           '{"dct_v":2}\n')
+    (tmp / "wide").write_text('{"v":2e18,"m":"yes"}\n')
+    expect("a join matches an integer with the float equal to it",
+           ["join", "v", "v", str(tmp / "wide")], '{"v":2000000000000000000}\n',
+           '{"m":"yes","v":2e18}\n')
+    table = tmp / "nested.db"
+    run(["todb", "--dbfile", str(table), "--table", "t"], '{"a":{"b":1},"n":[1,2],"z":0}\n')
+    with sqlite3.connect(table) as db:
+        stored = db.execute("select a, n, z from t").fetchall()
+    check("todb stores an array or a hash as JSON", stored == [('{"b":1}', "[1,2]", "0")], stored)
+    out, _, _ = run(["tohtml", "--noheader"], '{"a":0,"b":"0","c":null,"d":""}\n')
+    check("tohtml shows a 0 and leaves null empty",
+          out.count("<td >0</td>") == 2 and out.count("<td ></td>") == 2, out)
+    plain = '{"a":323.832765,"b":-0.0001,"c":123456789.123456,"d":0.123456789012345}\n'
+    for args in (["grep", "{{a}} > 1"], ["sort", "-k", "a=n"],
+                 ["chain", "recs-xform", "{{x}} = 1", "|", "recs-grep", "{{x}}"]):
+        out, _, _ = run(args, plain)
+        check(f"{' '.join(args)} keeps an ordinary decimal",
+              out.rstrip("\n").removesuffix(',"x":1}').rstrip("}") == plain.rstrip("}\n"), out)
+    out, _, _ = run(["xform", "{{h}} = {{a}} / 3; {{w}} = {{a}} * 1e300 * 1e-300"], plain)
+    check("a computed number has the fifteen digits Perl prints",
+          '"h":107.944255,' in out and '"w":323.832765' in out, out)
+    if shutil.which("perl"):
+        mixed = '{"f":2.0,"n":7,"s":"12","z":"1.50"}\n'
+        expect("a snippet that reads a field as number and as text leaves its type",
+               ["xform", 'my $half = {{n}} / 2; my $text = "{{n}} {{f}}"; my $sum = {{s}} + {{z}}; 1'],
+               mixed, mixed)
+        expect("a snippet's assignment still sets the type",
+               ["xform", '{{s}} = {{s}} + 0; {{n}} = "$r->{n}"; 1'], mixed,
+               '{"f":2.0,"n":"7","s":12,"z":"1.50"}\n')
+        expect("a snippet reads a missing field without adding it, and assigns one",
+               ["xform", 'my $none = {{a/b}}; {{c/d}} = 1 unless defined {{q}}; 1'], '{"k":1}\n',
+               '{"c":{"d":1},"k":1}\n')
+    else:
+        skipped("perl")
+
+
 def main():
     with tempfile.TemporaryDirectory() as name:
         tmp = Path(name)
@@ -780,7 +1043,7 @@ def main():
             (assertions, "assert"), (chain_stages, "chain"), (numbers, "numbers"),
             (dates, None), (javascript, None), (later, "later"),
             (review, "review"), (javascript_records, None), (update_notice, "notice"),
-            (installer, "install"),
+            (installer, "install"), (correctness, "correct"),
         ):
             args = []
             if directory:

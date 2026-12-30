@@ -92,6 +92,9 @@ struct Done<T> {
     /// free: memory released on the thread that allocated it does not
     /// contend with the allocations of the other threads.
     origin: usize,
+    /// A key some record of the piece has more than once. The coordinator
+    /// reports it when the piece's turn comes.
+    repeated: Option<String>,
 }
 
 enum Message<T> {
@@ -291,13 +294,14 @@ fn execute<L, T>(
 ) -> Done<T> {
     match task {
         Task::Data { seq, data, len } => {
-            work(state, &data[..len], &mut out);
+            let ((), repeated) = crate::json::piece(|| work(state, &data[..len], &mut out));
             Done {
                 seq,
                 span: Some((0, len)),
                 data,
                 out,
                 origin,
+                repeated,
             }
         }
         Task::Range {
@@ -325,8 +329,9 @@ fn execute<L, T>(
                     let end = stride + memchr::memchr(10, &data[stride..need])? + 1;
                     Some((start, end))
                 });
+            let mut repeated = None;
             if let Some((start, end)) = span {
-                work(state, &data[start..end], &mut out);
+                ((), repeated) = crate::json::piece(|| work(state, &data[start..end], &mut out));
             }
             Done {
                 seq,
@@ -334,6 +339,7 @@ fn execute<L, T>(
                 span,
                 out,
                 origin,
+                repeated,
             }
         }
     }
@@ -417,6 +423,9 @@ impl<T: Default + Send> Engine<'_, '_, T> {
     ) -> io::Result<Verdict> {
         let (from, to) = done.span.unwrap_or((0, 0));
         let start = self.trace.start();
+        if let Some(name) = done.repeated.take() {
+            crate::json::report_repeated(&name);
+        }
         let verdict = sink(&mut done.out, &done.data[from..to]);
         lap(&mut self.trace.sink, start);
         self.trace.pieces += 1;
