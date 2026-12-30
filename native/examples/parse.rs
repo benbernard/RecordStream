@@ -25,7 +25,7 @@ fn main() {
         "stream" => driver::run(|line| {
             if let Some(row) = cache.parse(line, false) {
                 row.get("value").unwrap().num().integral().unwrap() as u64
-            } else if let Some(row) = flat::Flat::parse(line) {
+            } else if let Some(row) = cache.compact(line, false) {
                 row.get("value").unwrap().num().integral().unwrap() as u64
             } else {
                 owned(line)

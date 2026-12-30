@@ -55,14 +55,20 @@ fn bucket(key: &[u8]) -> usize {
     (hash.wrapping_mul(2_654_435_761) >> (32 - BUCKETS.ilog2())) as usize
 }
 
-pub struct Flat<'a> {
-    line: &'a [u8],
+// A standalone record owns this scratch. A stream worker reuses it for
+// every fallback, including the bounded allocation for changing wide rows.
+// These are offsets, never pointers into a previous input buffer.
+#[derive(Default)]
+pub struct Storage {
     fields: [Field; INLINE],
+    wide: Vec<Field>,
+}
+
+pub struct Flat<'a, S = Storage> {
+    line: &'a [u8],
+    storage: S,
     len: usize,
     fast: bool,
-    // Empty on the common path. On overflow this owns *all* field
-    // offsets. Keys and values still borrow the input line.
-    wide: Vec<Field>,
 }
 
 // Plain keys already have their canonical spelling. Expressions and
@@ -205,6 +211,13 @@ impl<'a> Flat<'a> {
 
     #[inline]
     pub fn parse_with(line: &'a [u8], fast: bool) -> Option<Self> {
+        Self::read(line, fast, Storage::default())
+    }
+}
+
+impl<'a, S: std::borrow::BorrowMut<Storage>> Flat<'a, S> {
+    #[inline]
+    fn read(line: &'a [u8], fast: bool, mut storage: S) -> Option<Self> {
         if crate::json::is_internal()
             || crate::value::is_intermediate()
             || line.len() > u32::MAX as usize
@@ -216,77 +229,40 @@ impl<'a> Flat<'a> {
             _ => padded(line)?,
         };
         let mut rest = space(line);
-        let mut flat = Self {
-            line,
-            fields: [Field::default(); INLINE],
-            len: 0,
-            fast,
-            wide: Vec::new(),
-        };
+        let fields = &mut storage.borrow_mut().fields;
+        let mut len = 0;
         let mut seen = 0u64;
         while !rest.is_empty() {
-            if flat.len == flat.fields.len() {
-                return flat.extend(rest);
+            if len == INLINE {
+                len = extend(line, rest, storage.borrow_mut())?;
+                break;
             }
             let (key, slot, next) = field(line.len(), rest)?;
             // A bit can prove absence. On a collision compare full names.
             let bit = 1 << layout::tag(key);
-            if seen & bit != 0 && flat.fields[..flat.len].iter().any(|f| f.name(line) == key) {
+            if seen & bit != 0 && fields[..len].iter().any(|f| f.name(line) == key) {
                 return None;
             }
             seen |= bit;
-            flat.fields[flat.len] = slot;
-            flat.len += 1;
+            fields[len] = slot;
+            len += 1;
             rest = next;
         }
-        Some(flat)
-    }
-
-    // Wide rows whose names keep changing cannot amortize a learned
-    // layout. Use a bounded index of 1-based field numbers. The hash
-    // only selects the first probe. Every collision checks the actual
-    // key, and either limit hands the whole row back to the decoder.
-    #[cold]
-    fn extend(mut self, mut rest: &'a [u8]) -> Option<Self> {
-        let mut fields = Vec::with_capacity(128);
-        let mut indices = [0u16; BUCKETS];
-        let mut insert = |key: &[u8], slot: Field| -> Option<()> {
-            if fields.len() == MAX_FIELDS {
-                return None;
-            }
-            let mut pos = bucket(key);
-            for _ in 0..MAX_PROBES {
-                let seen = indices[pos] as usize;
-                if seen == 0 {
-                    fields.push(slot);
-                    indices[pos] = fields.len() as u16;
-                    return Some(());
-                }
-                if fields[seen - 1].name(self.line) == key {
-                    return None;
-                }
-                pos = (pos + 1) % BUCKETS;
-            }
-            None
-        };
-        for f in self.fields {
-            insert(f.name(self.line), f)?;
-        }
-        while !rest.is_empty() {
-            let (key, slot, next) = field(self.line.len(), rest)?;
-            insert(key, slot)?;
-            rest = next;
-        }
-        self.wide = fields;
-        Some(self)
+        Some(Self {
+            line,
+            storage,
+            len,
+            fast,
+        })
     }
 
     #[inline]
     fn find(&self, k: &str) -> Option<Field> {
-        let fields = if self.wide.is_empty() {
-            &self.fields[..self.len]
+        let storage = self.storage.borrow();
+        let fields = if self.len <= INLINE {
+            &storage.fields[..self.len]
         } else {
-            &self.wide
+            &storage.wide
         };
         fields
             .iter()
@@ -320,10 +296,11 @@ impl<'a> Flat<'a> {
         out: &mut Vec<u8>,
         change: Option<(&str, &Value)>,
     ) -> Option<()> {
-        let fields = if self.wide.is_empty() {
-            &mut self.fields[..self.len]
+        let storage = self.storage.borrow_mut();
+        let fields = if self.len <= INLINE {
+            &mut storage.fields[..self.len]
         } else {
-            &mut self.wide
+            &mut storage.wide
         };
         if CANONICAL {
             fields.sort_unstable_by_key(|f| f.name(self.line));
@@ -365,6 +342,46 @@ impl<'a> Flat<'a> {
         out.extend_from_slice(b"}\n");
         Some(())
     }
+}
+
+// Wide rows whose names keep changing cannot amortize a learned
+// layout. Use a bounded index of 1-based field numbers. The hash
+// only selects the first probe. Every collision checks the actual
+// key, and either limit hands the whole row back to the decoder.
+#[cold]
+fn extend(line: &[u8], mut rest: &[u8], storage: &mut Storage) -> Option<usize> {
+    let fields = &mut storage.wide;
+    fields.clear();
+    fields.reserve(128);
+    let mut indices = [0u16; BUCKETS];
+    let mut insert = |key: &[u8], slot: Field| -> Option<()> {
+        if fields.len() == MAX_FIELDS {
+            return None;
+        }
+        let mut pos = bucket(key);
+        for _ in 0..MAX_PROBES {
+            let seen = indices[pos] as usize;
+            if seen == 0 {
+                fields.push(slot);
+                indices[pos] = fields.len() as u16;
+                return Some(());
+            }
+            if fields[seen - 1].name(line) == key {
+                return None;
+            }
+            pos = (pos + 1) % BUCKETS;
+        }
+        None
+    };
+    for f in storage.fields {
+        insert(f.name(line), f)?;
+    }
+    while !rest.is_empty() {
+        let (key, slot, next) = field(line.len(), rest)?;
+        insert(key, slot)?;
+        rest = next;
+    }
+    Some(fields.len())
 }
 
 #[test]

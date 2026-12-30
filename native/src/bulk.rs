@@ -513,7 +513,7 @@ impl Bulk {
                             if a.push_projected(plan, |key| record.get(key))? {
                                 continue;
                             }
-                        } else if let Some(flat) = crate::flat::Flat::parse(line) {
+                        } else if let Some(flat) = cache.compact(line, false) {
                             // A stream with a new key on every record can
                             // still supply the same small set of operands.
                             if a.push_projected(plan, |key| flat.get(key))? {
@@ -609,7 +609,7 @@ impl Bulk {
                 let projected = projection.as_ref().is_some_and(|plan| {
                     if let Some(record) = cache.parse(line, false) {
                         plan.append(|key| record.get(key), &mut parsed.values)
-                    } else if let Some(flat) = crate::flat::Flat::parse(line) {
+                    } else if let Some(flat) = cache.compact(line, false) {
                         plan.append(|key| flat.get(key), &mut parsed.values)
                     } else {
                         false

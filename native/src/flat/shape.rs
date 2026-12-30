@@ -359,6 +359,7 @@ impl Shape {
 /// previous worker's predictions. The learned successor is just a hint.
 #[derive(Default)]
 pub struct Cache {
+    storage: Option<Box<super::Storage>>,
     shapes: Vec<Shape>,
     spans: Vec<Span>,
     next: [u8; SHAPES],
@@ -370,6 +371,16 @@ pub struct Cache {
 }
 
 impl Cache {
+    /// Borrow this worker's offset buffer for one validated object.
+    #[inline(never)]
+    pub fn compact<'a>(
+        &'a mut self,
+        line: &'a [u8],
+        fast: bool,
+    ) -> Option<super::Flat<'a, &'a mut super::Storage>> {
+        super::Flat::read(line, fast, self.storage.get_or_insert_default().as_mut())
+    }
+
     // One full cache of cold misses fits. After warmup, each match
     // repays one unit of work. A lucky hit between expensive replacements
     // must not reset the entire counter. For small compact objects, even

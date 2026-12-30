@@ -48,11 +48,14 @@ fn independent_chunks_can_start_cold_on_different_threads() {
     send_sync::<Cache>();
     send_sync::<super::layout::Record<'_, super::shape::Json<'_>>>();
     send_sync::<Flat<'_>>();
+    send_sync::<Flat<'_, &mut super::Storage>>();
 
     fn read(cache: &mut Cache, chunk: &[u8]) -> (Vec<u8>, Option<usize>) {
         let mut output = Vec::new();
         for (i, line) in chunk.split(|b| *b == b'\n').enumerate() {
             if let Some(row) = cache.parse(line, false) {
+                row.write(&mut output, None).unwrap();
+            } else if let Some(row) = cache.compact(line, false) {
                 row.write(&mut output, None).unwrap();
             } else if let Some(row) = json::decode(line, false) {
                 value::write_row(&mut output, &row).unwrap();
@@ -99,7 +102,7 @@ fn check(cache: &mut Cache, line: &[u8], fast: bool) -> bool {
         }
         record.write(&mut output, None).unwrap();
         true
-    } else if let Some(flat) = Flat::parse_with(line, fast) {
+    } else if let Some(flat) = cache.compact(line, fast) {
         let row = expected.as_ref().expect("invalid line accepted as compact");
         for (k, v) in row {
             if !v.is_container() {
@@ -208,6 +211,37 @@ fn excessive_layouts_fall_back_then_recover() {
     let fixed = br#"{"x":1,"y":"ok"}"#;
     assert!((0..8300).any(|_| cache.parse(fixed, false).is_some()));
     assert!(check(&mut cache, fixed, false));
+}
+
+#[test]
+fn reused_offsets_do_not_survive_failed_or_shorter_records() {
+    let mut cache = Cache::default();
+    // A write sorts the offsets in place. A later error can leave the
+    // narrow or wide table only partly filled. Neither may affect a read.
+    for count in [512, 0, 17, 16, 1, 33, 2, 256, 0] {
+        let fields: Vec<_> = (0..count)
+            .rev()
+            .map(|i| format!(r#""k{i:03}":{i}"#))
+            .collect();
+        let line = format!("{{{}}}", fields.join(","));
+        if count != 0 {
+            let duplicate = format!(r#"{{{},"k000":null}}"#, fields.join(","));
+            assert!(cache.compact(duplicate.as_bytes(), false).is_none());
+        }
+        let flat = cache.compact(line.as_bytes(), false).unwrap();
+        assert!(flat.get(&format!("k{count:03}")).is_none());
+        let mut actual = Vec::new();
+        flat.write(&mut actual, None).unwrap();
+        let mut expected = Vec::new();
+        value::write_row(
+            &mut expected,
+            &json::decode(line.as_bytes(), false).unwrap(),
+        )
+        .unwrap();
+        expected.push(b'\n');
+        assert_eq!(actual, expected);
+        assert!(cache.compact(br#"{"z":"unfinished}"#, false).is_none());
+    }
 }
 
 #[test]

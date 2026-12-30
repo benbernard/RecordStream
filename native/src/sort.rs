@@ -650,7 +650,7 @@ impl Keys {
             if let Some(key) = sort.borrowed_key(|name| record.get(name)) {
                 return Self::store(arena, key, |out| record.write(out, None));
             }
-        } else if let Some(flat) = crate::flat::Flat::parse(line) {
+        } else if let Some(flat) = cache.compact(line, false) {
             if let Some(key) = sort.borrowed_key(|name| flat.get(name)) {
                 return Self::store(arena, key, |out| flat.write(out, None));
             }

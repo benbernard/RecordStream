@@ -464,7 +464,8 @@ impl Plan {
                     }
                     return Some(());
                 }
-            } else if let Some((flat, v)) = crate::flat::Flat::parse_with(line, self.fast)
+            } else if let Some((flat, v)) = cache
+                .compact(line, self.fast)
                 .and_then(|f| f.eval(expr).map(|v| (f, v)))
             {
                 if emit(&v.value)? {
@@ -476,7 +477,8 @@ impl Plan {
             let complete = if let Some(record) = cache.parse(line, false) {
                 borrowed_csv(out, fields, *sep, |name| record.text(name))
             } else {
-                crate::flat::Flat::parse(line)
+                cache
+                    .compact(line, false)
                     .is_some_and(|flat| borrowed_csv(out, fields, *sep, |name| flat.text(name)))
             };
             if complete {

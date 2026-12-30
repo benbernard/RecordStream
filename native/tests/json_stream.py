@@ -154,7 +154,27 @@ def main():
     churn = b"".join(
         b'{"team":"a","value":1,"k%d":[{},{"v":[true,0]}]}\n' % i for i in range(120)
     )
+    # Reuse the compact reader through a full backoff interval. Follow a
+    # wide row with a key that needs decoding, then a short row. Finally
+    # keep the same keys long enough for layout prediction to resume.
+    alternating = bytearray()
+    canonical = bytearray()
+    for i in range(8400):
+        key = f"event{i}" if i < 8300 else "event"
+        row = {key: i, "value": i % 41, "team": f"t{i % 4}"}
+        if i < 8300 and i % 64 == 0:
+            row.update({f"x{j}": j for j in reversed(range(40))})
+        line = json.dumps(row, separators=(",", ":")).encode()
+        if i < 8300 and i % 64 == 1:
+            line = line.replace(b'"team"', b'"te\\u0061m"')
+        alternating.extend(line + b"\n")
+        canonical.extend(json.dumps(row, separators=(",", ":"), sort_keys=True).encode() + b"\n")
     for backend in ("XS", "PP", "JSONXS"):
+        for cmd in (COMMANDS[0], COMMANDS[3], COMMANDS[6], COMMANDS[7], COMMANDS[8], GROUP):
+            output, err, status = compare(cmd, alternating, backend, threads=1)
+            assert status == 0 and err == b"recs-backend=rust\n", (cmd, backend, err)
+            if cmd == COMMANDS[0]:
+                assert output == canonical, backend
         for cmd in COMMANDS:
             assert compare(cmd, valid, backend)[2] == 0
             compare(cmd, typed, backend)
