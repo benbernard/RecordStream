@@ -509,6 +509,17 @@ def main():
                         result="UTF-8",
                         note="pad microseconds, encode packet bytes as Unicode code points",
                     )
+                elif diffs == ["output"] and cmd == "join" and flag == "--accumulate-right":
+                    # Perl accumulates onto the database record and then
+                    # prints it only with --left.
+                    assert old[1] == b"" and json.loads(new[1]) == {
+                        **json.loads(data.splitlines()[0]),
+                        "extra": 1,
+                    }, (old, new)
+                    item.update(
+                        result="correction",
+                        note="print the database records that matched",
+                    )
                 elif diffs == ["output"] and ts and cmd == "fromps":
                     assert json.loads(old[1]) == {"pid": str(os.getpid())}
                     assert json.loads(new[1]) == {"pid": os.getpid()}
