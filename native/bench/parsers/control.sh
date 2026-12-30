@@ -3,11 +3,11 @@
 # Run at the checkout root on Linux. Both builds reuse one release directory.
 set -euo pipefail
 dest=${1:-.cache/json-before}
-base=${2:-01ac4db59174c4cf33e0f1cb7fcf24a0b04d222a}
+base=${2:-627e3dd0981b7b2f3ae22d571b51cad6c82e8d12}
 mkdir -p "$dest"
 tmp=$(mktemp -d)
 trap 'rm -r -- "$tmp"' EXIT
-git archive "$base" native src/snippets package.json | tar -xf - -C "$tmp"
+git archive "$base" native src/snippets package.json docs/native | tar -xf - -C "$tmp"
 # Use the benchmark's dev-dependencies, lock and timer, leaving the
 # control's entire native/src tree intact.
 mkdir -p "$tmp/native/examples" "$tmp/native/bench/parsers"
