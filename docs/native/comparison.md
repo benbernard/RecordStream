@@ -584,7 +584,8 @@ same machine: the fourteen commands at 1 GB from a regular file, v0.1.15
 and v0.1.17 taking turns in each cell, and the outputs at 100 MB. Perl and
 TypeScript in these tables are the versions above. The TypeScript binary
 of v0.1.17 was tried by hand for findings 1 and 2, which it keeps, and
-was not timed.
+was not timed. Release v0.1.18 followed the same evening. It changes the
+Windows installer only and was not measured.
 
 What moved:
 
