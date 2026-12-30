@@ -860,6 +860,18 @@ impl Plan {
     }
 
     pub fn run(&self, args: &[String], out: &mut impl Write) -> io::Result<i32> {
+        self.run_with_input(args, out, |_, _| Ok(0))
+    }
+
+    // A negotiated delimited source can send a prefix of each serial
+    // block as frames. Keep file ranges, pool handback and refill
+    // boundaries identical to the ordinary reader.
+    fn run_with_input<W: Write>(
+        &self,
+        args: &[String],
+        out: &mut W,
+        send: impl FnMut(&mut W, &[u8]) -> io::Result<usize>,
+    ) -> io::Result<i32> {
         let _source = crate::json::named_input(self.file.is_some());
         let mut progress = Progress::default();
         #[cfg(unix)]
@@ -903,16 +915,17 @@ impl Plan {
         if matches!(self.actions[0], Action::Array) {
             return array(reader, out);
         }
-        self.run_buffered(args, out, reader, ready, progress)
+        self.run_buffered(args, out, reader, ready, progress, send)
     }
 
-    fn run_buffered(
+    fn run_buffered<W: Write>(
         &self,
         args: &[String],
-        out: &mut impl Write,
+        out: &mut W,
         mut reader: Buffered<impl Read + Send + 'static>,
         ready: impl Fn() -> Option<bool>,
         mut progress: Progress,
+        mut send: impl FnMut(&mut W, &[u8]) -> io::Result<usize>,
     ) -> io::Result<i32> {
         let mut pooled = self.pooled() && ready().is_some();
         // A chain returns its final operation's status. An earlier grep
@@ -971,6 +984,19 @@ impl Plan {
                 &extra[..]
             };
             let block_len = block.len();
+            let sent = send(out, block)?;
+            if sent != 0 {
+                // A block from read_until is a single physical line.
+                // Only an in-buffer block can have a partial prefix.
+                debug_assert!(consumed != 0 || sent == block_len);
+                progress.lines += lines(&block[..sent]);
+                if sent == block_len {
+                    reader.consume(consumed);
+                    progress.seen += sent as u64;
+                    continue;
+                }
+            }
+            let block = &block[sent..];
             if !self.bound() {
                 for line in block.split_inclusive(|&c| c == 10) {
                     self.bind(line);
@@ -988,6 +1014,7 @@ impl Plan {
                 let opts = &args[..args.len() - usize::from(self.file.is_some())];
                 if let Some(op) = crate::ordered::parse(opts) {
                     if consumed != 0 {
+                        reader.consume(sent);
                         extra.clear();
                     }
                     return crate::ordered::resume_from(
@@ -997,7 +1024,7 @@ impl Plan {
                         io::Cursor::new(extra).chain(reader),
                         "NONE",
                         progress.lines,
-                        true,
+                        sent == 0,
                     );
                 }
             }

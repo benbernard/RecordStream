@@ -453,6 +453,56 @@ def delimited_resume(env):
     data = first + b'\xef\xbb\xbf2,"x"\n3,b\n'
     _, out, _ = compare([args, GREP], data, 1, env)
     assert b'"v":"\xef\xbb\xbf2"' in out
+    # The marker starts the second serial buffer. With positional reads
+    # it is inside the piece handed back for the following quoted field.
+    row = b'1,' + b'a' * 253 + b'\n'
+    data = row * 512 + b'\xef\xbb\xbf2,b\n3,"x\ny"\n4,a\n'
+    for jobs, marker in ((dict(RECS_THREADS="1"), b"2"),
+                         (dict(RECS_THREADS="2", RECS_JOBS_GRAIN="8192"), b"\xef\xbb\xbf2")):
+        rc, out, _ = compare([args, ["eval", "{{v}}"]], data, 1, dict(env, **jobs))
+        assert rc == [0, 0] and out.splitlines()[512] == marker, (rc, out[-32:])
+
+
+def live_csv():
+    # Wait for the prefix before sending more data. A quoted field can
+    # stay open indefinitely, even after several complete physical lines.
+    # Also force a new block starting with a BOM. The ordinary importer
+    # strips it only when a later row needs the stateful scanner.
+    bom = b"\xef\xbb\xbf"
+    for first, prefix, second, suffix in (
+        (b'1,a\n2,b\n3,"x\n', b'1\n2\n', b'y"\n', b'3\n'),
+        (b'1,a\n' * 300 + b'2,"x\ny\nz\n', b'1\n' * 300, b'w"\n', b'2\n'),
+        (b'1,a\n', b'1\n', bom + b'2,b\n3,"x\ny"\n', b'2\n3\n'),
+        (b'1,a\n', b'1\n', bom + b'2,b\n3,c\n', bom + b'2\n3\n'),
+    ):
+        r, w = os.pipe()
+        consumer = sp.Popen([RECS, "eval", "{{v}}"], stdin=r, stdout=sp.PIPE,
+                            stderr=sp.PIPE, env=ENV)
+        listening(r)
+        os.close(r)
+        producer = sp.Popen([RECS, "fromcsv", "-k", "v,k"], stdin=sp.PIPE,
+                            stdout=w, stderr=sp.PIPE, env=ENV)
+        os.close(w)
+        try:
+            producer.stdin.write(first)
+            producer.stdin.flush()
+            seen = b""
+            while len(seen) < len(prefix):
+                assert select.select([consumer.stdout], [], [], 5)[0], (first[:30], seen)
+                more = os.read(consumer.stdout.fileno(), 4096)
+                assert more
+                seen += more
+            assert seen == prefix, seen
+            _, sent = producer.communicate(second, timeout=5)
+            rest, received = consumer.communicate(timeout=5)
+            assert producer.returncode == consumer.returncode == 0, (sent, received)
+            assert b"stdout=socket" in sent and b"stdin=socket" in received, (sent, received)
+            assert rest == suffix, (rest, suffix)
+        finally:
+            for proc in (producer, consumer):
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
 
 
 def single_write(first, last, data, threads, reason):
@@ -550,6 +600,7 @@ def main():
     oversized_writes()
     single_write(["fromcsv", "-k", "v,k"], ["eval", "{{v}}"],
                  b'1,a\n' * 265 + b'2,"x\ny"\n3,b\n', 1, b"delimited-input")
+    live_csv()
     live()
     shared_input()
     short_head()

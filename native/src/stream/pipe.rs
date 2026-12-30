@@ -9,7 +9,7 @@ use crate::{
 };
 use std::{
     fs::File,
-    io::{self, BufRead, Read, Write},
+    io::{self, BufRead, Write},
     os::fd::AsFd,
 };
 
@@ -61,6 +61,47 @@ impl<W: Write> Output<'_, W> {
         Ok(false)
     }
 
+    // Return the byte count of the complete lines sent. A quoted
+    // field and everything following it stay with the normal importer.
+    fn delimited_prefix(
+        &mut self,
+        block: &[u8],
+        fields: &[String],
+        order: &[usize],
+        delimiter: u8,
+        csv: bool,
+    ) -> io::Result<usize> {
+        // If a later line needs the stateful scanner, it retries
+        // the block and strips a leading BOM. Leave that decision
+        // to the ordinary reader before committing any of it.
+        if block.starts_with(b"\xef\xbb\xbf") {
+            return Ok(0);
+        }
+        let Some(writer) = &mut self.writer else {
+            return Ok(0);
+        };
+        let mut start = 0;
+        for end in memchr::memchr_iter(b'\n', block).chain(std::iter::once(block.len())) {
+            if start == block.len() {
+                break;
+            }
+            let bytes = &block[start..end];
+            let next = (end + 1).min(block.len());
+            if let Some(values) = super::simple_fields(bytes, fields, order, delimiter, csv) {
+                if writer.push_fields(fields, order, &values, self.out)? {
+                    start = next;
+                    continue;
+                }
+            }
+            let Some(row) = super::input(bytes, fields, delimiter, csv) else {
+                break;
+            };
+            writer.push(row, self.out)?;
+            start = next;
+        }
+        Ok(start)
+    }
+
     fn push(&mut self, row: Row) -> io::Result<()> {
         self.connect();
         self.emitted = true;
@@ -70,6 +111,26 @@ impl<W: Write> Output<'_, W> {
         write_row(self.out, &row)?;
         self.out.write_all(b"\n")
     }
+}
+
+// The delimited reader takes over on an unusual field. A multiline CSV
+// field can pause before it produces any bytes. Keep the socket until
+// the first public write so a flush during that pause reaches the peer.
+// If a row is ready immediately, it shares a write with the prefix.
+impl<W: Write> Write for Output<'_, W> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.is_empty() {
+            return Ok(0);
+        }
+        if let Some(writer) = &mut self.writer {
+            writer.resume_json(self.out, "stdout=json reason=delimited-input")?;
+            if writer.can_retire() {
+                self.writer = None;
+            }
+        }
+        self.out.write(bytes)
+    }
+
     fn flush(&mut self) -> io::Result<()> {
         if let Some(writer) = &mut self.writer {
             writer.flush(self.out)?;
@@ -147,6 +208,19 @@ impl Plan {
             emitted: false,
             scratch: vec![],
         };
+        if let Action::Input {
+            csv,
+            fields,
+            delimiter,
+            order,
+        } = action
+        {
+            let status = self.run_with_input(args, &mut dest, |dest, block| {
+                dest.delimited_prefix(block, fields, order, *delimiter, *csv)
+            })?;
+            dest.flush()?;
+            return Ok(Some(status));
+        }
         let filter = matches!(action, Action::Grep(..));
         let apply = |row: &mut Row| -> Option<bool> {
             match action {
@@ -155,7 +229,6 @@ impl Plan {
                     expr.run(row)?;
                     Some(true)
                 }
-                Action::Input { .. } => Some(true),
                 _ => unreachable!(),
             }
         };
@@ -200,7 +273,6 @@ impl Plan {
         let mut cache = crate::flat::Cache::default();
         let mut retiring = false;
         let mut seen = 0;
-        let mut lines = 0;
         loop {
             // A complete input line can stay borrowed until this point,
             // even on paths that continued after a successful projection.
@@ -227,20 +299,16 @@ impl Plan {
                     ..Progress::default()
                 };
                 return self
-                    .run_buffered(args, dest.out, reader, ready, progress)
+                    .run_buffered(args, dest.out, reader, ready, progress, |_, _| Ok(0))
                     .map(Some);
             }
             if reader.buffer().is_empty() {
-                consumed = 0;
                 let block = reader.fill_buf()?;
                 if block.is_empty() {
                     break;
                 }
                 end = memchr::memchr(b'\n', block);
             }
-            // The serial reader presents all complete lines together
-            // and each line spanning a refill as a separate block.
-            let block_start = consumed == 0 || end.is_none();
             let bytes = if let Some(end) = end {
                 consumed = end + 1;
                 seen += consumed as u64;
@@ -254,60 +322,14 @@ impl Plan {
                 seen += extra.len() as u64;
                 extra.strip_suffix(b"\n").unwrap_or(&extra)
             };
-            let mut row = if let Action::Input {
-                csv,
-                fields,
-                delimiter,
-                order,
-            } = action
-            {
-                lines += 1;
-                if let Some(writer) = &mut dest.writer {
-                    if let Some(values) =
-                        super::simple_fields(bytes, fields, order, *delimiter, *csv)
-                    {
-                        if writer.push_fields(fields, order, &values, dest.out)? {
-                            dest.emitted = true;
-                            continue;
-                        }
-                    }
+            if let Some(record) = cache.parse(bytes, false) {
+                if dest.project(&record, action)? {
+                    continue;
                 }
-                let Some(row) = super::input(bytes, fields, *delimiter, *csv) else {
-                    if let Some(writer) = &mut dest.writer {
-                        writer.resume_json(dest.out, "stdout=json reason=delimited-input")?;
-                    }
-                    let opts = &args[..args.len() - usize::from(self.file.is_some())];
-                    let op = crate::ordered::parse(opts)
-                        .ok_or_else(|| io::Error::other("invalid delimited input"))?;
-                    // The current line is either still in the buffer or
-                    // spans refills and needs prepending in its entirety.
-                    if consumed != 0 {
-                        extra.clear();
-                    }
-                    let status = crate::ordered::resume_from(
-                        op,
-                        opts,
-                        dest.out,
-                        io::Cursor::new(extra).chain(reader),
-                        "NONE",
-                        lines - 1,
-                        block_start,
-                    )?;
-                    dest.flush()?;
-                    return Ok(Some(status));
-                };
-                row
-            } else {
-                if let Some(record) = cache.parse(bytes, false) {
-                    if dest.project(&record, action)? {
-                        continue;
-                    }
-                }
-                let Some(row) = json::decode(bytes, false) else {
-                    dest.flush()?;
-                    return Ok(Some(json::invalid(bytes, false)));
-                };
-                row
+            }
+            let Some(mut row) = json::decode(bytes, false) else {
+                dest.flush()?;
+                return Ok(Some(json::invalid(bytes, false)));
             };
             match apply(&mut row) {
                 Some(true) => dest.push(row)?,
