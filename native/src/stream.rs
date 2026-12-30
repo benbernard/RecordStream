@@ -7,6 +7,8 @@ use std::{
     io::{self, BufRead, BufReader, Read, Write},
 };
 
+const INPUT_BUFFER: usize = 128 * 1024;
+
 /// Do not keep a complete record in the output buffer while the next
 /// input line may block. Flush once per input chunk, not per record.
 pub fn before_line(reader: &BufReader<impl Read>, out: &mut impl Write) -> io::Result<()> {
@@ -16,6 +18,9 @@ pub fn before_line(reader: &BufReader<impl Read>, out: &mut impl Write) -> io::R
     }
     Ok(())
 }
+
+#[cfg(target_os = "linux")]
+mod pipe;
 
 enum Action {
     Grep(Expr, bool),
@@ -251,20 +256,19 @@ fn json(out: &mut Vec<u8>, row: &Row) -> Option<()> {
 // Fast path for named, unquoted fields. Require the exact field count and
 // check all strings before writing anything. Otherwise the general importer
 // handles quoting, omitted names, whitespace, escapes and irregular rows.
-fn simple_input(
-    line: &[u8],
+fn simple_fields<'a>(
+    line: &'a [u8],
     fields: &[String],
     order: &[usize],
     sep: u8,
     csv: bool,
-    out: &mut Vec<u8>,
-) -> bool {
+) -> Option<[&'a [u8]; 32]> {
     if order.is_empty()
         || line.is_empty()
         || memchr::memchr2(b'"', b'\\', line).is_some()
         || (!line.is_ascii() && simdutf8::basic::from_utf8(line).is_err())
     {
-        return false;
+        return None;
     }
     let mut ranges = [&[][..]; 32];
     let mut start = 0;
@@ -275,15 +279,29 @@ fn simple_input(
             || v.iter().copied().min().is_some_and(|b| b < 32)
             || (csv && (v.first() == Some(&b' ') || v.last() == Some(&b' ')))
         {
-            return false;
+            return None;
         }
         ranges[n] = v;
         n += 1;
         start = end + 1;
     }
     if n != fields.len() {
-        return false;
+        return None;
     }
+    Some(ranges)
+}
+
+fn simple_input(
+    line: &[u8],
+    fields: &[String],
+    order: &[usize],
+    sep: u8,
+    csv: bool,
+    out: &mut Vec<u8>,
+) -> bool {
+    let Some(ranges) = simple_fields(line, fields, order, sep, csv) else {
+        return false;
+    };
     out.push(b'{');
     for (i, &j) in order.iter().enumerate() {
         if i != 0 {
@@ -847,7 +865,7 @@ impl Plan {
         let mut pooled = self.pooled() && ready().is_some();
         // Small blocks keep the sequential loop in the cache. The pool
         // takes over the source itself and reads its own pieces.
-        let capacity = 128 * 1024;
+        let capacity = INPUT_BUFFER;
         let source = Source {
             failure: None,
             inner: source,

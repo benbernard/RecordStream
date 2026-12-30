@@ -376,6 +376,28 @@ impl Bulk {
     }
 
     pub fn run(mut self, _args: &[String], out: &mut impl Write) -> io::Result<i32> {
+        let mut consumed = 0;
+        #[cfg(target_os = "linux")]
+        if self.file.is_none() && !matches!(self.kind, Kind::Sort(_)) && crate::handoff::enabled() {
+            if matches!(&self.kind, Kind::Group(a) if a.shares_stdin()) {
+                crate::handoff::trace("stdin=json reason=shared-stdin");
+            } else if let Some(mut reader) = crate::handoff::Reader::open() {
+                while let Some(event) = reader.next() {
+                    let crate::handoff::Event::Rows(rows) = event else {
+                        out.flush()?;
+                        continue;
+                    };
+                    for row in rows {
+                        consumed += 1;
+                        if !self.accept(row?, out)? {
+                            return Ok(crate::json::invalid_at(b"{}", false, consumed));
+                        }
+                    }
+                }
+                drop(reader);
+                out.flush()?;
+            }
+        }
         if let Some(path) = self.file.take() {
             return self.read_file(File::open(path)?, out);
         }
@@ -383,7 +405,7 @@ impl Bulk {
         let ready = crate::parallel::readiness(&io::stdin());
         #[cfg(not(any(unix, windows)))]
         let ready = || None;
-        self.read_ready(io::stdin(), &ready, out)
+        self.read_from(io::stdin(), &ready, out, consumed)
     }
     /// Read a named input, which can be a regular file or a FIFO.
     pub fn read_file(self, file: File, out: &mut impl Write) -> io::Result<i32> {
@@ -400,10 +422,19 @@ impl Bulk {
     }
     /// `ready` tells whether a read from `src` returns without waiting.
     pub fn read_ready(
+        self,
+        src: impl Read,
+        ready: &dyn Fn() -> Option<bool>,
+        out: &mut impl Write,
+    ) -> io::Result<i32> {
+        self.read_from(src, ready, out, 0)
+    }
+    fn read_from(
         mut self,
         src: impl Read,
         ready: &dyn Fn() -> Option<bool>,
         out: &mut impl Write,
+        mut line_number: u64,
     ) -> io::Result<i32> {
         // Thread-local decoding modes do not reach worker threads. Leave
         // any input read under one of them to this thread.
@@ -419,7 +450,6 @@ impl Bulk {
             r.consume(3);
         }
         let mut extra = Vec::new();
-        let mut line_number = 0_u64;
         let mut cache = crate::flat::Cache::default();
         // Bind once, on the first block that can use a projection. Earlier
         // blocks may already have established the group keys.

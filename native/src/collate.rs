@@ -2412,6 +2412,25 @@ pub struct Aggregate {
     mutable_valuations: bool,
 }
 impl Aggregate {
+    // An interpreter or a multiplex child can read fd 0. Keep the pipe
+    // available instead of making its writer wait for an acknowledgement.
+    #[cfg(target_os = "linux")]
+    pub fn shares_stdin(&self) -> bool {
+        let scripted = |x: &Input| matches!(x, Input::Snippet(_) | Input::FieldValuation(_));
+        self.plan.subcommand.is_some()
+            || self.plan.functions.iter().any(|f| {
+                f.script.is_some()
+                    || f.callbacks.is_some()
+                    || f.inner.is_some()
+                    || scripted(&f.x)
+                    || scripted(&f.y)
+            })
+            || self
+                .levels
+                .iter()
+                .any(|level| matches!(level, Level::Key { source, .. } if scripted(source)))
+    }
+
     pub fn link_window(&mut self, buffered: bool) {
         self.plan.release_window = !buffered;
     }
