@@ -13,6 +13,8 @@ are required for the differential tests.
   command names. The [option ledger](results/options.csv) lists the engine,
   reference status, native status and test method for 638 flag spellings.
   [Review notes](review.md) distinguish live comparisons from plan tests.
+* [Using more than one core](multicore.md) describes `-j N`, which commands
+  run on several threads, what each core buys and what stays on one.
 * [Parser research](parsing.md) compares Rust and handwritten SIMD.
   [Performance and reproduction](performance.md) tracks small invocations,
   the 1 GB and 10 GB corpora, memory use and the separate integer control.
@@ -385,6 +387,11 @@ text width is five columns after indentation. No SDK or database driver is
 needed to read help. The native `togdgraph` renderer uses
 [libgd bitmap fonts](../../native/fonts/LICENSE).
 
+Each command's page ends with a short `Native recs:` note on `-j N`, in
+both formats. It is the only text on those pages that Perl and TypeScript
+do not print. The comparisons remove exactly that note, and
+[threads.py](../../native/tests/threads.py) checks that every page has it.
+
 ## Unicode
 
 Text input and arguments are UTF-8. Native JSON expands surrogate pairs and
@@ -419,13 +426,17 @@ languages, RTL, combining characters, zero-width joiners and malformed bytes.
   order. This is an intentional reproducibility choice. The measured cost
   on the four-field probe was about 2.4%. The raw `tojsonarray` operation
   preserves input line bytes instead of sorting keys.
-* On Unix, eligible regular files use parallel positional reads at 1 MiB
-  intervals with a 4 KiB overlap to locate complete records. Workers emit
-  in input order. A long line or unhandled block switches to buffered input
-  at the last committed boundary. Pipes use a 4 MiB buffer and complete
-  line ranges. The largest record and output expansion still need to fit
-  in memory. Set `RAYON_NUM_THREADS` to tune parallelism. The positional
-  reader limits its batch to 32 workers. Stateful snippets run in order.
+* Every command accepts `-j N` (`--jobs N`) and uses at most N threads. The
+  default is every CPU the process may use, and `-j 1` starts no thread.
+  `grep`, `eval`, `xform`, `fromcsv`, `fromsplit`, `tocsv`, `join`, `sort`,
+  `collate`, `multiplex` and `totable` use several threads once the input
+  exceeds 1 MiB. Threads read regular files in 1 MiB pieces with a 4 KiB
+  overlap to find complete records, and pipes in 256 KiB pieces of complete
+  lines. Results are emitted in input order, at most two pieces per thread
+  are in flight, and the output is the same bytes for every N. The largest
+  record and its output still need to fit in memory. Stateful snippets and
+  the other commands run on one thread. See [multicore.md](multicore.md)
+  for the design, the measurements and what stays single-threaded.
 * Tables and array output can spill to temporary files. Chain stages
   pass records in process. Buffered stage output and shell commands may
   require space for the entire intermediate output or command input.
@@ -466,7 +477,13 @@ python3 native/tests/cli.py --report ts-cli.json
 bun native/tests/js_api.ts js-api.json
 python3 native/tests/literals.py --report literals.json
 python3 native/diff.py --report differences.json
+python3 native/tests/threads.py --report threads.json
+RECS_THREADS=3 RECS_JOBS_GRAIN=777 python3 native/diff.py --report differences-threads.json
 ```
+
+The last two lines check [the thread pool](multicore.md): the same bytes at
+every thread count, and the whole comparison again with three threads and
+777-byte pieces.
 
 ```sh
 python3 native/log_drivers.py .cache/drivers

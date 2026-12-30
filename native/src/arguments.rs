@@ -40,7 +40,19 @@ fn resolve(cmd: &str, name: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
-fn count(spec: &str) -> usize {
+/// The Getopt specification an option name or unique prefix selects.
+pub(crate) fn spec(cmd: &str, name: &str) -> Option<&'static str> {
+    resolve(cmd, name).map(|(_, spec)| spec)
+}
+/// True when the option table has an entry for this command.
+pub(crate) fn known(cmd: &str) -> bool {
+    let cmd = cmd.strip_prefix("recs-").unwrap_or(cmd);
+    include_str!("../options.tsv")
+        .lines()
+        .any(|line| line.split('\t').next() == Some(cmd))
+}
+
+pub(crate) fn count(spec: &str) -> usize {
     if spec.ends_with("{4}") {
         4
     } else {

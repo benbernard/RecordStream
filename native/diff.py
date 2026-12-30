@@ -20,6 +20,14 @@ PERL = ["perl", "perl/recs"]
 TS = ["bin/recs"]
 NATIVE = [os.getenv("RECS_NATIVE", "native/target/release/recs")]
 NATIVE_ENV = {}
+# Native help pages end with the -j note, which Perl and TypeScript lack.
+# native/tests/threads.py checks that every page carries it.
+JOBS_HELP = b"""
+Native recs:
+   -j N, --jobs N   Use at most N threads. The default is every CPU this
+                    process may use. -j 1 runs on a single thread. The
+                    output is the same for every N.
+"""
 OPTIONAL = {"fromps", "fromdb", "fromapache", "fromatomfeed", "frommongo", "fromtcpdump",
             "fromxferlog", "fromxml", "todb", "togdgraph"}
 
@@ -51,6 +59,8 @@ def invoke(cmd, case):
     result = sp.run(cmd + prefix + case.args, input=case.data, capture_output=True, timeout=25,
                     env=env)
     data = result.stdout
+    if cmd == NATIVE:
+        data = data.removesuffix(JOBS_HELP)
     if not case.args and cmd in [PERL,NATIVE]:
         assert result.stderr.removeprefix(b"recs-backend=rust\n") == Path("native/usage.txt").read_bytes()
     if case.artifact:
@@ -829,6 +839,9 @@ def main():
             "RECS_TRACE_BACKEND","RECS_JSON_BACKEND","COLUMNS","LINES","LC_ALL",
             "TZ","PERL_HASH_SEED","PERL_PERTURB_KEYS","HARNESS_ACTIVE","XDG_CONFIG_HOME")})
         NATIVE_ENV.update(PATH=str(isolated), HOME=directory)
+        # RECS_THREADS and the split-size test hook repeat the whole suite
+        # on the worker pool: the output may not depend on them.
+        NATIVE_ENV.update({k:os.environ[k] for k in ("RECS_THREADS","RECS_JOBS_GRAIN") if k in os.environ})
         for lang in ("perl", "node", "python3"):
             if exe := shutil.which(lang):
                 NATIVE_ENV["RECS_SNIPPET_"+lang.upper()] = exe

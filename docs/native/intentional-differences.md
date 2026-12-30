@@ -9,6 +9,18 @@ show what each program produced.
   and then names this executable, for example
   `recs/4.0.25 (native, commit 0123456789ab)`. Perl prints its packaging
   there, `(fatpacked)`. A build outside CI prints `(native, local build)`.
+* **Thread limit, `-j N` and `--jobs N`.** Every native command accepts
+  this option among its own options and uses at most N threads. Perl and
+  TypeScript have no such option on any command, and no command of theirs
+  has an option that starts with `j`. Perl reads the two words as input
+  file names: `recs sort -j 2` warns that it cannot open `-j` and `2`.
+  TypeScript rejects an unknown option. In native recs a file that is
+  really named `-j` must follow `--` or an operand, where the words are
+  never read as the option, and an option's own value is left alone:
+  `fromsplit -d -j` still splits on `-j`. `recs help COMMAND` and
+  `recs COMMAND --help` end with a three-line note on the option, after the
+  text they share with Perl or TypeScript. The output does not depend on N.
+  See [multicore.md](multicore.md).
 * **Numbers and joins.** Whole values within the supported integer range
   keep their digits. Adding 1 to `1e18` yields `1000000000000000001`.
   Equal computed decimal keys keep a consistent spelling. Subtracting

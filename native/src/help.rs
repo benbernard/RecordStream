@@ -28,10 +28,24 @@ pub fn typescript(args: &[String]) -> io::Result<Option<i32>> {
         args.join("\t")
     };
     if let Some(page) = pages.get(&key) {
-        io::stdout().lock().write_all(page.as_bytes())?;
+        let mut out = io::stdout().lock();
+        out.write_all(page.as_bytes())?;
+        if command_page(args) {
+            out.write_all(crate::jobs::HELP.as_bytes())?;
+        }
         return Ok(Some(0));
     }
     Ok(None)
+}
+
+/// `recs CMD --help`, `recs CMD --help-all` and `recs help CMD` describe one
+/// command's options. Those pages end with the native thread switch.
+fn command_page(args: &[String]) -> bool {
+    match args {
+        [help, cmd] if help == "help" => !cmd.starts_with('-'),
+        [cmd, flag] => !cmd.starts_with('-') && matches!(flag.as_str(), "--help" | "--help-all"),
+        _ => false,
+    }
 }
 
 type Pages = HashMap<String, (i32, String)>;
@@ -141,7 +155,11 @@ pub fn show(args: &[String]) -> io::Result<Option<i32>> {
         _ => args,
     };
     if let Some((code, page)) = render(&args.join("\t"), width)? {
-        io::stdout().lock().write_all(page.as_bytes())?;
+        let mut out = io::stdout().lock();
+        out.write_all(page.as_bytes())?;
+        if command_page(args) {
+            out.write_all(crate::jobs::HELP.as_bytes())?;
+        }
         return Ok(Some(code));
     }
     // Registry detail requests with an unknown name use stdout and

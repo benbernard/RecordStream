@@ -1,6 +1,6 @@
 use crate::expr::{key, scalar, truth, Expr, Row};
+use crate::parallel::{self, Verdict};
 use crate::value::Value;
-use rayon::prelude::*;
 use std::{
     collections::HashMap,
     fs::File,
@@ -52,6 +52,20 @@ impl Chunk<'_> {
         }))
     }
 }
+
+/// What a worker returns for one piece of input: the output bytes and,
+/// for a failed line, where it is in the piece. The coordinator reports
+/// it in input order, as `Chunk::emit` does on a single thread.
+#[derive(Default)]
+struct Piece {
+    bytes: Vec<u8>,
+    failure: Option<(usize, usize, Option<&'static str>)>,
+}
+
+/// A pipe is handed to the pool after this many bytes, a regular file
+/// when it is at least this long. Below that the sequential loop is
+/// faster than starting threads. See docs/native/multicore.md.
+const POOL_AFTER: u64 = 1024 * 1024;
 
 pub struct Plan {
     actions: Vec<Action>,
@@ -464,84 +478,192 @@ impl Plan {
         }
     }
 
-    // Each worker owns all records between two cuts. A cut is the first LF
-    // at or after a nominal offset. Adjacent workers see the same 4 KiB of
-    // overlap, so they agree on the cut without coordinating. If the line
-    // is longer, leave the whole uncommitted batch to the buffered reader.
-    #[cfg(unix)]
+    /// True when this plan can run on the worker pool at all.
+    fn pooled(&self) -> bool {
+        !matches!(self.actions[0], Action::Array)
+    }
+
+    fn header(&self, out: &mut impl Write, emitted: bool) -> io::Result<()> {
+        if let Action::Csv(keys, sep, true) = &self.actions[0] {
+            if !emitted {
+                let mut header = Vec::new();
+                for (i, name) in keys.iter().enumerate() {
+                    if i != 0 {
+                        header.push(*sep);
+                    }
+                    crate::delimited::csv_field(&mut header, name, char::from(*sep));
+                }
+                header.push(b'\n');
+                out.write_all(&header)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// One piece on a worker thread. Nothing here may print or keep state.
+    fn work(&self, data: &[u8], piece: &mut Piece) {
+        let chunk = self.chunk(data);
+        piece.failure = chunk.failure.map(|(line, error)| {
+            (
+                line.as_ptr() as usize - data.as_ptr() as usize,
+                line.len(),
+                error,
+            )
+        });
+        piece.bytes = chunk.bytes;
+    }
+
+    /// One finished piece on the coordinator, in input order.
+    fn emit_piece(
+        &self,
+        piece: &mut Piece,
+        data: &[u8],
+        out: &mut impl Write,
+        emitted: &mut bool,
+    ) -> io::Result<Verdict> {
+        if piece.failure.is_some() && matches!(self.actions[0], Action::Input { .. }) {
+            // Quoted CSV can cross a physical line boundary. The
+            // stateful scanner takes over from the start of this piece.
+            return Ok(Verdict::Handback);
+        }
+        self.header(out, *emitted)?;
+        let chunk = Chunk {
+            bytes: std::mem::take(&mut piece.bytes),
+            failure: piece
+                .failure
+                .take()
+                .map(|(start, len, error)| (&data[start..start + len], error)),
+        };
+        Ok(match chunk.emit(out, emitted, self.fast)? {
+            Some(status) => Verdict::Stop(status),
+            None => Verdict::Next,
+        })
+    }
+
+    // Each worker owns all records between two cuts of a regular file.
+    // A cut is the first LF at or after a nominal offset. Adjacent workers
+    // read the same overlap, so they agree on the cut without coordinating.
+    // The tail and anything after an overlong line go through the same
+    // pool in pieces the coordinator reads. Returns whether the BOM was
+    // checked and, if the command is over, its status.
     fn parallel_file(
         &self,
         f: &mut File,
         out: &mut impl Write,
         emitted: &mut bool,
     ) -> io::Result<(bool, Option<i32>)> {
-        use std::{
-            io::{Seek, SeekFrom},
-            os::unix::fs::FileExt,
-        };
-        const STRIDE: usize = 1024 * 1024;
-        const OVERLAP: usize = 4096;
+        use std::io::{Seek, SeekFrom};
+        if !self.pooled() || !parallel::POSITIONAL {
+            return Ok((false, None));
+        }
+        let forced = crate::jobs::forced();
+        let stride = crate::jobs::grain(parallel::STRIDE);
         let metadata = f.metadata()?;
-        if !metadata.is_file() || metadata.len() < 2 * STRIDE as u64 {
+        if !metadata.is_file() {
             return Ok((false, None));
         }
         let mut base = f.stream_position()?;
+        if !forced && metadata.len().saturating_sub(base) < POOL_AFTER.max(2 * stride as u64) {
+            return Ok((false, None));
+        }
+        if !crate::jobs::parallel() {
+            return Ok((false, None));
+        }
         let mut prefix = [0; 3];
-        if f.read_exact_at(&mut prefix, base).is_ok() && prefix == [0xef, 0xbb, 0xbf] {
+        if f.read_exact(&mut prefix).is_ok() && prefix == [0xef, 0xbb, 0xbf] {
             base += 3;
         }
         f.seek(SeekFrom::Start(base))?;
+        // Bind keys in input order before any piece runs out of order.
         let mut first = vec![];
         let mut prefix_reader = BufReader::new(&mut *f);
-        while !self.bound() && prefix_reader.stream_position()? - base < STRIDE as u64 {
+        while !self.bound() && prefix_reader.stream_position()? - base < parallel::STRIDE as u64 {
             first.clear();
             if prefix_reader.read_until(10, &mut first)? == 0 {
                 break;
             }
             self.bind(&first);
         }
+        f.seek(SeekFrom::Start(base))?;
         if !self.bound() {
-            f.seek(SeekFrom::Start(base))?;
             return Ok((true, None));
         }
-        let workers = rayon::current_num_threads().min(32);
-        let mut buffers: Vec<_> = (0..workers).map(|_| vec![0; STRIDE + OVERLAP]).collect();
-        while metadata.len().saturating_sub(base) >= (2 * STRIDE) as u64 {
-            let remaining = metadata.len() - base;
-            let n = workers.min(((remaining - OVERLAP as u64) / STRIDE as u64) as usize);
-            let ranges: Option<Vec<_>> = buffers[..n]
-                .par_iter_mut()
-                .enumerate()
-                .map(|(i, buf)| {
-                    f.read_exact_at(buf, base + (i * STRIDE) as u64).ok()?;
-                    let start = if i == 0 {
-                        0
-                    } else {
-                        memchr::memchr(10, &buf[..OVERLAP])? + 1
-                    };
-                    let end = STRIDE + memchr::memchr(10, &buf[STRIDE..])? + 1;
-                    Some((end, &buf[start..end]))
-                })
-                .collect();
-            let Some(ranges) = ranges else { break };
-            let output: Vec<_> = ranges
-                .par_iter()
-                .map(|(_, bytes)| self.chunk(bytes))
-                .collect();
-            if matches!(self.actions[0], Action::Input { .. })
-                && output.iter().any(|c| c.failure.is_some())
-            {
-                break; // Quoted CSV can cross a physical line boundary.
-            }
-            base += ((n - 1) * STRIDE + ranges[n - 1].0) as u64;
-            for chunk in output {
-                if let Some(status) = chunk.emit(out, emitted, self.fast)? {
-                    return Ok((true, Some(status)));
+        let file: &File = f;
+        let out = std::cell::RefCell::new(out);
+        let emitted = std::cell::RefCell::new(emitted);
+        let sink = |piece: &mut Piece, data: &[u8]| {
+            self.emit_piece(piece, data, &mut *out.borrow_mut(), &mut **emitted.borrow_mut())
+        };
+        let ended = parallel::scope(
+            crate::jobs::threads(),
+            Some(file),
+            stride,
+            || (),
+            |_: &mut (), data: &[u8], piece: &mut Piece| self.work(data, piece),
+            |engine| {
+                let ended = engine.ranges(base, metadata.len(), sink)?;
+                if ended.status.is_some() || ended.handback {
+                    return Ok(ended);
                 }
-            }
-        }
-        f.seek(SeekFrom::Start(base))?;
-        Ok((true, None))
+                // The shared cursor is free again: every range has ended.
+                let mut tail = file;
+                tail.seek(SeekFrom::Start(ended.offset))?;
+                let mut ended = engine.stream(
+                    &mut tail,
+                    &|| Some(true),
+                    vec![],
+                    stride,
+                    sink,
+                    || Ok(()),
+                )?;
+                ended.offset = tail.stream_position()? - ended.rest.len() as u64;
+                Ok(ended)
+            },
+        )?;
+        // Leave the cursor at the first byte no piece consumed. After a
+        // handback the buffered reader continues from there.
+        f.seek(SeekFrom::Start(ended.offset))?;
+        Ok((true, ended.status))
+    }
+
+    /// Run the rest of a stream on the pool: `carry`, then everything
+    /// `source` still has. Returns the command's status, or the bytes to
+    /// continue with sequentially after a handback.
+    fn parallel_stream(
+        &self,
+        carry: Vec<u8>,
+        source: &mut impl Read,
+        ready: &dyn Fn() -> Option<bool>,
+        out: &mut impl Write,
+        emitted: &mut bool,
+    ) -> io::Result<parallel::Ended> {
+        let out = std::cell::RefCell::new(out);
+        let emitted = std::cell::RefCell::new(emitted);
+        parallel::scope(
+            crate::jobs::threads(),
+            None,
+            parallel::STRIDE,
+            || (),
+            |_: &mut (), data: &[u8], piece: &mut Piece| self.work(data, piece),
+            |engine| {
+                engine.stream(
+                    source,
+                    ready,
+                    carry,
+                    crate::jobs::grain(parallel::PIPE_PIECE),
+                    |piece: &mut Piece, data: &[u8]| {
+                        self.emit_piece(
+                            piece,
+                            data,
+                            &mut *out.borrow_mut(),
+                            &mut **emitted.borrow_mut(),
+                        )
+                    },
+                    // Nothing is in flight and the input may wait.
+                    || out.borrow_mut().flush(),
+                )
+            },
+        )
     }
 
     pub fn run(&self, args: &[String], out: &mut impl Write) -> io::Result<i32> {
@@ -551,36 +673,47 @@ impl Plan {
         // that drops every row leaves a final xform successful.
         let filter_status = matches!(self.actions.last(), Some(Action::Grep(..)));
         #[cfg(unix)]
-        let (source, checked_bom) = {
+        let (source, checked_bom, ready) = {
             use std::os::fd::AsFd;
             let mut f = if let Some(name) = &self.file {
                 File::open(name)?
             } else {
                 File::from(io::stdin().as_fd().try_clone_to_owned()?)
             };
-            let checked = if matches!(
-                self.actions[0],
-                Action::Grep(..) | Action::Eval(..) | Action::Xform(..) | Action::Input { .. }
-            ) {
-                let (checked, status) = self.parallel_file(&mut f, out, &mut emitted)?;
-                if let Some(status) = status {
-                    return Ok(status);
-                }
-                checked
-            } else {
-                false
-            };
-            (f, checked)
+            let (checked, status) = self.parallel_file(&mut f, out, &mut emitted)?;
+            if let Some(status) = status {
+                return Ok(status);
+            }
+            let ready = parallel::readiness(&f);
+            (f, checked, ready)
         };
         #[cfg(not(unix))]
-        let source: Box<dyn Read + Send> = if let Some(name) = &self.file {
-            Box::new(File::open(name)?)
+        let (source, checked_bom, ready): (
+            Box<dyn Read + Send>,
+            bool,
+            Box<dyn Fn() -> Option<bool>>,
+        ) = if let Some(name) = &self.file {
+            let mut f = File::open(name)?;
+            let (checked, status) = self.parallel_file(&mut f, out, &mut emitted)?;
+            if let Some(status) = status {
+                return Ok(status);
+            }
+            (Box::new(f), checked, Box::new(|| Some(true)))
         } else {
-            Box::new(io::stdin())
+            #[cfg(windows)]
+            let ready: Box<dyn Fn() -> Option<bool>> = Box::new(parallel::readiness(&io::stdin()));
+            #[cfg(not(windows))]
+            let ready: Box<dyn Fn() -> Option<bool>> = Box::new(|| None);
+            (Box::new(io::stdin()), false, ready)
         };
-        let mut reader = BufReader::with_capacity(4 * 1024 * 1024, source);
-        #[cfg(not(unix))]
-        let checked_bom = false;
+        // One thread reads small blocks: there is nothing to split.
+        let mut pooled = self.pooled() && ready().is_some();
+        // Small blocks keep the sequential loop in the cache. The pool
+        // takes over the source itself and reads its own pieces.
+        let capacity = 128 * 1024;
+        let mut reader =
+            BufReader::with_capacity(capacity, io::Cursor::new(Vec::new()).chain(source));
+        let mut seen = 0_u64;
         if !checked_bom && reader.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
             reader.consume(3);
         }
@@ -591,6 +724,30 @@ impl Plan {
 
         loop {
             before_line(&reader, out)?;
+            if pooled && self.bound() && (seen >= POOL_AFTER || crate::jobs::forced()) {
+                pooled = crate::jobs::parallel();
+            }
+            if pooled && self.bound() && (seen >= POOL_AFTER || crate::jobs::forced()) {
+                // Enough input to pay for threads. Workers take the rest.
+                let carry = reader.buffer().to_vec();
+                reader.consume(carry.len());
+                let (_, source) = reader.get_mut().get_mut();
+                let ended = self.parallel_stream(carry, source, &ready, out, &mut emitted)?;
+                if let Some(status) = ended.status {
+                    return Ok(status);
+                }
+                if !ended.handback {
+                    break;
+                }
+                // Continue on this thread from the piece handed back.
+                pooled = false;
+                let (_, source) = reader.into_inner().into_inner();
+                reader = BufReader::with_capacity(
+                    capacity,
+                    io::Cursor::new(ended.rest).chain(source),
+                );
+                continue;
+            }
             let buf = reader.fill_buf()?;
             if buf.is_empty() {
                 break;
@@ -604,6 +761,7 @@ impl Plan {
                 reader.read_until(b'\n', &mut extra)?;
                 &extra[..]
             };
+            let block_len = block.len();
             if !self.bound() {
                 for line in block.split_inclusive(|&c| c == 10) {
                     self.bind(line);
@@ -612,25 +770,8 @@ impl Plan {
                     }
                 }
             }
-            let mut parts = vec![];
-            let mut rest = block;
-            const TARGET: usize = 128 * 1024;
-            while rest.len() > TARGET {
-                let Some(n) = memchr::memchr(b'\n', &rest[TARGET..]) else {
-                    break;
-                };
-                let (part, next) = rest.split_at(TARGET + n + 1);
-                parts.push(part);
-                rest = next;
-            }
-            if !rest.is_empty() {
-                parts.push(rest);
-            }
-            let result: Vec<_> = if parts.len() == 1 {
-                vec![self.chunk(block)]
-            } else {
-                parts.par_iter().map(|part| self.chunk(part)).collect()
-            };
+            // This loop is sequential. Parallel work goes through the pool.
+            let result = vec![self.chunk(block)];
             if matches!(self.actions[0], Action::Input { .. })
                 && result.iter().any(|c| c.failure.is_some())
             {
@@ -649,25 +790,14 @@ impl Plan {
                     );
                 }
             }
-            if let Action::Csv(keys, sep, true) = &self.actions[0] {
-                if !emitted {
-                    let mut header = Vec::new();
-                    for (i, name) in keys.iter().enumerate() {
-                        if i != 0 {
-                            header.push(*sep);
-                        }
-                        crate::delimited::csv_field(&mut header, name, char::from(*sep));
-                    }
-                    header.push(b'\n');
-                    out.write_all(&header)?;
-                }
-            }
+            self.header(out, emitted)?;
             for chunk in result {
                 if let Some(status) = chunk.emit(out, &mut emitted, self.fast)? {
                     return Ok(status);
                 }
             }
             reader.consume(consumed);
+            seen += consumed.max(block_len) as u64;
         }
         Ok(i32::from(!emitted && filter_status))
     }

@@ -23,10 +23,12 @@ mod graph;
 mod groups;
 mod help;
 mod ipc;
+mod jobs;
 mod json;
 mod logs;
 mod mongo;
 mod ordered;
+mod parallel;
 mod parquet_io;
 mod pcap;
 mod pipeline;
@@ -78,6 +80,12 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
             return aliases::run(&args[1..]);
         }
         aliases::expand(&mut args);
+    }
+    // The thread limit is the same switch on every command. Take it out
+    // before any command parser sees its own options.
+    if let Err(message) = jobs::extract(&mut args, ts) {
+        eprintln!("{message}");
+        return Ok(2);
     }
     // Binary framing belongs at the shell boundary, before record dispatch.
     let cli = args.as_slice();

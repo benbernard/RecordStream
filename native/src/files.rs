@@ -292,7 +292,7 @@ pub fn operations(args: &[String], out: &mut impl Write) -> io::Result<Option<i3
         if let Some(plan) = crate::bulk::Bulk::parse(&opts) {
             sink.name = paths[0].clone();
             let _source = crate::json::named_input(true);
-            return plan.read(File::open(&paths[0])?, &mut sink).map(Some);
+            return plan.read_file(File::open(&paths[0])?, &mut sink).map(Some);
         }
     }
     // The predicates are compiled once but $filename changes at each

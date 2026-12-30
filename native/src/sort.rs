@@ -11,7 +11,7 @@ use std::{
 use tempfile::tempfile;
 
 #[derive(PartialOrd, Ord, PartialEq, Eq)]
-enum Key {
+pub enum Key {
     Number(u128),
     Bytes(Vec<u8>),
 }
@@ -41,6 +41,7 @@ impl PartialOrd for Head {
 const RUN_BYTES: usize = 64 * 1024 * 1024;
 const FAN_IN: usize = 32;
 
+#[derive(Clone)]
 struct Field {
     name: String,
     numeric: bool,
@@ -60,6 +61,8 @@ pub struct Sort {
     seq: u64,
     bytes: usize,
     limit: usize,
+    /// Time ordering runs, writing them and merging, for RECS_TRACE_JOBS.
+    spent: [std::time::Duration; 3],
 }
 
 impl Sort {
@@ -122,6 +125,7 @@ impl Sort {
             seq: 0,
             bytes: 0,
             limit: RUN_BYTES,
+            spent: Default::default(),
         })
     }
 
@@ -311,6 +315,11 @@ impl Sort {
     }
 
     fn order(&mut self) {
+        let start = std::time::Instant::now();
+        self.order_records();
+        self.spent[0] += start.elapsed();
+    }
+    fn order_records(&mut self) {
         let cmp = |a: &Entry, b: &Entry| {
             let ord = a.0.cmp(&b.0).then(a.1.cmp(&b.1));
             if self.reverse {
@@ -319,21 +328,24 @@ impl Sort {
                 ord
             }
         };
-        if self.records.len() < 16384 {
+        if self.records.len() < 16384 || crate::jobs::serial() {
             self.records.sort_unstable_by(cmp);
         } else {
+            crate::jobs::pool();
             self.records.par_sort_unstable_by(cmp);
         }
     }
 
     fn spill(&mut self) -> io::Result<()> {
         self.order();
+        let start = std::time::Instant::now();
         let mut f = BufWriter::with_capacity(128 * 1024, tempfile()?);
         for entry in self.records.drain(..) {
             write_entry(&mut f, &entry)?;
         }
         self.bytes = 0;
         self.runs.push(f.into_inner()?);
+        self.spent[1] += start.elapsed();
         if self.runs.len() == FAN_IN {
             let mut merged = BufWriter::with_capacity(128 * 1024, tempfile()?);
             self.merge(|entry| write_entry(&mut merged, entry))?;
@@ -372,6 +384,21 @@ impl Sort {
     }
 
     pub fn finish(mut self, out: &mut impl Write) -> io::Result<()> {
+        let start = std::time::Instant::now();
+        let runs = self.runs.len();
+        let result = self.finish_records(out);
+        if crate::jobs::trace() {
+            let ms = |d: std::time::Duration| d.as_secs_f64() * 1e3;
+            eprintln!(
+                "recs-sort runs={runs} order_ms={:.1} spill_ms={:.1} finish_ms={:.1}",
+                ms(self.spent[0]),
+                ms(self.spent[1]),
+                ms(start.elapsed()),
+            );
+        }
+        result
+    }
+    fn finish_records(&mut self, out: &mut impl Write) -> io::Result<()> {
         if let Some(kind) = self.invalid.as_ref().filter(|_| self.seq > 1) {
             eprintln!("Not a valid comparator: {kind}");
             return Err(crate::status_error(255));
@@ -485,7 +512,7 @@ impl Sort {
         }
         if self.runs.is_empty() {
             self.order();
-            for (_, _, line) in self.records {
+            for (_, _, line) in std::mem::take(&mut self.records) {
                 out.write_all(&line)?;
             }
             Ok(())
@@ -495,6 +522,158 @@ impl Sort {
             }
             self.merge(|e| out.write_all(&e.2))
         }
+    }
+}
+
+/// What a worker thread made of one piece of input: a key and an
+/// encoded record for each line it could handle, laid end to end in one
+/// buffer. The sorting thread copies them out, so nothing a worker
+/// allocated is ever freed by another thread.
+#[derive(Default)]
+pub struct Batch {
+    arena: Vec<u8>,
+    items: Vec<Item>,
+}
+enum Item {
+    /// Key and record as ranges of the arena.
+    Bytes(usize, usize, usize),
+    Number(u128, usize, usize),
+    /// A line, by its position in the piece, that needs the ordinary
+    /// path: a warning, a missing key, a type tag or a decoding error.
+    Raw(usize, usize),
+}
+
+/// Parallel preparation. Workers share a `Keys` that never changes. The
+/// thread that owns the `Sort` inserts what they return in input order,
+/// so sequence numbers, diagnostics and the output are those of the
+/// sequential loop.
+pub struct Keys(Sort);
+
+impl Sort {
+    /// The key layout for worker threads, once it can no longer change:
+    /// the first record has been compared, the comparator is valid and
+    /// no key depends on the record or on an earlier chain stage.
+    pub fn keys(&self) -> Option<Keys> {
+        if self.invalid.is_some()
+            || self.first.is_some()
+            || self.seq == 0
+            || self
+                .fields
+                .iter()
+                .any(|f| f.name.starts_with('@') || crate::expr::chain_alias(&f.name).is_some())
+        {
+            return None;
+        }
+        Some(Keys(Self {
+            fields: self.fields.clone(),
+            first: None,
+            numeric: self.numeric,
+            lazy_columns: false,
+            invalid: None,
+            reverse: self.reverse,
+            records: vec![],
+            runs: vec![],
+            seq: 0,
+            bytes: 0,
+            limit: self.limit,
+            spent: Default::default(),
+        }))
+    }
+    /// Insert a batch in input order. A raw line goes through
+    /// `push_line`. Returns the first line that is not a valid record.
+    pub fn accept(
+        &mut self,
+        batch: &Batch,
+        piece: &[u8],
+        line_number: &mut u64,
+    ) -> io::Result<Option<(usize, usize)>> {
+        for item in &batch.items {
+            *line_number += 1;
+            let (key, from, to) = match *item {
+                Item::Raw(start, end) => {
+                    if !self.push_line(&piece[start..end])? {
+                        return Ok(Some((start, end)));
+                    }
+                    continue;
+                }
+                Item::Number(n, from, to) => (Key::Number(n), from, to),
+                Item::Bytes(key, from, to) => (Key::Bytes(batch.arena[key..from].to_vec()), from, to),
+            };
+            self.insert(key, batch.arena[from..to].to_vec())?;
+        }
+        Ok(None)
+    }
+}
+
+impl Keys {
+    /// The part of `Sort::push_line` that neither warns nor changes
+    /// state: the same key and the same bytes. Anything else stays raw.
+    pub fn prepare(&self, piece: &[u8], batch: &mut Batch) {
+        batch.arena.clear();
+        batch.items.clear();
+        let mut start = 0;
+        for end in memchr::memchr_iter(10, piece).chain(std::iter::once(piece.len())) {
+            if start == piece.len() {
+                break;
+            }
+            let item = self
+                .ready(&piece[start..end], &mut batch.arena)
+                .unwrap_or(Item::Raw(start, end));
+            batch.items.push(item);
+            start = end + 1;
+        }
+    }
+    fn ready(&self, line: &[u8], arena: &mut Vec<u8>) -> Option<Item> {
+        let sort = &self.0;
+        let mark = arena.len();
+        let flat = crate::flat::Flat::parse(line).filter(|r| {
+            sort.fields.iter().all(|f| {
+                key(&f.name)
+                    && r.get(&f.name)
+                        .is_some_and(|v| !v.is_null() && (!f.numeric || v.as_str().is_none()))
+            })
+        });
+        let made = if let Some(flat) = &flat {
+            sort.make_key(|name| flat.get(name))?
+        } else {
+            // The general decoder. `comparable` only warns or changes the
+            // record for a key that is missing, null or, under a numeric
+            // comparison, not a number. Those lines stay raw.
+            let row = crate::bulk::quiet(line)?;
+            let plain = sort.fields.iter().all(|f| {
+                lookup(&row, &f.name).is_some_and(|v| {
+                    !v.is_null() && (!f.numeric || matches!(v, crate::value::Value::Number(_)))
+                })
+            });
+            if !plain {
+                return None;
+            }
+            let made = sort.make_key(|name| lookup(&row, name).cloned())?;
+            match &made {
+                Key::Bytes(bytes) => arena.extend_from_slice(bytes),
+                Key::Number(_) => {}
+            }
+            let from = arena.len();
+            if crate::value::write_tagged(arena, &row, None).is_err() {
+                arena.truncate(mark);
+                return None;
+            }
+            arena.push(10);
+            return Some(match made {
+                Key::Bytes(_) => Item::Bytes(mark, from, arena.len()),
+                Key::Number(n) => Item::Number(n, from, arena.len()),
+            });
+        };
+        match &made {
+            Key::Bytes(bytes) => arena.extend_from_slice(bytes),
+            Key::Number(_) => {}
+        }
+        let from = arena.len();
+        flat?.write(arena, None);
+        Some(match made {
+            Key::Bytes(_) => Item::Bytes(mark, from, arena.len()),
+            Key::Number(n) => Item::Number(n, from, arena.len()),
+        })
     }
 }
 
