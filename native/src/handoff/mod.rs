@@ -255,14 +255,23 @@ impl Writer {
             // Commit earlier rows but do not send a flush marker. A
             // short JSON array of integers can exceed MAX_BYTES on the
             // wire while still sharing one public write with its prefix.
+            self.resume_json(out, "stdout=json reason=record-limit")?;
+        }
+        write_row(out, &row)?;
+        out.write_all(b"\n")
+    }
+
+    /// The next row needs the public encoder. Commit earlier rows and
+    /// keep any exiting reader alive until the next ordinary flush.
+    pub fn resume_json(&mut self, out: &mut impl Write, reason: &str) -> io::Result<()> {
+        if self.stream.is_some() {
             self.transmit(out)?;
             self.settle(out)?;
             self.unflushed = 0;
             self.stream.take();
-            trace("stdout=json reason=record-limit");
+            trace(reason);
         }
-        write_row(out, &row)?;
-        out.write_all(b"\n")
+        Ok(())
     }
 
     fn replay(bytes: &[u8], skip: usize, out: &mut impl Write) -> io::Result<()> {

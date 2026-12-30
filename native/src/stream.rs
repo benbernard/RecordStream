@@ -997,6 +997,7 @@ impl Plan {
                         io::Cursor::new(extra).chain(reader),
                         "NONE",
                         progress.lines,
+                        true,
                     );
                 }
             }

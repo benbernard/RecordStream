@@ -432,6 +432,29 @@ def layout_turnover(env):
         assert (rc, out, errors) == base, (rc, base[0], errors, base[2])
 
 
+def delimited_resume(env):
+    # A quoted field can switch the reader in the middle of an input
+    # block, or straddle the 128 KiB refill itself. Count the physical
+    # lines before the switch in later diagnostics and keep field data.
+    args = ["fromcsv", "-k", "v,k"]
+    first = b'1,start\n'
+    for count in (1, 257, 16383):
+        data = first * count + b'2,"x\ny"\n3,b\n4,"end'
+        rc, out, logs = compare([args, ["eval", "{{v}}"]], data, 1, env)
+        assert b"stdout=json reason=delimited-input" in logs[0], logs
+        errors = [line for log in logs for line in log.splitlines()
+                  if not line.startswith(b"recs-handoff ")]
+        if env["RECS_JSON_BACKEND"] == "Cpanel":
+            assert rc == [255, 0] and out == b"1\n" * count + b"2\n3\n", (rc, logs)
+            assert len(errors) == 1 and errors[0].endswith(
+                b"at position 6, line %d, file NONE" % (count + 4)), errors
+        else:
+            assert rc == [0, 0] and not errors, (rc, errors)
+    data = first + b'\xef\xbb\xbf2,"x"\n3,b\n'
+    _, out, _ = compare([args, GREP], data, 1, env)
+    assert b'"v":"\xef\xbb\xbf2"' in out
+
+
 def single_write(first, last, data, threads, reason):
     # Linux packet mode preserves each short write. Require a single
     # packet so a premature flush cannot hide behind the scheduling
@@ -487,6 +510,7 @@ def main():
     for backend in ("Cpanel", "PP", "JSONXS"):
         env = dict(ENV, RECS_JSON_BACKEND=backend)
         file_error(env)
+        delimited_resume(env)
         layout_turnover(env)
         terminal_consumers(env)
         compare([GREP, XFORM, GREP], DATA * 256, 2, env)
@@ -524,6 +548,8 @@ def main():
     sparse_refills()
     turnover_writes()
     oversized_writes()
+    single_write(["fromcsv", "-k", "v,k"], ["eval", "{{v}}"],
+                 b'1,a\n' * 265 + b'2,"x\ny"\n3,b\n', 1, b"delimited-input")
     live()
     shared_input()
     short_head()

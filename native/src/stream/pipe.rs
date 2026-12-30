@@ -200,11 +200,12 @@ impl Plan {
         let mut cache = crate::flat::Cache::default();
         let mut retiring = false;
         let mut seen = 0;
+        let mut lines = 0;
         loop {
             // A complete input line can stay borrowed until this point,
             // even on paths that continued after a successful projection.
             reader.consume(consumed);
-            let end = memchr::memchr(b'\n', reader.buffer());
+            let mut end = memchr::memchr(b'\n', reader.buffer());
             // Like before_line, flush before the next serial read. Even
             // a regular file can feed a consumer that stops after one row.
             if ranges.is_none() && end.is_none() {
@@ -229,6 +230,17 @@ impl Plan {
                     .run_buffered(args, dest.out, reader, ready, progress)
                     .map(Some);
             }
+            if reader.buffer().is_empty() {
+                consumed = 0;
+                let block = reader.fill_buf()?;
+                if block.is_empty() {
+                    break;
+                }
+                end = memchr::memchr(b'\n', block);
+            }
+            // The serial reader presents all complete lines together
+            // and each line spanning a refill as a separate block.
+            let block_start = consumed == 0 || end.is_none();
             let bytes = if let Some(end) = end {
                 consumed = end + 1;
                 seen += consumed as u64;
@@ -249,6 +261,7 @@ impl Plan {
                 order,
             } = action
             {
+                lines += 1;
                 if let Some(writer) = &mut dest.writer {
                     if let Some(values) =
                         super::simple_fields(bytes, fields, order, *delimiter, *csv)
@@ -260,8 +273,9 @@ impl Plan {
                     }
                 }
                 let Some(row) = super::input(bytes, fields, *delimiter, *csv) else {
-                    dest.flush()?;
-                    drop(dest.writer);
+                    if let Some(writer) = &mut dest.writer {
+                        writer.resume_json(dest.out, "stdout=json reason=delimited-input")?;
+                    }
                     let opts = &args[..args.len() - usize::from(self.file.is_some())];
                     let op = crate::ordered::parse(opts)
                         .ok_or_else(|| io::Error::other("invalid delimited input"))?;
@@ -270,13 +284,17 @@ impl Plan {
                     if consumed != 0 {
                         extra.clear();
                     }
-                    return crate::ordered::resume(
+                    let status = crate::ordered::resume_from(
                         op,
                         opts,
-                        out,
+                        dest.out,
                         io::Cursor::new(extra).chain(reader),
-                    )
-                    .map(Some);
+                        "NONE",
+                        lines - 1,
+                        block_start,
+                    )?;
+                    dest.flush()?;
+                    return Ok(Some(status));
                 };
                 row
             } else {

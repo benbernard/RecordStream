@@ -53,11 +53,13 @@ pub(crate) fn resume_named(
     source: impl Read + Send + 'static,
     filename: &str,
 ) -> io::Result<i32> {
-    resume_from(op, args, out, source, filename, 0)
+    resume_from(op, args, out, source, filename, 0, true)
 }
 
 /// Continue an input of which `before` physical lines were consumed by
 /// another reader. Messages count lines from the start of the input.
+/// A handoff can also resume partway through a block that the ordinary
+/// reader passes as a whole. Keep a BOM inside such a block as data.
 pub(crate) fn resume_from(
     mut op: impl FnMut(Option<&[u8]>, &mut Vec<u8>) -> Option<Flow>,
     args: &[String],
@@ -65,9 +67,10 @@ pub(crate) fn resume_from(
     source: impl Read + Send + 'static,
     filename: &str,
     before: u64,
+    block_start: bool,
 ) -> io::Result<i32> {
     let mut input = BufReader::with_capacity(128 * 1024, source);
-    if input.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
+    if input.fill_buf()?.starts_with(b"\xef\xbb\xbf") && block_start {
         input.consume(3);
     }
     let mut line = Vec::new();
