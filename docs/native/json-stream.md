@@ -24,25 +24,29 @@ builds. Each cell is one gigabyte, seven trials per build on CPU 3.
 Ratios are calculated before rounding the displayed rates. The
 [raw samples](results/json-parse.csv) include the per-trial CPU and wall
 times. One-minute load at the start of each pair of series ranged from
-10.86 to 65.79 on this six-core machine.
+7.46 to 20.12 on this six-core machine.
 
 | Input | GB/s before | GB/s after | Rows/s before | Rows/s after | Speedup |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| flat | 0.251 | 0.692 | 4,496,733 | 12,383,158 | 2.75× |
-| wide | 0.087 | 1.426 | 41,476 | 676,574 | 16.31× |
-| deep | 0.114 | 1.701 | 122,721 | 1,829,023 | 14.90× |
-| strings | 0.298 | 1.658 | 147,139 | 818,751 | 5.56× |
-| numbers | 0.170 | 0.735 | 174,397 | 752,956 | 4.32× |
-| long | 8.146 | 17.322 | 7,769 | 16,519 | 2.13× |
-| log | 0.231 | 1.811 | 769,034 | 6,026,830 | 7.84× |
-| mixed | 0.228 | 0.713 | 4,185,921 | 13,115,440 | 3.13× |
-| unique | 0.278 | 0.664 | 3,661,659 | 8,745,917 | 2.39× |
+| flat | 0.267 | 0.882 | 4,781,124 | 15,779,197 | 3.30× |
+| wide | 0.092 | 1.464 | 43,736 | 694,961 | 15.89× |
+| deep | 0.126 | 1.854 | 135,154 | 1,993,529 | 14.75× |
+| strings | 0.321 | 1.793 | 158,696 | 885,387 | 5.58× |
+| numbers | 0.178 | 0.815 | 182,605 | 835,321 | 4.57× |
+| long | 9.122 | 18.512 | 8,700 | 17,654 | 2.03× |
+| log | 0.219 | 1.671 | 728,064 | 5,562,122 | 7.64× |
+| mixed | 0.226 | 0.744 | 4,151,870 | 13,685,835 | 3.30× |
+| unique | 0.279 | 0.712 | 3,678,154 | 9,376,172 | 2.55× |
 
-All nine ratios of medians exceeded 2. The smallest margin was the
-1 MiB ASCII field. The seven corresponding pairs there ranged from
-1.99× to 2.21×. Sixty-two of the 63 pairs across the matrix exceeded
-2×. The changing-key input measured 2.35× to 2.40× across the seven
-pairs even though it could never reuse a layout.
+All nine ratios of medians exceeded 2×. The changing-key input measured
+2.53× to 2.61× across seven pairs even though it could never reuse a
+layout. The 1 MiB ASCII field had the smallest margin. Its seven pairs
+ranged from 1.93× to 2.09×, with three below 2×. All 56 pairs on the
+other inputs exceeded 2×. A [longer repeat](results/json-long.csv)
+of just that case with `--shapes long --cases stream --copies 3 --runs 9`
+measured 8.93 and 19.00 GB/s, or 2.13×. Each trial processed 3,001,147,578
+bytes and verified 2,862 rows. The input has to fit through memory on
+every pass, so this result depends on other users of the memory bus.
 
 ## Library controls
 
@@ -169,8 +173,8 @@ whole stream. Other commands always use one process per trial.
 * [String scanning](../../native/src/flat/scan.rs) checks runtime AVX2 or
   NEON support. A bounded eight-byte check can finish short ASCII
   strings even when many unrelated fields follow them. Only full words
-  and vectors are loaded, without padding or alignment requirements. The AVX2 loop checks four vectors together for ordinary
-  ASCII, prefetches within a sufficiently long slice and handles escape
+  and vectors are loaded, without padding or alignment requirements.
+  The AVX2 loop checks four vectors together for ordinary ASCII, prefetches within a sufficiently long slice and handles escape
   sequences crossing vector boundaries. A high byte requires a UTF-8
   check through the closing quote. Scalar code covers short fields,
   tails and CPUs without the relevant instructions. The compiler emitted
@@ -213,6 +217,34 @@ python3 native/bench/json_instructions.py --cpu 3 --runs 3 \
 callgrind_annotate --auto=no .cache/profiles/unique-current
 cargo build --locked --release --manifest-path native/Cargo.toml --bin recs --example parse
 ```
+
+On enterprise, hardware performance counters were restricted
+(`perf_event_paranoid=4`). Callgrind 3.26.0 produced identical counts
+for each of the three repetitions of every cell. The [samples](results/json-instructions.csv)
+include the actual input sizes. The long-line sample spans only two
+records, with a warm layout.
+
+| Input | Instructions/row before | After | Reduction factor |
+| --- | ---: | ---: | ---: |
+| flat | 2,522 | 765 | 3.30× |
+| wide | 229,193 | 16,632 | 13.78× |
+| deep | 76,193 | 5,947 | 12.81× |
+| strings | 60,268 | 10,535 | 5.72× |
+| numbers | 65,937 | 16,202 | 4.07× |
+| long | 690,536 | 336,612 | 2.05× |
+| log | 12,175 | 1,696 | 7.18× |
+| mixed | 2,548 | 755 | 3.38× |
+| unique | 3,182 | 1,217 | 2.61× |
+
+The AVX2 string loop accounted for 99.8% of the remaining instructions
+on long lines. The string-heavy case spent 77.3% in that loop and 15.8%
+validating UTF-8. In the real log the scanner used 31.3% and trying
+alternate layouts used 7.8%. Looking up the requested key used 7.5% on
+flat records and 7.4% on mixed records. The compiler inlined most of the
+remaining work, including matching literals and scanning numbers, into
+the record visitor. That visitor alone accounted for 98.2% on the
+number-heavy case. These shares are instruction counts. They do not
+assign a time cost to a cache miss.
 
 ## Correctness checks
 
