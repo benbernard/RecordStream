@@ -14,8 +14,9 @@ measured command included. An idle machine would show 1 for `-j 1` and at
 most 6 for all cores, so a row at 10 or more had about half of the machine.
 The wall times therefore understate what an idle machine gives, and CPU
 seconds are the number to trust. Wall times are the fastest of two or
-three runs, in seconds. Every cell of the 1 GB tables produced the same
-SHA-256 of the output at every thread count. The 10 GB runs were not
+three runs, in seconds. The `Before` columns of the shapes table and the
+10 GB table are one run each. Every cell of the 1 GB tables produced the
+same SHA-256 of the output at every thread count. The 10 GB runs were not
 hashed.
 
 Columns: `Before` is the build this branch started from, on one thread and
@@ -72,32 +73,43 @@ divided by six. `MiB` is peak resident memory.
 * **Commands that handle each record alone gain most**: `grep`, `xform`,
   `eval`, `tocsv`, `fromcsv`, `fromsplit`, `join` and a `chain` of them.
   2.3 to 3.0 times from a file at load 6 to 10, and 3.8 to 4.3 times
-  through a pipe at load 5 to 8. Total CPU rises by 3% to 15% on JSON and
-  by 16% to 27% on CSV input, where half a second is added to two.
+  through a pipe at load 5 to 8 (`chain` 3.2 times at load 9 to 13). Total
+  CPU rises by 0% to 15% on JSON and by 16% to 27% on CSV input, where
+  half a second is added to two. The `long` shape is the exception: 0.3
+  CPU seconds become 0.6.
 * **`sort` gains 1.0 to 3.5 times, depending on the record size.** Only
   parsing and key extraction run on the pool. Ordering each run, writing
   it and the final merge stay on the main thread. With records of about 50
-  bytes (`flat` and `mixed` below) that serial part is half of the work,
-  and six cores gain nothing at 1 GB under load and 1.2 to 1.5 times on a
-  quieter 100 MB run. Where parsing dominates (`wide`, `numbers`, `log`)
-  the gain is 2.6 to 3.5 times. Total CPU rises by 7% or less, and the
-  worst cell equals `-j 1`, so `sort` uses the pool by default. See the
-  follow-ups.
+  bytes (`flat` and `mixed` below) that serial part is half of the work.
+  At 1 GB under load six cores gain nothing on `flat` and 1.2 times on
+  `mixed`, and on a quieter 100 MB run 1.5 and 1.2 times. Where parsing
+  dominates (`wide`, `numbers`, `log`) the gain is 2.6 to 3.5 times. Total
+  CPU rises by 7% or less, except on `long` (16%, which is 0.2 seconds),
+  and the worst cell equals `-j 1`, so `sort` uses the pool by default.
+  See the follow-ups.
 * **`collate`, `multiplex` and `totable` gain 1.3 to 2.9 times and cost
   the most.** Workers parse and the main thread aggregates, so rows built
   on one core are read on another. Total CPU rises by 7% to 32% and peak
-  memory by up to 140 MiB, the decoded rows of at most twelve pieces.
+  memory by 9 to 140 MiB, the decoded rows of at most twelve pieces.
   `totable` is the weakest: 1.6 to 2.2 times for 15% to 30% more CPU.
 * **Before this change** the stream commands already used all cores, with
-  `RAYON_NUM_THREADS` as the only limit, and from a file they were as
-  fast as now. `tocsv`, `fromcsv`, `collate` and `multiplex` gained about
-  1.6 times, `sort` did not gain (13.5 and 12.9 seconds), and `totable`
-  was slower on all cores than on one (14.2 and 17.0).
-* **Nothing is slower by default.** No command was left on one thread
-  because of these numbers. The three results closest to "not worth it"
-  are `sort` on short records, `totable`, and `collate` on the `unique`
-  shape (1.3 times for 32% more CPU). `-j 1` or `RECS_THREADS=1` turns
-  the pool off for any of them.
+  `RAYON_NUM_THREADS` as the only limit. On all cores from a file, `grep`
+  took 2.8 seconds then and takes 2.8 now, `eval` 5.3 and 2.6, `tocsv`
+  6.2 and 3.0, `fromcsv` 1.4 and 0.8. `collate` and `multiplex` gained
+  about 1.6 times then, `sort` did not gain (13.5 and 12.9 seconds), and
+  `totable` was slower on all cores than on one (14.2 and 17.0).
+* **Two cells of the first table are slower on all cores than before:**
+  `join` (4.4 seconds then, 5.3 now) and `xform` (4.3 and 4.6). Those rows
+  were measured half an hour apart at different load. Measured back to
+  back on 400 MB, twice, fastest of four runs each, `join` takes 2.6 and
+  2.3 seconds before and 1.9 and 2.2 now, and `xform` 2.1 and 1.9 before
+  and 1.6 and 1.5 now, for the same CPU time. So the difference in the
+  table is the load on the machine.
+* **Nothing is slower than `-j 1` by default.** No command was left on one
+  thread because of these numbers. The three results closest to "not
+  worth it" are `sort` on short records, `totable`, and `collate` on the
+  `unique` shape (1.3 times for 32% more CPU). `-j 1` or `RECS_THREADS=1`
+  turns the pool off for any of them.
 
 ### Nine 1 GB JSON shapes, `grep '{{value}} > 49'`, regular file
 
@@ -197,8 +209,12 @@ threads of the process to hold this.
 
 ### On top of the faster JSON parser
 
-The parser branch (`recs-json-2x`) makes these commands two to four times
-cheaper on one thread, which leaves less for the pool to share. A trial
+On one thread the parser branch (`recs-json-2x`) makes `grep`, `xform`,
+`tocsv` and `collate` on one key 2.8 to 3.7 times cheaper in CPU time, and
+`sort` 1.6 to 1.9 times. `fromcsv` and `totable` do not change. `collate`
+on two keys measured 15% more CPU in this table and 4% less in five
+interleaved 200 MB runs, so it does not change either. Cheaper parsing
+leaves less for the pool to share. A trial
 merge of both branches passes the unit tests of both, the thread suite and
 the Perl comparison on the pool. 1 GB of mixed JSON lines, regular file:
 
@@ -219,7 +235,9 @@ drops to 1.3 to 1.5 times, because ordering and merging are now most of
 its work, and `collate` on one key takes a second on four threads. The
 parallel `sort` follow-up below matters more after the parser lands.
 
-All rows are in [`results/cores.csv`](results/cores.csv).
+The rows of every table are in [`results/cores.csv`](results/cores.csv),
+except the small-input table. The 100, 200 and 400 MB comparisons quoted
+in the text were run by hand and are not in it.
 
 ## The switch
 
@@ -305,8 +323,8 @@ and emits the results strictly in input order.
 * **Bounded memory.** At most two pieces per thread are in flight. Reading
   stops until the oldest piece has been emitted, so a slow consumer slows
   the reader down instead of filling a queue. Buffers are reused. On six
-  threads peak memory grows by 2 to 35 MiB for the stream commands and by
-  45 to 140 MiB for `collate`, `multiplex` and `totable`, which hold the
+  threads peak memory grows by up to 38 MiB for the stream commands and by
+  9 to 140 MiB for `collate`, `multiplex` and `totable`, which hold the
   decoded rows of the pieces in flight.
 * **Order.** Pieces carry a sequence number and are emitted by it. `sort`
   numbers records in the same order, so equal keys keep their input order
