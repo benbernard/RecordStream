@@ -1,5 +1,7 @@
 //! Perl numeric context is distinct from a JSON string's original spelling.
 //! Integer operations use the union of the signed and unsigned 64-bit ranges.
+#[path = "value/short.rs"]
+mod short;
 use std::{
     cmp::Ordering,
     collections::BTreeMap,
@@ -542,6 +544,12 @@ impl fmt::Display for Number {
 // Perl uses 15 significant digits. Rust scientific formatting performs
 // round-to-nearest-even before we place the point or pad the exponent.
 pub fn decimal(x: f64, json: bool) -> String {
+    if let Some(text) = short::encode(x, json, &mut [0; 24]) {
+        return text.to_owned();
+    }
+    decimal_slow(x, json)
+}
+fn decimal_slow(x: f64, json: bool) -> String {
     if !x.is_finite() {
         return if json && *JSON_XS {
             if x.is_nan() {
@@ -794,9 +802,12 @@ impl Number {
     }
     fn write(self, out: &mut impl Write) -> io::Result<()> {
         match self {
-            Self::Int(i) => write!(out, "{i}"),
+            Self::Int(i) => out.write_all(itoa::Buffer::new().format(i).as_bytes()),
             Self::NegativeZero => out.write_all(b"-0"),
-            Self::Float(x) => out.write_all(decimal(x, true).as_bytes()),
+            Self::Float(x) => match short::encode(x, true, &mut [0; 24]) {
+                Some(text) => out.write_all(text.as_bytes()),
+                None => out.write_all(decimal_slow(x, true).as_bytes()),
+            },
         }
     }
 }
