@@ -85,6 +85,20 @@ trial runs 58–63 independent sorts of about 16 MB each. This includes
 all process starts and output but excludes a global merge. The other
 commands each process a continuous stream.
 
+## Ten gigabytes in one pipe
+
+One process consumed ten copies of the mixed stream, totaling
+10,000,000,400 bytes and 183,901,480 rows per trial. The
+[three alternating pairs](results/json-ten.csv) ran on CPU 3 with
+one-minute load 10.06 for parsing and 8.30 for grep. The parser verified
+the sum of the selected values, 9,102,404,540. Grep read the same pipe
+and wrote selected records to the null device.
+
+| Test | CPU s before | CPU s after | Rows/s before | Rows/s after | Speedup |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Parse and lookup | 40.576 | 11.402 | 4,532,303 | 16,128,624 | 3.56× |
+| Grep | 66.106 | 39.182 | 2,781,933 | 4,693,468 | 1.69× |
+
 ## Library controls
 
 These rates are decimal GB per CPU second. The [reference samples](results/json-references.csv)
@@ -267,6 +281,94 @@ path calls `chunk_into` to keep a cache and recycle its output buffer.
   the first failure. Later chunks may have finished and must be dropped.
   The [stream reader](../../native/src/stream.rs) implements this rule.
 
+## Shell pipelines and PR 125
+
+The ordinary CLI uses public JSON on stdin and stdout. The companion
+[recs-json-2x-handoff branch](https://github.com/benbernard/RecordStream/tree/recs-json-2x-handoff)
+adds an opt-in Linux experiment on top of this parser. It takes the shell
+paths from [PR 125](https://github.com/benbernard/RecordStream/pull/125)
+at `13f269de`. It keeps the socket discovery, transfer cursor, frame
+format and fallback to ordinary stdout from that experiment. There is
+no change to PR 125's branch or to the default CLI transport. The
+experiment also lets a terminal native `eval` or `sort` consume a frame.
+Neither writes frames. Both resume on stdin if the previous stage sends
+an oversized record through the original pipe. Snippet interpreters that
+may read stdin, fast-language commands, TS mode and file arguments keep
+their existing input paths.
+
+In the companion build the frame decoder validates each row and lends
+its slot buffer to the consumer until the next advance. It borrows
+UTF-8 strings and stable nested values from the frame. Decimal values
+cross the same 15-digit public boundary as on a JSON pipe. A writer can
+reuse an output dictionary only after checking its names and order or
+recognizing the same shared layout and inserted key. An edit can replace
+a field, add one in sorted order, or require a full Row as a fallback.
+The same `Layout`, `Record` and scalar operations serve JSON and frames.
+A frame resets the dictionary, so each complete frame can start on
+a different worker. Its immutable layouts use `Arc`. Each decoder owns
+its slots. Compile-time `Send + Sync` assertions and concurrent read
+tests cover both forms of input. Socket progress and output still
+advance in order on the reader and writer threads.
+
+Use a full clone on Linux. The following recipe saves both CLIs while
+sharing a single release build directory. The extra rustc flag keeps
+the last crate's build fingerprints distinct. The control and reference
+setup above supplies `.cache/json-before`.
+
+```sh
+cp native/target/release/recs .cache/recs-json
+mkdir -p .cache/handoff
+git archive origin/recs-json-2x-handoff native src/snippets package.json docs/native \
+  perl/tests/files/test-capture1.pcap | tar -xf - -C .cache/handoff
+cargo rustc --locked --release --manifest-path .cache/handoff/native/Cargo.toml \
+  --target-dir "$PWD/native/target" --bin recs -- --cfg json_handoff
+cp native/target/release/recs .cache/recs-handoff
+cargo build --locked --release --manifest-path native/Cargo.toml --bin recs
+RECS_PREVIOUS="$PWD/.cache/json-before/recs" RECS_NATIVE="$PWD/.cache/recs-handoff" \
+  python3 .cache/handoff/native/tests/handoff.py
+python3 native/bench/json_pipelines.py --cpus 3,4 --runs 7 \
+  --before .cache/json-before/recs --current .cache/recs-json \
+  --handoff .cache/recs-handoff > pipelines.csv
+```
+
+The [driver](../../native/bench/json_pipelines.py) uses real shell pipes.
+The mixed JSON pipeline runs grep, xform and collate. The CSV pipeline
+runs fromcsv, xform, grep, collate, sort and totable. The input is
+the original nominal 500,000-row fixture including its last full block.
+It contains 503,808 rows, 127,318,530 JSON bytes or 41,649,399 CSV bytes.
+Every stage must report the Rust engine and succeed. Final output
+hashes must agree and the sender and receiver traces must pair.
+The [raw samples](results/json-pipelines.csv) also report switches back
+to ordinary JSON after negotiation. Each measurement sums CPU seconds
+across all processes, including the final sort and table. Since waits
+can overlap, the CSV reports elapsed time separately.
+
+All stages ran on CPUs 3 and 4 with one Rayon thread per process.
+The table gives median total CPU across seven trials of each mode at
+one-minute load 6.59 to 8.06. Each savings column uses the original
+native CLI as its denominator. The last column counts paired socket
+connections per trial with `RECS_PIPE_HANDOFF=1`.
+
+| Pipeline | Original CPU s | JSON CPU s | JSON saved | Socket CPU s | Socket saved | Socket edges |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| mixed | 3.899 | 1.216 | 68.8% | 1.822 | 53.3% | 2 |
+| csv | 2.059 | 0.901 | 56.2% | 0.986 | 52.1% | 3 |
+
+All 35 expected connections negotiated, with no switches back to JSON.
+Each pipeline produced the same hash in all 21 runs. The companion
+passed all 76 unit tests including the external JSON cases, plus its
+shell integration suite. That suite exercises oversized rows, early
+exits and the terminal consumers.
+
+Both modes saved over half of the original CPU on both pipelines.
+Ordinary JSON used less CPU than the socket on both inputs. For example,
+mixed xform alone went from 1.461 CPU seconds to 0.423 with JSON and
+0.683 with frames, taking medians per stage. CSV collate did benefit
+from frames (0.183 versus 0.198), but fromcsv (0.155 versus 0.101)
+outweighed that gain. The socket still needs to encode, validate and
+forward every slot between processes. Keep the public JSON pipe as the
+default.
+
 ## Instruction counts
 
 Build both examples with the libc clock path for Valgrind. Use Callgrind
@@ -409,7 +511,8 @@ rustc --edition 2021 --test -O -Zsanitizer=address \
 
 The [pilot samples](results/json-pilots.csv) include regressions. Ratios
 are median CPU seconds for the control divided by those for the trial.
-`original` means the native code at `01ac4db5`. Comparisons to a previous
+`original` means the native code at `01ac4db5` and `integrated` means the
+merged command set at `32569b2a`. Comparisons to a previous
 prototype are marked separately. `pre-word` is the first candidate
 to cross 2× on every 1 GB stream, before checking the first
 word of a string and extending the collate projection to compact rows.
@@ -435,3 +538,4 @@ integrated CLI are the primary results.
 | Full pre-integration repeat | `pre-index` gained 1.07–12.79× on the 54 command cases. The final prototype on that base parsed the nine streams 2.04–18.17× faster. Long measured 2.28× at 3 GB. | Repeat all native timings after integration with the 12 new commands and Explorer. |
 | Shell pipelines | Eight layouts increased CPU by 17.9% on the mixed pipeline. Sharing validated prefixes among 32 siblings saved 49.3%. After faster numeric output the savings were 62.8% on mixed and 29.1% on CSV. | Share the interpreter's scalar conversion rules so a numeric string need not force a map allocation. |
 | Frame decoder | Borrowed frame strings and nested payloads saved 48.4% on mixed and 37.4% on CSV. Reusing verified dictionary order and decimal widths saved 52.4% and 49.5%. | Test lending the slot buffer between rows and emitting the final public JSON from the same record view. |
+| Slot buffer | On one CPU, reusing the slot buffer saved 53.4% on mixed and 55.9% on CSV against the integrated CLI. | Keep the reusable slots. Share the immutable layout through `Arc` for independent frame readers and repeat with two CPUs. |
