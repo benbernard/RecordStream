@@ -113,8 +113,8 @@ divided by six. `MiB` is peak resident memory.
 
 ### Nine 1 GB JSON shapes, `grep '{{value}} > 49'`, regular file
 
-The shapes are those of [`native/bench/json_stream.py`](json-stream.md) on
-the parser branch. This series and the next ran at load 6 to 20, so compare
+The shapes are those of `native/bench/json_stream.py` on the parser
+branch. This series and the next ran at load 6 to 20, so compare
 CPU seconds.
 
 | Shape | Before, 1 | Before, all | `-j 1` | Pool on 1 | `-j 2` | `-j 4` | All 6 | Gain | Per core | CPU s, 1 to all | MiB, 1 to all | Load |
