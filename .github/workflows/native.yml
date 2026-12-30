@@ -83,6 +83,7 @@ jobs:
             --volume "$PWD:$PWD" --workdir "$PWD" \
             recs-glibc cargo build --release --locked --manifest-path native/Cargo.toml
           docker run --rm --volume "$PWD/native/target/release/recs:/recs:ro" ubuntu:22.04 /recs --version
+          sha256sum native/target/release/recs > "$RUNNER_TEMP/recs.sha256"
       - name: Unit tests
         run: |
           cargo test --release --locked --manifest-path native/Cargo.toml
@@ -103,7 +104,7 @@ jobs:
       - name: Test JSON streaming and the portable scanner
         if: matrix.platform == 'linux-x64'
         run: |
-          cargo test --release --locked --manifest-path native/Cargo.toml --features scalar-json --example parse
+          cargo test --release --locked --manifest-path native/Cargo.toml --features scalar-json,rustix/time --example parse
           python native/tests/json_stream.py --rows 1024 --mutations 24
       - name: Differential suite and short benchmark
         if: matrix.platform == 'linux-x64'
@@ -198,7 +199,9 @@ jobs:
       # glibc requirement. Check the executable that is about to ship.
       - name: Run the Linux executable on glibc 2.35
         if: ${{ !cancelled() && runner.os == 'Linux' }}
-        run: docker run --rm --volume "$PWD/native/target/release/recs:/recs:ro" ubuntu:22.04 /recs --version
+        run: |
+          docker run --rm --volume "$PWD/native/target/release/recs:/recs:ro" ubuntu:22.04 /recs --version
+          sha256sum --check "$RUNNER_TEMP/recs.sha256"
       - name: Package standalone binary
         if: ${{ !cancelled() }}
         run: python native/package.py recs-${{ matrix.platform }}.tar.gz

@@ -90,5 +90,8 @@ sysinfo = { version = "0.40.5", default-features = false, features = ["system", 
 [dev-dependencies]
 sysinfo = { version = "0.40.5", default-features = false, features = ["system", "user"] }
 
-[target.'cfg(target_os = "linux")'.dev-dependencies]
-rustix = { version = "1", features = ["time"] }
+# Keep the CPU clock local to the benchmark. Enabling it in dev-dependencies
+# also relinks the CLI for integration tests on the runner's newer glibc.
+[[example]]
+name = "parse"
+required-features = ["rustix/time"]
