@@ -146,9 +146,13 @@ jobs:
             js-api.json
             mixed.json
             servers.json
+      # Keep the binary of a failed run for diagnosis. The installer and
+      # the release job accept only a successful push run.
       - name: Package standalone binary
+        if: ${{ !cancelled() }}
         run: python native/package.py recs-${{ matrix.platform }}.tar.gz
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
         with:
           name: recs-${{ matrix.platform }}
           path: recs-${{ matrix.platform }}.tar.gz

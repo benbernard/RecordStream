@@ -156,7 +156,9 @@ pub fn run(args: &[String]) -> io::Result<i32> {
         if line.last() == Some(&b'\r') {
             line.pop();
         }
-        if !serde_json::from_slice::<Value>(&line).is_ok_and(|v| v.is_object()) {
+        if !serde_json::from_slice::<Value>(&line)
+            .is_ok_and(|v| v.is_object() && crate::toindex::in_range(&v))
+        {
             return Err(io::Error::other(format!(
                 "expected a JSON object on row {}",
                 rows + 1

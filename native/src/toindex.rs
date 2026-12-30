@@ -31,7 +31,7 @@ fn integral(token: &str) -> bool {
 
 /// The parser keeps every numeral as written. One that overflows a double,
 /// such as `1e400`, has no value in any engine and is invalid input.
-fn in_range(value: &Value) -> bool {
+pub(crate) fn in_range(value: &Value) -> bool {
     match value {
         Value::Number(n) => n.as_f64().is_some(),
         Value::Array(items) => items.iter().all(in_range),
