@@ -238,6 +238,11 @@ def main():
                     out.flush()
                     print(shape, case, label, f"{sec:.4f} CPU s, {size/sec/1e9:.4f} GB/s",
                           file=sys.stderr, flush=True)
+                if "before" in results:
+                    original, current = (statistics.median(t[0] for t in results[key])
+                                         for key in ("before", "current"))
+                    print(shape, case, f"{original/current:.3f}x throughput, "
+                          f"{1-current/original:.1%} CPU saved", file=sys.stderr, flush=True)
 
 
 if __name__ == "__main__":

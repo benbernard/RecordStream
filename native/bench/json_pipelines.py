@@ -73,6 +73,8 @@ def trial(binary, stages, pieces, socket, cpus):
         if any(codes) or any(not line.startswith(b"recs-handoff ") for line in trace.splitlines()):
             raise RuntimeError((stages, codes, trace[:2000]))
         edges = trace.count(b"stdin=socket")
+        if edges != trace.count(b"stdout=socket"):
+            raise RuntimeError(("unpaired socket traces", stages, trace[:2000]))
         out.seek(0)
         return sum(cpu), elapsed, cpu, hashlib.sha256(out.read()).hexdigest(), edges
 
