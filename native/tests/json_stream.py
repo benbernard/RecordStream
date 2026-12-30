@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import random
 import subprocess as sp
+import tempfile
 
 GROUP = ["collate", "-k", "team", "-a", "count", "-a", "sum,value", "-a", "max,value"]
 COMMANDS = [
@@ -80,18 +81,27 @@ def main():
     rng = random.Random(73021)
     checked = 0
 
-    def run(binary, cmd, data, backend):
+    def run(binary, cmd, data, backend, regular=False):
         env = dict(os.environ, RAYON_NUM_THREADS="2", RECS_JSON_BACKEND=backend,
                    RECS_TRACE_BACKEND="1", HARNESS_ACTIVE="1")
-        p = sp.run([binary, *cmd], input=data, capture_output=True, timeout=30, env=env)
+        options = dict(capture_output=True, timeout=30, env=env)
+        if regular:
+            with tempfile.TemporaryFile() as source:
+                source.write(data)
+                source.seek(0)
+                p = sp.run([binary, *cmd], stdin=source, **options)
+        else:
+            p = sp.run([binary, *cmd], input=data, **options)
         assert p.returncode >= 0 and p.stderr.startswith(b"recs-backend=rust\n"), (cmd, p.returncode)
         return p.stdout, p.stderr, p.returncode
 
-    def compare(cmd, data, backend="XS"):
+    def compare(cmd, data, backend="XS", regular=False):
         nonlocal checked
-        result = run(args.candidate, cmd, data, backend)
+        result = run(args.candidate, cmd, data, backend, regular)
+        if regular:
+            assert result == run(args.candidate, cmd, data, backend), (cmd, backend)
         if args.before:
-            other = run(args.before, cmd, data, backend)
+            other = run(args.before, cmd, data, backend, regular)
             for channel, a, b in zip(("stdout", "stderr", "status"), result, other):
                 if a != b:
                     if channel == "status":
@@ -158,6 +168,20 @@ def main():
                 assert err != b"recs-backend=rust\n"
                 lines = {"sort": 0, "collate": 0, "tocsv": 13}.get(cmd[0], 12)
                 assert output.count(b"\n") == lines, (cmd, backend, trial)
+    # Two 1 MiB file ranges plus a tail. Check ordering, then make two
+    # workers fail differently. Only the earlier failure may be observed.
+    # The regular reader must agree with both stdin and the saved binary.
+    lines = [b'{"value":%d,"text":"' % i + b'x' * 2000 + b'"}\r\n' for i in range(1, 1153)]
+    bom = b"\xef\xbb\xbf"
+    output, err, status = compare(["eval", "{{value}}"], bom + b"".join(lines), regular=True)
+    assert status == 0 and err == b"recs-backend=rust\n"
+    assert output == b"".join(b"%d\n" % i for i in range(1, 1153))
+    lines[330] = b'{"value":0}\n'
+    lines[730] = b'{"value":"\xff"}\n'
+    for error, code in [(b"Illegal division by zero", 255), (b"input is not valid UTF-8", 2)]:
+        output, err, status = compare(["eval", "10 / {{value}}"], bom + b"".join(lines), regular=True)
+        assert status == code and error in err and output.count(b"\n") == 330, (status, err)
+        lines[330], lines[730] = lines[730], lines[330]
     # Exercise output for both sides of a vector boundary, a record across
     # multiple I/O buffers and a final record without a terminator.
     huge = b'{"value":42,"text":"' + b"x" * (4 * 1024 * 1024 + 15) + b'"}'

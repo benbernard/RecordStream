@@ -35,7 +35,8 @@ def blocks(name, count):
 
 
 def trial(binary, stages, pieces, socket, cpus):
-    env = dict(os.environ, HARNESS_ACTIVE="1", RAYON_NUM_THREADS="1", RECS_JSON_BACKEND="XS")
+    env = dict(os.environ, HARNESS_ACTIVE="1", RAYON_NUM_THREADS="1", RECS_JSON_BACKEND="XS",
+               RECS_TRACE_BACKEND="1")
     for key in ("RECS_NO_HANDOFF", "RECS_PIPE_HANDOFF", "RECS_CHAIN_HANDOFF", "RECS_TRACE_HANDOFF"):
         env.pop(key, None)
     if socket:
@@ -70,13 +71,19 @@ def trial(binary, stages, pieces, socket, cpus):
         err.seek(0)
         trace = err.read()
         codes = [p.returncode for p in procs]
-        if any(codes) or any(not line.startswith(b"recs-handoff ") for line in trace.splitlines()):
+        lines = trace.splitlines()
+        rust = b"recs-backend=rust"
+        if (any(codes) or lines.count(rust) != len(stages)
+                or any(line != rust and not line.startswith(b"recs-handoff ") for line in lines)):
             raise RuntimeError((stages, codes, trace[:2000]))
         edges = trace.count(b"stdin=socket")
         if edges != trace.count(b"stdout=socket"):
             raise RuntimeError(("unpaired socket traces", stages, trace[:2000]))
+        # A pair of successful handshakes can still switch back to JSON
+        # after an unencodable record or an unacknowledged batch.
+        fallbacks = trace.count(b"stdout=json reason=")
         out.seek(0)
-        return sum(cpu), elapsed, cpu, hashlib.sha256(out.read()).hexdigest(), edges
+        return sum(cpu), elapsed, cpu, hashlib.sha256(out.read()).hexdigest(), edges, fallbacks
 
 
 def main():
@@ -99,7 +106,7 @@ def main():
         modes.append(("socket", args.handoff))
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(["case", "mode", "run", "rows", "bytes", "cpus", "load1", "cpu_s",
-                     "wall_s", "stage_cpu_s", "sha256", "socket_edges"])
+                     "wall_s", "stage_cpu_s", "sha256", "socket_edges", "socket_fallbacks"])
     for name in args.cases.split(","):
         pieces = list(blocks(name, args.rows))  # references to a single block and optional tail
         size = sum(map(len, pieces))
@@ -109,18 +116,19 @@ def main():
             for mode, binary in modes[::1 if rep % 2 == 0 else -1]:
                 load = os.getloadavg()[0]
                 result = trial(binary, CASES[name], pieces, mode == "socket", cpus)
-                cpu, wall, stages, sha, edges = result
+                cpu, wall, stages, sha, edges, fallbacks = result
                 if digest is None:
                     digest = sha
                 if digest != sha:
                     raise ValueError((name, mode, digest, sha))
                 writer.writerow([name, mode, rep, args.rows, size, args.cpus, f"{load:.2f}",
                                  f"{cpu:.6f}", f"{wall:.6f}", " ".join(f"{x:.6f}" for x in stages),
-                                 sha, edges])
+                                 sha, edges, fallbacks])
                 sys.stdout.flush()
                 measurements[mode].append(cpu)
-                if mode == "socket" and edges != (2 if name == "mixed" else 3):
-                    print(f"{name} run {rep} negotiated {edges} socket edges", file=sys.stderr)
+                if mode == "socket" and (edges != (2 if name == "mixed" else 3) or fallbacks):
+                    print(f"{name} run {rep} negotiated {edges} socket edges, "
+                          f"{fallbacks} switched back to JSON", file=sys.stderr)
         base = statistics.median(measurements["before"])
         for mode, values in measurements.items():
             current = statistics.median(values)
