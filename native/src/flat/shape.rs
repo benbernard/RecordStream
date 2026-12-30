@@ -33,9 +33,48 @@ impl Kind {
     }
 }
 
+// Compare a short literal in one bounded word load. Bytes after the
+// prefix belong to the next scalar and are excluded by the mask.
+#[derive(Eq, PartialEq)]
+enum Prefix {
+    Word { bytes: [u8; 8], mask: u64, len: u8 },
+    Longer(Box<[u8]>),
+}
+
+impl Prefix {
+    fn new(data: &[u8]) -> Self {
+        if !(1..=8).contains(&data.len()) {
+            return Self::Longer(data.into());
+        }
+        let mut bytes = [0; 8];
+        bytes[..data.len()].copy_from_slice(data);
+        Self::Word {
+            bytes,
+            mask: u64::MAX >> (8 * (8 - data.len())),
+            len: data.len() as u8,
+        }
+    }
+
+    #[inline]
+    fn strip<'a>(&self, data: &'a [u8]) -> Option<&'a [u8]> {
+        match self {
+            Self::Word { bytes, mask, len } => {
+                let n = *len as usize;
+                if let Some(word) = data.first_chunk::<8>() {
+                    (u64::from_le_bytes(*word) & mask == u64::from_le_bytes(*bytes))
+                        .then(|| &data[n..])
+                } else {
+                    data.strip_prefix(&bytes[..n])
+                }
+            }
+            Self::Longer(literal) => data.strip_prefix(literal.as_ref()),
+        }
+    }
+}
+
 #[derive(Eq, PartialEq)]
 struct Step {
-    prefix: Box<[u8]>,
+    prefix: Prefix,
     kind: Kind,
 }
 
@@ -189,10 +228,10 @@ impl<'a> Learn<'a> {
         self.pos += 1;
         true
     }
-    fn literal(&mut self) -> Option<Box<[u8]>> {
+    fn literal(&mut self) -> Option<&'a [u8]> {
         let data = &self.input[self.last..self.pos];
         self.bytes += data.len();
-        (self.bytes <= MAX_LITERAL_BYTES).then(|| data.into())
+        (self.bytes <= MAX_LITERAL_BYTES).then_some(data)
     }
     fn object(&mut self, depth: usize) -> Option<Vec<(Box<str>, Node)>> {
         if !self.take(b'{') {
@@ -262,7 +301,7 @@ impl<'a> Learn<'a> {
             b'"' => Kind::String,
             _ => Kind::Number,
         };
-        let prefix = self.literal()?;
+        let prefix = Prefix::new(self.literal()?);
         self.pos += kind.scan(&self.input[self.pos..])?.0;
         self.last = self.pos;
         let i = self.steps.len();
@@ -289,7 +328,7 @@ impl Shape {
         Some(Self {
             layout: Layout::new(names)?,
             fields,
-            suffix: learn.literal()?,
+            suffix: learn.literal()?.into(),
             steps: learn.steps,
             common: [0; SHAPES],
         })
@@ -308,7 +347,7 @@ impl Shape {
             .zip(&mut spans[from..])
             .enumerate()
         {
-            let Some(value) = rest.strip_prefix(&*step.prefix) else {
+            let Some(value) = step.prefix.strip(rest) else {
                 return Err(from + i);
             };
             let Some((n, copy)) = step.kind.scan(value) else {
