@@ -186,41 +186,21 @@ impl Sort {
             }
             self.comparable(first, tag)?;
         }
-        if let Some(record) = cache.and_then(|c| c.parse(line, false)) {
-            // As on the compact path, keep the original comparator's
-            // singleton and warning behavior. Promote bytes before a spill.
-            if id.is_none()
-                && self.fields.iter().all(|f| {
-                    key(&f.name)
-                        && record
-                            .get(&f.name)
-                            .is_some_and(|v| !v.is_null() && (!f.numeric || v.as_str().is_none()))
-                })
-            {
-                if let Some(k) = self.make_key(|name| record.get(name)) {
+        if id.is_none() {
+            if let Some(record) = cache.and_then(|c| c.parse(line, false)) {
+                if let Some(k) = self.borrowed_key(|name| record.get(name)) {
                     let mut encoded = Vec::with_capacity(line.len() + 1);
                     if record.write(&mut encoded, None).is_some() {
                         return self.insert(k, encoded);
                     }
                 }
+            } else if let Some(flat) = crate::flat::Flat::parse(line) {
+                if let Some(k) = self.borrowed_key(|name| flat.get(name)) {
+                    let mut encoded = Vec::with_capacity(line.len() + 1);
+                    flat.write(&mut encoded, None);
+                    return self.insert(k, encoded);
+                }
             }
-        } else if let Some(flat) = crate::flat::Flat::parse(line).filter(|r| {
-            id.is_none()
-                && self.fields.iter().all(|f| {
-                    key(&f.name)
-                        && r.get(&f.name).is_some_and(|v| {
-                            // The first comparator call may warn about malformed
-                            // strings. Defer that check until there are two records.
-                            !v.is_null() && (!f.numeric || v.as_str().is_none())
-                        })
-                })
-        }) {
-            let Some(k) = self.make_key(|name| flat.get(name)) else {
-                return Ok(false);
-            };
-            let mut encoded = Vec::with_capacity(line.len() + 1);
-            flat.write(&mut encoded, None);
-            return self.insert(k, encoded);
         }
         let Some(row) = crate::json::decode(line, false) else {
             return Ok(false);
@@ -279,16 +259,30 @@ impl Sort {
         self.push(&row, id)
     }
 
+    // The first comparison may warn about malformed numbers or undef.
+    // Leave those cases on the original path, including singleton delay.
+    fn borrowed_key(&self, get: impl Fn(&str) -> Option<crate::value::Value>) -> Option<Key> {
+        self.build_key(|f| {
+            if !key(&f.name) {
+                return None;
+            }
+            let value = get(&f.name)?;
+            (!value.is_null() && (!f.numeric || value.as_str().is_none())).then_some(value)
+        })
+    }
+    fn make_key(&self, get: impl Fn(&str) -> Option<crate::value::Value>) -> Option<Key> {
+        self.build_key(|field| get(&field.name))
+    }
     // Lexicographically comparable composite keys. Escape NUL and use a
     // smaller terminator so a prefix sorts before any longer field. Flip
     // the sign bit for signed integers and invert descending components.
-    fn make_key(&self, get: impl Fn(&str) -> Option<crate::value::Value>) -> Option<Key> {
+    fn build_key(&self, get: impl Fn(&Field) -> Option<crate::value::Value>) -> Option<Key> {
         if self.numeric {
-            return Some(Key::Number(get(&self.fields[0].name)?.num().sort_key()));
+            return Some(Key::Number(get(&self.fields[0])?.num().sort_key()));
         }
         let mut bytes = vec![];
         for field in &self.fields {
-            let v = get(&field.name)?;
+            let v = get(field)?;
             let start = bytes.len();
             let all = field.all && v.as_str() == Some("ALL");
             if field.all {

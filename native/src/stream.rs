@@ -440,13 +440,13 @@ impl Plan {
             if let Some(record) = cache.parse(line, false) {
                 let start = out.len();
                 let complete = fields.iter().enumerate().all(|(i, name)| {
-                    let Some(v) = record.get(name) else {
+                    let Some(v) = record.text(name) else {
                         return false;
                     };
                     if i != 0 {
                         out.push(*sep);
                     }
-                    crate::delimited::csv_field(out, &v.text(), char::from(*sep));
+                    crate::delimited::csv_field(out, &v, char::from(*sep));
                     true
                 });
                 if complete {
@@ -519,10 +519,9 @@ impl Plan {
         json(out, &row)
     }
 
-    fn chunk<'a>(&self, data: &'a [u8]) -> Chunk<'a> {
+    fn chunk<'a>(&self, data: &'a [u8], cache: &mut crate::flat::Cache) -> Chunk<'a> {
         crate::json::take_operand_error();
         let mut bytes = Vec::with_capacity(data.len());
-        let mut cache = crate::flat::Cache::default();
         let mut start = 0;
         for end in memchr::memchr_iter(10, data).chain(std::iter::once(data.len())) {
             if start == data.len() {
@@ -530,7 +529,7 @@ impl Plan {
             }
             let line = &data[start..end];
             let prefix = bytes.len();
-            if self.record(line, &mut bytes, &mut cache).is_none() {
+            if self.record(line, &mut bytes, cache).is_none() {
                 bytes.truncate(prefix);
                 return Chunk {
                     bytes,
@@ -569,7 +568,7 @@ impl Plan {
 
     /// One piece on a worker thread. Nothing here may print or keep state.
     fn work(&self, data: &[u8], piece: &mut Piece) {
-        let chunk = self.chunk(data);
+        let chunk = self.chunk(data, &mut crate::flat::Cache::default());
         piece.failure = chunk.failure.map(|(line, error)| {
             (
                 line.as_ptr() as usize - data.as_ptr() as usize,
@@ -799,6 +798,9 @@ impl Plan {
             return array(reader, out);
         }
         let mut extra = vec![];
+        // A pipe often supplies only one line per read. Keep the layout
+        // across those reads without retaining any input bytes.
+        let mut cache = crate::flat::Cache::default();
 
         loop {
             before_line(&reader, out)?;
@@ -851,7 +853,7 @@ impl Plan {
                 }
             }
             // This loop is sequential. Parallel work goes through the pool.
-            let result = vec![self.chunk(block)];
+            let result = vec![self.chunk(block, &mut cache)];
             if matches!(self.actions[0], Action::Input { .. })
                 && result.iter().any(|c| c.failure.is_some())
             {

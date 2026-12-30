@@ -38,11 +38,22 @@ pub struct Flat<'a> {
 // allocation. Use the same Unicode identifier rules as the expression parser.
 #[inline]
 fn name(input: &[u8]) -> Option<&[u8]> {
+    const IDENTIFIER: [bool; 256] = {
+        let mut table = [false; 256];
+        let mut i = 0;
+        while i < 128 {
+            table[i] = (i as u8).is_ascii_alphanumeric() || i == b'_' as usize;
+            i += 1;
+        }
+        table
+    };
     let rest = input.strip_prefix(b"\"")?;
     for (n, &b) in rest.iter().enumerate() {
+        if IDENTIFIER[b as usize] {
+            continue;
+        }
         match b {
             b'"' if n > 0 => return Some(&rest[..n]),
-            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' => (),
             128.. => {
                 let end = n + memchr::memchr(b'"', &rest[n..])?;
                 let s = std::str::from_utf8(&rest[..end]).ok()?;
@@ -82,12 +93,7 @@ impl<'a> Flat<'a> {
                 b'f' if value.starts_with(b"false") => 5,
                 b't' if value.starts_with(b"true") => 4,
                 b'n' if value.starts_with(b"null") => 4,
-                b'-' | b'0'..=b'9' => {
-                    let (n, true) = scan::number(value)? else {
-                        return None;
-                    };
-                    n
-                }
+                b'-' | b'0'..=b'9' => scan::plain_integer(value)?,
                 _ => return None,
             };
             let offset = line.len() - value.len() - 1;
@@ -118,7 +124,7 @@ impl<'a> Flat<'a> {
             b"true" => true.into(),
             b"false" => false.into(),
             s if s.starts_with(b"\"") => std::str::from_utf8(&s[1..s.len() - 1]).ok()?.into(),
-            n => std::str::from_utf8(n).ok()?.parse::<i64>().ok()?.into(),
+            n => scan::integer(n).into(),
         })
     }
 

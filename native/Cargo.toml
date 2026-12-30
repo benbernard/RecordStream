@@ -46,6 +46,8 @@ oracle = { version = "0.6", optional = true }
 unicode-segmentation = "1.12"
 
 [features]
+# Force the portable JSON scanner for differential tests.
+scalar-json = []
 default = ["server-db"]
 server-db = ["dep:bytes","dep:mysql","dep:tokio-postgres","dep:tokio","dep:futures-util","dep:tokio-postgres-rustls","dep:oracle"]
 

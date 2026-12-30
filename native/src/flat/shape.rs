@@ -8,11 +8,11 @@ use super::{
 };
 use crate::value::Value;
 
-const SHAPES: usize = 8;
+const SHAPES: usize = 32;
 const MAX_NODES: usize = 512;
 const MAX_LITERAL_BYTES: usize = 16 * 1024;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 enum Kind {
     String,
     Number,
@@ -33,6 +33,7 @@ impl Kind {
     }
 }
 
+#[derive(Eq, PartialEq)]
 struct Step {
     prefix: Box<[u8]>,
     kind: Kind,
@@ -49,6 +50,8 @@ struct Shape {
     fields: Vec<Node>,
     steps: Vec<Step>,
     suffix: Box<[u8]>,
+    // Number of identical steps at the start of each sibling template.
+    common: [u16; SHAPES],
 }
 
 #[derive(Default, Clone, Copy)]
@@ -107,6 +110,31 @@ impl Json<'_> {
     }
 }
 
+impl Record<'_, Json<'_>> {
+    pub fn text(&self, key: &str) -> Option<std::borrow::Cow<'_, str>> {
+        let index = self.layout.index(key)?;
+        let Node::Scalar(i) = self.slots.shape.fields[index] else {
+            return None;
+        };
+        let span = self.slots.spans[i];
+        let raw = self.slots.raw(span);
+        let text = match self.slots.shape.steps[i].kind {
+            Kind::String if memchr::memchr(b'\\', raw).is_none() => &raw[1..raw.len() - 1],
+            Kind::Number if span.copy => raw,
+            Kind::Bool => {
+                if raw.len() == 4 {
+                    b"1"
+                } else {
+                    b"0"
+                }
+            }
+            Kind::Null => &[][..],
+            _ => return Some(self.slots.scalar(index)?.text().into()),
+        };
+        Some(simdutf8::basic::from_utf8(text).ok()?.into())
+    }
+}
+
 impl Slots for Json<'_> {
     #[inline]
     fn scalar(&self, index: usize) -> Option<Value> {
@@ -116,7 +144,7 @@ impl Slots for Json<'_> {
         let span = self.spans[i];
         let raw = self.raw(span);
         Some(match self.shape.steps[i].kind {
-            Kind::Number if span.copy => std::str::from_utf8(raw).ok()?.parse::<i64>().ok()?.into(),
+            Kind::Number if span.copy => scan::integer(raw).into(),
             Kind::Number => crate::json::number_token(raw, self.fast)?,
             Kind::String => Value::String(sonic_rs::from_slice(raw).ok()?),
             Kind::Bool => (raw.len() == 4).into(),
@@ -257,19 +285,28 @@ impl Shape {
             fields,
             suffix: learn.literal()?,
             steps: learn.steps,
+            common: [0; SHAPES],
         })
     }
 
     #[inline]
-    fn matches(&self, line: &[u8], spans: &mut [Span]) -> bool {
+    fn matches(&self, line: &[u8], spans: &mut [Span], from: usize) -> Result<(), usize> {
         debug_assert!(self.steps.len() <= spans.len());
-        let mut rest = line;
-        for (step, span) in self.steps.iter().zip(spans) {
+        let mut rest = if from == 0 {
+            line
+        } else {
+            &line[spans[from - 1].end as usize..]
+        };
+        for (i, (step, span)) in self.steps[from..]
+            .iter()
+            .zip(&mut spans[from..])
+            .enumerate()
+        {
             let Some(value) = rest.strip_prefix(&*step.prefix) else {
-                return false;
+                return Err(from + i);
             };
             let Some((n, copy)) = step.kind.scan(value) else {
-                return false;
+                return Err(from + i);
             };
             let start = line.len() - value.len();
             *span = Span {
@@ -279,7 +316,11 @@ impl Shape {
             };
             rest = &value[n..];
         }
-        rest == &*self.suffix
+        if rest == &*self.suffix {
+            Ok(())
+        } else {
+            Err(self.steps.len())
+        }
     }
 }
 
@@ -289,7 +330,7 @@ impl Shape {
 pub struct Cache {
     shapes: Vec<Shape>,
     spans: Vec<Span>,
-    next: [usize; SHAPES],
+    next: [u8; SHAPES],
     last: usize,
     replace: usize,
     misses: u8,
@@ -302,29 +343,63 @@ impl Cache {
         self.misses += 1;
         if self.misses > SHAPES as u8 {
             self.misses = 0;
-            self.skip = 2047;
+            self.skip = 8191;
             self.shapes.clear();
             self.last = 0;
             self.next.fill(0);
             return;
         }
-        if let Some(shape) = Shape::learn(line) {
+        if let Some(mut shape) = Shape::learn(line) {
             if shape.steps.len() > self.spans.len() {
                 self.spans.resize(shape.steps.len(), Span::default());
             }
-            let i = if self.shapes.len() < SHAPES {
+            let index = self.shapes.len();
+            let i = if index < SHAPES { index } else { self.replace };
+            for (j, other) in self.shapes.iter_mut().enumerate() {
+                let common = shape
+                    .steps
+                    .iter()
+                    .zip(&other.steps)
+                    .take_while(|(a, b)| a == b)
+                    .count() as u16;
+                shape.common[j] = common;
+                other.common[i] = common;
+            }
+            if index < SHAPES {
                 self.shapes.push(shape);
-                self.shapes.len() - 1
             } else {
-                let i = self.replace;
                 self.shapes[i] = shape;
                 self.replace = (i + 1) % SHAPES;
-                i
-            };
-            self.next[self.last] = i;
-            self.next[i] = i;
+            }
+            self.next[self.last] = i as u8;
+            self.next[i] = i as u8;
             self.last = i;
         }
+    }
+
+    // A late mismatch should not rescan the prefix (possibly a huge
+    // string) for every variant. Only try siblings that agree on every
+    // validated step and differ on the failed one. Prefix bytes AND token
+    // kinds must agree. We never reuse offsets from an earlier line.
+    fn alternative(
+        &mut self,
+        line: &[u8],
+        mut previous: usize,
+        mut matched: usize,
+    ) -> Option<usize> {
+        for (i, shape) in self.shapes.iter().enumerate() {
+            if i != previous && self.shapes[previous].common[i] as usize == matched {
+                match shape.matches(line, &mut self.spans, matched) {
+                    Ok(()) => return Some(i),
+                    Err(n) => {
+                        previous = i;
+                        matched = n;
+                    }
+                }
+            }
+        }
+        self.miss(line);
+        None
     }
 
     #[inline]
@@ -339,22 +414,16 @@ impl Cache {
         {
             return None;
         }
-        let guess = self.next[self.last];
-        let index = if self
-            .shapes
-            .get(guess)
-            .is_some_and(|s| s.matches(line, &mut self.spans))
-        {
-            guess
-        } else if let Some(i) = (0..self.shapes.len())
-            .find(|&i| i != guess && self.shapes[i].matches(line, &mut self.spans))
-        {
-            i
-        } else {
+        let guess = self.next[self.last] as usize;
+        let Some(predicted) = self.shapes.get(guess) else {
             self.miss(line);
             return None;
         };
-        self.next[self.last] = index;
+        let index = match predicted.matches(line, &mut self.spans, 0) {
+            Ok(()) => guess,
+            Err(n) => self.alternative(line, guess, n)?,
+        };
+        self.next[self.last] = index as u8;
         self.last = index;
         self.misses = 0;
         let shape = &self.shapes[index];

@@ -100,6 +100,9 @@ jobs:
           name: explorer-frames
           path: explorer-frames/
           if-no-files-found: warn
+      - name: Test portable JSON scanner
+        if: matrix.platform == 'linux-x64'
+        run: cargo test --release --locked --manifest-path native/Cargo.toml --features scalar-json --example parse
       - name: Differential suite and short benchmark
         if: matrix.platform == 'linux-x64'
         run: |

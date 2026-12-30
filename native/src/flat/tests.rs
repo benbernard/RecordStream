@@ -209,3 +209,41 @@ fn json_test_suite() {
     }
     assert_eq!(counts, [95, 188, 35]);
 }
+
+#[test]
+fn mixed_siblings_only_reuse_validated_spans() {
+    for fast in [false, true] {
+        let mut cache = Cache::default();
+        let mut hits = 0;
+        for n in 0..1600 {
+            // Both changing lengths and changes of token kind after common
+            // prefixes. Some variants end with the same scalar, followed
+            // by different structures containing no further values.
+            let i = (n * 19 + n / 32) % 32;
+            let tail = ["", ",{}", ",[]", ",[{}]"][i % 4];
+            let scalar = match i / 4 % 4 {
+                0 => "null".to_owned(),
+                1 => n.to_string(),
+                2 => (n % 5 == 1).to_string(),
+                _ => format!(r#""v{n}""#),
+            };
+            let line = format!(
+                r#"{{"a":"{}","b":{},"c":[{scalar}{tail}]}}"#,
+                "🌙".repeat(n % 61),
+                if i < 16 { "false" } else { "[]" }
+            );
+            hits += usize::from(check(&mut cache, line.as_bytes(), fast));
+            if n % 29 == 0 && n > 32 {
+                assert!(!check(&mut cache, &line.as_bytes()[..line.len() - 1], fast));
+            }
+        }
+        assert_eq!(hits, 1600 - 32);
+        // More distinct layouts than the cache can hold. An eviction must
+        // invalidate every sibling's prefix count for the replaced slot.
+        for i in 0..200 {
+            let line = format!(r#"{{"id":{i},"v":[{},{{"k{i}":null}}]}}"#, i * 3);
+            check(&mut cache, line.as_bytes(), fast);
+            assert!(check(&mut cache, line.as_bytes(), fast));
+        }
+    }
+}
