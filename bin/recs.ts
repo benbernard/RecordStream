@@ -15,12 +15,31 @@ import { runOperation } from "../src/cli/dispatcher.ts";
 import {
   printUpdateNotice, spawnUpdateCheck, performUpdateCheck,
   selfUpdate, shouldCheck, getConfigDir, getCurrentVersion,
+  isUpdateCheckInvocation, updateCheckDisabled,
 } from "../src/updater.ts";
 import { loadAliases, setAlias, removeAlias, resolveAlias } from "../src/aliases.ts";
 
-const args = process.argv.slice(2);
+const rawArgs = process.argv.slice(2);
+
+// The background update check. Recognize it before anything else, however
+// the arguments arrived, and always exit: this process must never run a
+// command or start another check. A deadline bounds a stalled request.
+if (isUpdateCheckInvocation(rawArgs)) {
+  setTimeout(() => process.exit(0), 15000).unref();
+  try {
+    await performUpdateCheck();
+  } catch {
+    // The check is best effort.
+  }
+  process.exit(0);
+}
+
+const noUpdateCheck = updateCheckDisabled(rawArgs);
+// The switch belongs to recs itself, wherever it appears before a "--".
+const separator = rawArgs.indexOf("--");
+const args = rawArgs.filter((arg, i) =>
+  arg !== "--no-update-check" || (separator !== -1 && i > separator));
 const command = args[0];
-const noUpdateCheck = Boolean(process.env["RECS_RUNTIME"]) || args.includes("--no-update-check");
 
 // A single binary codec keeps file and stream formats identical across CLIs.
 function runCodec(args: string[]): void {
@@ -45,12 +64,6 @@ function runCodec(args: string[]): void {
 }
 
 if (command === "help") runCodec(args);
-
-// Handle internal --check-update-internal call (run in background subprocess)
-if (command === "--check-update-internal") {
-  await performUpdateCheck();
-  process.exit(0);
-}
 
 // Handle --update (self-update)
 if (command === "--update") {

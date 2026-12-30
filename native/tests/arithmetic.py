@@ -180,6 +180,53 @@ def restore_strings(rows, output, key):
     return b"".join(result)
 
 
+# A comparison reads these fields. Perl with Cpanel::JSON::XS then prints
+# the compared numeric string as a number; the input spelling is kept.
+COMPARED = {
+    "generated grep {{x}} > 0": "x",
+    "review replay review twenty five typed inputs 12": "pts",
+    "review replay review fifty six delayed annotation": "n",
+    **{f"review replay review fifty six annotated boundary {i} {j}": "n"
+       for i in range(4) for j in range(3)},
+}
+
+
+def compared_strings(case, expected):
+    """Quote a number Perl unquoted. Only the input decides which.
+
+    A value is quoted when the input holds it quoted and never bare for
+    this field. Where the input holds both, the record's id decides.
+    """
+    key = COMPARED.get(case.name)
+    if key is None:
+        return expected
+    name = b'"' + key.encode() + b'":'
+    number = rb'(-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)'
+    quoted, bare, by_id = {}, set(), {}
+    for line in case.data.splitlines():
+        for q, token in re.findall(name + rb'("?)' + number + rb'\1(?=[,}])', line):
+            value = Decimal(token.decode())
+            if q:
+                quoted.setdefault(value, token)
+                if match := re.search(rb'"id":(\d+)[,}]', line):
+                    by_id[(match[1], value)] = token
+            else:
+                bare.add(value)
+    result = []
+    for line in expected.splitlines(keepends=True):
+        row = re.search(rb'"id":(\d+)[,}]', line)
+
+        def spelling(match):
+            value = Decimal(match[1].decode())
+            if value in quoted and value not in bare:
+                return name + b'"' + quoted[value] + b'"'
+            if row and (row[1], value) in by_id:
+                return name + b'"' + by_id[(row[1], value)] + b'"'
+            return match[0]
+        result.append(re.sub(name + number + rb'(?=[,}])', spelling, line))
+    return b"".join(result)
+
+
 def arithmetic_sources(case, output):
     """These fixtures use arithmetic to set a different field."""
     keys = {
@@ -188,6 +235,11 @@ def arithmetic_sources(case, output):
         "numeric string xform {{n}} = {{x}} + 1": "x",
         "numeric maybe": "maybe",
         "review replay float operand {{v}} + 1.5": "v",
+        # A comparison reads its operand as well. It does not retype it.
+        "review replay float operand {{v}} > 1.5": "v",
+        "review replay float operand 128.0 <= {{v}}": "v",
+        "numeric string grep {{x}} > 0": "x",
+        "predicate maybe >": "maybe",
         "review replay review forty three connected edits 9": "n",
         "review replay review forty five repeated tied fetch": "v",
     }
@@ -199,7 +251,7 @@ def arithmetic_sources(case, output):
         rows = csv.DictReader(case.data.decode().splitlines())
     else:
         rows = list(map(json.loads, case.data.splitlines()))
-        if "recs-topn" in case.args:
+        if "recs-topn" in case.args or case.args[0] == "grep" and all("id" in row for row in rows):
             by_id = {row["id"]: row for row in rows}
             rows = [by_id[json.loads(line)["id"]] for line in output.splitlines()]
     return restore_strings(rows, output, key)

@@ -104,9 +104,26 @@ def verify(c,work,exe,env):
     except sp.TimeoutExpired:return "fail","timeout"
     assert p.stderr.startswith(b"recs-backend=rust\n")
     err=re.sub(rb"^recs-(?:backend|snippet)=.*\n",b"",p.stderr,flags=re.M).decode(errors="replace")
+    if "parsedate" in args[:2] and c.get("error") and "oracle" in c:
+        # The TypeScript operation raises this error, as its own test
+        # requires. Its command loop then drops the record in silence, which
+        # the recorded CLI run shows. Native reports the value and fails.
+        ok=p.returncode==1 and "Cannot parse date" in err and p.stdout==c["input"].encode()
+        return ("pass","") if ok else ("fail",f"unparsed date: exit {p.returncode}, {err[:60]!r}, {p.stdout[:60]!r}")
+    if c["args"]==["collate","-a","avg,x"] and '"x":null' in c["input"] and "oracle" in c:
+        # The test requires the nulls to be skipped: (10 + 30) / 2 is 20.
+        # The recorded Perl run counted null as a sample of 0 and warned.
+        ok=p.returncode==0 and not err and [json.loads(l) for l in p.stdout.splitlines()]==[{"avg_x":20}]
+        return ("pass","") if ok else ("fail",f"average over nulls: exit {p.returncode}, {err[:60]!r}, {p.stdout[:60]!r}")
     if "oracle" in c:
         ref=c["oracle"]
-        if p.returncode!=ref["exit"] or p.stdout!=ref["out"].encode() or bool(err)!=ref["stderr"]:
+        expected=ref["out"].encode()
+        if "fromtcpdump" in args[:2]:
+            # Perl joins seconds and microseconds without padding, which turns
+            # .088858 into .88858. Native prints six digits, as tcpdump does.
+            expected=re.sub(rb'"timestamp":"(\d+)\.(\d{1,5})"',
+                            lambda m:b'"timestamp":"%s.%06d"'%(m[1],int(m[2])),expected)
+        if p.returncode!=ref["exit"] or p.stdout!=expected or bool(err)!=ref["stderr"]:
             return "fail",f"{ref['engine']} oracle exit {p.returncode}, stderr {bool(err)}, expected {ref['exit']}, {ref['stderr']}, output {p.stdout[:60]!r}"
         return "pass",""
     if c.get("error"):

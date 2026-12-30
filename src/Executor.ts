@@ -138,12 +138,14 @@ export function autoReturn(code: string): string {
     const prefix = stripped.substring(0, lastSemi + 1);
     const lastExpr = stripped.substring(lastSemi + 1).trim();
     if (lastExpr) {
-      return `${prefix}\nreturn (${lastExpr})`;
+      return `${prefix}\nreturn (${lastExpr}\n)`;
     }
     return stripped;
   }
 
-  return `return (${stripped})`;
+  // The line break keeps a trailing line comment from hiding the
+  // closing parenthesis.
+  return `return (${stripped}\n)`;
 }
 
 /**

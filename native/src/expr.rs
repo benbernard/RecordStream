@@ -1026,10 +1026,13 @@ impl Expr {
             if context == Context::Text && *PURE && matches!(v, Value::Number(Number::Int(_))) {
                 *v = v.text().into();
             }
-            // Arithmetic reads a number from a temporary operand. Only
-            // assignment may change the source string's JSON type.
+            // Arithmetic and comparisons read a number from a temporary
+            // operand. Only assignment may change the source string's
+            // JSON type, so a filter returns its input unchanged.
             let context = match context {
-                Context::Arithmetic(_) if matches!(v, Value::String(_)) => return Some(v.clone()),
+                Context::Arithmetic(_) | Context::Numeric(_) if matches!(v, Value::String(_)) => {
+                    return Some(v.clone())
+                }
                 Context::Arithmetic(kind) | Context::Numeric(kind) => kind,
                 _ => return Some(v.clone()),
             };
@@ -1200,7 +1203,15 @@ pub fn fuzzy_name(row: &Row, k: &str) -> String {
         }
         let mut chosen = part;
         if let Some(map) = object {
-            if !map.get(part).is_some_and(|v| !v.is_null()) {
+            // In TypeScript a field of exactly this name is the match
+            // even when its value is null. Perl tests defined, so
+            // {{n}} = 1 on {"n":null,"name":"x"} writes name.
+            let exact = if crate::value::TYPESCRIPT.get().copied().unwrap_or_default() {
+                map.contains_key(part)
+            } else {
+                map.get(part).is_some_and(|v| !v.is_null())
+            };
+            if !exact {
                 let lower = part.to_lowercase();
                 let matching = map
                     .keys()

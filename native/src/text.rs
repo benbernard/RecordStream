@@ -116,7 +116,9 @@ fn fromre(args: &[String]) -> Option<Operation> {
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--key" | "-k" | "--field" | "-f" => fields.extend(keys(it.next()?)?),
-            s if pattern.is_none() && !s.starts_with('-') => pattern = Some(s),
+            // An unknown word is the pattern even with a leading dash,
+            // as in '-(\d+)': Getopt passes it through.
+            s if pattern.is_none() => pattern = Some(s),
             _ => return None,
         }
     }

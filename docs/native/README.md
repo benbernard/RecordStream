@@ -113,6 +113,8 @@ five archives and `recs-native-SHA256SUMS` to the release that the
 commit: `recs-native-linux-x64.tar.gz`, `recs-native-linux-arm64.tar.gz`,
 `recs-native-darwin-arm64.tar.gz`, `recs-native-darwin-x64.tar.gz` and
 `recs-native-windows-x64.tar.gz`. Each holds the executable and its licenses.
+The Linux executables need glibc 2.35 or later, as in Ubuntu 22.04 and
+Debian 12.
 
 The archives arrive after all five builds finish, later than the
 TypeScript binaries of the same release. A failed build leaves that

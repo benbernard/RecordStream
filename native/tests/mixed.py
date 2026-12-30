@@ -58,8 +58,11 @@ def main():
             p=run(perl,blob,ref,False)
             n=run(native,blob,isolated,True)
             expected = p[0]
-            if name == "xform":
-                expected = restore_strings(map(json.loads, blob.splitlines()), p[0], "value")
+            if name in ("xform", "grep", "chain", "pipe"):
+                # Neither the sum nor the comparison retypes its operand.
+                by_id = {r["id"]: r for r in map(json.loads, blob.splitlines())}
+                rows = [by_id[json.loads(line)["id"]] for line in p[0].splitlines()]
+                expected = restore_strings(rows, p[0], "value")
             output_ok = expected == n[0]
             if name == "collate -a var,value":
                 values = [Fraction(str(r["value"])) for r in map(json.loads, blob.splitlines())]

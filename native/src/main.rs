@@ -171,8 +171,37 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
         {
             args.splice(1..1, ["--lang".to_owned(), "js".to_owned()]);
         }
+        // The command multiplex runs for each group is a TypeScript
+        // command as well, so its snippet is JavaScript.
+        if args.first().is_some_and(|s| s == "multiplex") {
+            if let Some(child) = args.iter().position(|s| s == "--").map(|at| at + 1) {
+                if args.get(child).is_some_and(|s| {
+                    matches!(
+                        s.as_str(),
+                        "eval"
+                            | "grep"
+                            | "xform"
+                            | "assert"
+                            | "annotate"
+                            | "generate"
+                            | "substream"
+                            | "join"
+                            | "collate"
+                    )
+                }) && !args[child..]
+                    .iter()
+                    .any(|s| s == "--lang" || s.starts_with("--lang=") || s == "-l")
+                {
+                    args.splice(
+                        child + 1..child + 1,
+                        ["--lang".to_owned(), "js".to_owned()],
+                    );
+                }
+            }
+        }
     }
     if !ts {
+        arguments::hoist_help(&mut args);
         arguments::normalize(&mut args);
     }
     let Some(command) = args.first().map(String::as_str) else {

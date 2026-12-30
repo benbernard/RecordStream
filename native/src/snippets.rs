@@ -136,7 +136,13 @@ impl Options {
         let mut failure = None;
         let options = Self::parse_args(args, |path| {
             std::fs::read_to_string(path)
-                .map_err(|e| failure = Some(e))
+                .map_err(|e| {
+                    // Name the file. The usage text alone reads as a typo.
+                    if e.kind() != io::ErrorKind::InvalidData {
+                        eprintln!("Cannot read the snippet file {path}: {e}");
+                    }
+                    failure = Some(e)
+                })
                 .ok()
         });
         match failure {
@@ -180,14 +186,19 @@ impl Options {
                 }
                 "-M" | "-m" => {
                     let module = val()?;
+                    let plain = |name: &str| {
+                        name.chars()
+                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | ':'))
+                    };
                     let (name, imports) = module
                         .split_once('=')
+                        .filter(|(name, _)| plain(name))
                         .map_or((module, None), |(n, v)| (n, Some(v)));
-                    if !name
-                        .chars()
-                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | ':'))
-                    {
-                        return None;
+                    if !plain(name) {
+                        // As perl -M does, take any other text as the rest
+                        // of the use statement: 'List::Util qw(sum)'.
+                        o.imports.push_str(&format!("use {name};\n"));
+                        continue;
                     }
                     let spec = match imports {
                         Some(v) => format!(
@@ -1248,6 +1259,31 @@ fn emit_perl(
         writeln!(out)
     }
 }
+/// A JavaScript number cannot hold every JSON number: 9007199254740993
+/// comes back as 9007199254740992 and 1.0 as 1. Where the snippet left a
+/// number equal to what it received, keep the input's own token.
+fn restore_row(before: &Row, mut after: Row) -> Row {
+    for (key, value) in after.iter_mut() {
+        if let Some(old) = before.get(key) {
+            *value = restore(old, std::mem::take(value));
+        }
+    }
+    after
+}
+fn restore(before: &Value, after: Value) -> Value {
+    match (before.inner(), after) {
+        (Value::Object(old) | Value::Record(old), Value::Object(new)) => {
+            Value::Object(restore_row(old, new))
+        }
+        (Value::Array(old), Value::Array(new)) if old.len() == new.len() => {
+            Value::Array(old.iter().zip(new).map(|(old, new)| restore(old, new)).collect())
+        }
+        (_, after) => match (before.as_number(), after.as_number()) {
+            (Some(old), Some(new)) if old.float() == new.float() => before.clone(),
+            _ => after,
+        },
+    }
+}
 fn objects(value: Option<Value>) -> Vec<Row> {
     match value {
         Some(Value::Object(r)) => vec![r],
@@ -2163,10 +2199,17 @@ impl Runner {
             match o.mode.as_str() {
                 "grep" => {
                     self.rejected = None;
-                    let selected = if o.language == Language::Perl {
-                        &mutated
-                    } else {
-                        row
+                    // A JavaScript filter passes on the record it
+                    // evaluated, with any change the snippet made to it,
+                    // and every value it left alone exactly as it came in.
+                    let restored;
+                    let selected = match o.language {
+                        Language::Perl => &mutated,
+                        Language::Javascript => {
+                            restored = restore_row(row, mutated.clone());
+                            &restored
+                        }
+                        _ => row,
                     };
                     let mut output = |r: &Row, tag: Option<u64>| {
                         if let Some(tag) =
@@ -2334,8 +2377,26 @@ impl Runner {
                 }
                 _ => {
                     if !result.get("suppress").is_some_and(truth) {
-                        for r in objects(value) {
-                            emit(out, &r, filename, &o.filename)?
+                        // A JavaScript xform that returns a number, string
+                        // or boolean still passes its record on. Only null
+                        // and undefined drop it, as in TypeScript.
+                        let scalar = o.mode == "xform"
+                            && o.language == Language::Javascript
+                            && matches!(
+                                value.as_ref().map(Value::inner),
+                                Some(
+                                    Value::Bool(_)
+                                        | Value::Number(_)
+                                        | Value::Literal(_)
+                                        | Value::String(_)
+                                )
+                            );
+                        if scalar {
+                            emit(out, &mutated, filename, &o.filename)?
+                        } else {
+                            for r in objects(value) {
+                                emit(out, &r, filename, &o.filename)?
+                            }
                         }
                     }
                 }

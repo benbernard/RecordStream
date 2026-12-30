@@ -85,6 +85,11 @@ def main():
         text=(ROOT/(BASE+"Operation/fromtcpdump.t")).read_text()
         packets=[json.loads(s) for s in text.split("<<SOLUTION;\n")[1].split("\nSOLUTION")[0].splitlines()]
         for row in packets:row["dns"]=None
+        # Perl joins seconds and microseconds without padding, which turns
+        # .088858 into .88858. Native prints six digits, as tcpdump does.
+        for row in packets:
+            seconds,micros=row["timestamp"].split(".")
+            row["timestamp"]=f"{seconds}.{int(micros):06}"
         check("Operation/fromtcpdump","Net::DNS::Packet serialization (CLI)",["fromtcpdump","tests/files/test-capture1.pcap"],records=packets)
         # The Perl test supplies a fake process table and UID converter.
         # Use its four rows and converter in the native /proc test harness.

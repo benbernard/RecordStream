@@ -49,15 +49,8 @@ def run(case, exe, work, env):
         if literal.returncode != 1 or not literal.stdout.startswith(b"Usage: recs-collate"):
             return "collate accepted last() as a domain language aggregator"
         args[2] = args[2].replace("=last(", "=_last(", 1)
-    if args[0] == "multiplex" and "--" in args:
-        # The Perl harness calls the operation directly, bypassing the
-        # outer CLI. Check both the literal CLI rejection and the actual
-        # operation with the equivalent public command line.
-        rejected = subprocess.run([exe, *args], cwd=work, env=env,
-                                  input=case['input'].encode(), capture_output=True, timeout=10)
-        if rejected.returncode != 255 or rejected.stdout or b'Script not named recs-*: --' not in rejected.stderr:
-            return "multiplex accepted a delimiter that perl/recs rejects"
-        args.remove("--")
+    # multiplex takes the -- its usage shows before the child command. The
+    # Perl CLI rejected it, although its own operation tests pass it.
     if case["source"].endswith("/FilenameKey.t"):
         # This operation fixture places a global option after filenames.
         # The public Perl CLI stops parsing options at its first operand.

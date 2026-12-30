@@ -51,11 +51,38 @@ jobs:
         run: |
           mkdir -p "$HOME/.config/recs"
           echo "$(($(date +%s) * 1000))" > "$HOME/.config/recs/last-update-check"
-      - name: Build both executables
+      - name: Build the TypeScript executable
         run: |
           bun install --frozen-lockfile --ignore-scripts
           bun run build
-          cargo build --release --locked --manifest-path native/Cargo.toml
+      - name: Build the native executable
+        if: runner.os != 'Linux'
+        run: cargo build --release --locked --manifest-path native/Cargo.toml
+      # A Linux executable needs a glibc at least as new as the one it was
+      # compiled against. The suites need this runner's Ubuntu 24.04, so
+      # compile in Ubuntu 22.04 (glibc 2.35), which also covers Debian 12.
+      # The container shares the toolchain, the paths and the environment,
+      # so later cargo calls on the runner reuse this build. Build scripts
+      # rerun when a variable they read differs, such as PKG_CONFIG_PATH.
+      - name: Build the native executable against glibc 2.35
+        if: runner.os == 'Linux'
+        run: |
+          cargo fetch --locked --manifest-path native/Cargo.toml
+          docker build --tag recs-glibc - <<'EOF'
+          FROM ubuntu:22.04
+          RUN apt-get update -qq && apt-get install --no-install-recommends -y build-essential cmake pkg-config ca-certificates
+          EOF
+          cargo_home=${CARGO_HOME:-$HOME/.cargo}
+          rustup_home=${RUSTUP_HOME:-$HOME/.rustup}
+          env | grep -E '^[A-Za-z_][A-Za-z0-9_]*=' | grep -vE '^(PATH|CARGO_HOME|RUSTUP_HOME)=' > "$RUNNER_TEMP/build.env"
+          docker run --rm --user "$(id -u):$(id -g)" \
+            --env-file "$RUNNER_TEMP/build.env" \
+            --env CARGO_HOME="$cargo_home" --env RUSTUP_HOME="$rustup_home" \
+            --env PATH="$cargo_home/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+            --volume "$cargo_home:$cargo_home" --volume "$rustup_home:$rustup_home" \
+            --volume "$PWD:$PWD" --workdir "$PWD" \
+            recs-glibc cargo build --release --locked --manifest-path native/Cargo.toml
+          docker run --rm --volume "$PWD/native/target/release/recs:/recs:ro" ubuntu:22.04 /recs --version
       - name: Unit tests
         run: |
           cargo test --release --locked --manifest-path native/Cargo.toml
@@ -76,6 +103,7 @@ jobs:
       - name: Differential suite and short benchmark
         if: matrix.platform == 'linux-x64'
         run: |
+          python native/tests/hunt.py
           python native/tests/sqlite.py
           python native/tests/unpivot.py
           python native/tests/fromfixed.py
@@ -161,6 +189,11 @@ jobs:
             servers.json
       # Keep the binary of a failed run for diagnosis. The installer and
       # the release job accept only a successful push run.
+      # A later cargo call that relinked on the runner would raise the
+      # glibc requirement. Check the executable that is about to ship.
+      - name: Run the Linux executable on glibc 2.35
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: docker run --rm --volume "$PWD/native/target/release/recs:/recs:ro" ubuntu:22.04 /recs --version
       - name: Package standalone binary
         if: ${{ !cancelled() }}
         run: python native/package.py recs-${{ matrix.platform }}.tar.gz

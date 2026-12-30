@@ -42,6 +42,74 @@ show what each program produced.
   `xform '{{x}}={{v}}/2'` on `{"v":"12"}` leaves `v` quoted and sets
   `x` to a number. Some Perl JSON encoders change the source type.
   An explicit assignment to `v` can still change its type.
+* **Comparison operands.** A filter returns its input. `grep '{{v}} > 5'`
+  on `{"v":"12"}` prints `{"v":"12"}`. Perl with an XS JSON module marks
+  the compared string as a number and prints `{"v":12}`, so every numeric
+  filter after `fromcsv` changed the type of the column it tested.
+* **Missing values.** A record without the field is not a sample of 0.
+  `avg`, `var`, `stddev`, `cov`, `corr` and `linreg` skip it, as `sum`,
+  `min`, `max` and `perc` do in Perl too, and `recformin` and `recformax`
+  never pick it. For `10, 20` and two records without the field, Perl
+  prints an average of `7.5`, below the minimum. A group left with too
+  few complete pairs for `corr` or `linreg` gets null. `delta` gives null only
+  when a value is missing: from 0 to 5 it is 5, where Perl tested truth
+  and printed null. `ct` still counts every record.
+* **Group keys.** In `collate`, `multiplex` and `topn` a key written out
+  in full, such as `-k n/x`, groups every record, with an empty value
+  where the field is missing. Perl takes the key list from the first
+  record and drops a nested key that record lacks, which puts the whole
+  stream in one group. Fuzzy keys and key groups are still resolved from
+  the first record, and the commands that print or rewrite the selected
+  fields (`tocsv`, `totable`, `flatten`, `delta`) select as Perl does.
+* **CSV quotes.** Blanks between a closing quote and the delimiter are
+  padding, as blanks before an opening quote are: `1,"2" ` reads as `2`.
+  Text::CSV_XS kept the quote in the value. `--quote ''` turns quoting
+  off, so a quote character is ordinary text.
+* **Chain.** A stage that cannot be run, because its command is missing
+  or may not be executed, ends the chain with status 1. Perl prints
+  `Can't exec` and passes the records on unfiltered with status 0. `substream` ends once:
+  in Perl a stage inside a chain cannot stop its input, so with no
+  `--begin` it passes every record after the end. `flatten` opens a record
+  made by `collate -a firstrec`, which Perl sees as an object and not as
+  a hash. The value of a stage's last option is never an input file.
+* **Joins.** `join --accumulate-right` without `--left` prints the
+  database records that matched, with the input records accumulated onto
+  them. Perl prints nothing.
+* **Options.** `multiplex` takes the `--` its usage shows before the
+  child command. `recs -V` and `recs -v` print the version. A help option
+  is recognized anywhere among the options. `toptable --sort FIELD=nat`
+  sorts numerically, an unknown sort type is an error, and a true or
+  false value labels its row or column `1` or `0` (`true` or `false`
+  with `--ts`).
+* **Unreadable files.** A file that cannot be opened is reported and the
+  remaining files are read, as for a missing file. `tochart`,
+  `expandjson` and `parsedate` stop at a malformed line with status 1.
+  `fromtcpdump` names the file it cannot read and says whether it is
+  missing, a pcapng capture, not Ethernet or not a capture. A snippet
+  file that cannot be read is named. `fromarchive` reads a tar whose
+  first member name starts with `PK`.
+* **Dates.** `parsedate` keeps a record whose value it cannot parse,
+  reports the value and exits with status 1. TypeScript drops the record
+  without a message. It reads ISO dates, the common English and US
+  forms with or without a time and zone, `Dec 2024` as the first of the
+  month and `12/25/24` as 2024. A year is always the four digits written
+  in the text, apart from that two-digit US form.
+* **JavaScript snippets.** A snippet can declare `d`, `i`, `A`, `B`,
+  `filename`, `$a` and `$b`, and can end in a `//` comment. With `--ts`,
+  `grep` passes on the record as its snippet left it, with every number
+  the snippet did not change exactly as it was read, `xform` keeps the
+  record when the snippet returns a number, string or boolean, and
+  `{{n}}` names the field `n` even when its value is null.
+* **XML.** `fromxml` reads a document with an external DTD without
+  fetching it, and resolves internal entities in attributes.
+  `fromatomfeed` follows a relative next link and finishes one feed
+  before the next argument, and resolves a link against the address a
+  redirect led to. Only a feed that is itself a local file can name a
+  local file: a remote feed and a feed read from a pipe cannot.
+* **Packets.** `fromtcpdump` writes microseconds with six digits,
+  `1294004869.088858`. Perl omits the padding and prints `.88858`, a
+  later time. A truncated, fragmented or unknown packet is reported at
+  the deepest layer that could be read, and the capture continues.
 * **Statistics.** Adding a common offset must preserve population variance,
   standard deviation, covariance, correlation and regression slope.
   For seconds `1700000001, 1700000002, 1700000004`, variance is `14/9`,

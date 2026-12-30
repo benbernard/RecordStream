@@ -267,10 +267,12 @@ pub(crate) fn records(
         return Err(invalid("expected a regular archive"));
     }
     let mut file = File::open(&source.path)?;
-    let mut magic = [0; 2];
-    file.read_exact(&mut magic)?;
+    // A tar header begins with the member name, and PKG/data.jsonl is a
+    // name. Only a complete ZIP signature marks a ZIP file.
+    let mut magic = [0; 4];
+    let read = file.read(&mut magic)?;
     file.rewind()?;
-    if magic == *b"PK" {
+    if read == 4 && matches!(&magic, b"PK\x03\x04" | b"PK\x05\x06" | b"PK\x07\x08") {
         source.zip(file, emit)?;
     } else {
         source.tar(file, emit)?;

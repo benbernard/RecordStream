@@ -107,6 +107,7 @@ pub fn show(args: &[String]) -> io::Result<Option<i32>> {
             | "--list"
             | "list"
             | "-V"
+            | "-v"
     ) || args.get(1).is_some_and(|s| {
         s.starts_with("--help") || s.starts_with("--show-") || s.starts_with("--list")
     })) || args.iter().any(|s| s.contains('\t'))
@@ -114,7 +115,10 @@ pub fn show(args: &[String]) -> io::Result<Option<i32>> {
         return Ok(None);
     }
     if args.len() == 1 {
-        if command == "--version" {
+        // Getopt accepts -v and -V for --version. Under --ts, -V stays
+        // the TypeScript version.
+        let perl = !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default();
+        if command == "--version" || (perl && matches!(command, "-V" | "-v")) {
             io::stdout().write_all(version().as_bytes())?;
             return Ok(Some(0));
         }
