@@ -234,6 +234,9 @@ impl<'a> Cursor<'a> {
                 (n != i64::MIN).then(|| digits(n.unsigned_abs()) + usize::from(n < 0))
             }
             tag @ (6 | 7) => {
+                // A nested object consumes a level even when empty. The
+                // owned decoder must accept every subtree we lend here.
+                let child_depth = depth.checked_sub(1)?;
                 let count = self.length()?;
                 let mut width = 2 + count.saturating_sub(1);
                 let mut last = None;
@@ -246,7 +249,7 @@ impl<'a> Cursor<'a> {
                         width += quoted_len(key) + 1;
                         last = Some(key);
                     }
-                    width += self.stable(depth.checked_sub(1)?)?;
+                    width += self.stable(child_depth)?;
                 }
                 Some(width)
             }
@@ -509,6 +512,25 @@ mod tests {
             replay.push(10);
         }
         assert_eq!(public, replay);
+    }
+
+    #[test]
+    fn borrowed_subtrees_have_the_same_depth_limit_as_owned_objects() {
+        let mut bytes = vec![0, 1, 0, 0, 0, 1, 0, 0, 0, b'x'];
+        for _ in 0..63 {
+            bytes.extend_from_slice(&[6, 1, 0, 0, 0]);
+        }
+        let last = bytes.len();
+        bytes.extend_from_slice(&[7, 0, 0, 0, 0]);
+        assert!(Frames::new(&bytes)
+            .next()
+            .unwrap()
+            .unwrap()
+            .into_row()
+            .contains_key("x"));
+        bytes.truncate(last);
+        bytes.extend_from_slice(&[6, 1, 0, 0, 0, 7, 0, 0, 0, 0]);
+        assert!(Frames::new(&bytes).next().is_err());
     }
 
     #[test]
