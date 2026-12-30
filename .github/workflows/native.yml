@@ -23,10 +23,12 @@ jobs:
           ${{ fromJSON(github.event_name == 'push'
               && '["linux-x64","linux-arm64","windows-x64","darwin-arm64","darwin-x64"]'
               || '["linux-x64","linux-arm64","windows-x64"]') }}
+    # The Linux archives run wherever glibc is at least as new as on the
+    # build image. Ubuntu 22.04 has 2.35, which covers Debian 12.
     runs-on: >-
       ${{ fromJSON('{
-        "linux-x64": "ubuntu-24.04",
-        "linux-arm64": "ubuntu-24.04-arm",
+        "linux-x64": "ubuntu-22.04",
+        "linux-arm64": "ubuntu-22.04-arm",
         "darwin-arm64": "macos-15",
         "darwin-x64": "macos-15-intel",
         "windows-x64": "windows-2025"
@@ -55,6 +57,12 @@ jobs:
           bun install --frozen-lockfile --ignore-scripts
           bun run build
           cargo build --release --locked --manifest-path native/Cargo.toml
+      - name: Check the oldest supported glibc
+        if: startsWith(matrix.platform, 'linux-')
+        run: |
+          newest=$(objdump -T native/target/release/recs | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n 1)
+          echo "Newest required symbol version: $newest"
+          [ "$(printf '%s\n' GLIBC_2.35 "$newest" | sort -V | tail -n 1)" = GLIBC_2.35 ]
       - name: Unit tests
         run: |
           cargo test --release --locked --manifest-path native/Cargo.toml
