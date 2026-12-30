@@ -121,7 +121,8 @@ fn infer(rows: &[Row]) -> Result<SchemaRef> {
                 Value::Bool(_) => Boolean,
                 Value::String(_) => Utf8,
                 Value::Number(n) if n.is_i64() => Int64,
-                Value::Number(n) if n.is_f64() => Float64,
+                // A wide integer is a double. `1e400` has no value.
+                Value::Number(n) if n.as_f64().is_some() => Float64,
                 _ => return Err(format!("row {}: unsupported value in {name}", i + 1).into()),
             };
             if let Some((_, prev)) = fields.iter_mut().find(|(n, _)| n == name) {
@@ -202,7 +203,7 @@ impl<R: BufRead> Input<R> {
                 if !v.is_null()
                     && !match field.data_type() {
                         DataType::Int64 => v.is_i64(),
-                        DataType::Float64 => v.is_number(),
+                        DataType::Float64 => v.as_f64().is_some(),
                         DataType::Boolean => v.is_boolean(),
                         DataType::Utf8 => v.is_string(),
                         _ => false,

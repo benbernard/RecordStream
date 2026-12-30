@@ -1289,7 +1289,8 @@ class Explorer(unittest.TestCase):
 
     def test_picked_operation_survives_preview(self):
         self.csv()
-        self.keys("a", "Down", "Down")
+        # The list starts fromapache, fromarchive, fromatomfeed, fromcsv.
+        self.keys("a", "Down", "Down", "Down")
         self.see("chosen", "› in  fromcsv", "Input sample.*3 rows")
         self.keys("Tab", "Enter")
         self.see("zoom", "Record #1")

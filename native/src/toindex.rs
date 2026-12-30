@@ -29,12 +29,26 @@ fn integral(token: &str) -> bool {
     exp.parse::<i64>().is_ok_and(|e| e >= scale - zeros as i64)
 }
 
+/// The parser keeps every numeral as written. One that overflows a double,
+/// such as `1e400`, has no value in any engine and is invalid input.
+fn in_range(value: &Value) -> bool {
+    match value {
+        Value::Number(n) => n.as_f64().is_some(),
+        Value::Array(items) => items.iter().all(in_range),
+        Value::Object(fields) => fields.values().all(in_range),
+        _ => true,
+    }
+}
+
 fn identity(line: &str, spec: &str) -> io::Result<(&'static str, String)> {
     // Validate UTF-8 escapes and nesting first. All three decoders use
     // the final occurrence of a repeated JSON field.
     let row: Value = serde_json::from_str(line).map_err(io::Error::other)?;
     if !row.is_object() {
         return Err(invalid("expected an object"));
+    }
+    if !in_range(&row) {
+        return Err(invalid("number out of range"));
     }
     let mut value = &row;
     let mut raw = line;

@@ -91,8 +91,36 @@ impl Query {
     }
 }
 fn parse_query(s: &str) -> Option<Document> {
-    let data: serde_json::Value = json5::from_str(s).ok()?;
-    mongodb::bson::to_document(&data).ok()
+    match query_value(json5::from_str(s).ok()?)? {
+        Bson::Document(query) => Some(query),
+        _ => None,
+    }
+}
+// A serializer would send each number as an internal one-field document.
+fn query_value(value: serde_json::Value) -> Option<Bson> {
+    use serde_json::Value;
+    Some(match value {
+        Value::Null => Bson::Null,
+        Value::Bool(b) => Bson::Boolean(b),
+        Value::Number(n) => match n.as_i64() {
+            Some(i) => Bson::Int64(i),
+            None => Bson::Double(n.as_f64()?),
+        },
+        Value::String(s) => Bson::String(s),
+        Value::Array(items) => Bson::Array(
+            items
+                .into_iter()
+                .map(query_value)
+                .collect::<Option<Vec<_>>>()?,
+        ),
+        Value::Object(fields) => {
+            let mut query = Document::new();
+            for (name, field) in fields {
+                query.insert(name, query_value(field)?);
+            }
+            Bson::Document(query)
+        }
+    })
 }
 fn write_rows(
     rows: impl IntoIterator<Item = mongodb::error::Result<Document>>,

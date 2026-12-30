@@ -34,6 +34,9 @@ def check(engine, root):
     run("toparquet", "--batch-rows=1", "--schema", "id:i64,ms:f64", path, data=data)
     file = pq.ParquetFile(path)
     assert file.num_row_groups == 3 and file.metadata.row_group(0).column(0).compression == "SNAPPY"
+    # A numeral beyond the double range has no Parquet value.
+    for schema in ([], ["--schema", "x:f64"]):
+        run("toparquet", *schema, root / "range.parquet", data=b'{"x":1e400}\n', fail=True)
     assert file.read().to_pylist() == [{"id": 7, "ms": 1.5}, {"id": 8, "ms": 12.5}, {"id": 9, "ms": None}]
     assert read(path, "--where", "ms > 10", "-k", "id") == [{"id": 8}]
     assert read(path, "--where", "ms != 1.5", "-k", "id") == [{"id": 8}]

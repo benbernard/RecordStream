@@ -112,8 +112,12 @@ commit: `recs-native-linux-x64.tar.gz`, `recs-native-linux-arm64.tar.gz`,
 `recs-native-darwin-arm64.tar.gz`, `recs-native-darwin-x64.tar.gz` and
 `recs-native-windows-x64.tar.gz`. Each holds the executable and its licenses.
 
-On Linux and macOS, `NATIVE=1` selects the native archive of the latest
-release, or of `VERSION`. It needs `curl` or `wget` and `tar`.
+The archives arrive after all five builds finish, later than the
+TypeScript binaries of the same release. A failed build leaves that
+release without them until the job is rerun.
+
+On Linux and macOS, `NATIVE=1` selects the newest release that has the
+native archives, or `VERSION`. It needs `curl` or `wget` and `tar`.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/benbernard/RecordStream/master/install.sh | NATIVE=1 bash

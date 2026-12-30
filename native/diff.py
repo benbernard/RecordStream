@@ -500,10 +500,10 @@ def mongo_case():
     server.autoresponds(respond)
     try:
         case = Case("MongoDB cursor", ["frommongo","--host",server.uri+"/?serverSelectionTimeoutMS=5000",
-                                       "--name","test","--collection","zip","--query","{x:'abc',}"])
+                                       "--name","test","--collection","zip","--query","{x:'abc',n:2,}"])
         case.group = "drivers"
         result = check(case)
-        assert queries == [("zip", {"x":"abc"})] * 2 and case.backend == "rust", (queries, case.backend)
+        assert queries == [("zip", {"x":"abc","n":2})] * 2 and case.backend == "rust", (queries, case.backend)
         return result
     finally:
         server.stop()

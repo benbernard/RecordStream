@@ -501,6 +501,14 @@ pub fn export(s: &V, mode: &str) -> io::Result<String> {
                         | "parsedate"
                         | "expandjson"
                         | "todb"
+                        | "tofiles"
+                        | "toindex"
+                        | "tojsonl"
+                        | "fromarchive"
+                        | "fromarrow"
+                        | "toarrow"
+                        | "fromparquet"
+                        | "toparquet"
                 ))
         {
             return Err(invalid(

@@ -33,6 +33,11 @@ def check(engine, root):
     stream = run("toarrow", "--stream", "--batch-rows", "2", data=data)
     assert [b.num_rows for b in ipc.open_stream(stream)] == [2, 1]
     assert ipc.open_stream(stream).read_all().to_pylist() == rows
+    # A numeral beyond the double range has no Arrow value. A wide integer is a double.
+    run("toarrow", "--stream", data=b'{"x":1e400}\n', fail=True)
+    run("toarrow", "--stream", "--schema", "x:f64", data=b'{"x":1e400}\n', fail=True)
+    wide = run("toarrow", "--stream", data=b'{"x":123456789012345678901234567890}\n')
+    assert ipc.open_stream(wide).read_all().to_pylist() == [{"x": 1.2345678901234568e29}]
     assert list(map(json.loads, run("fromarrow", "--stream", data=stream).splitlines())) == rows
     file = root / "snapshot.arrow"
     run("toarrow", file, data=data)

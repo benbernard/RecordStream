@@ -15,6 +15,7 @@ $ProgressPreference = 'SilentlyContinue'
 $repo = 'benbernard/RecordStream'
 $asset = 'recs-native-windows-x64.tar.gz'
 $dir = if ($env:INSTALL_DIR) { $env:INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\recs' }
+$dir = [IO.Path]::GetFullPath($dir)
 $current = Join-Path $dir 'recs.exe'
 $previous = Join-Path $dir 'recs.previous.exe'
 $marker = Join-Path $dir '.recs-native-current'
@@ -27,9 +28,15 @@ if ($env:RESTORE -eq '1') {
   return
 }
 
+# The native archives reach a release after its five builds finish, later
+# than the TypeScript binaries. Use the newest release that has them.
 $tag = $env:VERSION
 if (-not $tag) {
-  $tag = (Invoke-RestMethod "https://api.github.com/repos/$repo/releases/latest").tag_name
+  $tag = Invoke-RestMethod "https://api.github.com/repos/$repo/releases?per_page=20" |
+    ForEach-Object { $_ } |
+    Where-Object { $_.assets.name -contains 'recs-native-SHA256SUMS' } |
+    Select-Object -First 1 -ExpandProperty tag_name
+  if (-not $tag) { throw 'No recent release has native archives.' }
 }
 if ($tag -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw "Unexpected release tag '$tag'." }
 $base = "https://github.com/$repo/releases/download/$tag"

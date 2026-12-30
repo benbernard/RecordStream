@@ -150,11 +150,31 @@ stage_native() {
   trap 'rm -rf "$STAGE"' EXIT
 }
 
+# The native archives reach a release after its five builds finish, later
+# than the TypeScript binaries. Use the newest release that has them.
+native_release_tag() {
+  if [ -n "${VERSION:-}" ]; then
+    echo "$VERSION"
+    return
+  fi
+  local tag
+  for tag in $(fetch_json "https://api.github.com/repos/${REPO}/releases?per_page=20" 2>/dev/null \
+      | grep '"tag_name"' | sed 's/.*"tag_name"[[:space:]]*:[[:space:]]*"//' | sed 's/".*//'); do
+    [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
+    if fetch_json "https://github.com/${REPO}/releases/download/${tag}/recs-native-SHA256SUMS" >/dev/null 2>&1; then
+      echo "$tag"
+      return
+    fi
+  done
+  echo "Error: no recent release has native archives." >&2
+  exit 1
+}
+
 # Opt into the native archive that the Native recs workflow attaches to a
 # release. Needs only curl or wget and tar.
 install_native_release() {
   local tag asset base sums expected actual
-  tag=$(get_latest_version)
+  tag=$(native_release_tag)
   asset="recs-native-$PLATFORM.tar.gz"
   base="https://github.com/${REPO}/releases/download/${tag}"
   stage_native
@@ -255,6 +275,11 @@ main() {
     echo "Error: Downloaded binary failed to run. The release may not include a binary for ${PLATFORM}." >&2
     exit 1
   fi
+
+  # This install supersedes a native one and the command that it kept.
+  case "$(readlink "${TARGET_DIR}/${BINARY_NAME}" 2>/dev/null || true)" in
+    .recs-native-*/recs) rm -f "${TARGET_DIR}/${BINARY_NAME}.previous" ;;
+  esac
 
   # Install atomically via rename
   mv "$TMPFILE" "${TARGET_DIR}/${BINARY_NAME}"
