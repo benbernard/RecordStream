@@ -972,3 +972,32 @@ fn array(mut r: impl BufRead, out: &mut impl Write) -> io::Result<i32> {
     out.write_all(if first { b"[]\n" } else { b"]\n" })?;
     Ok(0)
 }
+
+#[test]
+fn independent_chunks_keep_their_output_and_error_together() {
+    let plan = Plan::parse(&["grep".into(), "10 / {{v}} > 1".into()], false).unwrap();
+    plan.bind(br#"{"v":2}"#);
+    assert!(plan.bound());
+    let first = br#"{"z":1,"v":2}
+{"z":2,"v":0}
+{"z":3,"v":4}
+"#;
+    let later = br#"{"z":4,"v":2}
+{"z":5,"v":3}
+{"z":6,"v":}"#;
+    let (a, b) = std::thread::scope(|scope| {
+        let worker = scope.spawn(|| plan.chunk(later));
+        (plan.chunk(first), worker.join().unwrap())
+    });
+    assert_eq!(a.bytes, b"{\"v\":2,\"z\":1}\n");
+    assert_eq!(
+        a.failure,
+        Some((
+            br#"{"z":2,"v":0}"#.as_slice(),
+            Some("Illegal division by zero")
+        ))
+    );
+    assert_eq!(b.bytes, b"{\"v\":2,\"z\":4}\n{\"v\":3,\"z\":5}\n");
+    assert_eq!(b.failure, Some((br#"{"z":6,"v":}"#.as_slice(), None)));
+    assert!(crate::json::take_operand_error().is_none());
+}
