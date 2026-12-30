@@ -121,8 +121,9 @@ impl Plan {
                         writeln!(out, "{}", v.text())?;
                     }
                 }
+                // Only Event::Flush ends a public write. A private frame
+                // can end immediately before the first row on stdin.
                 drop(source);
-                out.flush()?;
             }
             // The ordinary plan handles an unnegotiated stdin or the
             // JSON suffix after a record exceeds the frame size.
@@ -180,8 +181,8 @@ impl Plan {
                 }
             }
             // Release the socket before waiting for the writer's fallback.
+            // As in eval, the suffix can be part of the same public write.
             drop(source);
-            dest.flush()?;
         }
         let mut source = if let Some(path) = &self.file {
             File::open(path)?
@@ -197,6 +198,7 @@ impl Plan {
         let mut line = Vec::new();
         let mut cache = crate::flat::Cache::default();
         let mut retiring = false;
+        let mut seen = 0;
         loop {
             // Like before_line, flush before the next serial read. Even
             // a regular file can feed a consumer that stops after one row.
@@ -213,6 +215,7 @@ impl Plan {
                     writer.retire(dest.out)?;
                 }
                 let progress = Progress {
+                    seen,
                     emitted: dest.emitted,
                     positional: ranges.is_some(),
                     ..Progress::default()
@@ -225,6 +228,7 @@ impl Plan {
             if reader.read_until(10, &mut line)? == 0 {
                 break;
             }
+            seen += line.len() as u64;
             let bytes = line.strip_suffix(b"\n").unwrap_or(&line);
             let mut row = if let Action::Input {
                 csv,

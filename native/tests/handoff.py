@@ -432,12 +432,24 @@ def layout_turnover(env):
         assert (rc, out, errors) == base, (rc, base[0], errors, base[2])
 
 
-def turnover_writes():
+def single_write(first, last, data, threads, reason):
     # Linux packet mode preserves each short write. Require a single
     # packet so a premature flush cannot hide behind the scheduling
     # race between a consumer's next write and head closing its input.
     one = [sys.executable, "-c",
            "import os\nos.write(1, os.read(0, 4096))\nassert not os.read(0, 4096)"]
+    env = dict(ENV, RECS_THREADS=str(threads))
+    commands = [[RECS, *first], [RECS, *last], one]
+    base = run([[OLD, *first], [OLD, *last], one], data, dict(env, RECS_NO_HANDOFF="1"),
+               packets=True)
+    rc, out, logs = run(commands, data, env, ready=True, packets=True)
+    assert 0 < len(out) <= 4096
+    assert (rc, out) == base[:2] and rc == [0, 0, 0], (base[0], rc, logs)
+    assert b"stdout=json reason=" + reason in logs[0], logs
+    assert b"stdin=socket" in logs[1], logs
+
+
+def turnover_writes():
     rows = [b'{"k%d":"abcdefghijklmno","v":%d}\n' % (i, i) for i in range(600)]
     cases = [
         # Unsent records at the transition.
@@ -448,15 +460,27 @@ def turnover_writes():
         (2, ["grep", "{{v}} == 0"], b"".join(rows) * 105),
     ]
     for threads, first, data in cases:
-        env = dict(ENV, RECS_THREADS=str(threads))
         for last in (GREP, ["eval", "{{v}}"]):
-            commands = [[RECS, *first], [RECS, *last], one]
-            base = run(commands, data, dict(env, RECS_NO_HANDOFF="1"), packets=True)
-            rc, out, logs = run(commands, data, env, ready=True, packets=True)
-            assert 0 < len(out) <= 4096
-            assert (rc, out) == base[:2] and rc == [0, 0, 0], (base[0], rc, logs)
-            assert b"stdout=json reason=layout-turnover" in logs[0], logs
-            assert b"stdin=socket" in logs[1], logs
+            single_write(first, last, data, threads, b"layout-turnover")
+
+    # A prefix over 1 MiB counts toward starting the pool. The suffix
+    # alone is too short. This input fits below the positional threshold.
+    data = (b'{"v":0,"s":"' + b'x' * 200 + b'"}\n') * 6000 + b"".join(rows)
+    env = dict(ENV, RECS_THREADS="2", RECS_TRACE_JOBS="1")
+    rc, out, logs = compare([["grep", "{{v}} == 1"], GREP], data, 1, env)
+    assert rc == [0, 0] and out == rows[1]
+    assert b"reason=layout-turnover" in logs[0] and b"recs-jobs threads=2" in logs[0], logs
+
+
+def oversized_writes():
+    # A sequence of small integers exceeds the frame limit even when its
+    # public JSON representation fits in the pipe with all prior rows.
+    # Exercise an unsent row and an already acknowledged frame.
+    for prefix in (1, 265):
+        data = b'{"v":1}\n' * prefix + b'{"v":2,"x":[' + b'1,' * 8500 + b'0]}\n{"v":3}\n'
+        if len(data) <= pipe_capacity():
+            for last in (["grep", "{{v}} != 2"], ["eval", "{{v}}"]):
+                single_write(GREP, last, data, 1, b"record-limit")
 
 
 def main():
@@ -499,6 +523,7 @@ def main():
         sparse(Path(name))
     sparse_refills()
     turnover_writes()
+    oversized_writes()
     live()
     shared_input()
     short_head()

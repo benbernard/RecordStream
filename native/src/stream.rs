@@ -89,6 +89,9 @@ struct Piece {
 /// What the reader has done so far, whichever thread did the work.
 #[derive(Default)]
 struct Progress {
+    /// Include a prefix already read by the frame writer when deciding
+    /// whether the rest of a stream can pay for worker threads.
+    seen: u64,
     /// A file switching from frames would ordinarily use positional
     /// reads. Preserve its sparse output across serial input refills.
     positional: bool,
@@ -912,7 +915,6 @@ impl Plan {
         mut progress: Progress,
     ) -> io::Result<i32> {
         let mut pooled = self.pooled() && ready().is_some();
-        let mut seen = 0_u64;
         // A chain returns its final operation's status. An earlier grep
         // that drops every row leaves a final xform successful.
         let filter_status = matches!(self.actions.last(), Some(Action::Grep(..)));
@@ -926,10 +928,13 @@ impl Plan {
             if !progress.positional {
                 before_line(&reader, out)?;
             }
-            if pooled && self.bound() && (seen >= POOL_AFTER || crate::jobs::forced()) {
+            let ready_for_pool = pooled
+                && self.bound()
+                && (progress.positional || progress.seen >= POOL_AFTER || crate::jobs::forced());
+            if ready_for_pool {
                 pooled = crate::jobs::parallel();
             }
-            if pooled && self.bound() && (seen >= POOL_AFTER || crate::jobs::forced()) {
+            if ready_for_pool && pooled {
                 // Enough input to pay for threads. Workers take the rest.
                 let carry = reader.buffer().to_vec();
                 reader.consume(carry.len());
@@ -1006,7 +1011,7 @@ impl Plan {
                 spare = chunk.bytes;
             }
             reader.consume(consumed);
-            seen += consumed.max(block_len) as u64;
+            progress.seen += consumed.max(block_len) as u64;
         }
         Ok(i32::from(!progress.emitted && filter_status))
     }

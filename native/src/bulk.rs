@@ -412,8 +412,8 @@ impl Bulk {
                         }
                     }
                 }
+                // Only Event::Flush ends a write across a switch to stdin.
                 drop(reader);
-                out.flush()?;
             }
         }
         if let Some(path) = self.file.take() {

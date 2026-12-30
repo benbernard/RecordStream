@@ -252,9 +252,12 @@ impl Writer {
                 return self.finish_row(size, out);
             }
             self.bytes.truncate(start);
-            self.flush(out)?;
-            // An exceptional record is a one-way switch. Never send a
-            // length, sentinel or partial frame to the original pipe.
+            // Commit earlier rows but do not send a flush marker. A
+            // short JSON array of integers can exceed MAX_BYTES on the
+            // wire while still sharing one public write with its prefix.
+            self.transmit(out)?;
+            self.settle(out)?;
+            self.unflushed = 0;
             self.stream.take();
             trace("stdout=json reason=record-limit");
         }
@@ -341,9 +344,9 @@ impl Writer {
         Ok(())
     }
 
-    // An in-flight frame can already have output waiting at the reader.
-    // Closing now would split one public write in two and can give a
-    // short pipeline an extra SIGPIPE. Wait for the next normal flush.
+    // An in-flight frame still needs its acknowledgement or replay.
+    // Keep processing until a normal flush resolves the writer's state,
+    // including any peer waiting for a final write on the original pipe.
     pub fn can_retire(&self) -> bool {
         self.pending_count == 0 && self.exiting.is_none()
     }
