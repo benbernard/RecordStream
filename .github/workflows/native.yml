@@ -43,6 +43,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      # The TypeScript CLI starts a detached update check when none ran in
+      # the last day. Record one so that test invocations do not start any.
+      - name: Record a recent TypeScript update check
+        if: runner.os != 'Windows'
+        run: |
+          mkdir -p "$HOME/.config/recs"
+          echo "$(($(date +%s) * 1000))" > "$HOME/.config/recs/last-update-check"
       - name: Build both executables
         run: |
           bun install --frozen-lockfile --ignore-scripts
