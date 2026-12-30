@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 
+from json_stream import CHURN, samples
 from run import FIELDS, sample_rows
 
 
@@ -25,13 +26,16 @@ CASES = {
 
 
 def blocks(name, count):
-    rows = sample_rows("sample", name, "mixed")
+    if name in CHURN:
+        rows = [line for line, _ in samples(name)]
+    else:
+        rows = [(row + "\n").encode() for row in sample_rows("sample", name, "mixed")]
     whole, extra = divmod(count, len(rows))
-    block = ("\n".join(rows) + "\n").encode()
+    block = b"".join(rows)
     for _ in range(whole):
         yield block
     if extra:
-        yield ("\n".join(rows[:extra]) + "\n").encode()
+        yield b"".join(rows[:extra])
 
 
 def trial(binary, stages, pieces, socket, cpus):
@@ -96,11 +100,14 @@ def main():
     # final partial batch. Reproduce the actual bytes and report actual rows.
     cli.add_argument("--rows", type=int, default=123 * 4096)
     cli.add_argument("--cpus", default=",".join(map(str, sorted(os.sched_getaffinity(0))[:2])))
-    cli.add_argument("--cases", default=",".join(CASES))
+    cli.add_argument("--cases", default=",".join(CASES),
+                     help="comma-separated pipeline names or JSON stress inputs from json_stream.py")
     args = cli.parse_args()
     cpus = set(map(int, args.cpus.split(",")))
     if min(args.rows, args.runs) < 1 or not cpus <= os.sched_getaffinity(0):
         cli.error("invalid size or affinity")
+    if set(args.cases.split(",")) - CASES.keys() - set(CHURN):
+        cli.error("unknown pipeline name")
     modes = [("before", args.before), ("current", args.current)]
     if args.handoff:
         modes.append(("socket", args.handoff))
@@ -108,6 +115,7 @@ def main():
     writer.writerow(["case", "mode", "run", "rows", "bytes", "cpus", "load1", "cpu_s",
                      "wall_s", "stage_cpu_s", "sha256", "socket_edges", "socket_fallbacks"])
     for name in args.cases.split(","):
+        commands = CASES["mixed"] if name in CHURN else CASES[name]
         pieces = list(blocks(name, args.rows))  # references to a single block and optional tail
         size = sum(map(len, pieces))
         digest = None
@@ -115,7 +123,7 @@ def main():
         for rep in range(args.runs):
             for mode, binary in modes[::1 if rep % 2 == 0 else -1]:
                 load = os.getloadavg()[0]
-                result = trial(binary, CASES[name], pieces, mode == "socket", cpus)
+                result = trial(binary, commands, pieces, mode == "socket", cpus)
                 cpu, wall, stages, sha, edges, fallbacks = result
                 if digest is None:
                     digest = sha
@@ -126,7 +134,7 @@ def main():
                                  sha, edges, fallbacks])
                 sys.stdout.flush()
                 measurements[mode].append(cpu)
-                if mode == "socket" and (edges != (2 if name == "mixed" else 3) or fallbacks):
+                if mode == "socket" and (edges != (3 if name == "csv" else 2) or fallbacks):
                     print(f"{name} run {rep} negotiated {edges} socket edges, "
                           f"{fallbacks} switched back to JSON", file=sys.stderr)
         base = statistics.median(measurements["before"])

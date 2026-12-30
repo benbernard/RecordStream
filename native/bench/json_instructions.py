@@ -10,7 +10,7 @@ import subprocess as sp
 import sys
 import tempfile
 
-from json_stream import Corpus, SHAPES
+from json_stream import CHURN, Corpus, SHAPES
 
 
 def count(binary, corpus, cpu, path):
@@ -42,7 +42,7 @@ def main():
     cli.add_argument("--keep", type=Path, help="keep last profile for callgrind_annotate")
     args = cli.parse_args()
     shapes = args.shapes.split(",")
-    if min(args.bytes, args.runs) <= 0 or set(shapes) - set(SHAPES):
+    if min(args.bytes, args.runs) <= 0 or set(shapes) - set(SHAPES + CHURN):
         cli.error("invalid size or shape")
     os.environ.update(RECS_JSON_BACKEND="XS")
     writer = csv.writer(sys.stdout, lineterminator="\n")
