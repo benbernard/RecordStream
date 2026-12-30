@@ -676,6 +676,14 @@ impl Number {
             return Self::Int(0);
         }
         let s = s.trim_matches(|c: char| c.is_ascii_whitespace());
+        // A complete decimal with a point always takes the decimal
+        // branch below. Skip the integer and numeric-prefix scans here.
+        // Prefixes such as "3.14 seconds" still use the general grammar.
+        if s.as_bytes().contains(&b'.') {
+            if let Some(n) = Self::decimal(s) {
+                return n;
+            }
+        }
         if let Ok(n) = s.parse::<i128>() {
             if let Some(n) = Self::integer(n) {
                 return n;

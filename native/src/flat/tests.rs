@@ -22,6 +22,27 @@ fn layout_lookup_resolves_collisions_by_exact_name() {
 }
 
 #[test]
+fn comparisons_leave_quoted_numbers_unchanged() {
+    let expr = crate::expr::Expr::parse("{{v}} > 9", false).unwrap();
+    let mut cache = Cache::default();
+    for text in ["12", "12.5", "12.500", "22222222222222222"] {
+        let line = format!(r#"{{"v":"{text}"}}"#);
+        let mut owned = json::decode(line.as_bytes(), false).unwrap();
+        assert!(crate::expr::truth(&expr.run(&mut owned).unwrap()));
+        assert!(matches!(&owned["v"], value::Value::String(s) if s == text));
+        let compact = Flat::parse(line.as_bytes()).unwrap();
+        let result = compact.eval(&expr).unwrap();
+        assert!(crate::expr::truth(&result.value));
+        assert!(result.change(&expr).is_none());
+        let _ = cache.parse(line.as_bytes(), false);
+        let record = cache.parse(line.as_bytes(), false).unwrap();
+        let result = record.eval(&expr).unwrap();
+        assert!(crate::expr::truth(&result.value));
+        assert!(result.change(&expr).is_none());
+    }
+}
+
+#[test]
 fn independent_chunks_can_start_cold_on_different_threads() {
     fn send_sync<T: Send + Sync>() {}
     send_sync::<Cache>();
