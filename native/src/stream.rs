@@ -123,6 +123,12 @@ fn lines(data: &[u8]) -> u64 {
 /// faster than starting threads. See docs/native/multicore.md.
 const POOL_AFTER: u64 = 1024 * 1024;
 
+struct FileRanges {
+    base: u64,
+    end: u64,
+    stride: usize,
+}
+
 pub struct Plan {
     actions: Vec<Action>,
     pub(crate) file: Option<String>,
@@ -706,18 +712,10 @@ impl Plan {
         })
     }
 
-    // Each worker owns all records between two cuts of a regular file.
-    // A cut is the first LF at or after a nominal offset. Adjacent workers
-    // read the same overlap, so they agree on the cut without coordinating.
-    // The tail and anything after an overlong line go through the same
-    // pool in pieces the coordinator reads. Returns whether the BOM was
-    // checked and, if the command is over, its status.
-    fn parallel_file(
-        &self,
-        f: &mut File,
-        out: &mut impl Write,
-        progress: &mut Progress,
-    ) -> io::Result<(bool, Option<i32>)> {
+    // Both transports must agree on whether a regular file would use
+    // positional reads. Only that path can hold sparse output across
+    // input refills. Return whether we already checked for a BOM as well.
+    fn file_ranges(&self, f: &mut File) -> io::Result<(bool, Option<FileRanges>)> {
         use std::io::{Seek, SeekFrom};
         if !self.pooled() || !parallel::POSITIONAL {
             return Ok((false, None));
@@ -751,9 +749,31 @@ impl Plan {
             self.bind(&first);
         }
         f.seek(SeekFrom::Start(base))?;
-        if !self.bound() {
-            return Ok((true, None));
-        }
+        let ranges = self.bound().then_some(FileRanges {
+            base,
+            end: metadata.len(),
+            stride,
+        });
+        Ok((true, ranges))
+    }
+
+    // Each worker owns all records between two cuts of a regular file.
+    // A cut is the first LF at or after a nominal offset. Adjacent workers
+    // read the same overlap, so they agree on the cut without coordinating.
+    // The tail and anything after an overlong line go through the same
+    // pool in pieces the coordinator reads. Returns whether the BOM was
+    // checked and, if the command is over, its status.
+    fn parallel_file(
+        &self,
+        f: &mut File,
+        out: &mut impl Write,
+        progress: &mut Progress,
+    ) -> io::Result<(bool, Option<i32>)> {
+        use std::io::{Seek, SeekFrom};
+        let (checked, ranges) = self.file_ranges(f)?;
+        let Some(FileRanges { base, end, stride }) = ranges else {
+            return Ok((checked, None));
+        };
         let file: &File = f;
         let out = std::cell::RefCell::new(out);
         let progress = std::cell::RefCell::new(progress);
@@ -767,7 +787,7 @@ impl Plan {
             crate::flat::Cache::default,
             |cache, data, piece| self.work(cache, data, piece),
             |engine| {
-                let ended = engine.ranges(base, metadata.len(), sink)?;
+                let ended = engine.ranges(base, end, sink)?;
                 if ended.status.is_some() || ended.handback {
                     return Ok(ended);
                 }

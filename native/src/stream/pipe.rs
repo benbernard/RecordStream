@@ -183,16 +183,15 @@ impl Plan {
             drop(source);
             dest.flush()?;
         }
-        let source = if let Some(path) = &self.file {
+        let mut source = if let Some(path) = &self.file {
             File::open(path)?
         } else {
             File::from(io::stdin().as_fd().try_clone_to_owned()?)
         };
-        let meta = source.metadata()?;
-        let regular = meta.is_file() && meta.len() > 0;
+        let (checked_bom, ranges) = self.file_ranges(&mut source)?;
         let ready = crate::parallel::readiness(&source);
         let mut reader = super::buffered(source);
-        if reader.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
+        if !checked_bom && reader.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
             reader.consume(3);
         }
         let mut line = Vec::new();
@@ -215,7 +214,9 @@ impl Plan {
                     .map(Some);
             }
             line.clear();
-            if !regular && !reader.buffer().contains(&b'\n') {
+            // Like before_line, flush before the next serial read. Even
+            // a regular file can feed a consumer that stops after one row.
+            if ranges.is_none() && !reader.buffer().contains(&b'\n') {
                 dest.flush()?;
             }
             if reader.read_until(10, &mut line)? == 0 {

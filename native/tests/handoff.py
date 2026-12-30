@@ -235,19 +235,56 @@ def full_pipe_error():
 
 
 def sparse(tmp):
-    # Larger than a transport buffer, but only twenty matching records.
-    # A premature flush would let head terminate before the last write.
-    sample = b"".join(b'{"k":"xxxxxxxxxx","v":%d}\n' % i for i in range(40000))
+    # Twenty matches in one serial input buffer or across multiple
+    # positional reads. Both readers send all matches in one public write.
     path = tmp / "sparse.json"
-    path.write_bytes(sample)
-    for args, data in (([], sample), ([str(path)], b"")):
-        first = ["grep", "{{v}} % 2000 == 0", *args]
-        commands = [[RECS, *first], [RECS, "xform", "{{w}} = 1"], ["head", "-n", "1"]]
-        base = run(commands, data, OFF)
-        rc, out, logs = run(commands, data, ready=True)
-        assert (rc, out) == base[:2] and rc == [0, 0, 0], (base[0], rc, logs)
-        assert b"stdout=socket" in logs[0] and b"stdin=socket" in logs[1]
-        compare([first, ["xform", "{{w}} = 1/{{v}}"]], data, 1)
+    for threads, count in ((1, 4000), (2, 80000)):
+        env = dict(ENV, RECS_THREADS=str(threads))
+        sample = b"".join(b'{"k":"xxxxxxxxxx","v":%d}\n' % i for i in range(count))
+        path.write_bytes(sample)
+        for args, data in (([], sample), ([str(path)], b"")):
+            first = ["grep", "{{v}} % " + str(count // 20) + " == 0", *args]
+            commands = [[RECS, *first], [RECS, "xform", "{{w}} = 1"], ["head", "-n", "1"]]
+            base = run(commands, data, dict(env, RECS_NO_HANDOFF="1"))
+            rc, out, logs = run(commands, data, env, ready=True)
+            assert (rc, out) == base[:2] and rc == [0, 0, 0], (base[0], rc, logs)
+            assert b"stdout=socket" in logs[0] and b"stdin=socket" in logs[1]
+            compare([first, ["xform", "{{w}} = 1/{{v}}"]], data, 1, env)
+
+
+def sparse_refills():
+    # On a longer serial input the first matches must reach the consumer
+    # before EOF. Expand each one beyond the output pipe capacity. The
+    # blocked consumer then cannot acknowledge another frame until we
+    # drain it, so the file position is observable without racing head.
+    env = dict(ENV, RECS_THREADS="1")
+    sample = b"".join(b'{"k":"xxxxxxxxxx","v":%d}\n' % i for i in range(40000))
+    pad = "x" * os.sysconf("SC_PAGE_SIZE")
+    with tempfile.TemporaryFile() as src:
+        src.write(sample)
+        src.seek(0)
+        rd, wr = os.pipe()
+        consumer = sp.Popen([RECS, "xform", '{{w}} = "' + pad + '"'], stdin=rd,
+                            stdout=sp.PIPE, pipesize=4096, stderr=sp.PIPE, env=env)
+        listening(rd, env)
+        os.close(rd)
+        producer = sp.Popen([RECS, "grep", "{{v}} % 2000 == 0"], stdin=src,
+                            stdout=wr, stderr=sp.PIPE, env=env)
+        os.close(wr)
+        try:
+            assert select.select([consumer.stdout], [], [], 5)[0]
+            assert src.tell() < len(sample), "sparse matches held until EOF"
+            out, clog = consumer.communicate(timeout=10)
+            _, plog = producer.communicate(timeout=10)
+            assert producer.returncode == consumer.returncode == 0, (plog, clog)
+            assert b"stdout=socket" in plog and b"stdin=socket" in clog
+            expected = b'{"k":"xxxxxxxxxx","v":%d,"w":"' + pad.encode() + b'"}\n'
+            assert out == b"".join(expected % i for i in range(0, 40000, 2000))
+        finally:
+            for proc in (producer, consumer):
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
 
 
 def short_integers():
@@ -431,6 +468,7 @@ def main():
     with tempfile.TemporaryDirectory() as name:
         adversaries(Path(name))
         sparse(Path(name))
+    sparse_refills()
     live()
     shared_input()
     short_head()
