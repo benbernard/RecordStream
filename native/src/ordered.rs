@@ -347,7 +347,9 @@ fn top(args: &[String]) -> Option<Operation> {
             fields = if spec.is_empty() {
                 vec![]
             } else {
-                let selected = match crate::groups::select(&spec, &mut row) {
+                let selected = match crate::groups::written_out(|| {
+                    crate::groups::select(&spec, &mut row)
+                }) {
                     Ok(keys) => keys,
                     Err(e) => {
                         eprintln!("{e}");

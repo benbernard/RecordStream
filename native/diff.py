@@ -641,13 +641,21 @@ def check(case):
         perl, ts, native = map(projection, (perl, ts, native))
     expected = perl if case.reference == "perl" else ts
     reason = ""
-    from tests.arithmetic import generated, arithmetic_sources, REASON
+    from tests.arithmetic import generated, arithmetic_sources, compared_strings, REASON
     from tests.moments import generated_statistic
     from tests.corrections import CORRECTIONS
     if correction := CORRECTIONS.get(case.name):
-        # Native is right and Perl is not. Compare with the stated result.
-        expected = correction.get("expected") or invoke(
-            PERL, dataclasses.replace(case, args=correction["perl_args"]))
+        # Native is right and Perl is not. Compare with the stated result,
+        # or with Perl's result for an equivalent command line or input.
+        expected = correction.get("expected")
+        if expected is None:
+            expected = invoke(PERL, dataclasses.replace(
+                case, args=correction.get("perl_args", case.args),
+                data=correction.get("perl_data", case.data)))
+            if "lines" in correction:
+                lines = expected[0].splitlines(keepends=True)
+                assert sorted(correction["lines"]) == list(range(len(lines))), case.name
+                expected = (b"".join(lines[i] for i in correction["lines"]), *expected[1:])
         reason = correction["reason"]
     elif case.reference == "numeric-records":
         expected = perl
@@ -719,7 +727,7 @@ def check(case):
             expected = invoke(PERL, Case("", [str(Path("native/help.pl").resolve()), cmd, flag]))
             reason = ("Perl static Linux and OS X process fields instead of host-specific fields"
                       if cmd == "fromps" else "Perl help without optional drivers")
-    restored = arithmetic_sources(case, expected[0])
+    restored = compared_strings(case, arithmetic_sources(case, expected[0]), native[0])
     if restored != expected[0]:
         expected = (restored, *expected[1:])
         reason = (reason + ". " if reason else "") + "Preserve quoted arithmetic operands"
@@ -780,7 +788,8 @@ def check(case):
     if not passed:
         first = next((i for i, (a, b) in enumerate(zip(expected[0], native[0])) if a != b),
                      min(len(expected[0]), len(native[0])))
-        sample = slice(max(first - 35, 0), first + 95)
+        # RECS_DIFF_FULL=1 prints both outputs whole.
+        sample = slice(None) if os.getenv("RECS_DIFF_FULL") else slice(max(first - 35, 0), first + 95)
         print("FAIL", case.name, "byte", first, "expected", str(expected[0][sample]), expected[1:],
               "got", str(native[0][sample]), native[1:], flush=True)
     differences = [k for k, a, b in zip(["stdout", "stderr", "exit"], perl, ts) if a != b]
@@ -801,6 +810,8 @@ def main():
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--seed", type=int, default=786129)
     parser.add_argument("--report")
+    parser.add_argument("--only", action="append", default=[],
+                        help="run only the cases whose name contains this text")
     opts = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
         tmp = Path(directory)
@@ -887,9 +898,11 @@ def main():
                 if case.artifact in owners:
                     raise ValueError(f"Shared artifact for {owners[case.artifact]} and {case.name}")
                 owners[case.artifact] = case.name
+        if opts.only:
+            cases = [case for case in cases if any(text in case.name for text in opts.only)]
         with ThreadPoolExecutor(opts.jobs) as pool:
             results = list(pool.map(check, cases))
-        if opts.group == "drivers":
+        if opts.group == "drivers" and not opts.only:
             results.append(mongo_case())
         if opts.report:
             Path(opts.report).write_text(json.dumps(results, indent=2)+"\n")

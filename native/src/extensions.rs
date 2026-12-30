@@ -283,6 +283,22 @@ fn parse_date(s: &str) -> Option<DateTime<Utc>> {
     // The other forms JavaScript's Date accepts. A year or a year and a
     // month are UTC like a full ISO date, and a named zone is honored.
     let s = s.trim();
+    // 12/25/24 is 2024 and 12/25/99 is 1999, as in JavaScript.
+    let (date, rest) = s.split_once(' ').unwrap_or((s, ""));
+    let expanded;
+    let s = match date.rsplit_once('/') {
+        Some((day, year))
+            if year.len() == 2
+                && year.bytes().all(|b| b.is_ascii_digit())
+                && day.split('/').count() == 2
+                && day.split('/').all(|n| n.len() <= 2) =>
+        {
+            let century = if year < "50" { "20" } else { "19" };
+            expanded = format!("{day}/{century}{year}{}{rest}", if rest.is_empty() { "" } else { " " });
+            expanded.as_str()
+        }
+        _ => s,
+    };
     if s.len() == 4 && s.bytes().all(|b| b.is_ascii_digit()) {
         return Some(NaiveDate::from_ymd_opt(s.parse().ok()?, 1, 1)?.and_hms_opt(0, 0, 0)?.and_utc());
     }

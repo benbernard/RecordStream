@@ -136,7 +136,13 @@ impl Options {
         let mut failure = None;
         let options = Self::parse_args(args, |path| {
             std::fs::read_to_string(path)
-                .map_err(|e| failure = Some(e))
+                .map_err(|e| {
+                    // Name the file. The usage text alone reads as a typo.
+                    if e.kind() != io::ErrorKind::InvalidData {
+                        eprintln!("Cannot read the snippet file {path}: {e}");
+                    }
+                    failure = Some(e)
+                })
                 .ok()
         });
         match failure {
@@ -2168,7 +2174,9 @@ impl Runner {
             match o.mode.as_str() {
                 "grep" => {
                     self.rejected = None;
-                    let selected = if o.language == Language::Perl {
+                    // A JavaScript filter passes on the record it
+                    // evaluated, with any change the snippet made to it.
+                    let selected = if matches!(o.language, Language::Perl | Language::Javascript) {
                         &mutated
                     } else {
                         row
@@ -2339,8 +2347,26 @@ impl Runner {
                 }
                 _ => {
                     if !result.get("suppress").is_some_and(truth) {
-                        for r in objects(value) {
-                            emit(out, &r, filename, &o.filename)?
+                        // A JavaScript xform that returns a number, string
+                        // or boolean still passes its record on. Only null
+                        // and undefined drop it, as in TypeScript.
+                        let scalar = o.mode == "xform"
+                            && o.language == Language::Javascript
+                            && matches!(
+                                value.as_ref().map(Value::inner),
+                                Some(
+                                    Value::Bool(_)
+                                        | Value::Number(_)
+                                        | Value::Literal(_)
+                                        | Value::String(_)
+                                )
+                            );
+                        if scalar {
+                            emit(out, &mutated, filename, &o.filename)?
+                        } else {
+                            for r in objects(value) {
+                                emit(out, &r, filename, &o.filename)?
+                            }
                         }
                     }
                 }

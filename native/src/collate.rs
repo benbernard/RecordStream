@@ -2590,11 +2590,13 @@ impl Aggregate {
                     Level::Keys(spec) => {
                         // Binding a nested group reads its prefixes by
                         // reference even if the field is then dropped.
-                        let mut fields = if retain && spec.contains('/') {
-                            crate::groups::select(&spec, record.to_mut())?
-                        } else {
-                            crate::groups::available(&spec, &record)?
-                        };
+                        let mut fields = crate::groups::written_out(|| {
+                            if retain && spec.contains('/') {
+                                crate::groups::select(&spec, record.to_mut())
+                            } else {
+                                crate::groups::available(&spec, &record)
+                            }
+                        })?;
                         crate::groups::annotation_keys(&record, &mut fields, source);
                         for name in fields.into_iter().rev() {
                             if name.is_empty()

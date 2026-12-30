@@ -165,22 +165,43 @@ pub fn run(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<Option
         if a.starts_with('-') {
             return Ok(None);
         }
-        let Ok(mut f) = File::open(a) else {
-            return Ok(None);
+        // Say what is wrong with the file. The usage text alone left a
+        // missing file and an unsupported capture looking like a typo.
+        let mut f = match File::open(a) {
+            Ok(f) => f,
+            Err(e) => {
+                eprintln!("fromtcpdump: cannot open {a}: {e}");
+                return Ok(Some(1));
+            }
         };
         let mut head = [0; 24];
         if f.read_exact(&mut head).is_err() {
-            return Ok(None);
+            eprintln!("fromtcpdump: {a} is not a pcap capture: it is shorter than a header");
+            return Ok(Some(1));
         }
         let (order, nanos): (fn([u8; 4]) -> u32, bool) = match &head[..4] {
             [0xd4, 0xc3, 0xb2, 0xa1] => (u32::from_le_bytes, false),
             [0xa1, 0xb2, 0xc3, 0xd4] => (u32::from_be_bytes, false),
             [0x4d, 0x3c, 0xb2, 0xa1] => (u32::from_le_bytes, true),
             [0xa1, 0xb2, 0x3c, 0x4d] => (u32::from_be_bytes, true),
-            _ => return Ok(None),
+            [0x0a, 0x0d, 0x0d, 0x0a] => {
+                eprintln!(
+                    "fromtcpdump: {a} is a pcapng capture, which is not supported. \
+                     Convert it with: tcpdump -r {a} -w capture.pcap"
+                );
+                return Ok(Some(1));
+            }
+            _ => {
+                eprintln!("fromtcpdump: {a} is not a pcap capture");
+                return Ok(Some(1));
+            }
         };
-        if order(head[20..24].try_into().unwrap()) != 1 {
-            return Ok(None);
+        let link = order(head[20..24].try_into().unwrap());
+        if link != 1 {
+            eprintln!(
+                "fromtcpdump: {a} has link type {link}. Only Ethernet captures (link type 1) are supported"
+            );
+            return Ok(Some(1));
         }
         files.push((a, f, order, nanos));
     }

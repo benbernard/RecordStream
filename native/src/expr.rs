@@ -1203,7 +1203,15 @@ pub fn fuzzy_name(row: &Row, k: &str) -> String {
         }
         let mut chosen = part;
         if let Some(map) = object {
-            if !map.get(part).is_some_and(|v| !v.is_null()) {
+            // In TypeScript a field of exactly this name is the match
+            // even when its value is null. Perl tests defined, so
+            // {{n}} = 1 on {"n":null,"name":"x"} writes name.
+            let exact = if crate::value::TYPESCRIPT.get().copied().unwrap_or_default() {
+                map.contains_key(part)
+            } else {
+                map.get(part).is_some_and(|v| !v.is_null())
+            };
+            if !exact {
                 let lower = part.to_lowercase();
                 let matching = map
                     .keys()

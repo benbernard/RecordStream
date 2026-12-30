@@ -554,6 +554,85 @@ def javascript():
            '{"k":1}\n', "51\n")
 
 
+def later(tmp):
+    """Reading inputs and naming what is wrong with them."""
+    # A tar member may be named PKG/...: only a full ZIP signature is a ZIP.
+    (tmp / "PKG").mkdir()
+    (tmp / "PKG/data.jsonl").write_text('{"a":1}\n')
+    with tarfile.open(tmp / "pk.tar", "w", format=tarfile.USTAR_FORMAT) as archive:
+        archive.add(tmp / "PKG/data.jsonl", "PKG/data.jsonl")
+    expect("fromarchive reads a tar whose first member starts with PK",
+           ["fromarchive", "--name-key", "f", "pk.tar"], "", '{"a":1,"f":"PKG/data.jsonl"}\n',
+           cwd=tmp)
+    expect("fromre takes a pattern with a leading dash", ["fromre", r"-(\d)"], "a -5\n",
+           '{"0":"5"}\n')
+    expect("fromre still takes its options", ["fromre", "-k", "n", r"-(\d)"], "a -5\n",
+           '{"n":"5"}\n')
+    if sys.platform.startswith("linux"):
+        out, err, code = run(["fromps", "--keys", "pid"])
+        check("fromps takes the documented --keys", code == 0 and out
+              and all(list(row) == ["pid"] for row in rows(out)), (out[:200], err, code))
+    (tmp / "x.pcapng").write_bytes(bytes.fromhex("0a0d0d0a1c0000004d3c2b1a01000000") + b"\xff" * 8
+                                   + bytes.fromhex("1c000000"))
+    (tmp / "raw.pcap").write_bytes(struct.pack("<IHHiIII", 0xa1b2c3d4, 2, 4, 0, 0, 262144, 113))
+    (tmp / "short.pcap").write_bytes(b"\xd4\xc3")
+    (tmp / "text.pcap").write_bytes(b"this is not a capture file at all\n")
+    for name, message in (("absent.pcap", "cannot open absent.pcap"),
+                          ("x.pcapng", "x.pcapng is a pcapng capture"),
+                          ("raw.pcap", "raw.pcap has link type 113"),
+                          ("short.pcap", "short.pcap is not a pcap capture"),
+                          ("text.pcap", "text.pcap is not a pcap capture")):
+        expect(f"fromtcpdump says what is wrong with {name}", ["fromtcpdump", name], "", "",
+               status=1, stderr=message, cwd=tmp)
+    for command in ("xform", "grep", "annotate", "generate"):
+        expect(f"{command} names a snippet file it cannot read", [command, "-E", "nope.pl"],
+               '{"a":1}\n', status=1, stderr="Cannot read the snippet file nope.pl", cwd=tmp)
+    env = dict(os.environ, TZ="America/New_York")
+    for text, want in (("12/25/24", "2024-12-25T05:00:00.000Z"),
+                       ("1/2/99 10:00", "1999-01-02T15:00:00.000Z"),
+                       ("12/25/49", "2049-12-25T05:00:00.000Z"),
+                       ("12/25/50", "1950-12-25T05:00:00.000Z")):
+        out, err, code = run(["parsedate", "-k", "d"], json.dumps({"d": text}) + "\n", env=env)
+        got = rows(out)[0].get("parsed_d") if out else None
+        check(f"parsedate two-digit year {text}", got == want and code == 0, (out, err, code))
+    # A nested group key belongs to every record, whatever the first holds.
+    nested = '{"id":1}\n{"a":{"b":"x"},"id":2}\n{"a":{"b":"y"},"id":3}\n{"a":{"b":"x"},"id":4}\n'
+    out, err, code = run(["collate", "-k", "a/b", "-a", "count"], nested)
+    counts = sorted((row.get("a", {}).get("b"), row["count"]) for row in rows(out))
+    check("collate groups by a nested key the first record lacks",
+          code == 0 and counts == [("", 1), ("x", 2), ("y", 1)], (out, err, code))
+
+
+def update_notice(tmp):
+    # A notice left by an older installation names a version this one has.
+    (tmp / "recs").mkdir()
+    env = {k: v for k, v in os.environ.items() if k != "RECS_RUNTIME"}
+    env["XDG_CONFIG_HOME"] = str(tmp)
+    for version, said in (("0.0.1", False), ("999.0.0", True)):
+        (tmp / "recs/update-available").write_text(json.dumps({"version": version}))
+        out, err, code = run(["--ts", "grep", "true"], '{"a":1}\n', env=env)
+        check(f"update notice for v{version}", out == '{"a":1}\n' and code == 0
+              and (f"v{version} available" in err) == said, (out, err, code))
+
+
+def javascript_records():
+    import shutil
+    if not (shutil.which("node") or shutil.which("bun")):
+        return
+    # Results stated here are those of the TypeScript recs.
+    expect("JS grep passes on the record its snippet changed", ["--ts", "grep", "{{zz}} = 5; true"],
+           '{"a":1}\n', '{"a":1,"zz":5}\n')
+    pair = '{"a":1}\n{"a":2}\n'
+    for value in ("true", '"s"', "0"):
+        expect(f"JS xform keeps the record after return {value}",
+               ["--ts", "xform", "if ({{a}} == 1) return " + value + "; {{b}} = 2"], pair,
+               '{"a":1}\n{"a":2,"b":2}\n')
+    expect("JS xform still drops the record after return null",
+           ["--ts", "xform", "if ({{a}} == 1) return null; {{b}} = 2"], pair, '{"a":2,"b":2}\n')
+    expect("JS key finds a field whose value is null", ["--ts", "xform", "{{n}}=1"],
+           '{"n":null,"name":"John"}\n', '{"n":1,"name":"John"}\n')
+
+
 def installer(tmp):
     """A stub curl serves a local archive to the real install.sh."""
     if sys.platform == "win32":
@@ -602,30 +681,23 @@ def installer(tmp):
 def main():
     with tempfile.TemporaryDirectory() as name:
         tmp = Path(name)
-        csv()
-        (tmp / "files").mkdir()
-        unreadable(tmp / "files")
-        chain()
-        multiplex()
-        normalizetime()
-        quoted_numbers()
-        toptable()
-        partial_input()
-        (tmp / "xml").mkdir()
-        xml(tmp / "xml")
-        (tmp / "pcap").mkdir()
-        pcap(tmp / "pcap")
-        options()
-        (tmp / "assert").mkdir()
-        assertions(tmp / "assert")
-        (tmp / "chain").mkdir()
-        chain_stages(tmp / "chain")
-        (tmp / "numbers").mkdir()
-        numbers(tmp / "numbers")
-        dates()
-        javascript()
-        (tmp / "install").mkdir()
-        installer(tmp / "install")
+        for section, directory in (
+            (csv, None), (unreadable, "files"), (chain, None), (multiplex, None),
+            (normalizetime, None), (quoted_numbers, None), (toptable, None),
+            (partial_input, None), (xml, "xml"), (pcap, "pcap"), (options, None),
+            (assertions, "assert"), (chain_stages, "chain"), (numbers, "numbers"),
+            (dates, None), (javascript, None), (later, "later"),
+            (javascript_records, None), (update_notice, "notice"), (installer, "install"),
+        ):
+            args = []
+            if directory:
+                (tmp / directory).mkdir()
+                args.append(tmp / directory)
+            try:
+                section(*args)
+            except Exception as error:
+                # Output that is not even records is a failure, not a crash.
+                check(f"{section.__name__} ran to its end", False, repr(error))
     print(f"{COUNT - len(FAILED)}/{COUNT} hunt regressions passed")
     return int(bool(FAILED))
 
