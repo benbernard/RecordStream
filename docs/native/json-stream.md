@@ -14,18 +14,27 @@ python3 native/bench/json_stream.py --cpu 3 --runs 3 --output baseline.csv
 python3 native/bench/json_stream.py --cpu 3 --runs 3 --copies 10 --shapes mixed --cases stream,grep --output ten.csv
 ```
 
-The [driver](../../native/bench/json_stream.py) reuses command lines from
-[run.py](../../native/bench/run.py). A temporary file holds one dataset
-at a time. Allow space for the 1 GB input and external sort runs.
-Use `--shapes flat,mixed,unique` to isolate layout reuse, or
-`--cases stream,grep,xform,eval,collate,sort,tocsv` to repeat just the
-native cases. Override `--recs` and `--parser` to test saved binaries.
-The digest covers one file. Sizes, row counts and sums include all copies.
+The [driver](../../native/bench/json_stream.py) reuses the command
+lines from [run.py](../../native/bench/run.py). A producer feeds each
+consumer through a pipe. It never writes the corpus to disk. Only the
+consumer is pinned and charged. Use `--shapes flat,mixed,unique` to isolate
+layout reuse, or `--cases stream,grep,xform,eval,collate,sort,tocsv` to
+repeat just the native cases. Override `--recs` and `--parser` for saved
+executables. Add `--before DIR` for alternating trials with a second pair
+of executables named `DIR/recs` and `DIR/parse`. The digest covers one
+copy. Sizes, row counts and sums include all copies.
+
+The default sort trial runs a series of separate sorts on the same input,
+splitting at a generator block boundary after 16 MB. It charges the sum
+of all starts, sorts and writes. This bounds temporary storage on shared
+machines. It does **not** measure a global merge. On machines with space
+for external runs use `--sort-batch 0` to measure a single sort of the
+whole stream. Other commands always use one process per trial.
 
 ## What the timing covers
 
-* Each reader loads the same bytes and splits at LF before starting
-  the clocks. It warms up on at most 128 lines. Each measured pass
+* Each reader takes the same bytes in batches of 32 MB rounded up
+  to the next record boundary and splits at LF before starting the clocks. It warms up on at most 128 lines. Each measured pass
   parses every object and looks up the top-level integer `value`.
   Both record count and integer sum must match the generator. There is
   no output conversion. Input GB include separators. The denominator
@@ -42,12 +51,10 @@ The digest covers one file. Sizes, row counts and sums include all copies.
 * Command timings include startup, framing, computation, serialization,
   spills and writes to the null device. Linux wait4 supplies user plus
   system CPU. Each command must succeed and report only the Rust engine.
-  Rayon uses one thread, pinned along with the main thread. The default
-  XS profile is explicit. For 10 GB, the in-memory reader traverses the
-  entire 1 GB file ten times per trial. One grep process consumes all ten
-  copies as a continuous pipe. Only grep's CPU is charged. The producer
-  and pipe can affect wall time.
-* Each file ends at the first full record at or above one billion bytes.
+  Rayon uses one thread, pinned along with the main thread. The XS
+  profile is explicit. For 10 GB one reader consumes all ten copies as a
+  continuous stream. Producer contention and pipe waits affect wall time.
+* Each copy ends at the first full record at or above one billion bytes.
   The flat case has four fields. Wide adds 128 keys. Deep nests 24
   object/array pairs. Strings contain literal multilingual text, emoji,
   quotes, backslashes and escaped controls. Numbers mix 120 integer,

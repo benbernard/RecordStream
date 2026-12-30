@@ -1,6 +1,11 @@
-//! Time just the per-record work. Input, framing and warmup are outside both clocks.
+//! Time just the per-record work. Framing, input and warmup are outside
+//! both clocks. Read bounded batches from the producer, never a GB file.
 use rustix::time::{clock_gettime, ClockId};
-use std::{hint::black_box, time::Instant};
+use std::{
+    hint::black_box,
+    io::{self, BufRead, Read},
+    time::Instant,
+};
 
 fn cpu() -> i64 {
     let t = clock_gettime(ClockId::ProcessCPUTime);
@@ -8,26 +13,37 @@ fn cpu() -> i64 {
 }
 
 pub fn run(mut parse: impl FnMut(&[u8]) -> u64) {
-    let mut args = std::env::args().skip(2);
-    let data = std::fs::read(args.next().unwrap()).unwrap();
-    let runs = args.next().unwrap().parse::<usize>().unwrap();
-    let copies = args.next().unwrap().parse::<usize>().unwrap();
-    let lines: Vec<_> = data.split(|&b| b == 10).filter(|s| !s.is_empty()).collect();
-    assert!(!lines.is_empty());
-    for line in lines.iter().take(128) {
-        black_box(parse(line));
-    }
-    for _ in 0..runs {
-        let start = Instant::now();
-        let before = cpu();
-        let mut sum = 0;
-        for _ in 0..copies {
-            for line in &lines {
-                sum += parse(line);
+    let mut input = io::stdin().lock();
+    let mut data = Vec::new();
+    let (mut nanos, mut wall, mut rows, mut sum) = (0, 0, 0, 0);
+    loop {
+        data.clear();
+        input
+            .by_ref()
+            .take(32_000_000)
+            .read_to_end(&mut data)
+            .unwrap();
+        if data.is_empty() {
+            break;
+        }
+        if data.last() != Some(&10) {
+            input.read_until(10, &mut data).unwrap();
+        }
+        let lines: Vec<_> = data.split(|&b| b == 10).filter(|s| !s.is_empty()).collect();
+        if rows == 0 {
+            for line in lines.iter().take(128) {
+                black_box(parse(line));
             }
         }
-        let nanos = cpu() - before;
-        let wall = start.elapsed().as_nanos();
-        println!("{nanos} {wall} {} {sum}", lines.len() * copies);
+        rows += lines.len();
+        let start = Instant::now();
+        let before = cpu();
+        for line in &lines {
+            sum += parse(line);
+        }
+        nanos += cpu() - before;
+        wall += start.elapsed().as_nanos();
     }
+    assert!(rows != 0);
+    println!("{nanos} {wall} {rows} {sum}");
 }

@@ -83,68 +83,93 @@ def samples(shape):
         yield encode(row), v
 
 
-def generate(path, shape, size):
-    lines, values = zip(*samples(shape))
-    block = b"".join(lines)
-    total = sum(values)
-    rows = checksum = 0
-    digest = hashlib.sha256()
-    with path.open("wb") as out:
-        while out.tell() < size:
-            if shape == "unique":
-                piece = b"".join(line.replace(b"XXXXXXXX", b"%08x" % (rows + i))
-                                 for i, line in enumerate(lines))
-            else:
-                piece = block
-            count = len(lines)
-            part = total
-            if out.tell() + len(piece) > size:
-                end = piece.index(b"\n", size - out.tell() - 1) + 1
-                piece = piece[:end]
-                count = piece.count(b"\n")
-                part = sum(values[:count])
-            out.write(piece)
-            digest.update(piece)
-            rows += count
-            checksum += part
-    return rows, checksum, digest.hexdigest()
+class Corpus:
+    """Generate one repeatable stream in small blocks. No fixture files."""
+
+    def __init__(self, shape, size):
+        lines, values = zip(*samples(shape))
+        self.block = b"".join(lines)
+        self.rows = len(lines)
+        self.total = sum(values)
+        self.full, extra = divmod(size, len(self.block))
+        end = self.block.index(b"\n", extra - 1) + 1 if extra else 0
+        self.tail = self.block[:end]
+        remainder = self.tail.count(b"\n")
+        self.count = self.full * self.rows + remainder
+        self.checksum = self.full * self.total + sum(values[:remainder])
+        self.size = self.full * len(self.block) + end
+        self.unique = shape == "unique"
+        if self.unique:
+            self.block = self.block.replace(b"XXXXXXXX", b"%08x")
+            self.tail = self.tail.replace(b"XXXXXXXX", b"%08x")
+            self.remaining = remainder
+
+    def blocks(self, copies):
+        for _ in range(copies):
+            for i in range(self.full):
+                if self.unique:
+                    yield self.block % tuple(range(i * self.rows, (i + 1) * self.rows))
+                else:
+                    yield self.block
+            if self.tail:
+                start = self.full * self.rows
+                yield (self.tail % tuple(range(start, start + self.remaining))
+                       if self.unique else self.tail)
+
+    def digest(self):
+        h = hashlib.sha256()
+        for block in self.blocks(1):
+            h.update(block)
+        return h.hexdigest()
 
 
-def parse(args, case, path, rows, checksum):
-    binary = (args.parser if case in NATIVE else ".cache/parser/simdjson" if case == "simdjson"
+def parse(args, case, corpus, parser):
+    binary = (parser if case in NATIVE else ".cache/parser/simdjson" if case == "simdjson"
               else "native/bench/parsers/target/release/reference")
-    lines = sp.check_output([binary, case, path, str(args.runs), str(args.copies)]).splitlines()
-    if len(lines) != args.runs:
-        raise ValueError((case, lines))
-    for line in lines:
-        ns, wall, count, total = map(int, line.split())
-        if (count, total) != (rows, checksum):
-            raise ValueError((case, count, total, rows, checksum))
-        yield ns / 1e9, wall / 1e9
+    with sp.Popen([binary, case], stdin=sp.PIPE, stdout=sp.PIPE,
+                  preexec_fn=lambda: os.sched_setaffinity(0, {args.cpu})) as proc:
+        for piece in corpus.blocks(args.copies):
+            proc.stdin.write(piece)
+        proc.stdin.close()
+        ns, wall, count, total = map(int, proc.stdout.read().split())
+        if (proc.wait() or count != corpus.count * args.copies
+                or total != corpus.checksum * args.copies):
+            raise ValueError((case, count, total, proc.returncode))
+    return ns / 1e9, wall / 1e9, 1
 
 
-def command(args, case, path):
+def command(args, case, corpus, recs):
     env = dict(os.environ, RECS_TRACE_BACKEND="1")
-    for _ in range(args.runs):
-        with path.open("rb") as data, tempfile.TemporaryFile() as err:
-            start = time.monotonic()
-            # The ten-copy case feeds one continuous stream without keeping
-            # 10 GB on disk. wait4 below counts only the command under test.
-            feeder = None
-            if args.copies > 1:
-                feeder = sp.Popen(["cat", *([str(path)] * args.copies)], stdout=sp.PIPE)
-            proc = sp.Popen([args.recs, *CASES[case]], stdin=feeder.stdout if feeder else data,
-                            stdout=sp.DEVNULL, stderr=err, env=env)
-            if feeder:
-                feeder.stdout.close()
+    limit = args.sort_batch if case == "sort" else 0
+    batches = 0
+    cpu = 0
+    start = time.monotonic()
+    blocks = iter(corpus.blocks(args.copies))
+    # Bound external sort scratch on machines with limited space. Each
+    # shard ends on a record boundary. Charge startup for every invocation.
+    first = next(blocks, None)
+    while first is not None:
+        with tempfile.TemporaryFile() as err, sp.Popen(
+            [recs, *CASES[case]], stdin=sp.PIPE, stdout=sp.DEVNULL, stderr=err, env=env,
+            preexec_fn=lambda: os.sched_setaffinity(0, {args.cpu})
+        ) as proc:
+            batches += 1
+            sent = 0
+            while first is not None:
+                proc.stdin.write(first)
+                sent += len(first)
+                first = next(blocks, None)
+                if limit and sent >= limit:
+                    break
+            proc.stdin.close()
             _, status, stats = os.wait4(proc.pid, 0)
             proc.returncode = os.waitstatus_to_exitcode(status)
-            wall = time.monotonic() - start
+            cpu += stats.ru_utime + stats.ru_stime
             err.seek(0)
             trace = err.read(4096)
-            if (feeder and feeder.wait()) or proc.returncode or trace != b"recs-backend=rust\n":
+            if proc.returncode or trace != b"recs-backend=rust\n":
                 raise RuntimeError((case, proc.returncode, trace))
-            yield stats.ru_utime + stats.ru_stime, wall
+    return cpu, time.monotonic() - start, batches
 
 
 def main():
@@ -157,48 +182,62 @@ def main():
     cli.add_argument("--cases", default=",".join(NATIVE + REFERENCE + COMMANDS))
     cli.add_argument("--recs", default="native/target/release/recs")
     cli.add_argument("--parser", default="native/target/release/examples/parse")
+    cli.add_argument("--before", type=Path, help="also measure DIR/{recs,parse} in alternating order")
     cli.add_argument("--output", type=Path, default=Path("json-stream.csv"))
-    cli.add_argument("--generate", type=Path, help="write one shape and exit")
+    cli.add_argument("--generate", action="store_true", help="write a single shape to stdout and exit")
+    cli.add_argument("--sort-batch", type=int, default=16_000_000,
+                     help="approximate bytes per sort process, 0 for one full external sort")
     args = cli.parse_args()
     shapes = args.shapes.split(",")
     cases = args.cases.split(",")
     if (min(args.runs, args.bytes, args.copies) < 1 or set(shapes) - set(SHAPES)
-            or set(cases) - set(NATIVE + REFERENCE + COMMANDS)):
+            or set(cases) - set(NATIVE + REFERENCE + COMMANDS) or args.sort_batch < 0):
         cli.error("invalid size, case or shape")
     if args.generate:
         if len(shapes) != 1:
             cli.error("--generate needs a single --shapes name")
-        print(generate(args.generate, *shapes, args.bytes))
+        for block in Corpus(shapes[0], args.bytes).blocks(args.copies):
+            sys.stdout.buffer.write(block)
         return
-    os.sched_setaffinity(0, {args.cpu})
+    if args.cpu not in os.sched_getaffinity(0):
+        cli.error("CPU outside this process's affinity mask")
     os.environ.update(RAYON_NUM_THREADS="1", HARNESS_ACTIVE="1", RECS_JSON_BACKEND="XS")
     for key in ("RECS_PIPE_HANDOFF", "RECS_CHAIN_HANDOFF"):
         os.environ.pop(key, None)
     print(platform.platform(), "cpu", args.cpu, file=sys.stderr)
-    with tempfile.TemporaryDirectory() as tmp, args.output.open("w") as out:
+    with args.output.open("w") as out:
         writer = csv.writer(out, lineterminator="\n")
-        writer.writerow(["shape", "case", "bytes", "rows", "sum", "block_sha256", "copies",
-                         "cpu", "load1", "cpu_s", "gb_per_cpu_s", "rows_per_cpu_s",
-                         "cpu_samples_s", "wall_samples_s"])
-        path = Path(tmp) / "input.jsonl"
+        writer.writerow(["shape", "case", "variant", "bytes", "rows", "sum", "block_sha256",
+                         "copies", "batches", "cpu", "load1", "cpu_s", "gb_per_cpu_s",
+                         "rows_per_cpu_s", "cpu_samples_s", "wall_samples_s"])
         for shape in shapes:
-            rows, total, digest = generate(path, shape, args.bytes)
-            rows *= args.copies
-            total *= args.copies
-            size = path.stat().st_size * args.copies
+            corpus = Corpus(shape, args.bytes)
+            rows = corpus.count * args.copies
+            total = corpus.checksum * args.copies
+            size = corpus.size * args.copies
+            digest = corpus.digest()
             for case in cases:
                 load = os.getloadavg()[0]
-                trials = (command(args, case, path) if case in COMMANDS else
-                          parse(args, case, path, rows, total))
-                cpus, walls = zip(*trials)
-                sec = statistics.median(cpus)
-                numbers = [" ".join(f"{t:.7f}" for t in times) for times in (cpus, walls)]
-                writer.writerow([shape, case, size, rows, total, digest, args.copies,
-                                 args.cpu, f"{load:.2f}", f"{sec:.7f}", f"{size/sec/1e9:.6f}",
-                                 round(rows/sec), *numbers])
-                out.flush()
-                print(shape, case, f"{sec:.4f} CPU s, {size/sec/1e9:.4f} GB/s",
-                      file=sys.stderr, flush=True)
+                builds = [("current", args.recs, args.parser)]
+                if args.before and case not in REFERENCE:
+                    builds.insert(0, ("before", args.before / "recs", args.before / "parse"))
+                results = {label: [] for label, _, _ in builds}
+                for run in range(args.runs):
+                    for label, recs, parser in builds[::1 if run % 2 == 0 else -1]:
+                        result = (command(args, case, corpus, recs) if case in COMMANDS
+                                  else parse(args, case, corpus, parser))
+                        results[label].append(result)
+                for label, trials in results.items():
+                    cpus, walls, batches = zip(*trials)
+                    assert len(set(batches)) == 1
+                    sec = statistics.median(cpus)
+                    numbers = [" ".join(f"{t:.7f}" for t in times) for times in (cpus, walls)]
+                    writer.writerow([shape, case, label, size, rows, total, digest, args.copies,
+                                     batches[0], args.cpu, f"{load:.2f}", f"{sec:.7f}",
+                                     f"{size/sec/1e9:.6f}", round(rows/sec), *numbers])
+                    out.flush()
+                    print(shape, case, label, f"{sec:.4f} CPU s, {size/sec/1e9:.4f} GB/s",
+                          file=sys.stderr, flush=True)
 
 
 if __name__ == "__main__":
