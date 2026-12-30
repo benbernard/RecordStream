@@ -753,3 +753,36 @@ fn external_matches_memory() {
         }
     }
 }
+
+#[test]
+fn borrowed_keys_and_payloads_survive_external_merge() {
+    for spec in ["x=n", "x,label"] {
+        let args = ["-k".into(), spec.into()];
+        let mut memory = Sort::parse(&args).unwrap();
+        let mut external = Sort::parse(&args).unwrap();
+        // Reuse the input buffer and force two rounds of merging with
+        // tiny rows. Both keys and payloads must be owned before reuse.
+        external.limit = 1;
+        let mut cache = crate::flat::Cache::default();
+        let mut line = Vec::new();
+        for n in 0..2 * FAN_IN + 3 {
+            line.clear();
+            write!(
+                line,
+                r#"{{"x":{},"label":"row\n{n}","nested":{{"z":{n},"a":[8.00e-2,true]}}}}"#,
+                n * 7 % 11
+            )
+            .unwrap();
+            let row = crate::json::decode(&line, false).unwrap();
+            assert!(memory.push(&row, None).unwrap());
+            assert!(external.push_cached(&line, Some(&mut cache)).unwrap());
+        }
+        assert!(memory.runs.is_empty());
+        assert!(!external.runs.is_empty());
+        let mut expected = Vec::new();
+        let mut actual = Vec::new();
+        memory.finish(&mut expected).unwrap();
+        external.finish(&mut actual).unwrap();
+        assert_eq!(actual, expected, "{spec}");
+    }
+}
