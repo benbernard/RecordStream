@@ -12,6 +12,17 @@ fn cpu() -> i64 {
     t.tv_sec * 1_000_000_000 + t.tv_nsec as i64
 }
 
+// Give Callgrind one stable collection boundary, excluding I/O, LF
+// splitting, clock calls, the allocator's setup and the warmup.
+#[inline(never)]
+fn measure(lines: &[&[u8]], parse: &mut impl FnMut(&[u8]) -> u64) -> u64 {
+    let mut sum = 0;
+    for line in lines {
+        sum += parse(line);
+    }
+    sum
+}
+
 pub fn run(mut parse: impl FnMut(&[u8]) -> u64) {
     let mut input = io::stdin().lock();
     let mut data = Vec::new();
@@ -38,9 +49,7 @@ pub fn run(mut parse: impl FnMut(&[u8]) -> u64) {
         rows += lines.len();
         let start = Instant::now();
         let before = cpu();
-        for line in &lines {
-            sum += parse(line);
-        }
+        sum += measure(&lines, &mut parse);
         nanos += cpu() - before;
         wall += start.elapsed().as_nanos();
     }

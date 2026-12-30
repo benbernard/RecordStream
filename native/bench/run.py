@@ -42,7 +42,7 @@ SIZES = {"empty": 0, "one": 1, "ten": 10, "short": 100000,
 STREAM = {"identity", "grep", "xform", "eval", "collate", "fromcsv", "fromsplit"}
 
 
-def generate(path, size, fmt, corpus="mixed"):
+def sample_rows(size, fmt, corpus):
     # The two corpora have distinct names in the CSV. The old wide integer
     # fixture is a control for the scanner, never a proxy for log processing.
     wide = size in ("array", "1GB", "10GB")
@@ -80,6 +80,12 @@ def generate(path, size, fmt, corpus="mixed"):
                 rows.append(",".join(map(str, row)))
             else:
                 rows.append(json.dumps(dict(zip(FIELDS.split(","), row)), separators=(",", ":")))
+    return rows
+
+
+def generate(path, size, fmt, corpus="mixed"):
+    wide = size in ("array", "1GB", "10GB")
+    rows = sample_rows(size, fmt, corpus)
     sep = ",\n" if fmt == "array" else "\n"
     block = (sep.join(rows) + sep).encode()
     target = SIZES[size]
