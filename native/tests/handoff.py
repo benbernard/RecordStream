@@ -351,9 +351,25 @@ def terminal_consumers(env):
                                            errors, base[2])
 
 
+def file_error(env):
+    # A file argument and redirected stdin have distinct error statuses.
+    # Check the prefix, diagnostics and exit codes across the negotiated pipe.
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "input.jsonl"
+        data = b'{"v":1}\n' * 4 + b'{"v":0}\n'
+        path.write_bytes(data)
+        for args in ([], [str(path)]):
+            stages = [["xform", "{{x}} = 1 / {{v}}", *args], GREP]
+            rc, out, logs = compare(stages, data, 1, env)
+            errors = [line for log in logs for line in log.splitlines()
+                      if not line.startswith(b"recs-handoff ")]
+            assert rc == [25 if args else 255, 0] and out and errors == [b"Illegal division by zero"]
+
+
 def main():
     for backend in ("Cpanel", "PP", "JSONXS"):
         env = dict(ENV, RECS_JSON_BACKEND=backend)
+        file_error(env)
         terminal_consumers(env)
         compare([GREP, XFORM, GREP], DATA * 256, 2, env)
         special = (b'{"v":23,"\\u0000":0,"a\\tb":{"u":"\\u001b"},"q\\"uote":true}\n'

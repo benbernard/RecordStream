@@ -93,6 +93,7 @@ impl Plan {
         let [action] = self.actions.as_slice() else {
             return Ok(None);
         };
+        let _source = json::named_input(self.file.is_some());
         let input = matches!(action, Action::Input { .. });
         let mut receiver = if !input && self.file.is_none() {
             Reader::open()
