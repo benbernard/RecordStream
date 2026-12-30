@@ -16,6 +16,34 @@ Only the consumer was pinned. Runs alternated the order of the old and new
 executables. The CPU clock excludes time waiting to be scheduled. Cache,
 memory, frequency and kernel costs can still vary under load.
 
+## Native parse throughput
+
+The comparison uses the previous streaming dispatch, including its
+borrowed compact-object path, followed by the same integer lookup in both
+builds. Each cell is one gigabyte, seven trials per build on CPU 3.
+Ratios are calculated before rounding the displayed rates. The
+[raw samples](results/json-parse.csv) include the per-trial CPU and wall
+times. One-minute load at the start of each pair of series ranged from
+10.86 to 65.79 on this six-core machine.
+
+| Input | GB/s before | GB/s after | Rows/s before | Rows/s after | Speedup |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| flat | 0.251 | 0.692 | 4,496,733 | 12,383,158 | 2.75× |
+| wide | 0.087 | 1.426 | 41,476 | 676,574 | 16.31× |
+| deep | 0.114 | 1.701 | 122,721 | 1,829,023 | 14.90× |
+| strings | 0.298 | 1.658 | 147,139 | 818,751 | 5.56× |
+| numbers | 0.170 | 0.735 | 174,397 | 752,956 | 4.32× |
+| long | 8.146 | 17.322 | 7,769 | 16,519 | 2.13× |
+| log | 0.231 | 1.811 | 769,034 | 6,026,830 | 7.84× |
+| mixed | 0.228 | 0.713 | 4,185,921 | 13,115,440 | 3.13× |
+| unique | 0.278 | 0.664 | 3,661,659 | 8,745,917 | 2.39× |
+
+All nine ratios of medians exceeded 2. The smallest margin was the
+1 MiB ASCII field. The seven corresponding pairs there ranged from
+1.99× to 2.21×. Sixty-two of the 63 pairs across the matrix exceeded
+2×. The changing-key input measured 2.35× to 2.40× across the seven
+pairs even though it could never reuse a layout.
+
 ## Library controls
 
 These rates are decimal GB per CPU second. The [reference samples](results/json-references.csv)
