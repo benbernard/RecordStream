@@ -14,8 +14,9 @@ again, so this measurement moved to daro.
 
 ## Summary
 
-All three ran the same command lines on the same bytes. Times are the
-median of three runs.
+All three ran the same command lines on the same bytes, except that
+TypeScript needs another spelling for the inner commands of `chain` and
+`multiplex`. Times are the median of three runs.
 
 | Ratio of wall time | Median | Range |
 | --- | --- | --- |
@@ -27,20 +28,25 @@ median of three runs.
 
 * **Against Perl.** `grep` over 100 MB takes Perl 4.26 s, native 0.247 s
   on one thread and 0.056 s on six cores. The smallest ratio on one
-  thread is 3.7x (`multiplex`), the largest 102x (`fromcsv`). At 1 GB,
-  four commands: native on six cores is 85 to 434 times as fast, and
-  Perl's `grep` takes 42.6 s against 0.50 s.
+  thread is 3.7x (`multiplex`), the largest 102x (`fromcsv`, where Perl
+  also writes a warning for 57% of the rows; `fromsplit`, same input and
+  no warnings, is 90x). At 1 GB, four commands: native on six cores is 85
+  to 98 times as fast, 434 for `fromcsv`, and Perl's `grep` takes 42.6 s
+  against 0.50 s.
 * **Against TypeScript.** The same `grep` takes TypeScript 1.06 s. Native
   on one thread wins every row but `multiplex` (0.8x), on six cores every
   row. At 1 GB native on six cores is 8.6 to 61 times as fast.
 * **Six cores against one, 1 GB.** 4.5x to 5.4x for the commands that
   parse and encode, 1.8x to 1.9x for `sort`, 2.7x to 3.3x for `collate`,
-  for 1.1 times the CPU seconds. The multicore tables, taken under load,
-  showed 1.3x to 4.1x.
-* **Memory.** Native on one thread holds 10 to 12 MiB for every streaming
+  for 1.1 times the CPU seconds. The parser table of the multicore page,
+  taken at load 6 to 20 on another build, showed 1.3x to 4.1x for nine of
+  these commands.
+* **Memory.** Native on one thread holds 10 to 13 MiB for every streaming
   command at any size, and at most 97 MiB on six cores at 1 GB. Perl holds
-  13 to 18 MiB where it streams and 880 MiB to sort 100 MB. TypeScript
-  holds 609 to 936 MiB for a 100 MB file and 4.3 to 7.0 GiB for 1 GB.
+  13 to 23 MiB where it streams and 880 MiB to sort 100 MB. TypeScript
+  reads a named file whole: 609 to 936 MiB for the 100 MB file, 4.3 to
+  6.5 GiB for the 1 GB file. From a pipe at 1 GB it holds about 100 MiB
+  for `grep`, `xform` and `collate`, and 7.0 GiB for `fromcsv`.
 * **Outputs.** Native prints the same bytes at every thread count, in
   every row. Of 28 rows against Perl, 8 are the same bytes, 10 the same
   values, 2 the same within 1e-12, 6 differ only where Perl turned a
@@ -51,17 +57,18 @@ median of three runs.
   wrong (`xform` and `chain`: `"36.569" + 1` gives `"36.5691"`).
 * **Who is right.** [Eleven findings](#which-one-is-right). TypeScript is
   wrong in four (file operands, arithmetic on strings, `max` of strings,
-  integers past 2^53), Perl in two (`fromcsv` encoding, strings turned
-  into numbers), native v0.1.15 in two (15 digits of a number it had not
-  changed, `max` of some strings), both fixed in v0.1.17.
+  integers past 2^53). Perl is wrong in four (`fromcsv` encoding, strings
+  turned into numbers, 15 digits of a number it did not change, `max` of
+  some strings). Native v0.1.15 shares the last two with Perl, and v0.1.17
+  fixed both. `collate` on empty input (finding 9) needs a decision.
 * **Missing.** `-j` exists only in native. Perl lacks 15 commands that
   native has. TypeScript has no Arrow or Parquet of its own and does not
   run a Perl-recs `chain` or `multiplex` command line.
 * **The release after.** PR 132 merged during the run and became v0.1.17.
   A [spot check](#the-release-after-v0-1-17) at 1 GB: `grep`, `xform`,
-  `tocsv` and `sort` are 11% to 25% faster on one thread, `collate` is 16%
-  slower on one thread and 32% slower on six cores, the rest moved by 9%
-  or less except `multiplex` (15% slower on one thread).
+  `tocsv` and `sort` are 11% to 25% faster on one thread. The other nine
+  commands are 3% to 16% slower on one thread, `collate` most, and on six
+  cores `collate` is 32% slower and `collate` with two keys 13%.
 * **Not measured.** 10 GB, a cold disk, ARM, macOS, more than six cores,
   and Perl and TypeScript at 1 GB for ten of the fourteen commands.
 
@@ -95,6 +102,11 @@ time is not a time of the command, so it is left out, with its ratios.
 | `multiplex` | 2.90 | 0.592 | 0.789 | 0.168 | 3.7x | 17x | 0.8x | 3.5x | 4.7x | 4% | 0.1 |
 | `totable` | 13.9 | no output | 0.949 | 0.377 | 15x | 37x | – | – | 2.5x | 4% | 0.1 |
 | `chain` | 5.85 | 1.25 | 0.726 | 0.146 | 8.1x | 40x | 1.7x | 8.6x | 5.0x | 7% | 0.4 |
+
+Perl's `fromcsv` time includes about 693,000 `Wide character` warnings,
+one for 57% of the rows, which the harness sends to a temporary file.
+`fromsplit` reads the same input without them. What the warnings cost was
+not measured.
 
 ### All three, the same 100 MB through a pipe
 
@@ -136,8 +148,14 @@ were not run at 1 GB for Perl or TypeScript.
 
 At 1 GB the ratios against Perl are those of 100 MB or a little larger
 (`grep` 76x at 100 MB, 85x here). TypeScript keeps a named file in memory,
-4.3 to 4.6 GiB for the 1 GB JSON file and 6.5 GiB for the CSV, and
-`fromcsv` holds 7.0 GiB even from a pipe, close to the limit. The outputs
+4.3 to 4.6 GiB for the 1 GB JSON file and 6.5 GiB for the CSV. From a
+pipe it holds about 100 MiB, but `fromcsv` holds 7.0 GiB even then, close
+to the limit. The limit is set by starting each process through
+`systemd-run`, and that start is inside the times of this table: 10 to
+14 ms, going by the pipe rows. Native's times here are therefore above
+those of the next table (`grep` 0.504 s against 0.451 s, part of which is
+the other work in that row), and the ratios of this table are a little
+low for native. The outputs
 at this size were too large to compare record by record: the line counts
 match, and `collate` compared as at 100 MB.
 
@@ -192,8 +210,10 @@ ordering, grouping and table layout stay on one thread. Six cores cost 1.1
 times the CPU seconds of one in the median, 1.3 at most (`totable`).
 
 The multicore tables showed smaller gains for a trial merge of the same
-two branches, because they shared the machine. Gain of all cores over `-j 1`, 1 GB, regular
-file, there (parser branch, load 6 to 20) and here:
+two branches. The load there, 6 to 20, is the likely cause, but it was
+not isolated: the build differs too, and those figures are the fastest of
+two or three runs where these are medians. Gain of all cores over `-j 1`,
+1 GB, regular file, there and here:
 
 | Command | Under load | Idle |
 | --- | --- | --- |
@@ -275,8 +295,13 @@ default.
 | 16.8 MiB | `tocsv` | 1067.2 | no output | 36.3 | 15.8 | 68x | – |
 
 Starting and stopping costs native 3.5 ms, Perl 43 ms and TypeScript
-130 ms. Below 64 KiB that is all there is to measure. Native on all cores
-is no slower than `-j 1` on any small input.
+130 ms in the median. Up to 64 KiB that is all there is to measure, and
+all cores and `-j 1` differ by less than the runs of one cell do. In most
+native cells of that size one run, usually the first, takes 8 to 9 ms,
+and the others rise from 3.0 ms to about 5 ms as the cell proceeds. Why
+they rise was not looked into. Perl's runs of a cell lie within 13% of
+each other and TypeScript's within 8%. From 2 MiB up, all cores is the
+faster in every row.
 
 ## CPU seconds and peak memory
 
@@ -337,17 +362,18 @@ reports it.
 | `unique` | 9.01 | 2.74 | 0.371 | 0.418 | 13 | 613 | 11 | 32 |
 
 * **Native on one thread** holds 10 to 12 MiB for every command that
-  streams, at 100 MB and at 1 GB alike. `sort` holds 78 to 80 MiB and
+  streams, at 100 MB and at 1 GB alike (13 MiB on the `long` shape). `sort` holds 78 to 80 MiB and
   writes its runs to temporary files. On six cores the peak at 1 GB is
   15 to 96 MiB from a pipe and 19 to 97 MiB from a file, `sort` being
   the largest.
-* **Perl** holds 13 to 18 MiB where it streams, 879 to 886 MiB to sort 100 MB
+* **Perl** holds 13 to 18 MiB where it streams (23 MiB on the `long`
+  shape), 879 to 886 MiB to sort 100 MB
   and 561 MiB for `totable`, both of which keep every record. Its CPU
   seconds equal its wall time: one thread, never waiting.
 * **TypeScript** reads a named file whole: 609 to 936 MiB for the 100 MB
-  file, six to nine times its size. From a pipe it holds 126 to 141 MiB
+  file, six to ten times its size. From a pipe it holds 126 to 141 MiB
   for most commands, but 650 to 662 MiB for `sort`, 818 MiB for
-  `totable` and 1,162 MiB for `fromcsv`. Its CPU seconds are 1.04 to 1.25 times its
+  `totable` and 1,162 MiB for `fromcsv`. Its CPU seconds are 1.05 to 1.25 times its
   wall time.
 
 ## Outputs
@@ -359,9 +385,9 @@ kept, and each output was compared with that of native `-j 1`:
 | --- | --- |
 | same bytes | The two outputs are the same file. |
 | same values | Every record holds the same values in the same order. The bytes differ in the order of the keys or in how a number is spelled (`1.0` and `1`). |
-| same to 15 digits | The same once every float is rounded to 15 significant digits. |
+| same to 15 digits | The same once every float is rounded to 15 significant digits. In CSV, tables and `eval` lines every cell is text, so there a cell that reads as a number is compared as that number. |
 | same with strings as numbers | The same once, after that rounding, a string that is a number is read as that number. |
-| same within 1e-12 | Numbers agree to one part in 10^12. |
+| same within 1e-12 | Numbers agree to one part in 10^12. A string that is a number counts as that number here too, so this verdict can stand where one side prints a string and the other a number (finding 8). |
 | other order | Added to a verdict when the records match but arrive in another order. |
 | **differs** | None of the above. |
 
@@ -527,7 +553,9 @@ the goal. By that rule:
    and native v0.1.15 print the string in 18 and a number in 208: the
    string survives only where its number does not spell it back (finding
    4). Native v0.1.17 prints the string in all 226. **Native v0.1.17 is
-   right**: the largest value is one of the values.
+   right**: the largest value is one of the values. The verdict tables do
+   not show this difference: `same within 1e-12` reads a string that is a
+   number as that number.
 9. **`collate` on empty input.** Native and Perl print one record,
    `{"count":null,"max_value":null,"sum_value":null}`. TypeScript prints
    nothing. Native follows Perl here, and neither is clearly right: a
@@ -580,8 +608,9 @@ Flags and spellings met in this measurement:
 
 PR 132 merged while this measurement ran and became release v0.1.17,
 `recs/4.0.25 (native, commit d64754057cf3)`. A spot check followed on the
-same machine: the fourteen commands at 1 GB from a regular file, v0.1.15
-and v0.1.17 taking turns in each cell, and the outputs at 100 MB. Perl and
+same machine: the fourteen commands at 1 GB from a regular file, three
+runs of v0.1.15 and then three of v0.1.17 in each cell, and the outputs
+at 100 MB. Perl and
 TypeScript in these tables are the versions above. The TypeScript binary
 of v0.1.17 was tried by hand for findings 1 and 2, which it keeps, and
 was not timed. Release v0.1.18 followed the same evening. It changes the
@@ -589,15 +618,20 @@ Windows installer only and was not measured.
 
 What moved:
 
-* **Faster on one thread:** `tocsv` by 25%, `xform` by 21%, `grep` by 14%,
-  both sorts by 11%. On six cores `tocsv`, `xform` and `grep` keep 14% to
-  22% and the sorts are unchanged.
-* **Slower:** `collate` by 16% on one thread and 32% on six cores (0.77 s
-  to 1.02 s), `collate` with two keys by 6% and 13%, `multiplex` by 15%
-  and 8%, `chain` by 9%, `join` by 4% and 9%. The three runs of each of
-  these cells lie within 2% to 8% of each other, so the `collate` and
-  `multiplex` changes are not noise. Nothing here says why.
-* **Unchanged within 6%:** `eval`, `fromcsv`, `fromsplit`, `totable`.
+* **Faster on one thread, 5 of 14 commands:** `tocsv` by 25%, `xform` by
+  21%, `grep` by 14%, both sorts by 11%. On six cores `tocsv`, `xform`
+  and `grep` keep 14% to 22% and the sorts are unchanged.
+* **Slower on one thread, 9 of 14:** `collate` by 16%, `multiplex` by
+  15%, `chain` by 9%, `collate` with two keys and `totable` by 6%,
+  `fromcsv` by 5%, `fromsplit` and `join` by 4%, `eval` by 3%. The three
+  runs of every one-thread cell lie within 3% of each other, so these are
+  differences between the two binaries in this run.
+* **On six cores:** `collate` is 32% slower (0.77 s to 1.02 s), `collate`
+  with two keys 13%, `join` and `chain` 9%, `multiplex` 8%, `fromcsv` and
+  `totable` 5%, `eval` 4%, and `fromsplit` is unchanged. The runs of a
+  six-core cell spread up to 8% (22% in one `fromsplit` cell), so of the
+  slowdowns only the two `collate` changes are firm here.
+* Nothing here says why a command became slower.
 * **Numbers as the input wrote them.** v0.1.17 prints a number that the
   command did not change with the digits of the input,
   `82.68521246720381` where v0.1.15 printed `82.6852124672038`. That is
@@ -722,7 +756,9 @@ compare with v0.1.17 on one thread, at 100 MB.
   last. CPU seconds come from `wait4`, peak memory from GNU `time`. A
   process started straight from Python reports at least Python's own
   resident set as its peak. That is part of the 14 to 19 MiB floor of
-  the multicore tables: native on one thread holds 11 MiB.
+  the multicore tables: native on one thread holds 11 MiB. In the 1 GB
+  table of Perl and TypeScript the start of `systemd-run`, which sets the
+  memory limit, is inside the wall time.
 * **Outputs.** JSON outputs are compared record by record, CSV by parsed
   row, tables by cells, `eval` by line. An output over 300 MB is compared
   by bytes, and failing that by line count only.
@@ -756,15 +792,22 @@ compare with v0.1.17 on one thread, at 100 MB.
   was measured, not the same code under Node or a newer Bun.
 * **Outputs were compared at 100 MB and below.** At 1 GB only the native
   thread counts were compared with each other, by bytes, and Perl and
-  TypeScript against native by bytes or line count.
+  TypeScript against native by bytes or line count, except `collate`,
+  whose output is small and was compared by value.
 * **The v0.1.17 check** timed native only, at 1 GB from a regular file.
   The pipe, the nine shapes and the small inputs were not repeated on
   it, and the TypeScript binary of v0.1.17 was not timed.
 * **Timed runs discard the output.** Writing to a terminal or a slow disk
   is not in any figure.
-* **Spread.** Three runs give a median, not a distribution. Rows under
-  0.1 s spread 13% in the median and up to 26%. Read their ratios as one
-  significant digit. Rows of a second or more spread 1.4% in the median.
+* **Spread.** Three runs give a median, not a distribution. In the
+  100 MB and 1 GB tables, rows under 0.1 s spread 13% in the median and
+  up to 26%. Read their ratios as one significant digit. Rows of a second
+  or more spread 1.4% in the median. The small-input table has no spread
+  column: its native rows spread far more, as the text under it says.
+* **Exit codes and standard error** come from the extra run that kept the
+  output, not from the timed runs. A timed run that failed would have
+  been counted as a time. `stderr_lines` in the results file counts the
+  first 1 MiB of standard error only.
 
 ## Run it again
 
@@ -778,4 +821,4 @@ python3 native/bench/compare_mean.py            # the exact-mean check
 `--release` picks another release, `--bytes` and `--small-bytes` other
 sizes, `--cases grep,sort-number` a subset. The run needs Linux, GNU
 `time`, `curl`, `perl` with a C compiler for the CPAN modules, a user
-systemd session for the memory limit, and about 3 GB of disk.
+systemd session for the memory limit, and about 10 GB of disk.
