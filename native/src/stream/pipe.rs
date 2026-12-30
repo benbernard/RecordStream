@@ -196,17 +196,25 @@ impl Plan {
         }
         let mut line = Vec::new();
         let mut cache = crate::flat::Cache::default();
+        let mut retiring = false;
         loop {
-            // Losing the input layout also means allocating a map and
-            // rebuilding a dictionary for most output records. Finish the
-            // last frame once, then give the ordinary compact reader the
-            // buffered suffix. Keep the binding, BOM and grep status.
-            if cache.backing_off() {
+            // Like before_line, flush before the next serial read. Even
+            // a regular file can feed a consumer that stops after one row.
+            if ranges.is_none() && !reader.buffer().contains(&b'\n') {
+                dest.flush()?;
+            }
+            // Losing the input layout also means rebuilding a dictionary
+            // for most output records. Remember the decision while a
+            // previous frame waits for a normal flush. The compact reader
+            // takes over with the very same buffer, binding and grep status.
+            retiring |= cache.backing_off();
+            if retiring && dest.writer.as_ref().is_none_or(Writer::can_retire) {
                 if let Some(writer) = dest.writer.take() {
                     writer.retire(dest.out)?;
                 }
                 let progress = Progress {
                     emitted: dest.emitted,
+                    positional: ranges.is_some(),
                     ..Progress::default()
                 };
                 return self
@@ -214,11 +222,6 @@ impl Plan {
                     .map(Some);
             }
             line.clear();
-            // Like before_line, flush before the next serial read. Even
-            // a regular file can feed a consumer that stops after one row.
-            if ranges.is_none() && !reader.buffer().contains(&b'\n') {
-                dest.flush()?;
-            }
             if reader.read_until(10, &mut line)? == 0 {
                 break;
             }

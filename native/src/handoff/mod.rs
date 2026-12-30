@@ -341,12 +341,23 @@ impl Writer {
         Ok(())
     }
 
-    /// Commit or replay the entire prefix before closing the socket. The
-    /// receiver resumes on stdin after EOF, as for an oversized record.
+    // An in-flight frame can already have output waiting at the reader.
+    // Closing now would split one public write in two and can give a
+    // short pipeline an extra SIGPIPE. Wait for the next normal flush.
+    pub fn can_retire(&self) -> bool {
+        self.pending_count == 0 && self.exiting.is_none()
+    }
+
+    /// No frame is in flight. Put unsent rows in the original stdout
+    /// buffer so they share a write with the ordinary JSON suffix. The
+    /// receiver sees EOF before it has to consume anything from stdin.
     pub fn retire(mut self, out: &mut impl Write) -> io::Result<()> {
-        self.flush(out)?;
-        if self.stream.is_some() {
+        debug_assert!(self.can_retire());
+        if self.stream.take().is_some() {
             trace("stdout=json reason=layout-turnover");
+        }
+        if self.count != 0 {
+            Self::replay(&self.bytes, 0, out)?;
         }
         Ok(())
     }

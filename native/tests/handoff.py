@@ -6,6 +6,7 @@ import shutil
 import signal
 import socket
 import subprocess as sp
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -38,12 +39,13 @@ def listening(fd, env=ENV):
         time.sleep(.005)
 
 
-def run(stages, data, env=ENV, ready=False, check_unread=False):
+def run(stages, data, env=ENV, ready=False, check_unread=False, packets=False):
     """Create readers first to separate protocol tests from the scheduling race."""
     with tempfile.TemporaryFile() as src, tempfile.TemporaryFile() as dst:
         src.write(data)
         src.seek(0)
-        edges = [os.pipe() for _ in stages[1:]]
+        edges = [os.pipe2(os.O_DIRECT) if packets and i == len(stages) - 1 else os.pipe()
+                 for i in range(1, len(stages))]
         processes = []
         for i in reversed(range(len(stages))):
             inp = edges[i - 1][0] if i else src
@@ -430,6 +432,33 @@ def layout_turnover(env):
         assert (rc, out, errors) == base, (rc, base[0], errors, base[2])
 
 
+def turnover_writes():
+    # Linux packet mode preserves each short write. Require a single
+    # packet so a premature flush cannot hide behind the scheduling
+    # race between a consumer's next write and head closing its input.
+    one = [sys.executable, "-c",
+           "import os\nos.write(1, os.read(0, 4096))\nassert not os.read(0, 4096)"]
+    rows = [b'{"k%d":"abcdefghijklmno","v":%d}\n' % (i, i) for i in range(600)]
+    cases = [
+        # Unsent records at the transition.
+        (1, ["grep", "{{v}} % 10 == 0"], b"".join(rows)),
+        # A full 256-row frame already reached the next process.
+        (1, GREP, b'{"v":1}\n' * 256 + b"".join(rows[:45])),
+        # Sparse output must survive the switch on a positional input.
+        (2, ["grep", "{{v}} == 0"], b"".join(rows) * 105),
+    ]
+    for threads, first, data in cases:
+        env = dict(ENV, RECS_THREADS=str(threads))
+        for last in (GREP, ["eval", "{{v}}"]):
+            commands = [[RECS, *first], [RECS, *last], one]
+            base = run(commands, data, dict(env, RECS_NO_HANDOFF="1"), packets=True)
+            rc, out, logs = run(commands, data, env, ready=True, packets=True)
+            assert 0 < len(out) <= 4096
+            assert (rc, out) == base[:2] and rc == [0, 0, 0], (base[0], rc, logs)
+            assert b"stdout=json reason=layout-turnover" in logs[0], logs
+            assert b"stdin=socket" in logs[1], logs
+
+
 def main():
     for backend in ("Cpanel", "PP", "JSONXS"):
         env = dict(ENV, RECS_JSON_BACKEND=backend)
@@ -469,6 +498,7 @@ def main():
         adversaries(Path(name))
         sparse(Path(name))
     sparse_refills()
+    turnover_writes()
     live()
     shared_input()
     short_head()

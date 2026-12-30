@@ -89,6 +89,9 @@ struct Piece {
 /// What the reader has done so far, whichever thread did the work.
 #[derive(Default)]
 struct Progress {
+    /// A file switching from frames would ordinarily use positional
+    /// reads. Preserve its sparse output across serial input refills.
+    positional: bool,
     /// Some output has been written.
     emitted: bool,
     /// The tocsv header has been written. It is written once.
@@ -920,7 +923,9 @@ impl Plan {
         let mut spare = Vec::new();
 
         loop {
-            before_line(&reader, out)?;
+            if !progress.positional {
+                before_line(&reader, out)?;
+            }
             if pooled && self.bound() && (seen >= POOL_AFTER || crate::jobs::forced()) {
                 pooled = crate::jobs::parallel();
             }
