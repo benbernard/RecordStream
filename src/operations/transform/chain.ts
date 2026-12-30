@@ -1,3 +1,4 @@
+import { FatalRecordError } from "../../FatalRecordError.ts";
 import { Operation } from "../../Operation.ts";
 import type { RecordReceiver } from "../../Operation.ts";
 import { Record } from "../../Record.ts";
@@ -28,6 +29,8 @@ export function createOperation(
   args: string[],
   next: RecordReceiver
 ): Operation {
+  if (name === "tojsonl") throw new Error("Use a shell pipe to feed tojsonl directly");
+  if (name === "toindex") throw new Error("Use a shell pipe to feed toindex directly");
   const factory = operationFactories.get(name);
   if (!factory) {
     throw new Error(`Unknown recs operation: ${name}`);
@@ -144,7 +147,8 @@ class ShellOperation extends Operation {
           if (line.trim() === "") continue;
           try {
             this.pushRecord(Record.fromJSON(line));
-          } catch {
+          } catch (error) {
+            if (error instanceof FatalRecordError) throw error;
             this.pushLine(line);
           }
         }
@@ -158,7 +162,8 @@ class ShellOperation extends Operation {
     if (partial.trim()) {
       try {
         this.pushRecord(Record.fromJSON(partial));
-      } catch {
+      } catch (error) {
+        if (error instanceof FatalRecordError) throw error;
         this.pushLine(partial);
       }
     }
@@ -325,6 +330,7 @@ export class ChainOperation extends Operation {
 
       let op: Operation;
       if (isKnownRecsOp(name)) {
+        if (i && name === "fromarchive") throw new Error("fromarchive must start the chain");
         op = createOperation(name, cmdArgs, barrier);
       } else {
         // Shell command: pipe JSONL through it
@@ -401,7 +407,8 @@ export class ChainOperation extends Operation {
     try {
       const record = Record.fromJSON(line);
       return first.acceptRecord(record);
-    } catch {
+    } catch (error) {
+      if (error instanceof FatalRecordError) throw error;
       return true;
     }
   }

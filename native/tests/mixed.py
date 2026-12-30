@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""Compare the benchmark workloads and core options with a physically isolated executable."""
+import argparse
+from fractions import Fraction
+import json
+import math
+import os
+from pathlib import Path
+import shutil
+import statistics
+import subprocess as sp
+import sys
+import tempfile
+
+from arithmetic import restore_strings
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'bench'))
+from run import BINS, CASES, FORMATS, SIZES, command, generate
+
+
+def run(cmds, data, env, native):
+    codes = []
+    diagnostic = []
+    for cmd in cmds:
+        p = sp.run(cmd, input=data, capture_output=True, env=env, timeout=45)
+        if native:
+            assert p.stderr.startswith(b'recs-backend=rust\n'), cmd
+            assert b'recs-snippet=' not in p.stderr and p.stderr.count(b'recs-backend=') == 1, cmd
+            diagnostic.append(p.stderr.removeprefix(b'recs-backend=rust\n'))
+        else:
+            diagnostic.append(p.stderr)
+        data=p.stdout
+        codes.append(p.returncode)
+    return data, codes, diagnostic
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--records', type=int, default=2048)
+    parser.add_argument('--report', type=Path)
+    args = parser.parse_args()
+    results=[]
+    with tempfile.TemporaryDirectory() as d:
+        work=Path(d)
+        exe=work/'recs'
+        shutil.copy2(BINS['rust'][0],exe)
+        BINS['rust']=[str(exe)]
+        db=work/'lookup.jsonl'
+        db.write_text(''.join(json.dumps({'team':f't{i}','label':i})+'\n' for i in range(16)))
+        SIZES['short']=args.records
+        data={}
+        for fmt in ('json','csv','array'):
+            generate(work/'data','short',fmt)
+            data[fmt]=(work/'data').read_bytes()
+        ref=dict(os.environ,HARNESS_ACTIVE='1',PERL_HASH_SEED='0',PERL_PERTURB_KEYS='0',LC_ALL='C',COLUMNS='100',LINES='30')
+        isolated=dict(PATH=d,HOME=d,LC_ALL='C',COLUMNS='100',LINES='30',RECS_TRACE_BACKEND='1')
+        def compare(name,perl,native,blob):
+            p=run(perl,blob,ref,False)
+            n=run(native,blob,isolated,True)
+            expected = p[0]
+            if name == "xform":
+                expected = restore_strings(map(json.loads, blob.splitlines()), p[0], "value")
+            output_ok = expected == n[0]
+            if name == "collate -a var,value":
+                values = [Fraction(str(r["value"])) for r in map(json.loads, blob.splitlines())]
+                actual = json.loads(n[0])
+                assert list(actual) == ["var_value"] and len(n[0].splitlines()) == 1
+                output_ok = math.isclose(actual["var_value"], statistics.pvariance(values), rel_tol=2e-14)
+            ok=output_ok and p[1:]==n[1:] and not any(n[1]) and not any(n[2])
+            results.append({'case':name,'engine':'rust','passed':ok})
+            if not ok:
+                print('FAIL',name, p[1:],n[1:],len(p[0]),len(n[0]),flush=True)
+                for i,(a,b) in enumerate(zip(p[0].splitlines(),n[0].splitlines())):
+                    if a!=b:
+                        print('line',i+1,a[:120],b[:120])
+                        break
+        for name in CASES:
+            compare(name,command(name,'perl',db),command(name,'rust',db),data[FORMATS.get(name,'json')])
+        for opts in [
+            ['grep','{{latency}} > 990'],['grep','{{nested/x}} > 45'],
+            ['eval','{{value}} + 1'],['xform','{{copy}} = {{missing}}'],
+            ['collate','-k','team,host','-a','count'],['collate','-k','team,host','--cube','-a','count'],
+            ['collate','-c','keylru,team,3','-a','count'],
+            ['collate','--dlaggregator','p=perc(50,snip(<<{{value}}+1>>))'],
+            ['chain','recs-collate','-k','team','-a','count','|','recs-sort','-k','team'],
+            ['chain','recs-sort','-k','id=n','|','recs-totable','-k','id,value'],
+            ['multiplex','-k','team','recs-collate','-a','count'],
+            ['decollate','-d','unarray,tags,tag'],
+            ['totable','-k','id,value,ok'],['toptable','-x','team','-y','host','-v','value'],
+            *[['collate','-a',op] for op in ['perc,75,value','dcount,value','concat,/,team','first,value','var,value','mode,team','records','array,value']],
+        ]:
+            blob=data['json']
+            if opts[-1]=='mode,team':
+                # Teams are uniformly distributed. Give one team a clear
+                # plurality for a byte test, then check the tie separately.
+                blob+=b'{"team":"t0"}\n'
+            compare(' '.join(opts),[['perl','perl/recs',*opts]],[[str(exe),*opts]],blob)
+        ties=b'{"team":"a"}\n{"team":"b"}\n{"team":"a"}\n{"team":"b"}\n{"team":"c"}\n'
+        for cmd, env, native in [(['perl','perl/recs'],ref,False),([str(exe)],isolated,True)]:
+            answer,codes,err=run([[*cmd,'collate','-a','mode,team']],ties,env,native)
+            assert json.loads(answer)['mode_team'] in (('b',) if native else ('a','b')) and codes==[0] and err==[b'']
+        results.append({'case':'tied modes (Rust selects lexicographically last)','engine':'rust','passed':True})
+    if args.report:
+        args.report.write_text(json.dumps(results,indent=2)+'\n')
+    n=sum(row['passed'] for row in results)
+    print(f'{n}/{len(results)} isolated comparisons passed, {args.records} records per case')
+    return int(n!=len(results))
+
+
+if __name__=='__main__':
+    raise SystemExit(main())

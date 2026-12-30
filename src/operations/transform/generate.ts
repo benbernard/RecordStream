@@ -1,3 +1,4 @@
+import { FatalRecordError } from "../../FatalRecordError.ts";
 import { spawnSync } from "node:child_process";
 import { Operation } from "../../Operation.ts";
 import type { OptionDef } from "../../Operation.ts";
@@ -186,7 +187,8 @@ export class GenerateOperation extends Operation {
           record.toJSON() as JsonValue
         );
         this.pushRecord(genRecord);
-      } catch {
+      } catch (error) {
+        if (error instanceof FatalRecordError) throw error;
         process.stderr.write(`generate: failed to parse JSON from shell output: ${line}\n`);
       }
     }

@@ -1,3 +1,6 @@
+import { DedupClumper } from "./Dedup.ts";
+import { SessionClumper } from "./Session.ts";
+import { HelpExit } from "../Operation.ts";
 import type { Clumper, ClumperCallback } from "../Clumper.ts";
 import { clumperRegistry } from "../Clumper.ts";
 import { KeyGroups } from "../KeyGroups.ts";
@@ -78,10 +81,38 @@ export class ClumperOptions {
    */
   checkOptions(callback: ClumperCallback): void {
     if (this.helpList) {
-      throw new Error(clumperRegistry.listImplementations());
+      throw new HelpExit(clumperRegistry.listImplementations());
     }
     if (this.helpShow) {
-      throw new Error(clumperRegistry.showImplementation(this.helpShow));
+      throw new HelpExit(clumperRegistry.showImplementation(this.helpShow));
+    }
+    // Retain the order of -k and -c. Each parent has an independent
+    // history or clock, and each surviving row or session opens a fresh
+    // downstream group. A later dedup or session level is handled by the child.
+    const index = this.pending.findIndex(
+      p => p.value instanceof DedupClumper || p.value instanceof SessionClumper,
+    );
+    if (index >= 0) {
+      const [entry, ...tail] = this.pending.splice(index);
+      const clumper = entry!.value as DedupClumper | SessionClumper;
+      const next = callback;
+      callback = clumper.wrap(!tail.length ? next : {
+        clumperCallbackBegin: bucket => {
+          const child = new ClumperOptions();
+          child.pending = [...tail];
+          child.keySize = this.keySize;
+          child.keyCube = this.keyCube;
+          child.keyPerfect = this.keyPerfect;
+          child.checkOptions({
+            clumperCallbackBegin: keys => next.clumperCallbackBegin({ ...bucket, ...keys }),
+            clumperCallbackPushRecord: (cookie, record) => next.clumperCallbackPushRecord(cookie, record),
+            clumperCallbackEnd: cookie => next.clumperCallbackEnd(cookie),
+          });
+          return child;
+        },
+        clumperCallbackPushRecord: (child, record) => { (child as ClumperOptions).acceptRecord(record); },
+        clumperCallbackEnd: child => { (child as ClumperOptions).streamDone(); },
+      });
     }
     this.callback = callback;
     this.callbackCookie = undefined;

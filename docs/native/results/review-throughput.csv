@@ -1,0 +1,3 @@
+corpus,size,case,requested,engine,bytes,records,runs,wall_ms,stdev_ms,cpu_ms,peak_KiB,records_s
+mixed,1GB,grep,rust,rust,1000951370,3960832,3,1035.338,52.837,6924.078,28596,3825642
+mixed,10GB,grep,rust,rust,10000197710,39571456,3,10694.388,1298.268,70879.394,28972,3700208

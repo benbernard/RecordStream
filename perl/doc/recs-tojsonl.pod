@@ -1,0 +1,24 @@
+=head1 NAME
+
+recs-tojsonl - Write rotated JSONL shards with a manifest
+
+=head1 USAGE
+
+ Usage: recs-tojsonl [options] DIRECTORY
+    Write JSONL shards and commit the batch by replacing manifest.json.
+
+ Arguments:
+    --rows <N>       Rotate after N records (default 100000).
+    --gzip           Write gzip-compressed .jsonl.gz files.
+    --batch-id <ID>  Commit a named batch at most once. Reject changed data.
+
+   Help Options:
+       --help  This help screen
+
+ Examples:
+    Rotate every two rows
+       recs-tojsonl --rows 2 events/
+    Commit a compressed batch once
+       recs-tojsonl --batch-id day7 --gzip events/
+
+=cut

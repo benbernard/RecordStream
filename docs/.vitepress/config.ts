@@ -1,3 +1,5 @@
+import { statSync } from "node:fs";
+import { dirname, posix, resolve } from "node:path";
 import { defineConfig } from "vitepress";
 
 export default defineConfig({
@@ -10,6 +12,26 @@ export default defineConfig({
   ],
   markdown: {
     config: (md) => {
+      // Repository links work in Markdown, but Pages only serves built docs.
+      // Check source and data links on disk and point to the deployed commit.
+      md.core.ruler.after("inline", "native-repository-links", (state) => {
+        const page = state.env.relativePath;
+        if (!page?.startsWith("native/")) return;
+        for (const block of state.tokens) {
+          for (const link of block.children ?? []) {
+            if (link.type !== "link_open") continue;
+            const href = link.attrGet("href");
+            if (!href || /^(?:[a-z]+:|\/|#)/i.test(href)) continue;
+            const path = posix.join("docs", posix.dirname(page), href);
+            if (path.startsWith("docs/") && !/\.(csv|gz|json|txt)$/.test(path)) continue;
+            const file = resolve(dirname(state.env.path), href);
+            const kind = statSync(file).isDirectory() ? "tree" : "blob";
+            const ref = process.env["GITHUB_SHA"] || "master";
+            link.attrSet("href", `https://github.com/benbernard/RecordStream/${kind}/${ref}/${path}`);
+          }
+        }
+      });
+
       // RecordStream uses {{ }} extensively as its keyspec syntax in docs.
       // Vue tries to evaluate {{ }} as template interpolation, which breaks
       // rendering. We escape {{ and }} to HTML entities in inline content
@@ -90,7 +112,9 @@ export default defineConfig({
             { text: "fromapache", link: "/reference/fromapache" },
             { text: "fromatomfeed", link: "/reference/fromatomfeed" },
             { text: "fromcsv", link: "/reference/fromcsv" },
+            { text: "fromarchive", link: "/reference/fromarchive" },
             { text: "fromdb", link: "/reference/fromdb" },
+            { text: "fromfixed", link: "/reference/fromfixed" },
             { text: "fromjsonarray", link: "/reference/fromjsonarray" },
             { text: "fromkv", link: "/reference/fromkv" },
             { text: "frommongo", link: "/reference/frommongo" },
@@ -118,12 +142,14 @@ export default defineConfig({
             { text: "generate", link: "/reference/generate" },
             { text: "grep", link: "/reference/grep" },
             { text: "join", link: "/reference/join" },
+            { text: "asofjoin", link: "/reference/asofjoin" },
             { text: "multiplex", link: "/reference/multiplex" },
             { text: "normalizetime", link: "/reference/normalizetime" },
             { text: "sort", link: "/reference/sort" },
             { text: "stream2table", link: "/reference/stream2table" },
             { text: "substream", link: "/reference/substream" },
             { text: "topn", link: "/reference/topn" },
+            { text: "validate", link: "/reference/validate" },
             { text: "xform", link: "/reference/xform" },
           ],
         },
@@ -133,10 +159,13 @@ export default defineConfig({
           items: [
             { text: "tocsv", link: "/reference/tocsv" },
             { text: "todb", link: "/reference/todb" },
+            { text: "tofiles", link: "/reference/tofiles" },
+            { text: "toindex", link: "/reference/toindex" },
             { text: "togdgraph", link: "/reference/togdgraph" },
             { text: "tognuplot", link: "/reference/tognuplot" },
             { text: "tohtml", link: "/reference/tohtml" },
             { text: "tojsonarray", link: "/reference/tojsonarray" },
+            { text: "tojsonl", link: "/reference/tojsonl" },
             { text: "toprettyprint", link: "/reference/toprettyprint" },
             { text: "toptable", link: "/reference/toptable" },
             { text: "totable", link: "/reference/totable" },

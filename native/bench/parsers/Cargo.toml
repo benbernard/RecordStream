@@ -1,0 +1,13 @@
+[package]
+name = "recs-parser-bench"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sonic-rs = "0.5"
+simd-json = "0.19"
+jiter = "0.21"
+csv = "1"
+simd-csv = "0.19"

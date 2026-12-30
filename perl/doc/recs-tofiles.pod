@@ -1,0 +1,24 @@
+=head1 NAME
+
+recs-tofiles - Route records to local files by key
+
+=head1 USAGE
+
+ Usage: recs-tofiles --by <key> [options] DIRECTORY
+    Append records by key to local JSONL files or replace JSON documents.
+
+ Arguments:
+    --by|key|k <key>    Read a safe filename stem from this key spec.
+    --max-open <N>      Keep at most N append handles open (default 32).
+    --replace-document  Atomically replace one JSON document per row.
+
+   Help Options:
+       --help  This help screen
+
+ Examples:
+    Append per-site logs
+       recs-tofiles --by site logs/
+    Replace product documents
+       recs-tofiles --by sku --replace-document products/
+
+=cut

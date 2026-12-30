@@ -11,8 +11,10 @@ import type { CommandDoc } from "../types/CommandDoc.ts";
 // ── Input operations ────────────────────────────────────────────
 import { documentation as fromapache } from "../operations/input/fromapache.ts";
 import { documentation as fromatomfeed } from "../operations/input/fromatomfeed.ts";
+import { documentation as fromarchive } from "../operations/input/fromarchive.ts";
 import { documentation as fromcsv } from "../operations/input/fromcsv.ts";
 import { documentation as fromdb } from "../operations/input/fromdb.ts";
+import { documentation as fromfixed } from "../operations/input/fromfixed.ts";
 import { documentation as fromjsonarray } from "../operations/input/fromjsonarray.ts";
 import { documentation as fromkv } from "../operations/input/fromkv.ts";
 import { documentation as frommongo } from "../operations/input/frommongo.ts";
@@ -44,10 +46,14 @@ import { documentation as parsedate } from "../operations/transform/parsedate.ts
 import { documentation as sort } from "../operations/transform/sort.ts";
 import { documentation as stream2table } from "../operations/transform/stream2table.ts";
 import { documentation as substream } from "../operations/transform/substream.ts";
+import { documentation as validate } from "../operations/transform/validate.ts";
+import { documentation as asofjoin } from "../operations/transform/asofjoin.ts";
 import { documentation as topn } from "../operations/transform/topn.ts";
 import { documentation as xform } from "../operations/transform/xform.ts";
 
 // ── Output operations ───────────────────────────────────────────
+import { documentation as tofiles } from "../operations/output/tofiles.ts";
+import { documentation as toindex } from "../operations/output/toindex.ts";
 import { documentation as tocsv } from "../operations/output/tocsv.ts";
 import { documentation as todb } from "../operations/output/todb.ts";
 import { documentation as togdgraph } from "../operations/output/togdgraph.ts";
@@ -55,6 +61,7 @@ import { documentation as tognuplot } from "../operations/output/tognuplot.ts";
 import { documentation as tochart } from "../operations/output/tochart.ts";
 import { documentation as tohtml } from "../operations/output/tohtml.ts";
 import { documentation as tojsonarray } from "../operations/output/tojsonarray.ts";
+import { documentation as tojsonl } from "../operations/output/tojsonl.ts";
 import { documentation as toprettyprint } from "../operations/output/toprettyprint.ts";
 import { documentation as toptable } from "../operations/output/toptable.ts";
 import { documentation as totable } from "../operations/output/totable.ts";
@@ -63,8 +70,10 @@ export const allDocs: CommandDoc[] = [
   // Input
   fromapache,
   fromatomfeed,
+  fromarchive,
   fromcsv,
   fromdb,
+  fromfixed,
   fromjsonarray,
   fromkv,
   frommongo,
@@ -95,16 +104,21 @@ export const allDocs: CommandDoc[] = [
   sort,
   stream2table,
   substream,
+  asofjoin,
   topn,
+  validate,
   xform,
   // Output
   tocsv,
+  tofiles,
+  toindex,
   todb,
   tochart,
   togdgraph,
   tognuplot,
   tohtml,
   tojsonarray,
+  tojsonl,
   toprettyprint,
   toptable,
   totable,

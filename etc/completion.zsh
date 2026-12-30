@@ -9,7 +9,9 @@ _recs() {
     'fromapache:Parse Apache log files into records'
     'fromatomfeed:Parse Atom/RSS feeds into records'
     'fromcsv:Parse CSV files into records'
+    'fromarchive:Read JSONL or CSV records from ZIP and tar members'
     'fromdb:Query SQLite databases into records'
+    'fromfixed:Read fixed-width UTF-8 records'
     'fromjsonarray:Parse a JSON array into records'
     'fromkv:Parse key-value pairs into records'
     'frommongo:Query MongoDB into records'
@@ -31,19 +33,24 @@ _recs() {
     'generate:Generate new records from a snippet'
     'grep:Filter records matching an expression'
     'join:Join two record streams'
+    'asofjoin:Join each event to the last matching observation'
     'multiplex:Run operations on substreams grouped by key'
     'normalizetime:Normalize time fields to epoch seconds'
     'sort:Sort records by key'
     'stream2table:Pivot a record stream into a table'
     'substream:Select a sub-range of the record stream'
     'topn:Select top N records by key'
+    'validate:Validate records against required field types'
     'xform:Transform records with snippets'
     'tocsv:Output records as CSV'
     'todb:Insert records into a SQLite database'
+    'tofiles:Route records to local files by key'
+    'toindex:Build or update a local SQLite lookup index'
     'togdgraph:Output records as a GD::Graph chart'
     'tognuplot:Output records as a gnuplot chart'
     'tohtml:Output records as an HTML table'
     'tojsonarray:Output records as a JSON array'
+    'tojsonl:Write rotated JSONL shards with a manifest'
     'toprettyprint:Pretty-print records'
     'toptable:Output records as a pivot table'
     'totable:Output records as a text table'
@@ -72,6 +79,16 @@ _recs() {
         '--max[Maximum number of entries]:count' \
         '*:file:_files'
       ;;
+    fromarchive)
+      _arguments \
+        '--match[Member pattern]:pattern' \
+        '--format[Record format]:format:(jsonl csv)' \
+        '--header[Read per-member CSV headers]' \
+        '--name-key[Member path field]:field' \
+        '--row-key[Within-member row field]:field' \
+        '--max-bytes[Maximum total decompressed bytes]:bytes' \
+        '1:archive:_files'
+      ;;
     fromcsv)
       _arguments \
         '(--key -k)'{--key,-k}'[Key name for column]:key' \
@@ -81,6 +98,13 @@ _recs() {
         '(--delim -d)'{--delim,-d}'[Field delimiter]:delimiter' \
         '--escape[Escape character]:char' \
         '--quote[Quote character]:char' \
+        '*:file:_files'
+      ;;
+    fromfixed)
+      _arguments \
+        '(--fields --key -k)'{--fields,--key,-k}'[Fixed-width schema]:fields' \
+        '--chars[Count Unicode code points]' \
+        '--no-trim[Preserve field padding]' \
         '*:file:_files'
       ;;
     fromdb)
@@ -224,6 +248,14 @@ _recs() {
         '(--before-context -B)'{--before-context,-B}'[Before context lines]:lines' \
         '*:file:_files'
       ;;
+    asofjoin)
+      _arguments \
+        '(--by --key -k)'{--by,--key,-k}'[Group key]:key' \
+        '(-f --field)'{-f,--field}'[Observation fields]:fields' \
+        '--time[Timestamp key]:key' \
+        '--max-age[Maximum age]:age' \
+        '1:observations:_files'
+      ;;
     join)
       _arguments \
         '--left[Left join]' \
@@ -268,6 +300,13 @@ _recs() {
         '(--end -e)'{--end,-e}'[End expression]:expression' \
         '*:file:_files'
       ;;
+    validate)
+      _arguments \
+        '(--schema --key -k)'{--schema,--key,-k}'[Schema]:key' \
+        '--coerce[Coerce named keys]:keys' \
+        '--errors-key[Attach violations]:field' \
+        '--rejects[Reject file]:file:_files'
+      ;;
     topn)
       _arguments \
         '(--key -k)'{--key,-k}'[Key to rank by]:key' \
@@ -290,6 +329,19 @@ _recs() {
         '(--noheader --nh)'{--noheader,--nh}'[Omit CSV header]' \
         '(--delim -d)'{--delim,-d}'[Field delimiter]:delimiter' \
         '*:file:_files'
+      ;;
+    tofiles)
+      _arguments \
+        '(--by --key -k)'{--by,--key,-k}'[Filename key spec]:key' \
+        '--max-open[Maximum open handles]:count' \
+        '--replace-document[Replace JSON documents]' \
+        '1:directory:_directories'
+      ;;
+    toindex)
+      _arguments \
+        '(--key -k)'{--key,-k}'[Index key]:key' \
+        '--upsert[Update an existing index]' \
+        '1:index:_files'
       ;;
     todb)
       _arguments \
@@ -339,6 +391,13 @@ _recs() {
         '(--rowattributes --row)'{--rowattributes,--row}'[Row attributes]:attributes' \
         '(--cellattributes --cell)'{--cellattributes,--cell}'[Cell attributes]:attributes' \
         '*:file:_files'
+      ;;
+    tojsonl)
+      _arguments \
+        '--rows[Rows per shard]:count' \
+        '--batch-id[Unique batch ID]:id' \
+        '--gzip[Compress output]' \
+        '1:directory:_directories'
       ;;
     tojsonarray)
       _arguments \

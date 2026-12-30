@@ -1,0 +1,209 @@
+name: Native recs
+on:
+  push:
+    branches: [fast-recs, master]
+  pull_request:
+    paths: ['native/**', '.github/workflows/native.yml', 'install.sh', 'install.ps1']
+permissions:
+  contents: read
+env:
+  # recs --version names the commit. A pull request builds its head. Every
+  # step shares the value, so a test that calls cargo does not rebuild.
+  RECS_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+
+jobs:
+  build:
+    if: github.event_name == 'push' || github.head_ref != 'fast-recs'
+    strategy:
+      fail-fast: false
+      matrix:
+        # Exercise both Mac architectures on the integration branches.
+        # Stacked pull requests share the Linux and Windows checks.
+        platform: >-
+          ${{ fromJSON(github.event_name == 'push'
+              && '["linux-x64","linux-arm64","windows-x64","darwin-arm64","darwin-x64"]'
+              || '["linux-x64","linux-arm64","windows-x64"]') }}
+    runs-on: >-
+      ${{ fromJSON('{
+        "linux-x64": "ubuntu-24.04",
+        "linux-arm64": "ubuntu-24.04-arm",
+        "darwin-arm64": "macos-15",
+        "darwin-x64": "macos-15-intel",
+        "windows-x64": "windows-2025"
+      }')[matrix.platform] }}
+    # Linux x64 runs every differential suite for all commands.
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v4
+        if: matrix.platform == 'linux-x64'
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      # The TypeScript CLI starts a detached update check when none ran in
+      # the last day. Record one so that test invocations do not start any.
+      - name: Record a recent TypeScript update check
+        if: runner.os != 'Windows'
+        run: |
+          mkdir -p "$HOME/.config/recs"
+          echo "$(($(date +%s) * 1000))" > "$HOME/.config/recs/last-update-check"
+      - name: Build both executables
+        run: |
+          bun install --frozen-lockfile --ignore-scripts
+          bun run build
+          cargo build --release --locked --manifest-path native/Cargo.toml
+      - name: Unit tests
+        run: |
+          cargo test --release --locked --manifest-path native/Cargo.toml
+      - name: Drive the native Explorer in tmux
+        if: matrix.platform == 'linux-x64'
+        run: |
+          if ! command -v tmux; then
+            sudo apt-get update -qq
+            sudo apt-get install --no-install-recommends -y tmux
+          fi
+          python native/tests/explorer_tmux.py --large --captures explorer-frames
+      - uses: actions/upload-artifact@v4
+        if: matrix.platform == 'linux-x64' && always()
+        with:
+          name: explorer-frames
+          path: explorer-frames/
+          if-no-files-found: warn
+      - name: Differential suite and short benchmark
+        if: matrix.platform == 'linux-x64'
+        run: |
+          python native/tests/sqlite.py
+          python native/tests/unpivot.py
+          python native/tests/fromfixed.py
+          python native/tests/tojsonl.py
+          python native/tests/dedup.py
+          python native/tests/tofiles.py
+          python native/tests/validate.py
+          python native/tests/session.py
+          python native/tests/asofjoin.py
+          python native/tests/fromarchive.py
+          python -m pip install --only-binary=:all: pyarrow==27.0.0
+          python native/tests/arrow.py
+          python native/tests/parquet.py
+          python native/tests/standalone.py --report standalone.json
+          python native/tests/perl_api.py --report perl-api.json
+          python native/tests/legacy.py --report legacy.json
+          python native/tests/cli.py --report ts-cli.json
+          python native/tests/explorer.py --report explorer.json
+          python native/tests/wiring.py --report wiring.json
+          bun native/tests/js_api.ts js-api.json
+          python native/tests/ts.py --verify-units --report ts-replay.json
+          python native/tests/pipes.py
+          python native/tests/exports.py
+          python native/tests/literals.py --report literals.json
+          python native/tests/moments.py
+          python native/diff.py --report differences.json
+          python native/diff.py --group fuzz --report fuzz.json
+          python native/tests/exploratory.py
+          python native/bench/run.py --sizes empty,ten,short --cases grep,xform,eval,sort,collate,fromcsv --runs 3 --require-native
+      - name: Exercise local file and database drivers
+        if: matrix.platform == 'linux-x64'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --no-install-recommends -y libdbd-sqlite3-perl libdbd-pg-perl libdbd-mysql-perl libtie-ixhash-perl libxml-twig-perl liblist-moreutils-perl libwww-perl libtext-csv-xs-perl libcpanel-json-xs-perl libnet-pcap-perl libnetpacket-perl libnet-dns-perl libproc-processtable-perl libgd-graph-perl libmongodb-perl python3-mockupdb tmux
+          python native/tests/toindex.py
+          python native/tests/terminal.py --report terminal.json
+          python native/log_drivers.py "$RUNNER_TEMP/perl"
+          export PERL5LIB="$RUNNER_TEMP/perl"
+          bash native/check-options.sh
+          python native/tests/servers.py --report servers.json
+          python native/tests/mapping.py . --output test-map.csv
+          python native/tests/mixed.py --report mixed.json
+          /usr/bin/python3 native/tests/isolated.py --report isolated.json
+          /usr/bin/python3 native/tests/options.py --report options.csv
+          python native/tests/feeds.py
+          /usr/bin/python3 native/diff.py --group drivers --report drivers.json
+          python native/coverage.py differences.json drivers.json > coverage.md
+          python native/tests/literals.py --report literals-xs.json
+          python native/diff.py --group data --report xs.json
+          python native/diff.py --group fuzz --report fuzz-xs.json
+      - uses: actions/upload-artifact@v4
+        if: matrix.platform == 'linux-x64' && always()
+        with:
+          name: native-checks
+          path: |
+            differences.json
+            fuzz.json
+            fuzz-xs.json
+            drivers.json
+            isolated.json
+            options.csv
+            coverage.md
+            xs.json
+            literals.json
+            literals-xs.json
+            measurements.csv
+            test-map.csv
+            standalone.json
+            perl-api.json
+            legacy.json
+            ts-replay.json
+            ts-cli.json
+            explorer.json
+            wiring.json
+            terminal.json
+            js-api.json
+            mixed.json
+            servers.json
+      # Keep the binary of a failed run for diagnosis. The installer and
+      # the release job accept only a successful push run.
+      - name: Package standalone binary
+        if: ${{ !cancelled() }}
+        run: python native/package.py recs-${{ matrix.platform }}.tar.gz
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: recs-${{ matrix.platform }}
+          path: recs-${{ matrix.platform }}.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+
+  release-assets:
+    # The Release workflow tags each master commit and publishes the
+    # TypeScript binaries. Attach the five native archives to that release.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: recs-*
+          path: artifacts
+      - name: Attach native archives to the release for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=""
+          for attempt in $(seq 1 60); do
+            tag=$(git ls-remote --tags "https://github.com/$GH_REPO" 'v*' \
+              | awk -v sha="$GITHUB_SHA" '$1 == sha { sub("refs/tags/", "", $2); print $2 }' \
+              | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
+            if [ -n "$tag" ] && gh release view "$tag" > /dev/null 2>&1; then
+              break
+            fi
+            tag=""
+            sleep 30
+          done
+          if [ -z "$tag" ]; then
+            echo "No release tags $GITHUB_SHA. Rerun this job after the Release workflow succeeds." >&2
+            exit 1
+          fi
+          for platform in linux-x64 linux-arm64 darwin-arm64 darwin-x64 windows-x64; do
+            cp "artifacts/recs-$platform/recs-$platform.tar.gz" "recs-native-$platform.tar.gz"
+          done
+          sha256sum recs-native-*.tar.gz > recs-native-SHA256SUMS
+          gh release upload "$tag" recs-native-*.tar.gz recs-native-SHA256SUMS --clobber
+          gh release view "$tag" --json assets --jq '.assets[].name'

@@ -3,6 +3,7 @@
 requires 'Carp';
 requires 'Cwd';
 requires 'Data::Dumper';
+suggests 'DB_File';                 # exact dedup spill files
 requires 'Date::Manip';             # recs-normalizetime (historically)
 requires 'File::Basename';
 requires 'File::Glob';
@@ -16,6 +17,7 @@ requires 'Pod::Perldoc';
 requires 'Scalar::Util';
 requires 'Text::Autoformat';
 requires 'Text::CSV';
+requires 'IO::Uncompress::Unzip';
 requires 'Tie::Array';
 requires 'Tie::Hash';               # includes Tie::ExtraHash
 

@@ -102,6 +102,10 @@ following:
 
 =over 4
 
+=item fromarchive
+
+Read JSONL or CSV records from ZIP and tar members.
+
 =item fromcsv
 
 Produces records from a csv file/stream
@@ -121,6 +125,10 @@ Generate a record stream from a MongoDB query.
 =item frommultire
 
 Matches input streams against several regexes, puts capture groups into the record
+
+=item fromfixed
+
+Read fixed-width UTF-8 records.
 
 =item fromsplit
 
@@ -151,6 +159,10 @@ Produces records from packet capture files (.pcap) as made by tcpdump
 =head2 Stream Manipulation
 
 =over 4
+
+=item asofjoin
+
+Join each event to the last matching observation.
 
 =item annotate
 
@@ -206,6 +218,10 @@ Outputs the top I<n> records. You may segment the input based on a list of keys
 such that unique values of keys are treated as distinct input streams. This
 enables top I<n> listings per value groupings.
 
+=item validate
+
+Check required fields and types against a schema.
+
 =item xform
 
 Perform a block of Perl on each record, which may modify the record, Record is
@@ -221,6 +237,10 @@ then output with a chain link back to the original record.
 =head2 Output Generation
 
 =over 4
+
+=item toindex
+
+Build or update a local SQLite lookup index.
 
 =item todb
 
@@ -242,6 +262,14 @@ Pretty prints a table of results.
 =item tohtml
 
 Prints out an HTML table of the record stream
+
+=item tojsonl
+
+Write rotated JSONL shards with a manifest.
+
+=item tofiles
+
+Route records to local files by key.
 
 =item toprettyprint
 

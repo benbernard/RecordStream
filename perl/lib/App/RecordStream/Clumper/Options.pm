@@ -188,6 +188,9 @@ sub _wrap_key_cb {
 
 sub stream_done {
   my $this = shift;
+  # The pending list is consumed by the first record. A clumper that
+  # requires input must not synthesize a null aggregate at empty EOF.
+  return if grep { $_->[0] eq 'CLUMPER' && $_->[1]->can('requires_input') && $_->[1]->requires_input() } @{$this->{'TBD'}};
 
   my ($cb, $cookie) = $this->_get_cb_and_cookie();
 

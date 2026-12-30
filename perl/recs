@@ -303,7 +303,7 @@ $fatpacked{"App/RecordStream/Aggregator/Variance.pm"} = '#line '.(1+__LINE__).' 
 APP_RECORDSTREAM_AGGREGATOR_VARIANCE
 
 $fatpacked{"App/RecordStream/BaseRegistry.pm"} = '#line '.(1+__LINE__).' "'.__FILE__."\"\n".<<'APP_RECORDSTREAM_BASEREGISTRY';
-  package App::RecordStream::BaseRegistry;use App::RecordStream::Site;use strict;use warnings;use Module::Pluggable::Object;sub load_implementations {my$registry_class=shift;my$subtree=$registry_class->subtree();App::RecordStream::Site::bootstrap();my@sites=sort {$a->{'priority'}<=> $b->{'priority'}}App::RecordStream::Site::list_sites();Module::Pluggable::Object->new(require=>1,search_path=>["App::RecordStream::$subtree",map {"$_->{path}::$subtree"}@sites ],)->plugins}{my%class_registry;sub register_implementation {my$registry_class=shift;my$name=shift;my$class=shift;$class_registry{$registry_class}->{$name}=$class}sub parse_single_nameless_implementation {my$registry_class=shift;my$spec=shift;my@spec=split(/,/,$spec);if(!@spec){die "Bad " .$registry_class->typename()." spec: " .$spec ."\n"}my$aggr_name=shift(@spec);my$class=$class_registry{$registry_class}->{$aggr_name};if(!$class){die "Bad " .$registry_class->typename().": " .$aggr_name ."\n"}my$argct=$class->argct();if(!ref($argct)){$argct=[$argct]}if(!(grep {$_==@spec}@$argct)){print$class->long_usage();exit 1}return$class->new(@spec)}sub list_implementations {my$registry_class=shift;my$prefix=shift || '';my%reverse;my@classes;for my$name (sort(keys(%{$class_registry{$registry_class}}))){my$class=$class_registry{$registry_class}->{$name};my$ar=$reverse{$class};if(!$ar){$reverse{$class}=$ar=[];push@classes,$class}push @$ar,$name}my$ret="";for my$class (@classes){my$usage=$class->short_usage();$ret .= $prefix .join(", ",@{$reverse{$class}}).": " .$usage ."\n"}return$ret}sub show_implementation {my$registry_class=shift;my$name=shift;my$class=$class_registry{$registry_class}->{$name};if(!$class){print "Bad " .$registry_class->typename().": " .$name ."\n";exit 1}print$class->long_usage()}}sub subtree {my$registry_class=shift;return$registry_class->begin_sentence_typename()}sub begin_sentence_typename {my$registry_class=shift;my$t=$registry_class->typename();return uc(substr($t,0,1)).substr($t,1)}sub typename {my$registry_class=shift;die "BaseRegistry subclass $registry_class did not implement typename()"}1;
+  package App::RecordStream::BaseRegistry;use App::RecordStream::Site;use strict;use warnings;use Module::Pluggable::Object;sub load_implementations {my$registry_class=shift;my$subtree=$registry_class->subtree();App::RecordStream::Site::bootstrap();my@sites=sort {$a->{'priority'}<=> $b->{'priority'}}App::RecordStream::Site::list_sites();Module::Pluggable::Object->new(require=>1,search_path=>["App::RecordStream::$subtree",map {"$_->{path}::$subtree"}@sites ],)->plugins}{my%class_registry;sub register_implementation {my$registry_class=shift;my$name=shift;my$class=shift;$class_registry{$registry_class}->{$name}=$class}sub parse_single_nameless_implementation {my$registry_class=shift;my$spec=shift;my@spec=split(/,/,$spec);if(!@spec){die "Bad " .$registry_class->typename()." spec: " .$spec ."\n"}my$aggr_name=shift(@spec);my$class=$class_registry{$registry_class}->{$aggr_name};if(!$class){die "Bad " .$registry_class->typename().": " .$aggr_name ."\n"}my$argct=$class->argct();if(!defined($argct)){my(undef,@args)=split(/,/,$spec,-1);return$class->new(@args)}if(!ref($argct)){$argct=[$argct]}if(!(grep {$_==@spec}@$argct)){print$class->long_usage();exit 1}return$class->new(@spec)}sub list_implementations {my$registry_class=shift;my$prefix=shift || '';my%reverse;my@classes;for my$name (sort(keys(%{$class_registry{$registry_class}}))){my$class=$class_registry{$registry_class}->{$name};my$ar=$reverse{$class};if(!$ar){$reverse{$class}=$ar=[];push@classes,$class}push @$ar,$name}my$ret="";for my$class (@classes){my$usage=$class->short_usage();$ret .= $prefix .join(", ",@{$reverse{$class}}).": " .$usage ."\n"}return$ret}sub show_implementation {my$registry_class=shift;my$name=shift;my$class=$class_registry{$registry_class}->{$name};if(!$class){print "Bad " .$registry_class->typename().": " .$name ."\n";exit 1}print$class->long_usage()}}sub subtree {my$registry_class=shift;return$registry_class->begin_sentence_typename()}sub begin_sentence_typename {my$registry_class=shift;my$t=$registry_class->typename();return uc(substr($t,0,1)).substr($t,1)}sub typename {my$registry_class=shift;die "BaseRegistry subclass $registry_class did not implement typename()"}1;
 APP_RECORDSTREAM_BASEREGISTRY
 
 $fatpacked{"App/RecordStream/Clumper.pm"} = '#line '.(1+__LINE__).' "'.__FILE__."\"\n".<<'APP_RECORDSTREAM_CLUMPER';
@@ -364,8 +364,181 @@ $fatpacked{"App/RecordStream/Clumper/KeyPerfect.pm"} = '#line '.(1+__LINE__).' "
 APP_RECORDSTREAM_CLUMPER_KEYPERFECT
 
 $fatpacked{"App/RecordStream/Clumper/Options.pm"} = '#line '.(1+__LINE__).' "'.__FILE__."\"\n".<<'APP_RECORDSTREAM_CLUMPER_OPTIONS';
-  package App::RecordStream::Clumper::Options;use strict;use warnings;use App::RecordStream::Clumper::CubeKeyPerfect;use App::RecordStream::Clumper::KeyLRU;use App::RecordStream::Clumper::KeyPerfect;use App::RecordStream::Clumper::WrappedClumperCallback;use App::RecordStream::Clumper;use App::RecordStream::DomainLanguage::Library;use App::RecordStream::DomainLanguage::Snippet;use App::RecordStream::DomainLanguage::Valuation::KeySpec;use App::RecordStream::DomainLanguage;use App::RecordStream::KeyGroups;sub new {my$class=shift;App::RecordStream::Clumper->load_implementations();my$this={'KEY_SIZE'=>undef,'KEY_CUBE'=>0,'TBD'=>[],'HELP_LIST'=>0,'HELP_SHOW'=>0,};bless$this,$class;return$this}sub main_options {my$this=shift;my$clumpers=$this->{'TBD'};return ("key|k=s"=>sub {push @$clumpers,['KEYGROUP',$_[1]]},"dlkey|K=s"=>sub {push @$clumpers,['VALUATION',_build_dlkey($_[1])]},"size|sz|n=i"=>\($this->{'KEY_SIZE'}),"adjacent|1"=>sub {$this->{'KEY_SIZE'}=1},"cube"=>\($this->{'KEY_CUBE'}),"clumper|c=s"=>sub {push @$clumpers,['CLUMPER',App::RecordStream::Clumper->make_clumper($_[1])]},"dlclumper|C=s"=>sub {push @$clumpers,['CLUMPER',_build_dlclumper($_[1])]},)}sub help_options {my$this=shift;return ("list-clumpers"=>\($this->{'HELP_LIST'}),"show-clumper=s"=>\($this->{'HELP_SHOW'}),)}sub check_options {my$this=shift;my$clumper_callback=shift;if($this->{'HELP_LIST'}){die sub {print App::RecordStream::Clumper->list_implementations()}}if($this->{'HELP_SHOW'}){die sub {App::RecordStream::Clumper->show_implementation($this->{'HELP_SHOW'})}}$this->{'CALLBACK'}=$clumper_callback;$this->{'CALLBACK_COOKIE'}=undef}sub _build_dlkey {my$string=shift;my$name;if($string =~ s/^([^=]*)=//){$name=$1}else {die "Bad domain language key option (missing '=' to separate name and code): " .$string}return ($name,App::RecordStream::DomainLanguage::Snippet->new($string)->evaluate_as('VALUATION'))}sub _build_dlclumper {my$string=shift;return App::RecordStream::DomainLanguage::Snippet->new($string)->evaluate_as('CLUMPER')}sub _get_cb_and_cookie {my$this=shift;my$cb=$this->{'CALLBACK'};my$cookie=$this->{'CALLBACK_COOKIE'};if(!defined($cookie)){$cookie=$this->{'CALLBACK_COOKIE'}=$cb->clumper_callback_begin({})}return ($cb,$cookie)}sub accept_record {my$this=shift;my$record=shift;my$clumpers=$this->{'TBD'};while(@$clumpers){my$clumper_tuple=pop @$clumpers;my ($type,@rest)=@$clumper_tuple;my$cb=$this->{'CALLBACK'};if(0){}elsif($type eq 'KEYGROUP'){my ($group_spec)=@rest;my$key_groups=App::RecordStream::KeyGroups->new();$key_groups->add_groups($group_spec);my$keys=$key_groups->get_keyspecs($record);for my$spec (@$keys){$cb=$this->_wrap_key_cb($spec,App::RecordStream::DomainLanguage::Valuation::KeySpec->new($spec),$cb)}}elsif($type eq 'VALUATION'){my ($name,$val)=@rest;$cb=$this->_wrap_key_cb($name,$val,$cb)}elsif($type eq 'CLUMPER'){my ($clumper)=@rest;$cb=App::RecordStream::Clumper::WrappedClumperCallback->new($clumper,$cb)}else {die "Internal error"}$this->{'CALLBACK'}=$cb}my ($cb,$cookie)=$this->_get_cb_and_cookie();$cb->clumper_callback_push_record($cookie,$record);return 1}sub _wrap_key_cb {my$this=shift;my$name=shift;my$val=shift;my$cb=shift;my$size=$this->{'KEY_SIZE'};my$cube=$this->{'KEY_CUBE'};my$clumper;if($cube){if(defined($size)){die "--cube with --size (or --adjacent) is no longer a thing (and it never made sense)"}$clumper=App::RecordStream::Clumper::CubeKeyPerfect->new_from_valuation($name,$val)}elsif(defined($size)){$clumper=App::RecordStream::Clumper::KeyLRU->new_from_valuation($name,$val,$size)}else {$clumper=App::RecordStream::Clumper::KeyPerfect->new_from_valuation($name,$val)}return App::RecordStream::Clumper::WrappedClumperCallback->new($clumper,$cb)}sub stream_done {my$this=shift;my ($cb,$cookie)=$this->_get_cb_and_cookie();$cb->clumper_callback_end($cookie)}sub main_usage {return (['key|-k <keys>','Comma separated list of key fields.  May be a key spec or key group'],['dlkey|-K ...','Specify a domain language key.  See "Domain Language Integration" section in --help-more.'],['size|--sz|-n <number>','Number of running clumps to keep.'],['adjacent|-1','Only group together adjacent records.  Avoids spooling records into memeory'],['cube','See "Cubing" section in --help-more.'],['clumper ...','Use this clumper to group records.  May be specified multiple times.  See --help-clumping.'],['dlclumper ...','Use this domain language clumper to group records.  May be specified multiple times.  See --help-clumping.'],)}sub help_usage {return (['list-clumpers','Bail and output a list of clumpers' ],['show-clumper <clumper>','Bail and output this clumper\'s detailed usage.'],)}1;
+  package App::RecordStream::Clumper::Options;use strict;use warnings;use App::RecordStream::Clumper::CubeKeyPerfect;use App::RecordStream::Clumper::KeyLRU;use App::RecordStream::Clumper::KeyPerfect;use App::RecordStream::Clumper::WrappedClumperCallback;use App::RecordStream::Clumper;use App::RecordStream::DomainLanguage::Library;use App::RecordStream::DomainLanguage::Snippet;use App::RecordStream::DomainLanguage::Valuation::KeySpec;use App::RecordStream::DomainLanguage;use App::RecordStream::KeyGroups;sub new {my$class=shift;App::RecordStream::Clumper->load_implementations();my$this={'KEY_SIZE'=>undef,'KEY_CUBE'=>0,'TBD'=>[],'HELP_LIST'=>0,'HELP_SHOW'=>0,};bless$this,$class;return$this}sub main_options {my$this=shift;my$clumpers=$this->{'TBD'};return ("key|k=s"=>sub {push @$clumpers,['KEYGROUP',$_[1]]},"dlkey|K=s"=>sub {push @$clumpers,['VALUATION',_build_dlkey($_[1])]},"size|sz|n=i"=>\($this->{'KEY_SIZE'}),"adjacent|1"=>sub {$this->{'KEY_SIZE'}=1},"cube"=>\($this->{'KEY_CUBE'}),"clumper|c=s"=>sub {push @$clumpers,['CLUMPER',App::RecordStream::Clumper->make_clumper($_[1])]},"dlclumper|C=s"=>sub {push @$clumpers,['CLUMPER',_build_dlclumper($_[1])]},)}sub help_options {my$this=shift;return ("list-clumpers"=>\($this->{'HELP_LIST'}),"show-clumper=s"=>\($this->{'HELP_SHOW'}),)}sub check_options {my$this=shift;my$clumper_callback=shift;if($this->{'HELP_LIST'}){die sub {print App::RecordStream::Clumper->list_implementations()}}if($this->{'HELP_SHOW'}){die sub {App::RecordStream::Clumper->show_implementation($this->{'HELP_SHOW'})}}$this->{'CALLBACK'}=$clumper_callback;$this->{'CALLBACK_COOKIE'}=undef}sub _build_dlkey {my$string=shift;my$name;if($string =~ s/^([^=]*)=//){$name=$1}else {die "Bad domain language key option (missing '=' to separate name and code): " .$string}return ($name,App::RecordStream::DomainLanguage::Snippet->new($string)->evaluate_as('VALUATION'))}sub _build_dlclumper {my$string=shift;return App::RecordStream::DomainLanguage::Snippet->new($string)->evaluate_as('CLUMPER')}sub _get_cb_and_cookie {my$this=shift;my$cb=$this->{'CALLBACK'};my$cookie=$this->{'CALLBACK_COOKIE'};if(!defined($cookie)){$cookie=$this->{'CALLBACK_COOKIE'}=$cb->clumper_callback_begin({})}return ($cb,$cookie)}sub accept_record {my$this=shift;my$record=shift;my$clumpers=$this->{'TBD'};while(@$clumpers){my$clumper_tuple=pop @$clumpers;my ($type,@rest)=@$clumper_tuple;my$cb=$this->{'CALLBACK'};if(0){}elsif($type eq 'KEYGROUP'){my ($group_spec)=@rest;my$key_groups=App::RecordStream::KeyGroups->new();$key_groups->add_groups($group_spec);my$keys=$key_groups->get_keyspecs($record);for my$spec (@$keys){$cb=$this->_wrap_key_cb($spec,App::RecordStream::DomainLanguage::Valuation::KeySpec->new($spec),$cb)}}elsif($type eq 'VALUATION'){my ($name,$val)=@rest;$cb=$this->_wrap_key_cb($name,$val,$cb)}elsif($type eq 'CLUMPER'){my ($clumper)=@rest;$cb=App::RecordStream::Clumper::WrappedClumperCallback->new($clumper,$cb)}else {die "Internal error"}$this->{'CALLBACK'}=$cb}my ($cb,$cookie)=$this->_get_cb_and_cookie();$cb->clumper_callback_push_record($cookie,$record);return 1}sub _wrap_key_cb {my$this=shift;my$name=shift;my$val=shift;my$cb=shift;my$size=$this->{'KEY_SIZE'};my$cube=$this->{'KEY_CUBE'};my$clumper;if($cube){if(defined($size)){die "--cube with --size (or --adjacent) is no longer a thing (and it never made sense)"}$clumper=App::RecordStream::Clumper::CubeKeyPerfect->new_from_valuation($name,$val)}elsif(defined($size)){$clumper=App::RecordStream::Clumper::KeyLRU->new_from_valuation($name,$val,$size)}else {$clumper=App::RecordStream::Clumper::KeyPerfect->new_from_valuation($name,$val)}return App::RecordStream::Clumper::WrappedClumperCallback->new($clumper,$cb)}sub stream_done {my$this=shift;return if grep { $_->[0] eq 'CLUMPER' && $_->[1]->can('requires_input') && $_->[1]->requires_input() } @{$this->{'TBD'}};my ($cb,$cookie)=$this->_get_cb_and_cookie();$cb->clumper_callback_end($cookie)}sub main_usage {return (['key|-k <keys>','Comma separated list of key fields.  May be a key spec or key group'],['dlkey|-K ...','Specify a domain language key.  See "Domain Language Integration" section in --help-more.'],['size|--sz|-n <number>','Number of running clumps to keep.'],['adjacent|-1','Only group together adjacent records.  Avoids spooling records into memeory'],['cube','See "Cubing" section in --help-more.'],['clumper ...','Use this clumper to group records.  May be specified multiple times.  See --help-clumping.'],['dlclumper ...','Use this domain language clumper to group records.  May be specified multiple times.  See --help-clumping.'],)}sub help_usage {return (['list-clumpers','Bail and output a list of clumpers' ],['show-clumper <clumper>','Bail and output this clumper\'s detailed usage.'],)}1;
 APP_RECORDSTREAM_CLUMPER_OPTIONS
+
+$fatpacked{"App/RecordStream/Clumper/Dedup.pm"} = '#line '.(1+__LINE__).' "'.__FILE__."\"\n".<<'APP_RECORDSTREAM_CLUMPER_DEDUP';
+  package App::RecordStream::Clumper::Dedup;
+  use strict;
+  use warnings;
+  use App::RecordStream::Clumper;
+  use parent 'App::RecordStream::Clumper::Base';
+  use JSON::PP ();
+  use Fcntl qw(O_CREAT O_RDWR);
+
+  sub requires_input { 1 }
+  sub short_usage { 'one group for each first occurrence of a key' }
+  sub long_usage {
+    return <<'HELP';
+  Usage: dedup,<key>[,<previous rows>|memory=<keys>]
+     Open a single-record group on first occurrence of a scalar key.
+     Use --no-bucket to keep the original row. A number limits history to
+     that many preceding input rows. memory=N sets the exact spill limit.
+  HELP
+  }
+  sub argct { [1, 2] }
+
+  sub new {
+    my ($class, $key, $option) = @_;
+    die long_usage() if !length($key) || $key =~ /^[!@]/;
+    $option = 'memory=100000' unless defined $option;
+    die long_usage() unless $option =~ /\A(memory=)?([0-9]+)\z/ && $2 <= 2147483647;
+    return bless {key => $key, exact => !!$1, limit => 0+$2,
+                  codec => JSON::PP->new->allow_nonref->utf8}, $class;
+  }
+
+  sub clumper_begin {
+    my ($self, $bucket) = @_;
+    return {bucket => $bucket, seen => {}, queue => []};
+  }
+
+  # Treat a comparison made in a chain as a JSON boolean when the
+  # interpreter exposes that type. Never infer it from "1" or "".
+  my $is_bool = eval q{use builtin qw(is_bool); no warnings 'experimental::builtin'; sub { is_bool($_[0]) }};
+
+  sub clumper_push_record {
+    my ($self, $state, $record, $next) = @_;
+    my $spec = $self->{key};
+    my $key = '';
+    my $value = $record;
+    my $present = 1;
+    for my $part (@{App::RecordStream::KeySpec->new($spec)->{PARSED_KEYS}}) {
+      if (ref($value) eq 'ARRAY' && $part =~ /^#([0-9]+)$/ && exists $value->[$1]) {
+        $value = $value->[$1];
+      } elsif ((ref($value) eq 'HASH' || UNIVERSAL::isa($value, 'App::RecordStream::Record')) && exists $value->{$part}) {
+        $value = $value->{$part};
+      } else {
+        $present = 0;
+        last;
+      }
+    }
+    if ($present) {
+      die "dedup requires a scalar key\n" if ref($value) eq 'ARRAY' || ref($value) eq 'HASH';
+      $value = $value ? JSON::PP::true : JSON::PP::false if $is_bool && $is_bool->($value);
+      $key = $self->{codec}->encode($value);
+      # JSON::PP rounds doubles when writing. Preserve all bits for identity
+      # and canonicalize integral floats, integers and signed zero together.
+      if ($key =~ /^[-0-9]/) {
+        # Keep exact native integer digits above the binary64 safe range.
+        $key = '#' . ($key =~ /\A-?[0-9]+\z/ && abs($value) > 9007199254740991
+                      ? $key : sprintf('%.17g', $value == 0 ? 0 : $value));
+      }
+    }
+    my $seen = $state->{seen};
+    my $fresh = !exists $seen->{$key};
+    if ($self->{exact}) {
+      return unless $fresh;
+      if (!$state->{dir} && !$state->{spilled} && keys(%$seen) >= $self->{limit}) {
+        require File::Temp;
+        require DB_File;
+        $state->{dir} = File::Temp->newdir();
+        my %disk;
+        tie %disk, 'DB_File', "$state->{dir}/seen", O_RDWR|O_CREAT, 0600
+          or die "Cannot create dedup database: $!\n";
+        # Berkeley DB keeps the open file alive. Removing its directory
+        # entry now also handles a downstream reader closing the pipe.
+        if ($^O ne 'MSWin32' && unlink "$state->{dir}/seen") {
+          delete $state->{dir};
+          $state->{spilled} = 1;
+        }
+        @disk{keys %$seen} = values %$seen;
+        $seen = $state->{seen} = \%disk;
+      }
+      $seen->{$key} = 1;
+    } else {
+      ++$seen->{$key};
+      push @{$state->{queue}}, $key;
+      if (@{$state->{queue}} > $self->{limit}) {
+        my $old = shift @{$state->{queue}};
+        delete $seen->{$old} unless --$seen->{$old};
+      }
+      return unless $fresh;
+    }
+    my $cookie = $next->clumper_callback_begin($state->{bucket});
+    $next->clumper_callback_push_record($cookie, $record);
+    $next->clumper_callback_end($cookie);
+  }
+
+  sub clumper_end {
+    my ($self, $state) = @_;
+    delete $state->{seen};
+    delete $state->{dir};
+  }
+
+  App::RecordStream::Clumper->register_implementation('dedup', __PACKAGE__);
+  1;
+APP_RECORDSTREAM_CLUMPER_DEDUP
+
+$fatpacked{"App/RecordStream/Clumper/Session.pm"} = '#line '.(1+__LINE__).' "'.__FILE__."\"\n".<<'APP_RECORDSTREAM_CLUMPER_SESSION';
+  package App::RecordStream::Clumper::Session;
+  use strict;
+  use warnings;
+  use App::RecordStream::Clumper;
+  use parent 'App::RecordStream::Clumper::Base';
+  use App::RecordStream::Record;
+  use JSON::PP ();
+  use POSIX ();
+
+  sub requires_input { 1 }
+  sub short_usage { 'group adjacent events by an inactivity gap' }
+  sub long_usage {
+    return <<'HELP';
+  Usage: session,<time>,<gap>[,<field>]
+     Number sessions from one within each parent group. Start a new
+     session only when the gap between adjacent timestamps exceeds gap.
+     Time is a concrete numeric key spec. The default field is session.
+  HELP
+  }
+  sub argct { [2, 3] }
+
+  sub new {
+    my ($class, $key, $gap, $name) = @_;
+    $name //= 'session';
+    die long_usage() unless length($key) && $key !~ /^[!@]/
+      && $gap =~ /\A(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?\z/ && POSIX::isfinite(0+$gap)
+      && length($name) && $name !~ /^[!@#]/ && $name !~ m{[/\\]|\A(?:__proto__|constructor|prototype)\z};
+    return bless {key => $key, gap => 0+$gap, field => $name, json => JSON::PP->new->allow_nonref}, $class;
+  }
+
+  sub clumper_begin { return {keys => $_[1], number => 0} }
+
+  sub clumper_push_record {
+    my ($self, $state, $record, $next) = @_;
+    my $field = $self->{field};
+    die "Session field already exists\n" if exists $record->{$field} || exists $state->{keys}{$field};
+    my $ref = $record->guess_key_from_spec($self->{key}, 1);
+    my $t = $ref ? $$ref : undef;
+    die "Expected a numeric timestamp\n" if !defined($t) || ref($t)
+      || $self->{json}->encode($t) =~ /^"/ || !POSIX::isfinite($t);
+    die "Decreasing timestamp\n" if $state->{number} && $t < $state->{last};
+    if (!$state->{number} || $t - $state->{last} > $self->{gap}) {
+      $next->clumper_callback_end($state->{child}) if $state->{number};
+      ++$state->{number};
+      $state->{child} = $next->clumper_callback_begin({%{$state->{keys}}, $field => $state->{number}});
+    }
+    $state->{last} = $t;
+    my $event = App::RecordStream::Record->new({%$record, $field => $state->{number}});
+    $next->clumper_callback_push_record($state->{child}, $event);
+  }
+
+  sub clumper_end {
+    my ($self, $state, $next) = @_;
+    $next->clumper_callback_end($state->{child}) if $state->{number};
+  }
+
+  App::RecordStream::Clumper->register_implementation('session', __PACKAGE__);
+  1;
+APP_RECORDSTREAM_CLUMPER_SESSION
 
 $fatpacked{"App/RecordStream/Clumper/Window.pm"} = '#line '.(1+__LINE__).' "'.__FILE__."\"\n".<<'APP_RECORDSTREAM_CLUMPER_WINDOW';
   package App::RecordStream::Clumper::Window;use strict;use warnings;use App::RecordStream::Clumper::Base;use App::RecordStream::DomainLanguage::Registry;use base 'App::RecordStream::Clumper::Base';sub new {my$class=shift;my$size=shift;my$this={'size'=>$size,};bless$this,$class;return$this}sub long_usage {return <<EOF}sub short_usage {return "clump records by a rolling window"}sub argct {return 1}sub clumper_begin {my$this=shift;my$bucket=shift;return [$bucket,[]]}sub clumper_push_record {my$this=shift;my$cookie=shift;my$record=shift;my$next=shift;my$bucket=$cookie->[0];my$window=$cookie->[1];push @$window,$record;if(@$window > $this->{'size'}){shift @$window}if(@$window >= $this->{'size'}){my$next_cookie=$next->clumper_callback_begin($bucket);for my$record (@$window){$next->clumper_callback_push_record($next_cookie,$record)}$next->clumper_callback_end($next_cookie)}}sub clumper_end {}App::RecordStream::Clumper->register_implementation('window',__PACKAGE__);App::RecordStream::DomainLanguage::Registry::register_vfn(__PACKAGE__,'new','window','SCALAR');1;
@@ -411,6 +584,59 @@ $fatpacked{"App/RecordStream/Deaggregator/Unarray.pm"} = '#line '.(1+__LINE__).'
      Split the array into individual \"element\" records
   EOF
 APP_RECORDSTREAM_DEAGGREGATOR_UNARRAY
+
+$fatpacked{"App/RecordStream/Deaggregator/Unpivot.pm"} = '#line '.(1+__LINE__).' "'.__FILE__."\"\n".<<'APP_RECORDSTREAM_DEAGGREGATOR_UNPIVOT';
+  package App::RecordStream::Deaggregator::Unpivot;
+
+  use strict;
+  use warnings;
+  use App::RecordStream::Deaggregator;
+
+  sub argct { return undef }
+
+  sub new
+  {
+    my ($class, @fields) = @_;
+    my $skip = @fields && $fields[0] eq '--skip-missing';
+    shift @fields if $skip;
+    my %seen;
+    die long_usage() if !@fields || grep { !length || $seen{$_}++ } @fields;
+    return bless {fields => \@fields}, $class;
+  }
+
+  sub omit_fields { return ('key', 'value', @{$_[0]->{fields}}) }
+
+  sub deaggregate
+  {
+    my ($this, $record) = @_;
+    die "unpivot: record already contains key or value\n"
+      if exists $record->{key} || exists $record->{value};
+    my @rows;
+    for my $name (@{$this->{fields}})
+    {
+      if (exists $record->{$name})
+      {
+        push @rows, {key => $name, value => $record->{$name}};
+      }
+    }
+    return \@rows;
+  }
+
+  sub short_usage { return 'expand selected top-level columns in order' }
+
+  sub long_usage
+  {
+    return <<'HELP';
+  Usage: unpivot,[--skip-missing,]<field>[,<field>...]
+     Emit key/value rows in field order, removing all selected columns.
+     Skip absent columns. Existing key or value fields are an error.
+  HELP
+  }
+
+  App::RecordStream::Deaggregator->register_implementation('unpivot', __PACKAGE__);
+
+  1;
+APP_RECORDSTREAM_DEAGGREGATOR_UNPIVOT
 
 $fatpacked{"App/RecordStream/Deaggregator/Unhash.pm"} = '#line '.(1+__LINE__).' "'.__FILE__."\"\n".<<'APP_RECORDSTREAM_DEAGGREGATOR_UNHASH';
   package App::RecordStream::Deaggregator::Unhash;use strict;use warnings;use App::RecordStream::Deaggregator::Field;use App::RecordStream::Deaggregator;use App::RecordStream::DomainLanguage::Registry;use base 'App::RecordStream::Deaggregator::Field';sub new {my$class=shift;my$old_field=shift;my$new_key_field=shift;my$new_value_field=shift;my$this=$class->SUPER::new($old_field);$this->{'new_key_field'}=$new_key_field;$this->{'new_value_field'}=$new_value_field;return$this}sub new_from_valuation {my$class=shift;my$valuation=shift;my$new_key_field=shift;my$new_value_field=shift;my$this=$class->SUPER::new_from_valuation($valuation);$this->{'new_key_field'}=$new_key_field;$this->{'new_value_field'}=$new_value_field;return$this}sub deaggregate_field {my$this=shift;my$hashref=shift;my@ret;for my$key (sort(keys(%$hashref))){my$record={};$record->{$this->{'new_key_field'}}=$key;if(defined($this->{'new_value_field'})){$record->{$this->{'new_value_field'}}=$hashref->{$key}}push@ret,$record}return \@ret}sub long_usage {return <<EOF}sub short_usage {return "split the provided hash"}sub argct {return [2,3]}App::RecordStream::Deaggregator->register_implementation('unhash',__PACKAGE__);App::RecordStream::DomainLanguage::Registry::register_vfn(__PACKAGE__,'new_from_valuation','unhash','VALUATION','SCALAR');App::RecordStream::DomainLanguage::Registry::register_vfn(__PACKAGE__,'new_from_valuation','unhash','VALUATION','SCALAR','SCALAR');1;
@@ -1186,7 +1412,7 @@ $fatpacked{"App/RecordStream/Operation/assert.pm"} = '#line '.(1+__LINE__).' "'.
 APP_RECORDSTREAM_OPERATION_ASSERT
 
 $fatpacked{"App/RecordStream/Operation/chain.pm"} = '#line '.(1+__LINE__).' "'.__FILE__."\"\n".<<'APP_RECORDSTREAM_OPERATION_CHAIN';
-  package App::RecordStream::Operation::chain;our$VERSION="4.0.25";use strict;use warnings;use App::RecordStream::Operation;use App::RecordStream::Stream::Printer;use base qw(App::RecordStream::Operation);sub init {my$this=shift;my$args=shift;my ($show_chain,$dry_run);my$spec={'show-chain'=>\$show_chain,'n'=>sub {$show_chain=1;$dry_run=1},};$this->parse_options($args,$spec,['require_order']);return unless (@$args);unless (App::RecordStream::Operation::is_recs_operation($args->[0])){die "First chained command must be standard recs command not shell command!\n"}$this->{'SAVED_ARGS'}=[@$args]if ($show_chain);if ($dry_run){$this->{'DRY_RUN'}=$dry_run;return}my$operations=$this->create_operations($args);my ($first_operation,$last_operation,$continuation_pid)=$this->setup_operations($operations);$this->{'CHAIN_HEAD'}=$first_operation;$this->{'CHAIN_TAIL'}=$last_operation;$this->{'CONTINUATION_PID'}=$continuation_pid}sub print_chain {my$this=shift;my$args=shift;my@current_command;my$was_shell=0;$this->push_line("Chain Starts with:");my$indent=1;my$last;for my$arg (@$args){if ($arg eq '|'){$was_shell=$this->print_command(\@current_command,$last,\$indent);$last=[@current_command];@current_command=();next}push@current_command,$arg}$this->print_command(\@current_command,$last,\$indent)}sub print_command {my$this=shift;my$current_command=shift;my$last=shift;my$indent=shift;my$message='';if (defined$last){if (App::RecordStream::Operation::is_recs_operation($last->[0])&& App::RecordStream::Operation::is_recs_operation($current_command->[0])){$message .= "Passed in memory to "}else {$message .= "Passed through a pipe to ";$$indent++}}my$prefix='  ' x $$indent .$message;if (App::RecordStream::Operation::is_recs_operation($current_command->[0])){$this->push_line($prefix ."Recs command: " .join(' ',@$current_command));return 0}else {$this->push_line($prefix ."Shell command: " .join(' ',@$current_command));return 1}}sub setup_operations {my$this=shift;my$operations=shift;$operations=[@$operations];my ($first_operation,$last_operation,$continuation_pid);while (my$operation=shift @$operations){if ($operation->[0]eq 'SHELL'){my$in_continuation;($in_continuation,$continuation_pid)=$this->setup_fork($operation->[1]);if ($in_continuation){$first_operation=undef;$last_operation=undef;$continuation_pid=undef;next}else {last}}elsif ($operation->[0]eq 'RECS'){}else {die}$first_operation ||= $operation;$last_operation=$operation}return ($first_operation,$last_operation,$continuation_pid)}sub create_operations {my$this=shift;my$args=shift;my@single_command;my@operations;for my$arg (@$args){if ($arg eq '|'){$this->add_operation(\@single_command,\@operations);@single_command=();next}push@single_command,$arg}$this->add_operation(\@single_command,\@operations);return \@operations}sub add_operation {my$this=shift;my$single_command=shift;my$operations=shift;my$idx=@$operations;my$push_shim=App::RecordStream::Operation::chain::PushShim->new($operations,$idx);if (App::RecordStream::Operation::is_recs_operation($single_command->[0])){my ($sc1,@args)=@$single_command;my$operation=App::RecordStream::Operation::create_operation($sc1,\@args,$push_shim);push @$operations,['RECS',$operation,\@args]}else {push @$operations,['SHELL',[@$single_command]]}}sub setup_fork {my$this=shift;my$command_arguments=shift;my$continuation_pid=open(STDOUT,"|-");die "cannot fork: $!" unless defined$continuation_pid;if (!$continuation_pid){return 1}my$shell_pid=open(STDOUT,"|-");die "cannot fork: $!" unless defined$shell_pid;if (!$shell_pid){exec (@$command_arguments)}return (0,$continuation_pid)}sub wants_input {return 0}sub stream_done {my$this=shift;if (my$args=$this->{'SAVED_ARGS'}){$this->print_chain($args)}if ($this->{'DRY_RUN'}){return}my$head=$this->{'CHAIN_HEAD'};if ($head){my$head_operation=$head->[1];my$head_args=$head->[2];if ($head_operation->wants_input()){local@ARGV=@$head_args;while(my$line=<>){chomp$line;App::RecordStream::Operation::set_current_filename($ARGV);if (!$head_operation->accept_line($line)){last}}}$head_operation->finish()}else {while(<>){chomp;$this->push_line($_)}}close(STDOUT);my$continuation_pid=$this->{'CONTINUATION_PID'};if ($continuation_pid){waitpid$continuation_pid,0}else {}}sub get_exit_value {my$this=shift;if (my$tail=$this->{'CHAIN_TAIL'}){return$tail->[1]->get_exit_value()}return 0}sub add_help_types {my$this=shift;$this->use_help_type('keyspecs')}sub usage {my$this=shift;my$options=[['show-chain','Before running the commands, print out what will happen in the chain'],['n','Do not run commands, implies --show-chain'],];my$args_string=$this->options_string($options);return <<USAGE}package App::RecordStream::Operation::chain::PushShim;use App::RecordStream::Stream::Base;use base 'App::RecordStream::Stream::Base';sub new {my$class=shift;my$operations=shift;my$idx=shift;my$this={OPERATIONS=>$operations,IDX=>$idx,};bless$this,$class;return$this}sub accept_record {my$this=shift;my$record=shift;return$this->_get_delegate()->accept_record($record)}sub accept_line {my$this=shift;my$line=shift;return$this->_get_delegate()->accept_line($line)}sub finish {my$this=shift;$this->_get_delegate()->finish()}sub _get_delegate {my$this=shift;my$delegate=$this->{'DELEGATE'};if (!$delegate){my$operations=$this->{'OPERATIONS'};my$idx=$this->{'IDX'};if ($idx + 1 < @$operations){my$next_operation=$operations->[$idx + 1];if ($next_operation->[0]eq 'RECS'){$delegate=$next_operation->[1]}elsif ($next_operation->[0]eq 'SHELL'){$delegate=App::RecordStream::Stream::Printer->new()}else {die}}else {$delegate=App::RecordStream::Stream::Printer->new()}$this->{'DELEGATE'}=$delegate}return$delegate}1;
+  package App::RecordStream::Operation::chain;our$VERSION="4.0.25";use strict;use warnings;use App::RecordStream::Operation;use App::RecordStream::Stream::Printer;use base qw(App::RecordStream::Operation);sub init {my$this=shift;my$args=shift;my ($show_chain,$dry_run);my$spec={'show-chain'=>\$show_chain,'n'=>sub {$show_chain=1;$dry_run=1},};$this->parse_options($args,$spec,['require_order']);return unless (@$args);unless (App::RecordStream::Operation::is_recs_operation($args->[0])){die "First chained command must be standard recs command not shell command!\n"}$this->{'SAVED_ARGS'}=[@$args]if ($show_chain);if ($dry_run){$this->{'DRY_RUN'}=$dry_run;return}my$operations=$this->create_operations($args);my ($first_operation,$last_operation,$continuation_pid)=$this->setup_operations($operations);$this->{'CHAIN_HEAD'}=$first_operation;$this->{'CHAIN_TAIL'}=$last_operation;$this->{'CONTINUATION_PID'}=$continuation_pid}sub print_chain {my$this=shift;my$args=shift;my@current_command;my$was_shell=0;$this->push_line("Chain Starts with:");my$indent=1;my$last;for my$arg (@$args){if ($arg eq '|'){$was_shell=$this->print_command(\@current_command,$last,\$indent);$last=[@current_command];@current_command=();next}push@current_command,$arg}$this->print_command(\@current_command,$last,\$indent)}sub print_command {my$this=shift;my$current_command=shift;my$last=shift;my$indent=shift;my$message='';if (defined$last){if (App::RecordStream::Operation::is_recs_operation($last->[0])&& App::RecordStream::Operation::is_recs_operation($current_command->[0])){$message .= "Passed in memory to "}else {$message .= "Passed through a pipe to ";$$indent++}}my$prefix='  ' x $$indent .$message;if (App::RecordStream::Operation::is_recs_operation($current_command->[0])){$this->push_line($prefix ."Recs command: " .join(' ',@$current_command));return 0}else {$this->push_line($prefix ."Shell command: " .join(' ',@$current_command));return 1}}sub setup_operations {my$this=shift;my$operations=shift;$operations=[@$operations];my ($first_operation,$last_operation,$continuation_pid);while (my$operation=shift @$operations){if ($operation->[0]eq 'SHELL'){my$in_continuation;($in_continuation,$continuation_pid)=$this->setup_fork($operation->[1]);if ($in_continuation){$first_operation=undef;$last_operation=undef;$continuation_pid=undef;next}else {last}}elsif ($operation->[0]eq 'RECS'){}else {die}$first_operation ||= $operation;$last_operation=$operation}return ($first_operation,$last_operation,$continuation_pid)}sub create_operations {my$this=shift;my$args=shift;my@single_command;my@operations;for my$arg (@$args){if ($arg eq '|'){$this->add_operation(\@single_command,\@operations);@single_command=();next}push@single_command,$arg}$this->add_operation(\@single_command,\@operations);return \@operations}sub add_operation {my$this=shift;my$single_command=shift;my$operations=shift;my$idx=@$operations;my$push_shim=App::RecordStream::Operation::chain::PushShim->new($operations,$idx);if (App::RecordStream::Operation::is_recs_operation($single_command->[0])){my ($sc1,@args)=@$single_command;my$operation=App::RecordStream::Operation::create_operation($sc1,\@args,$push_shim);die "fromarchive must start the chain\n" if $idx && $operation->isa('App::RecordStream::Operation::fromarchive');push @$operations,['RECS',$operation,\@args]}else {push @$operations,['SHELL',[@$single_command]]}}sub setup_fork {my$this=shift;my$command_arguments=shift;my$continuation_pid=open(STDOUT,"|-");die "cannot fork: $!" unless defined$continuation_pid;if (!$continuation_pid){return 1}my$shell_pid=open(STDOUT,"|-");die "cannot fork: $!" unless defined$shell_pid;if (!$shell_pid){exec (@$command_arguments)}return (0,$continuation_pid)}sub wants_input {return 0}sub stream_done {my$this=shift;if (my$args=$this->{'SAVED_ARGS'}){$this->print_chain($args)}if ($this->{'DRY_RUN'}){return}my$head=$this->{'CHAIN_HEAD'};if ($head){my$head_operation=$head->[1];my$head_args=$head->[2];if ($head_operation->wants_input()){local@ARGV=@$head_args;while(my$line=<>){chomp$line;App::RecordStream::Operation::set_current_filename($ARGV);if (!$head_operation->accept_line($line)){last}}}$head_operation->finish()}else {while(<>){chomp;$this->push_line($_)}}close(STDOUT);my$continuation_pid=$this->{'CONTINUATION_PID'};if ($continuation_pid){waitpid$continuation_pid,0}else {}}sub get_exit_value {my$this=shift;if (my$tail=$this->{'CHAIN_TAIL'}){return$tail->[1]->get_exit_value()}return 0}sub add_help_types {my$this=shift;$this->use_help_type('keyspecs')}sub usage {my$this=shift;my$options=[['show-chain','Before running the commands, print out what will happen in the chain'],['n','Do not run commands, implies --show-chain'],];my$args_string=$this->options_string($options);return <<USAGE}package App::RecordStream::Operation::chain::PushShim;use App::RecordStream::Stream::Base;use base 'App::RecordStream::Stream::Base';sub new {my$class=shift;my$operations=shift;my$idx=shift;my$this={OPERATIONS=>$operations,IDX=>$idx,};bless$this,$class;return$this}sub accept_record {my$this=shift;my$record=shift;return$this->_get_delegate()->accept_record($record)}sub accept_line {my$this=shift;my$line=shift;return$this->_get_delegate()->accept_line($line)}sub finish {my$this=shift;$this->_get_delegate()->finish()}sub _get_delegate {my$this=shift;my$delegate=$this->{'DELEGATE'};if (!$delegate){my$operations=$this->{'OPERATIONS'};my$idx=$this->{'IDX'};if ($idx + 1 < @$operations){my$next_operation=$operations->[$idx + 1];if ($next_operation->[0]eq 'RECS'){$delegate=$next_operation->[1]}elsif ($next_operation->[0]eq 'SHELL'){$delegate=App::RecordStream::Stream::Printer->new()}else {die}}else {$delegate=App::RecordStream::Stream::Printer->new()}$this->{'DELEGATE'}=$delegate}return$delegate}1;
   Usage: recs-chain <command> | <command> | ...
      __FORMAT_TEXT__
      Creates an in-memory chain of recs operations.  This avoid serialization and
@@ -1306,7 +1532,7 @@ $fatpacked{"App/RecordStream/Operation/collate/BaseClumperCallback.pm"} = '#line
 APP_RECORDSTREAM_OPERATION_COLLATE_BASECLUMPERCALLBACK
 
 $fatpacked{"App/RecordStream/Operation/decollate.pm"} = '#line '.(1+__LINE__).' "'.__FILE__."\"\n".<<'APP_RECORDSTREAM_OPERATION_DECOLLATE';
-  package App::RecordStream::Operation::decollate;use strict;use warnings;use App::RecordStream::Deaggregator;use App::RecordStream::DomainLanguage::Library;use App::RecordStream::DomainLanguage;use App::RecordStream::Operation;use App::RecordStream::Record;use base 'App::RecordStream::Operation';sub init {my$this=shift;my$args=shift;App::RecordStream::Deaggregator->load_implementations();my@deaggregators;my@dldeaggregators;my$list_deaggregators=0;my$deaggregator=0;my$spec={"deaggregator|d=s"=>sub {push@deaggregators,split(/:/,$_[1])},"dldeaggregator=s"=>sub {push@dldeaggregators,build_dldeaggregator($_[1])},"list-deaggregators"=>\$list_deaggregators,"show-deaggregator=s"=>\$deaggregator,};$this->parse_options($args,$spec);if($list_deaggregators){die sub {print App::RecordStream::Deaggregator->list_implementations()}}if($deaggregator){die sub {App::RecordStream::Deaggregator->show_implementation($deaggregator)}}my@deaggregator_objects;for my$spec (@deaggregators){push@deaggregator_objects,App::RecordStream::Deaggregator->make_deaggregator($spec)}@deaggregator_objects=(@deaggregator_objects,@dldeaggregators);$this->{'DEAGGREGATORS'}=\@deaggregator_objects}sub build_dldeaggregator {my$string=shift;return App::RecordStream::DomainLanguage::Snippet->new($string)->evaluate_as('DEAGGREGATOR')}sub accept_record {my$this=shift;my$record=shift;$this->accept_record_aux(0,$record);return 1}sub accept_record_aux {my$this=shift;my$depth=shift;my$record=shift;if($depth < @{$this->{'DEAGGREGATORS'}}){my$deaggregator=$this->{'DEAGGREGATORS'}->[$depth];for my$deaggregated_record (@{$deaggregator->deaggregate($record)}){$this->accept_record_aux($depth + 1,App::RecordStream::Record->new({%$record,%$deaggregated_record}))}}else {$this->push_record($record)}}sub print_usage {my$this=shift;my$message=shift;if($message && UNIVERSAL::isa($message,'CODE')){$message->();exit(1)}$this->SUPER::print_usage($message)}sub add_help_types {my$this=shift;$this->use_help_type('domainlanguage');$this->add_help_type('deaggregators',sub {print App::RecordStream::Deaggregator->list_implementations()},'List the deaggregators')}sub usage {my$this=shift;my$options=[['dldeaggregator ...','Specify a domain language aggregate.  See "Domain Language Integration" below.'],['deaggregator|-d <deaggregators>','Colon separated list of aggregate field specifiers.  See "Deaggregates" section below.'],['list-deaggregators','Bail and output a list of deaggregators.'],['show-deaggregator <deaggregator>','Bail and output this deaggregator\'s detailed usage.'],];my$args_string=$this->options_string($options);return <<USAGE .App::RecordStream::DomainLanguage::short_usage().<<USAGE }1;
+  package App::RecordStream::Operation::decollate;use strict;use warnings;use App::RecordStream::Deaggregator;use App::RecordStream::DomainLanguage::Library;use App::RecordStream::DomainLanguage;use App::RecordStream::Operation;use App::RecordStream::Record;use base 'App::RecordStream::Operation';sub init {my$this=shift;my$args=shift;App::RecordStream::Deaggregator->load_implementations();my@deaggregators;my@dldeaggregators;my$list_deaggregators=0;my$deaggregator=0;my$spec={"deaggregator|d=s"=>sub {push@deaggregators,split(/:/,$_[1])},"dldeaggregator=s"=>sub {push@dldeaggregators,build_dldeaggregator($_[1])},"list-deaggregators"=>\$list_deaggregators,"show-deaggregator=s"=>\$deaggregator,};$this->parse_options($args,$spec);if($list_deaggregators){die sub {print App::RecordStream::Deaggregator->list_implementations()}}if($deaggregator){die sub {App::RecordStream::Deaggregator->show_implementation($deaggregator)}}my@deaggregator_objects;for my$spec (@deaggregators){push@deaggregator_objects,App::RecordStream::Deaggregator->make_deaggregator($spec)}@deaggregator_objects=(@deaggregator_objects,@dldeaggregators);$this->{'DEAGGREGATORS'}=\@deaggregator_objects}sub build_dldeaggregator {my$string=shift;return App::RecordStream::DomainLanguage::Snippet->new($string)->evaluate_as('DEAGGREGATOR')}sub accept_record {my$this=shift;my$record=shift;$this->accept_record_aux(0,$record);return 1}sub accept_record_aux {my$this=shift;my$depth=shift;my$record=shift;if($depth < @{$this->{'DEAGGREGATORS'}}){my$deaggregator=$this->{'DEAGGREGATORS'}->[$depth];my$base=$record;if($deaggregator->can('omit_fields')){$base={%$record};delete @$base{$deaggregator->omit_fields()}}for my$deaggregated_record (@{$deaggregator->deaggregate($record)}){$this->accept_record_aux($depth + 1,App::RecordStream::Record->new({%$base,%$deaggregated_record}))}}else {$this->push_record($record)}}sub print_usage {my$this=shift;my$message=shift;if($message && UNIVERSAL::isa($message,'CODE')){$message->();exit(1)}$this->SUPER::print_usage($message)}sub add_help_types {my$this=shift;$this->use_help_type('domainlanguage');$this->add_help_type('deaggregators',sub {print App::RecordStream::Deaggregator->list_implementations()},'List the deaggregators')}sub usage {my$this=shift;my$options=[['dldeaggregator ...','Specify a domain language aggregate.  See "Domain Language Integration" below.'],['deaggregator|-d <deaggregators>','Colon separated list of aggregate field specifiers.  See "Deaggregates" section below.'],['list-deaggregators','Bail and output a list of deaggregators.'],['show-deaggregator <deaggregator>','Bail and output this deaggregator\'s detailed usage.'],];my$args_string=$this->options_string($options);return <<USAGE .App::RecordStream::DomainLanguage::short_usage().<<USAGE }1;
   Usage: recs-decollate <args> [<files>]
      __FORMAT_TEXT__
      Decollate records of input (or records from <files>) into output records.
@@ -1509,6 +1735,1054 @@ $fatpacked{"App/RecordStream/Operation/fromdb.pm"} = '#line '.(1+__LINE__).' "'.
      recs-fromdb --dbfile testDb --sql 'SELECT * FROM recs WHERE id > 9'
   EXAMPLES
 APP_RECORDSTREAM_OPERATION_FROMDB
+
+$fatpacked{"App/RecordStream/Operation/fromfixed.pm"} = '#line '.(1+__LINE__).' "'.__FILE__."\"\n".<<'APP_RECORDSTREAM_OPERATION_FROMFIXED';
+  package App::RecordStream::Operation::fromfixed;
+
+  use strict;
+  use warnings;
+  use base qw(App::RecordStream::Operation);
+  use App::RecordStream::Record;
+
+
+  sub init {
+    my ($this, $args) = @_;
+    my @specs;
+    $this->parse_options($args, {
+      'fields|key|k=s' => sub { push @specs, split /,/, $_[1], -1 },
+      'chars' => \$this->{chars},
+      'no-trim' => \$this->{no_trim},
+    });
+    die "fromfixed requires --fields\n" unless @specs;
+    my %shape;
+    for my $spec (@specs) {
+      my ($key, $width, $type) = $spec =~ /\A([^:]+):([0-9]+)(?::(int|string))?\z/;
+      die "Invalid fixed field: $spec\n" unless defined $key && $width > 0 && $width <= 2147483647;
+      my $path = '';
+      my @parts = split '/', $key, -1;
+      die "Invalid destination: $key\n" if @parts > 64 || $key =~ /^[#@]/;
+      for my $part (@parts) {
+        die "Invalid destination: $key\n" if $part eq '' || $part =~ /\\|\A(?:__proto__|constructor|prototype)\z/
+          || ($part =~ /^#/ && ($part !~ /^#(0|[1-9][0-9]*)\z/ || $1 > 100000));
+        my $kind = $part =~ /^#/ ? 'array' : 'object';
+        die "Conflicting destination: $key\n" if ($shape{$path} ||= $kind) ne $kind;
+        $path .= "/$part";
+      }
+      die "Conflicting destination: $key\n" if exists $shape{$path};
+      $shape{$path} = 'field';
+      push @{$this->{fields}}, [$key, $width, ($type || 'string')];
+    }
+  }
+
+  sub decode_field {
+    my ($s, $n) = @_;
+    # utf8::decode accepts noncharacters. Exclude surrogates and non-Unicode
+    # code points which Perl also permits in its internal representation.
+    die "fromfixed: invalid UTF-8 on row $n\n"
+      unless utf8::decode($s) && $s !~ /[\x{d800}-\x{dfff}]|[^\x00-\x{10ffff}]/;
+    return $s;
+  }
+
+  sub accept_line {
+    my ($this, $line) = @_;
+    my $n = ++$this->{line};
+    $line =~ s/\r\z//;
+    $line =~ s/^\xef\xbb\xbf// if $n == 1 || $this->{new_file};
+    $line = decode_field($line, $n) if $this->{chars};
+    my $record = App::RecordStream::Record->new();
+    my $offset = 0;
+    for my $field (@{$this->{fields}}) {
+      my ($key, $width, $type) = @$field;
+      die "fromfixed: short row $n at $key\n" if length($line) < $offset + $width;
+      my $value = substr($line, $offset, $width);
+      $offset += $width;
+      $value = decode_field($value, $n) unless $this->{chars};
+      unless ($this->{no_trim} && $type eq 'string') {
+        $value =~ s/^[ \t]+//;
+        $value =~ s/(?<![ \t])[ \t]+\z//;
+      }
+      if ($type eq 'int') {
+        die "fromfixed: invalid integer on row $n at $key\n"
+          unless $value =~ /\A[+-]?[0-9]+\z/ && abs($value) <= 9007199254740991;
+        $value = 0 + $value;
+      } else {
+        # The legacy output stream writes bytes directly.
+        utf8::encode($value);
+      }
+      ${$record->guess_key_from_spec($key)} = $value;
+    }
+    die "fromfixed: long row $n\n" if $offset != length($line);
+    $this->push_record($record);
+    $this->{new_file} = defined($ARGV) && eof(ARGV);
+    return 1;
+  }
+
+  sub add_help_types { $_[0]->use_help_type('keyspecs') }
+
+  sub usage {
+    my $options = $_[0]->options_string([
+      ['fields|key|-k <spec>', 'Append comma-separated name:width[:int|string] fields. May be repeated.'],
+      ['chars', 'Count Unicode code points instead of UTF-8 bytes.'],
+      ['no-trim', 'Preserve space and tab padding on string fields.'],
+    ]);
+    return <<USAGE;
+  Usage: recs-fromfixed --fields <spec> [options] [<files>]
+     Read one fixed-width record per line. Require exact widths.
+     Preserve leading zeros unless the field type is int.
+
+  Arguments:
+  $options
+
+  Examples:
+     Read three bytes of ID and four bytes of city
+        recs-fromfixed --fields id:3,city:4
+     Count characters and convert the quantity to an integer
+        recs-fromfixed --chars -k city:2,qty:3:int
+  USAGE
+  }
+
+  1;
+APP_RECORDSTREAM_OPERATION_FROMFIXED
+
+$fatpacked{"App/RecordStream/Operation/tojsonl.pm"} = '#line '.(1+__LINE__).' "'.__FILE__."\"\n".<<'APP_RECORDSTREAM_OPERATION_TOJSONL';
+  package App::RecordStream::Operation::tojsonl;
+
+  use strict;
+  use warnings;
+  use base qw(App::RecordStream::Operation);
+  use Digest::SHA;
+  use POSIX ();
+  use JSON::PP ();
+  use IO::Compress::Gzip ();
+  use File::Path qw(make_path);
+  use File::Temp qw(tempfile);
+  use Fcntl qw(O_WRONLY O_CREAT O_EXCL);
+
+  sub does_record_output { 0 }
+
+  sub init {
+    my ($self, $args) = @_;
+    $self->{rows} = 100000;
+    $self->parse_options($args, {
+      'rows=s' => \$self->{rows}, 'batch-id=s' => \$self->{id}, 'gzip' => \$self->{gzip},
+    });
+    die "Expected a directory and valid options\n" unless @$args == 1 && length $args->[0] && $args->[0] !~ /^-/
+      && $self->{rows} =~ /\A[0-9]+\z/ && $self->{rows} > 0 && $self->{rows} <= 2147483647
+      && (!defined($self->{id}) || $self->{id} =~ /\A[0-9A-Za-z._-]{1,128}\z/);
+    my $dir = shift @$args;
+    $dir =~ s{(?:/\.?)+\z}{};
+    $dir = '/' unless length $dir;
+    $self->{dir} = $dir;
+    make_path($dir);
+    die "Expected a real directory\n" if -l $dir || !-d $dir;
+    sysopen(my $lock, "$dir/.recs-lock", O_CREAT|O_EXCL|O_WRONLY) or die "Cannot acquire batch lock: $!\n";
+    $self->{locked} = 1;
+    $self->{json} = JSON::PP->new->utf8->max_depth(127);
+    $self->{sha} = Digest::SHA->new(256);
+    $self->{manifest} = {version => 1, batches => []};
+    $self->{shards} = [];
+    $self->{count} = $self->{index} = 0;
+    my $file = "$dir/manifest.json";
+    die "Invalid manifest\n" if -l $file;
+    if (-e $file) {
+      die "Invalid manifest\n" unless -f $file;
+      open(my $fh, '<:raw', $file) or die "$file: $!\n";
+      local $/;
+      my $m = $self->{manifest} = $self->{json}->decode(<$fh>);
+      die "Invalid manifest\n" unless $m->{version} == 1 && ref $m->{batches} eq 'ARRAY';
+      my %seen;
+      for my $batch (@{$m->{batches}}) {
+        die "Invalid manifest\n" unless exists $batch->{id} && ref $batch->{shards} eq 'ARRAY'
+          && $batch->{sha256} =~ /\A[0-9a-f]{64}\z/;
+        if (defined $batch->{id}) {
+          die "Invalid batch ID\n" if $batch->{id} !~ /\A[0-9A-Za-z._-]{1,128}\z/ || $seen{$batch->{id}}++;
+          $self->{old} = $batch->{sha256} if defined $self->{id} && $self->{id} eq $batch->{id};
+        }
+        for my $s (@{$batch->{shards}}) {
+          my $name = sprintf('%04d.jsonl', ++$self->{index});
+          die "Invalid shard\n" unless ($s->{name} eq $name || $s->{name} eq "$name.gz")
+            && $s->{rows} > 0 && -f "$dir/$s->{name}" && !-l "$dir/$s->{name}";
+        }
+      }
+    }
+  }
+
+  sub close_shard {
+    my ($self) = @_;
+    if (my $zip = delete $self->{zip}) { $zip->close or die "gzip close failed\n" }
+    if (my $fh = delete $self->{fh}) { close $fh or die "close: $!\n" }
+  }
+
+  sub accept_line {
+    my ($self, $line) = @_;
+    $line =~ s/\r\z//;
+    die "Invalid JSON whitespace\n" if $line =~ /[\x00-\x08\x0b\x0c\x0e-\x1f]/;
+    die "Expected a JSON object\n" unless ref($self->{json}->decode($line)) eq 'HASH';
+    while ($line =~ /"(?:[^"\\]|\\.)*"|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g) {
+      die "JSON number out of range\n" if defined($1) && !POSIX::isfinite(0 + $1);
+    }
+    $line .= "\n";
+    $self->{sha}->add($line);
+    return 1 if defined $self->{old};
+    if ($self->{count}++ % $self->{rows} == 0) {
+      $self->close_shard();
+      my $name = sprintf('%04d.jsonl', ++$self->{index}) . ($self->{gzip} ? '.gz' : '');
+      sysopen(my $fh, "$self->{dir}/$name", O_CREAT|O_EXCL|O_WRONLY, 0600) or die "$name: $!\n";
+      push @{$self->{shards}}, {name => $name, rows => 0};
+      $self->{fh} = $fh;
+      binmode $fh;
+      if ($self->{gzip}) {
+        $self->{zip} = IO::Compress::Gzip->new($fh, AutoClose => 0) or die "gzip open failed\n";
+      }
+    }
+    my $out = $self->{zip} || $self->{fh};
+    print {$out} $line or die "write failed: $!\n";
+    $self->{shards}[-1]{rows}++;
+    return 1;
+  }
+
+  sub stream_done {
+    my ($self) = @_;
+    $self->close_shard();
+    my $hash = $self->{sha}->hexdigest;
+    if (defined $self->{old}) {
+      die "Batch ID reused with different data\n" if $self->{old} ne $hash;
+    } elsif ($self->{count} || defined $self->{id}) {
+      push @{$self->{manifest}{batches}}, {id => $self->{id}, sha256 => $hash, shards => $self->{shards}};
+      my ($fh, $tmp) = tempfile(DIR => $self->{dir});
+      $self->{tmp} = $tmp;
+      print {$fh} $self->{json}->encode($self->{manifest}), "\n" or die "$!\n";
+      close $fh or die "$!\n";
+      rename $tmp, "$self->{dir}/manifest.json" or die "$!\n";
+      delete $self->{tmp};
+      $self->{committed} = 1;
+    }
+    $self->cleanup();
+  }
+
+  sub cleanup {
+    my ($self) = @_;
+    return unless delete $self->{locked};
+    unlink $self->{tmp} if $self->{tmp};
+    unless ($self->{committed}) {
+      unlink "$self->{dir}/$_->{name}" for @{$self->{shards} || []};
+    }
+    unlink "$self->{dir}/.recs-lock";
+  }
+
+  sub DESTROY { $_[0]->cleanup() }
+
+  sub usage {
+    my $options = $_[0]->options_string([
+      ['rows <N>', 'Rotate after N records (default 100000).'],
+      ['gzip', 'Write gzip-compressed .jsonl.gz files.'],
+      ['batch-id <ID>', 'Commit a named batch at most once. Reject changed data.'],
+    ]);
+    return <<USAGE;
+  Usage: recs-tojsonl [options] DIRECTORY
+     Write JSONL shards and commit the batch by replacing manifest.json.
+
+  Arguments:
+  $options
+
+  Examples:
+     Rotate every two rows
+        recs-tojsonl --rows 2 events/
+     Commit a compressed batch once
+        recs-tojsonl --batch-id day7 --gzip events/
+  USAGE
+  }
+
+  1;
+APP_RECORDSTREAM_OPERATION_TOJSONL
+
+$fatpacked{"App/RecordStream/Operation/tofiles.pm"} = '#line '.(1+__LINE__).' "'.__FILE__."\"\n".<<'APP_RECORDSTREAM_OPERATION_TOFILES';
+  package App::RecordStream::Operation::tofiles;
+
+  use strict;
+  use warnings;
+  use base qw(App::RecordStream::Operation);
+  use App::RecordStream::KeySpec;
+  use File::Path qw(make_path);
+  use File::Temp;
+  use Fcntl qw(O_WRONLY O_APPEND O_CREAT O_NOFOLLOW);
+  use JSON::PP ();
+  use POSIX ();
+
+  sub does_record_output { 0 }
+
+  sub init {
+    my ($self, $args) = @_;
+    my $key;
+    $self->{limit} = 32;
+    $self->parse_options($args, {
+      'by|key|k=s' => \$key, 'max-open=s' => \$self->{limit}, 'replace-document' => \$self->{replace},
+    });
+    die "Expected --by KEY and a directory\n" unless @$args == 1 && length($args->[0])
+      && length($key) && $key !~ /^[!@]/ && $self->{limit} =~ /\A[0-9]+\z/
+      && $self->{limit} > 0 && $self->{limit} <= 65536;
+    $self->{parts} = App::RecordStream::KeySpec->new($key)->{PARSED_KEYS};
+    $self->{json} = JSON::PP->new->allow_nonref->utf8;
+    my $dir = shift @$args;
+    $dir =~ s{(?:/\.?)+\z}{};
+    $dir = '/' unless length $dir;
+    make_path($dir);
+    die "Expected a real directory\n" if -l $dir || !-d $dir;
+    $self->{dir} = $dir;
+    $self->{open} = {};
+    $self->{order} = [];
+  }
+
+  sub accept_line {
+    my ($self, $line) = @_;
+    # Reject non-finite numbers before touching any destination. JSON::PP
+    # would otherwise serialize an overflow as the invalid token Inf.
+    while ($line =~ /"(?:[^"\\]|\\.)*"|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g) {
+      die "Number out of range\n" if defined($1) && !POSIX::isfinite(0 + $1);
+    }
+    my $row = $self->{json}->decode($line);
+    die "Expected a JSON object\n" unless ref($row) eq 'HASH';
+    my $key = $row;
+    # JSON::PP returns oversized integers as strings by default. Reparse
+    # only potential long integers to inspect the original key type.
+    if ($line =~ /[0-9]{16}/) {
+      $key = JSON::PP->new->utf8->allow_bignum->decode($line);
+    }
+    for my $part (@{$self->{parts}}) {
+      if (ref($key) eq 'HASH') { $key = $key->{$part} }
+      elsif (ref($key) eq 'ARRAY' && $part =~ /^#([0-9]+)$/) { $key = $key->[$1] }
+      else { die "Missing file key\n" }
+    }
+    if (ref($key) eq 'Math::BigFloat' || ref($key) eq 'Math::BigInt') {
+      die "Expected a safe integer\n" unless $key->is_int && abs($key) <= 9007199254740991;
+      $key = $key->numify;
+    }
+    die "Invalid file key\n" if !defined($key) || ref($key);
+    my $identity = $self->{json}->encode($key);
+    if ($identity !~ /^"/) {
+      die "Expected a safe integer\n" if abs($key) > 9007199254740991 || int($key) != $key;
+      $key = int($key);
+    }
+    die "Unsafe file key\n" unless $key =~ /\A[A-Za-z0-9][A-Za-z0-9_-]{0,119}\z/
+      && $key !~ /\A(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])\z/i;
+    my $prior = $self->{names}{lc $key} //= $identity;
+    die "Filename collision\n" if $prior ne $identity;
+    my $path = "$self->{dir}/$key." . ($self->{replace} ? 'json' : 'jsonl');
+    my @stat = lstat $path;
+    die "Unsafe destination\n" if @stat && (!-f _ || $stat[3] != 1);
+    my $bytes = $self->{json}->encode($row) . "\n";
+    if ($self->{replace}) {
+      my $file = File::Temp->new(DIR => $self->{dir});
+      print {$file} $bytes or die "write: $!\n";
+      close $file or die "close: $!\n";
+      rename $file->filename, $path or die "rename: $!\n";
+    } else {
+      my $open = $self->{open};
+      my $order = $self->{order};
+      if ($open->{$path}) {
+        @$order = grep { $_ ne $path } @$order;
+      } else {
+        if (@$order >= $self->{limit}) {
+          my $old = shift @$order;
+          close(delete $open->{$old}) or die "close: $!\n";
+        }
+        sysopen(my $fh, $path, O_WRONLY|O_APPEND|O_CREAT|O_NOFOLLOW, 0600) or die "open: $!\n";
+        $open->{$path} = $fh;
+      }
+      push @$order, $path;
+      print {$open->{$path}} $bytes or die "write: $!\n";
+    }
+    return 1;
+  }
+
+  sub stream_done {
+    my ($self) = @_;
+    for my $fh (values %{$self->{open}}) { close $fh or die "close: $!\n" }
+  }
+
+  sub usage {
+    my $options = $_[0]->options_string([
+      ['by|key|k <key>', 'Read a safe filename stem from this key spec.'],
+      ['max-open <N>', 'Keep at most N append handles open (default 32).'],
+      ['replace-document', 'Atomically replace one JSON document per row.'],
+    ]);
+    return <<USAGE;
+  Usage: recs-tofiles --by <key> [options] DIRECTORY
+     Append records by key to local JSONL files or replace JSON documents.
+
+  Arguments:
+  $options
+
+  Examples:
+     Append per-site logs
+        recs-tofiles --by site logs/
+     Replace product documents
+        recs-tofiles --by sku --replace-document products/
+  USAGE
+  }
+  1;
+APP_RECORDSTREAM_OPERATION_TOFILES
+
+$fatpacked{"App/RecordStream/Operation/validate.pm"} = '#line '.(1+__LINE__).' "'.__FILE__."\"\n".<<'APP_RECORDSTREAM_OPERATION_VALIDATE';
+  package App::RecordStream::Operation::validate;
+  use strict;
+  use warnings;
+  use base qw(App::RecordStream::Operation);
+  use Fcntl qw(O_CREAT O_EXCL O_WRONLY);
+  use JSON::PP ();
+  use POSIX ();
+  use Encode ();
+  use App::RecordStream::Record;
+
+  sub init {
+    my ($self, $args) = @_;
+    my (@specs, @coerce, $reject);
+    $self->parse_options($args, {
+      'schema|key|k=s' => sub { push @specs, split /,/, $_[1], -1 },
+      'coerce=s' => sub { die "Invalid coercion key\n" unless length $_[1]; push @coerce, split /,/, $_[1], -1 },
+      'errors-key=s' => \$self->{errors}, 'rejects=s' => \$reject,
+    });
+    die "Expected --schema\n" unless @specs;
+    for my $arg (@specs, @coerce, $self->{errors}, $self->{FILENAME_KEY}) {
+      next if !defined $arg || utf8::is_utf8($arg);
+      $arg = Encode::decode('UTF-8', $arg, Encode::FB_CROAK());
+    }
+    my %types;
+    for my $spec (@specs) {
+      my ($key, $type) = $spec =~ m{\A([^:]+):(string|int|number|bool|object|array|null)\z};
+      die "Invalid field: $spec\n" unless defined $key && !$types{$key} && $key !~ /^[!@#]/;
+      my @parts = split '/', $key, -1;
+      die "Invalid field: $spec\n" if grep { !length || /\\|\A(?:__proto__|constructor|prototype)\z/ } @parts;
+      $types{$key} = $type;
+      push @{$self->{fields}}, [$key, $type, \@parts];
+    }
+    for my $key (@coerce) {
+      die "Invalid coercion key\n" unless ($types{$key} || '') =~ /^(?:int|number|bool)$/;
+      $self->{coerce}{$key} = 1;
+    }
+    $self->{errors} //= 'errors' if defined $reject;
+    if (defined(my $key = $self->{errors})) {
+      die "Invalid errors field\n" if !length($key) || $key =~ m{[/\\]|\A(?:__proto__|constructor|prototype)\z};
+    }
+    if (defined $reject) {
+      sysopen(my $fh, $reject, O_WRONLY|O_CREAT|O_EXCL, 0600) or die "rejects: $!\n";
+      $self->{rejects} = $fh;
+    }
+    $self->{json} = JSON::PP->new->utf8->allow_nonref;
+    $self->{wide} = JSON::PP->new->utf8->allow_nonref->allow_bignum->canonical;
+  }
+
+  sub valid {
+    my ($self, $slot, $type, $coerce) = @_;
+    my $v = $$slot;
+    return $type eq 'null' unless defined $v;
+    return $type eq 'object' if ref($v) eq 'HASH';
+    return $type eq 'array' if ref($v) eq 'ARRAY';
+    return $type eq 'bool' if JSON::PP::is_bool($v);
+    my $string = !ref($v) && $self->{json}->encode($v) =~ /^"/;
+    return $string if $type eq 'string';
+    if ($string) {
+      return 0 unless $coerce;
+      if ($type eq 'bool') {
+        return 0 unless $v eq 'true' || $v eq 'false';
+        $$slot = $v eq 'true' ? JSON::PP::true : JSON::PP::false;
+        return 1;
+      }
+      return 0 unless $v =~ /\A-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?\z/;
+      return 0 unless POSIX::isfinite(0 + $v);
+      if (0 + $v == 0) { $v = 0 }
+      elsif (length($v) > 15) { $v = $self->{wide}->decode($v) }
+      else { $v = 0 + $v }
+    }
+    return 0 unless POSIX::isfinite($v) && ($type eq 'number' ||
+      ($type eq 'int' && abs($v) <= 9007199254740991 && $v == int($v)));
+    $$slot = $v if $string;
+    return 1;
+  }
+
+  # The bundled JSON::PP quotes BigFloat zeros when encoding containers.
+  # Keep ordinary values on the native path and preserve just wide numbers.
+  sub use_wide_numbers {
+    my ($slot, $precise) = @_;
+    if (ref($precise) eq 'HASH') {
+      for my $key (keys %$precise) { use_wide_numbers(\$$slot->{$key}, $precise->{$key}) }
+    } elsif (ref($precise) eq 'ARRAY') {
+      for my $i (0 .. $#$precise) { use_wide_numbers(\$$slot->[$i], $precise->[$i]) }
+    } elsif (ref($precise) eq 'Math::BigFloat' || ref($precise) eq 'Math::BigInt') {
+      $$slot = $precise if 0 + $$slot != 0;
+    }
+  }
+
+  sub accept_line {
+    my ($self, $line) = @_;
+    # Parse before examining numbers. A rewrite must never make malformed
+    # input (00 or 0.0.0, for example) into a valid record.
+    my $row = $self->{json}->decode($line);
+    my $wide = 0;
+    while ($line =~ /"(?:[^"\\]++|\\.)*+"|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g) {
+      next unless defined $1;
+      my $token = $1;
+      die "Invalid leading zero\n" if $token =~ /\A-?0[0-9]/;
+      die "Number out of range\n" unless POSIX::isfinite(0 + $token);
+      $wide = 1 if length($token) > 15 && 0 + $token != 0;
+    }
+    if ($wide) {
+      my $precise = $self->{wide}->decode($line);
+      use_wide_numbers(\$row, $precise);
+    }
+    die "Expected a JSON object\n" unless ref($row) eq 'HASH';
+    my $errors = $self->{errors};
+    die "Errors field already exists\n" if defined $errors && exists $row->{$errors};
+    my @issues;
+    FIELD: for my $field (@{$self->{fields}}) {
+      my ($key, $type, $parts) = @$field;
+      my $slot = \$row;
+      for my $part (@$parts) {
+        if (ref($$slot) eq 'HASH' && exists $$slot->{$part}) { $slot = \$$slot->{$part} }
+        elsif (ref($$slot) eq 'ARRAY' && $part =~ /^#([0-9]+)$/ && exists $$slot->[$1]) { $slot = \$$slot->[$1] }
+        else { push @issues, "$key is missing"; next FIELD }
+      }
+      push @issues, "$key must be $type" unless $self->valid($slot, $type, $self->{coerce}{$key});
+    }
+    if (@issues && !defined $errors) { die join(', ', @issues) . "\n" }
+    $row->{$errors} = \@issues if defined $errors && (@issues || !$self->{rejects});
+    if (defined $self->{FILENAME_KEY} && !(@issues && $self->{rejects})) {
+      my $record = App::RecordStream::Record->new(%$row);
+      my $filename = App::RecordStream::Operation::get_current_filename();
+      $filename = Encode::decode('UTF-8', $filename, Encode::FB_CROAK()) unless utf8::is_utf8($filename);
+      ${$record->guess_key_from_spec($self->{FILENAME_KEY})} = $filename eq '-' ? 'NONE' : $filename;
+      $row = { %$record };
+    }
+    my $bytes = $self->{wide}->encode($row);
+    if (@issues && $self->{rejects}) {
+      print {$self->{rejects}} $bytes, "\n" or die "rejects: $!\n";
+    } else {
+      $self->push_line($bytes);
+    }
+    return 1;
+  }
+
+  sub stream_done {
+    my ($self) = @_;
+    if ($self->{rejects}) { close $self->{rejects} or die "rejects: $!\n" }
+  }
+
+  sub usage {
+    my $options = $_[0]->options_string([
+      ['schema|key|k <key:type,...>', 'Append required key specs and types.'],
+      ['coerce <keys>', 'Convert named fields from strings when possible.'],
+      ['errors-key <field>', 'Attach a list of violations to each record.'],
+      ['rejects <file>', 'Write invalid records to a new JSONL file.'],
+    ]);
+    return <<USAGE;
+  Usage: recs-validate --schema <key:type,...> [options] [files...]
+     Check string, int, number, bool, array, object and null fields in schema order.
+     Stop on the first invalid record unless --errors-key or --rejects is given.
+
+  Arguments:
+  $options
+
+  Examples:
+     Collect all issues
+        recs-validate --schema id:string,qty:int --errors-key issues
+     Convert quantities
+        recs-validate --schema id:string,qty:int --coerce qty
+  USAGE
+  }
+  1;
+APP_RECORDSTREAM_OPERATION_VALIDATE
+
+$fatpacked{"App/RecordStream/Operation/asofjoin.pm"} = '#line '.(1+__LINE__).' "'.__FILE__."\"\n".<<'APP_RECORDSTREAM_OPERATION_ASOFJOIN';
+  package App::RecordStream::Operation::asofjoin;
+  use strict;
+  use warnings;
+  use base qw(App::RecordStream::Operation);
+  use App::RecordStream::KeySpec;
+  use JSON::PP ();
+  use POSIX ();
+  use Encode ();
+  use App::RecordStream::Record;
+
+  sub init {
+    my ($self, $args) = @_;
+    my ($time, $by, $age, @fields);
+    $self->parse_options($args, {
+      'time=s' => \$time, 'by|key|k=s' => \$by, 'max-age=s' => \$age,
+      'field|f=s' => sub { push @fields, split /,/, $_[1], -1 },
+    });
+    die "Expected --time, --field and an observations file\n" unless @$args == 1 && @fields && length($time);
+    for my $arg (@fields, $time, $by, $self->{FILENAME_KEY}) {
+      next if !defined $arg || utf8::is_utf8($arg);
+      $arg = Encode::decode('UTF-8', $arg, Encode::FB_CROAK());
+    }
+    for my $item (['time', $time], ['by', $by]) {
+      my ($name, $key) = @$item;
+      next unless defined $key;
+      die "Invalid key spec\n" if !length($key) || $key =~ /^[!@#]/;
+      $self->{$name} = App::RecordStream::KeySpec->new($key)->{PARSED_KEYS};
+    }
+    my %seen;
+    die "Invalid destination\n" if grep { !length || $seen{$_}++ || /\A(?:__proto__|constructor|prototype)\z/ } @fields;
+    $self->{fields} = \@fields;
+    if (defined $age) {
+      die "Invalid maximum age\n" unless $age =~ /\A(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?\z/ && POSIX::isfinite(0+$age);
+      $self->{age} = 0+$age;
+    }
+    my $path = shift @$args;
+    die "Expected a regular file\n" unless -f $path;
+    open(my $fh, '<:raw', $path) or die "Observations: $!\n";
+    $self->{file} = $fh;
+    $self->{json} = JSON::PP->new->utf8->allow_nonref->canonical;
+  }
+
+  sub lookup {
+    my ($row, $parts) = @_;
+    for my $part (@$parts) {
+      if (ref($row) eq 'HASH') { $row = $row->{$part} }
+      elsif (ref($row) eq 'ARRAY' && $part =~ /^#([0-9]+)$/) { $row = $row->[$1] }
+      else { die "Missing key\n" }
+    }
+    if (ref($row) eq 'Math::BigFloat' || ref($row) eq 'Math::BigInt') {
+      $row = $row->numify;
+    }
+    die "Expected a non-null scalar\n" if !defined($row) || (ref($row) && !JSON::PP::is_bool($row));
+    return $row;
+  }
+
+  sub parse_row {
+    my ($self, $line, $side) = @_;
+    $line =~ s/\A\xEF\xBB\xBF// if $side eq 'event' && !exists $self->{last}{$side};
+    my $row = $self->{json}->decode($line);
+    # JSON::PP may decode a very wide integer as a string. Inspect such keys
+    # separately so a floating-point comparison cannot alter output fields.
+    my $keys = $line =~ /[0-9]{19}/ ? JSON::PP->new->utf8->allow_bignum->decode($line) : $row;
+    die "Expected a JSON object\n" unless ref($row) eq 'HASH';
+    my $time = lookup($keys, $self->{time});
+    die "Expected a numeric timestamp\n" if ref($time) || $self->{json}->encode($time) =~ /^"/ || !POSIX::isfinite($time);
+    die "Unsorted $side stream\n" if defined $self->{last}{$side} && $time < $self->{last}{$side};
+    $self->{last}{$side} = $time;
+    my $by = '';
+    if ($self->{by}) {
+      my $key = lookup($keys, $self->{by});
+      $by = $self->{json}->encode($key);
+      if (!ref($key) && $by !~ /^"/) {
+        die "Group number out of range\n" unless POSIX::isfinite($key);
+        $by = sprintf('%.17g', 0 + $key);
+      }
+    }
+    return [$time, $by, $row];
+  }
+
+  sub advance {
+    my ($self) = @_;
+    my $fh = $self->{file};
+    my $line = <$fh>;
+    die "Observations read error: $!\n" if !defined($line) && !eof($fh);
+    return $self->{next} = defined $line ? $self->parse_row($line, 'observation') : undef;
+  }
+
+  # Older JSON::PP backends stringify native Perl comparisons as "" and
+  # "1". Preserve the boolean type at the in-memory chain boundary, without
+  # guessing from string values or requiring a newer Perl to load this module.
+  my $is_bool = eval q{use builtin qw(is_bool); no warnings 'experimental::builtin'; sub { is_bool($_[0]) }};
+  sub json_value {
+    my ($v) = @_;
+    return $v ? JSON::PP::true : JSON::PP::false if $is_bool && $is_bool->($v);
+    return [map { json_value($_) } @$v] if ref($v) eq 'ARRAY';
+    return {map { $_ => json_value($v->{$_}) } keys %$v} if ref($v) eq 'HASH';
+    return $v;
+  }
+
+  sub accept_record {
+    my ($self, $record) = @_;
+    return $self->accept_line($self->{json}->encode(json_value({ %$record })));
+  }
+
+  sub accept_line {
+    my ($self, $line) = @_;
+    my ($time, $by, $row) = @{$self->parse_row($line, 'event')};
+    $self->advance() unless exists $self->{next};
+    while (my $obs = $self->{next}) {
+      last if $obs->[0] > $time;
+      $self->{active}{$obs->[1]} = $obs;
+      $self->advance();
+    }
+    my $found = $self->{active}{$by};
+    $found = undef if $found && defined $self->{age} && $time - $found->[0] > $self->{age};
+    for my $name (@{$self->{fields}}) {
+      die "Existing event field: $name\n" if exists $row->{$name};
+      $row->{$name} = $found ? $found->[2]{$name} : undef;
+    }
+    if (defined $self->{FILENAME_KEY}) {
+      my $record = App::RecordStream::Record->new(%$row);
+      ${$record->guess_key_from_spec($self->{FILENAME_KEY})} = 'NONE';
+      $row = { %$record };
+    }
+    $self->push_line($self->{json}->encode($row));
+    return 1;
+  }
+
+  sub stream_done {
+    my ($self) = @_;
+    while ($self->advance()) {}
+    close $self->{file} or die "Observations close error: $!\n";
+  }
+
+  sub usage {
+    my $options = $_[0]->options_string([
+      ['time <key>', 'Numeric timestamp key in both inputs.'],
+      ['by|key|k <key>', 'Optional grouping key in both inputs.'],
+      ['field|f <keys>', 'Copy top-level observation fields. Repeat or use commas.'],
+      ['max-age <N>', 'Inclusive maximum observation age.'],
+    ]);
+    return <<USAGE;
+  Usage: recs-asofjoin --time <key> --field <keys> [options] OBSERVATIONS
+     Join ordered events to the last matching observation at or before each event.
+
+  Arguments:
+  $options
+
+  Examples:
+     Join prices by host
+        recs-asofjoin --time t --by host --field price prices.jsonl
+     Expire old observations
+        recs-asofjoin --time t --max-age 2 -f price prices.jsonl
+  USAGE
+  }
+  1;
+APP_RECORDSTREAM_OPERATION_ASOFJOIN
+
+$fatpacked{"App/RecordStream/Operation/fromarchive.pm"} = '#line '.(1+__LINE__).' "'.__FILE__."\"\n".<<'APP_RECORDSTREAM_OPERATION_FROMARCHIVE';
+  package App::RecordStream::Operation::fromarchive;
+  use strict;
+  use warnings;
+  use base qw(App::RecordStream::Operation);
+  use App::RecordStream::Record;
+  use Encode ();
+  use JSON::PP ();
+
+  sub text {
+    my ($bytes) = @_;
+    return utf8::is_utf8($bytes) ? $bytes : Encode::decode('UTF-8', $bytes, Encode::FB_CROAK());
+  }
+
+  sub init {
+    my ($self, $args) = @_;
+    my ($match, $format, $header, $limit) = ('*', 'jsonl', 0, 67108864);
+    $self->parse_options($args, {
+      'match=s' => \$match, 'format=s' => \$format, 'header' => \$header,
+      'name-key=s' => \$self->{name}, 'row-key=s' => \$self->{row},
+      'max-bytes=s' => \$limit,
+    });
+    die "Expected one archive and jsonl or csv with --header\n" unless @$args == 1
+      && (($format eq 'jsonl' && !$header) || ($format eq 'csv' && $header));
+    die "Invalid byte limit\n" unless $limit =~ /\A[0-9]+\z/ && $limit > 0 && $limit <= 2147483647;
+    my %keys;
+    for my $key ($self->{name}, $self->{row}, $self->{FILENAME_KEY}) {
+      next unless defined $key;
+      $key = text($key);
+      die "Invalid metadata field\n" if !length($key) || $keys{$key}++ || $key =~ m{[/\\]|\A[!@#]|\A(?:__proto__|constructor|prototype)\z};
+    }
+    my $pattern = join '', map { $_ eq '*' ? '.*' : $_ eq '?' ? '.' : quotemeta } split //, text($match);
+    $self->{match} = qr/\A$pattern\z/s;
+    $self->{left} = $limit;
+    $self->{file} = shift @$args;
+    if ($header) {
+      require Text::CSV;
+      $self->{csv} = Text::CSV->new({binary => 1});
+    }
+  }
+
+  sub wants_input { 0 }
+  # Stream::Base converts lines and records into each other. This source
+  # cannot consume either, including when a caller supplies a record directly.
+  sub accept_record { die "fromarchive must start the chain\n" }
+
+  sub member {
+    my ($self, $name, $bytes) = @_;
+    $self->{left} -= length $bytes;
+    die "Archive byte limit exceeded\n" if $self->{left} < 0;
+    return if $name !~ $self->{match};
+    die "Nested archive\n" if $bytes =~ /\APK(?:\003\004|\005\006)/ || length($bytes) >= 262 && substr($bytes, 257, 5) eq 'ustar';
+    my $n = 0;
+    my $header;
+    open my $input, '<:raw', \$bytes or die "Member: $!\n";
+    while (defined(my $line = <$input>)) {
+      die "Bare CR at end of CSV\n" if $self->{csv} && $line =~ /\r\z/;
+      $line =~ s/\r?\n\z//;
+      my $row;
+      if (my $csv = $self->{csv}) {
+        # After stripping one CRLF, do not let a lenient CSV backend
+        # interpret another trailing CR as unquoted field data.
+        die "Bare CR at end of CSV\n" if $line =~ /\r\z/;
+        $csv->parse(text($line)) or die "Invalid CSV row\n";
+        my @fields = $csv->fields;
+        if (!$header) {
+          my %seen;
+          die "Invalid CSV header\n" if !@fields || grep { !length || $seen{$_}++ } @fields;
+          $header = \@fields;
+          next;
+        }
+        die "Wrong CSV width\n" if @fields != @$header;
+        @{$row}{@$header} = map { "$_" } @fields;
+      } else {
+        $row = JSON::PP::decode_json($line);
+        die "Expected an object\n" unless ref($row) eq 'HASH';
+      }
+      ++$n;
+      for my $pair ([$self->{name}, $name], [$self->{row}, $n], [$self->{FILENAME_KEY}, text($self->{file})]) {
+        my ($key, $value) = @$pair;
+        next unless defined $key;
+        die "Metadata field already exists\n" if exists $row->{$key};
+        $row->{$key} = $value;
+      }
+      $self->push_line(JSON::PP->new->utf8->canonical->encode($row));
+    }
+    die "Missing CSV header\n" if $self->{csv} && !$header;
+  }
+
+  sub exact {
+    my ($fh, $n) = @_;
+    my $bytes = '';
+    while (length($bytes) < $n) {
+      read($fh, $bytes, $n-length($bytes), length($bytes)) or die "Truncated archive\n";
+    }
+    return $bytes;
+  }
+
+  sub tar {
+    my ($self, $fh) = @_;
+    while (1) {
+      my $h = exact($fh, 512);
+      if ($h eq "\0" x 512) {
+        die "Bad tar ending\n" unless exact($fh, 512) eq $h;
+        return;
+      }
+      my ($name, $size, $sum, $kind, $prefix) = unpack('Z100 x24 Z12 x12 Z8 a1 x188 Z155', $h);
+      substr($h, 148, 8) = ' ' x 8;
+      die "Invalid tar header\n" unless $sum =~ /\A *[0-7]+ *\z/ && oct($sum) == unpack('%32C*', $h)
+        && $size =~ /\A *[0-7]+ *\z/;
+      $size = oct($size);
+      next if $kind eq '5' && $size == 0;
+      die "Unsupported tar member\n" unless $kind eq '0' || $kind eq "\0";
+      die "Archive byte limit exceeded\n" if $size > $self->{left};
+      $self->member(text(length($prefix) ? "$prefix/$name" : $name), exact($fh, $size));
+      exact($fh, (512 - ($size % 512)) % 512);
+    }
+  }
+
+  # Unzip exposes local headers. Check the central directory as well for
+  # Unix file types, unsupported compression and multi-volume archives.
+  sub zip_directory {
+    my ($fh) = @_;
+    my $size = -s $fh;
+    my $length = $size < 65557 ? $size : 65557;
+    seek($fh, -$length, 2) or die "Bad ZIP offset\n";
+    my $tail = exact($fh, $length);
+    my $end = rindex($tail, "PK\005\006");
+    die "Missing ZIP directory\n" if $end < 0 || $end + 22 > $length;
+    my ($disk, $here, $count, $bytes, $pos, $comment) = unpack('VvvVVv', substr($tail, $end + 4));
+    die "Invalid or multi-volume ZIP\n" if $disk || $count == 65535 || $bytes == 0xffffffff || $pos == 0xffffffff || $here != $count || $end+22+$comment != $length
+      || $pos + $bytes != $size - $length + $end;
+    seek($fh, $pos, 0) or die "Bad ZIP directory offset\n";
+    my @names;
+    for (1..$count) {
+      my $header = exact($fh, 46);
+      my ($magic, $flags, $method, $n, $extra, $comment, $mode) = unpack('V x4 vv x16 vvv x4 V', $header);
+      die "Unsupported ZIP64 member\n" if grep { $_ == 0xffffffff } unpack('x20 VV x14 V', $header);
+      my $kind = $mode >> 28;
+      die "Unsupported ZIP member\n" if $magic != 0x02014b50 || ($flags & 1)
+        || ($method != 0 && $method != 8) || ($kind && $kind != 4 && $kind != 8);
+      push @names, text(exact($fh, $n));
+      seek($fh, $extra+$comment, 1) or die "Invalid ZIP directory\n";
+    }
+    die "Inconsistent ZIP member count\n" unless tell($fh) == $pos + $bytes;
+    seek($fh, 0, 0) or die "Bad ZIP offset\n";
+    return \@names;
+  }
+
+  sub stream_done {
+    my ($self) = @_;
+    my $file = $self->{file};
+    die "Expected regular archive file\n" unless -f $file;
+    open my $fh, '<:raw', $file or die "Archive: $!\n";
+    my $magic = exact($fh, 4);
+    seek($fh, 0, 0) or die "Archive: $!\n";
+    return $self->tar($fh) unless $magic =~ /^PK/;
+    my $names = zip_directory($fh);
+    return unless @$names;
+    require IO::Uncompress::Unzip;
+    my $zip = IO::Uncompress::Unzip->new($fh, Transparent => 0, Strict => 1) or die "Invalid ZIP archive\n";
+    while (1) {
+      my $name = text($zip->getHeaderInfo->{Name});
+      die "Mismatched ZIP directory\n" unless @$names && $name eq shift @$names;
+      my $bytes = '';
+      while (1) {
+        my $n = $zip->read(my $chunk, 65536);
+        die "ZIP read error\n" if !defined($n) || $n < 0;
+        last unless $n;
+        die "Archive byte limit exceeded\n" if length($bytes) + $n > $self->{left};
+        $bytes .= $chunk;
+      }
+      if ($name =~ m{/$}) { die "Nonempty directory\n" if length $bytes }
+      else { $self->member($name, $bytes) }
+      my $status = $zip->nextStream;
+      die "Invalid ZIP member\n" if $status < 0;
+      last unless $status;
+    }
+    die "Missing ZIP member\n" if @$names;
+    $zip->close or die "ZIP close error\n";
+  }
+
+  sub usage {
+    my $options = $_[0]->options_string([
+      ['match <pattern>', 'Select paths with * and ? wildcards.'],
+      ['format <format>', 'Read jsonl (default) or csv.'],
+      ['header', 'Use the first line of each CSV member as field names.'],
+      ['name-key <field>', 'Attach the member path.'],
+      ['row-key <field>', 'Attach the one-based data row within the member.'],
+      ['max-bytes <N>', 'Limit total decompressed bytes (default 67108864).'],
+    ]);
+    return <<USAGE;
+  Usage: recs-fromarchive [options] ARCHIVE
+     Read UTF-8 records from ZIP or tar members without extracting files.
+     Use --header with --format csv. Do not recurse into nested archives.
+
+  Arguments:
+  $options
+
+  Examples:
+     Read JSONL files
+        recs-fromarchive --match '*.jsonl' --name-key file logs.tar
+     Read CSV files
+        recs-fromarchive --format csv --header --name-key file daily.zip
+  USAGE
+  }
+  1;
+APP_RECORDSTREAM_OPERATION_FROMARCHIVE
+
+$fatpacked{"App/RecordStream/Operation/toindex.pm"} = '#line '.(1+__LINE__).' "'.__FILE__."\"\n".<<'APP_RECORDSTREAM_OPERATION_TOINDEX';
+  package App::RecordStream::Operation::toindex;
+  use strict;
+  use warnings;
+  use base qw(App::RecordStream::Operation);
+  use App::RecordStream::KeySpec;
+  use Encode ();
+  use Cwd ();
+  use File::Basename ();
+  use File::Temp ();
+  use File::Spec ();
+  use JSON::PP ();
+  use POSIX ();
+
+  sub does_record_output { 0 }
+
+  sub init {
+    my ($self, $args) = @_;
+    my ($key, $update);
+    $self->parse_options($args, {
+      'key|k=s' => \$key, 'upsert' => \$update,
+    });
+    die "Expected -k KEY INDEX\n" unless @$args == 1 && length($args->[0]) && length($key)
+      && $key !~ m{^[!@#]|\\|^/|/$|//};
+    $key = Encode::decode('UTF-8', $key, Encode::FB_CROAK()) unless utf8::is_utf8($key);
+    $self->{parts} = App::RecordStream::KeySpec->new($key)->{PARSED_KEYS};
+    $self->{json} = JSON::PP->new->utf8->allow_nonref->max_depth(127)->allow_bignum;
+    die "Expected an index filename\n" if $args->[0] =~ m{/\z} || ($^O eq 'MSWin32' && $args->[0] =~ /\\\z/);
+    my $path = $self->{path} = File::Spec->rel2abs(shift @$args);
+    my $dir = Cwd::abs_path(File::Basename::dirname($path));
+    die "Unsupported database path\n" if !defined($dir) || $dir =~ /;/ || $path =~ /[;\x00]/;
+    require DBI;
+    if ($update) {
+      my @st = lstat($path);
+      die "Expected an existing regular index\n" if !@st || !-f _ || $st[3] != 1;
+    } else {
+      die "Index already exists\n" if -e $path || -l $path;
+      my $temp = $self->{temp} = File::Temp->new(DIR => File::Basename::dirname($path), UNLINK => 1);
+      $path = $temp->filename;
+      close $temp or die "Index: $!\n";
+    }
+    # Pass a filesystem path, never a second DBI connection attribute.
+    die "Unsupported database path\n" if $path =~ /[;\x00]/ || $path =~ /\A(?:file:|:memory:)/;
+    my $db = $self->{db} = DBI->connect('dbi:SQLite:dbname='.$path, '', '', {
+      RaiseError => 1, PrintError => 0, sqlite_unicode => 1, sqlite_open_flags => 2,
+    });
+    $db->do('PRAGMA trusted_schema=OFF');
+    $db->begin_work;
+    if ($update) {
+      my $rows = $db->selectall_arrayref('SELECT version,key_spec FROM recs_index');
+      die "Incompatible index\n" unless @$rows == 1 && $rows->[0][0] eq '1'  && $rows->[0][1] eq $key;
+    } else {
+      $db->do('CREATE TABLE recs_index(version INTEGER NOT NULL,key_spec TEXT NOT NULL)');
+      $db->do('INSERT INTO recs_index VALUES(1,?)', undef, $key);
+      $db->do('CREATE TABLE records(kind TEXT NOT NULL,key TEXT NOT NULL,record TEXT NOT NULL,PRIMARY KEY(kind,key)) WITHOUT ROWID');
+    }
+    my $sql = 'INSERT INTO records(kind,key,record) VALUES(?,?,?)';
+    $sql .= ' ON CONFLICT(kind,key) DO UPDATE SET record=excluded.record' if $update;
+    $self->{insert} = $db->prepare($sql);
+  }
+
+  sub accept_line {
+    my ($self, $line) = @_;
+    while ($line =~ /"(?:[^"\\]|\\.)*"|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g) {
+      die "JSON number out of range\n" if defined($1) && !POSIX::isfinite(0 + $1);
+    }
+    my $key = $self->{json}->decode($line);
+    die "Expected a JSON object\n" unless ref($key) eq 'HASH';
+    for my $part (@{$self->{parts}}) {
+      if (ref($key) eq 'HASH') { $key = $key->{$part} }
+      elsif (ref($key) eq 'ARRAY' && $part =~ /^#([0-9]+)$/) { $key = $key->[$1] }
+      else { die "Missing index key\n" }
+    }
+    if (ref($key) eq 'Math::BigFloat' || ref($key) eq 'Math::BigInt') {
+      die "Unsafe numeric index key\n" unless $key->is_int && abs($key) <= 9007199254740991;
+      $key = $key->numify;
+    }
+    die "Expected a string or integer index key\n" if !defined($key) || ref($key);
+    my $kind = $self->{json}->encode($key) =~ /^"/ ? 'string' : 'integer';
+    if ($kind eq 'integer') {
+      die "Unsafe numeric index key\n" unless POSIX::isfinite($key) && abs($key) <= 9007199254740991 && $key == int($key);
+      $key = sprintf('%.0f', 0 + $key);
+    }
+    die "Invalid index key\n" if !length($key) || $key =~ /\x00/;
+    $line =~ s/\r?\n?\z//;
+    $self->{insert}->execute($kind, "$key", Encode::decode('UTF-8', $line, Encode::FB_CROAK()));
+    return 1;
+  }
+
+  sub stream_done {
+    my ($self) = @_;
+    $self->{insert}->finish;
+    $self->{db}->commit;
+    $self->{db}->disconnect;
+    if ($self->{temp}) {
+      link($self->{temp}->filename, $self->{path}) or die "Publish index: $!\n";
+      delete $self->{temp};
+    }
+  }
+
+  sub usage {
+    my $options = $_[0]->options_string([
+      ['key|k <key>', 'Index by one concrete key spec.'],
+      ['upsert', 'Update an existing recs index. Last input row wins.'],
+    ]);
+    return <<USAGE;
+  Usage: recs-toindex -k <key> [--upsert] INDEX
+     Store full JSON records by a unique string or safe integer key in SQLite.
+     Commit once at EOF. By default require a new index and unique input keys.
+
+  Arguments:
+  $options
+
+  Examples:
+     Build an index
+        recs-toindex -k sku catalog.idx
+     Replace matching rows
+        recs-toindex -k sku --upsert catalog.idx
+  USAGE
+  }
+  1;
+APP_RECORDSTREAM_OPERATION_TOINDEX
 
 $fatpacked{"App/RecordStream/Operation/fromjsonarray.pm"} = '#line '.(1+__LINE__).' "'.__FILE__."\"\n".<<'APP_RECORDSTREAM_OPERATION_FROMJSONARRAY';
   package App::RecordStream::Operation::fromjsonarray;our$VERSION="4.0.25";use strict;use warnings;use base qw(App::RecordStream::Operation);use App::RecordStream::Record;use JSON::MaybeXS;sub init {my ($this,$args)=@_;my@fields;my$preserve_empty=undef;my$spec={'key|k=s'=>sub {push@fields,split(/,/,$_[1])},};$this->parse_options($args,$spec);$this->{'EXTRA_ARGS'}=$args;$this->{'FIELDS'}=\@fields;$this->{'JSON'}=JSON->new()}sub wants_input {return 0}sub stream_done {my ($this)=@_;my$files=$this->{'EXTRA_ARGS'};if (scalar @$files > 0){for my$file (@$files){$this->update_current_filename($file);open(my$fh,'<',$file)or die "Could not open file: $!\n";$this->get_records_from_handle($fh);close$fh}}else {$this->get_records_from_handle(\*STDIN)}}sub get_records_from_handle {my ($this,$fh)=@_;my$json=$this->{'JSON'};my$fields=$this->{'FIELDS'};my$has_fields=scalar @$fields;my$contents=do {local $/;<$fh>};my@arrays=$json->incr_parse($contents);for my$item (map {@$_}@arrays){$item=App::RecordStream::Record->new($item);my$record=$item;if ($has_fields){$record=App::RecordStream::Record->new();for my$field (@$fields){$record->set($field,${$item->guess_key_from_spec($field)})}}$this->push_record($record)}}sub usage {my ($this)=@_;my$options=[['key|k <keys>','Optional Comma separated list of field names.  If none specified, use all keys.  May be specified multiple times, may be key specs' ],];my$args_string=$this->options_string($options);return <<USAGE}1;
@@ -1986,7 +3260,7 @@ $fatpacked{"App/RecordStream/Operation/multiplex.pm"} = '#line '.(1+__LINE__).' 
 APP_RECORDSTREAM_OPERATION_MULTIPLEX
 
 $fatpacked{"App/RecordStream/Operation/multiplex/BaseClumperCallback.pm"} = '#line '.(1+__LINE__).' "'.__FILE__."\"\n".<<'APP_RECORDSTREAM_OPERATION_MULTIPLEX_BASECLUMPERCALLBACK';
-  package App::RecordStream::Operation::multiplex::BaseClumperCallback;use strict;use warnings;use App::RecordStream::Operation;use App::RecordStream::Record;use App::RecordStream::Stream::Sub;sub new {my$class=shift;my$script=shift;my$args=shift;my$line_key=shift;my$record_cb=shift;my$line_cb=shift;my$this={'SCRIPT'=>$script,'ARGS'=>$args,'LINE_KEY'=>$line_key,'RECORD_CB'=>$record_cb,'LINE_CB'=>$line_cb,};bless$this,$class;return$this}sub clumper_callback_begin {my$this=shift;my$bucket=shift;my$record_cb=$this->{'RECORD_CB'};my$record_cb2=sub {my$r=shift;return$record_cb->(App::RecordStream::Record->new(%$r,%$bucket))};my$next=App::RecordStream::Stream::Sub->new($record_cb2,$this->{'LINE_CB'});my@args=@{$this->{'ARGS'}};my$op=App::RecordStream::Operation::create_operation($this->{'SCRIPT'},\@args,$next);if(@args){die "Extra options to multiplex operation."}if(!$op->wants_input()){die "Multiplex operation must want input."}return$op}sub clumper_callback_push_record {my$this=shift;my$op=shift;my$record=shift;my$line_key=$this->{'LINE_KEY'};if(defined($line_key)){$op->accept_line(${$record->guess_key_from_spec($line_key)})}else {$op->accept_record($record)}}sub clumper_callback_end {my$this=shift;my$op=shift;$op->finish()}1;
+  package App::RecordStream::Operation::multiplex::BaseClumperCallback;use strict;use warnings;use App::RecordStream::Operation;use App::RecordStream::Record;use App::RecordStream::Stream::Sub;sub new {my$class=shift;my$script=shift;die "toindex requires direct input\n" if defined $script && $script =~ /(?:^|\/)recs-toindex\z/;my$args=shift;my$line_key=shift;my$record_cb=shift;my$line_cb=shift;my$this={'SCRIPT'=>$script,'ARGS'=>$args,'LINE_KEY'=>$line_key,'RECORD_CB'=>$record_cb,'LINE_CB'=>$line_cb,};bless$this,$class;return$this}sub clumper_callback_begin {my$this=shift;my$bucket=shift;my$record_cb=$this->{'RECORD_CB'};my$record_cb2=sub {my$r=shift;return$record_cb->(App::RecordStream::Record->new(%$r,%$bucket))};my$next=App::RecordStream::Stream::Sub->new($record_cb2,$this->{'LINE_CB'});my@args=@{$this->{'ARGS'}};my$op=App::RecordStream::Operation::create_operation($this->{'SCRIPT'},\@args,$next);if(@args){die "Extra options to multiplex operation."}if(!$op->wants_input()){die "Multiplex operation must want input."}return$op}sub clumper_callback_push_record {my$this=shift;my$op=shift;my$record=shift;my$line_key=$this->{'LINE_KEY'};if(defined($line_key)){$op->accept_line(${$record->guess_key_from_spec($line_key)})}else {$op->accept_record($record)}}sub clumper_callback_end {my$this=shift;my$op=shift;$op->finish()}1;
 APP_RECORDSTREAM_OPERATION_MULTIPLEX_BASECLUMPERCALLBACK
 
 $fatpacked{"App/RecordStream/Operation/normalizetime.pm"} = '#line '.(1+__LINE__).' "'.__FILE__."\"\n".<<'APP_RECORDSTREAM_OPERATION_NORMALIZETIME';
@@ -6684,6 +7958,28 @@ if ($initial_dashdash or $looks_like_a_file) {
 }
 
 
+# Run the same binary codec from the source and packaged launchers.
+if (@ARGV && ($ARGV[0] =~ /\A(?:from|to)arrow\z/
+    || (@ARGV == 2 && $ARGV[0] eq 'help' && $ARGV[1] =~ /\A(?:from|to)arrow\z/))) {
+  my $native = $ENV{RECS_NATIVE};
+  require File::Spec;
+  die "Set RECS_NATIVE to the absolute path of native recs for arrow\n"
+    unless $native && File::Spec->file_name_is_absolute($native) && !$ENV{RECS_CODEC_ACTIVE};
+  $ENV{RECS_CODEC_ACTIVE} = 1;
+  exec { $native } $native, @ARGV or die "Cannot start native recs: $!\n";
+}
+
+# Run the same binary codec from the source and packaged launchers.
+if (@ARGV && ($ARGV[0] =~ /\A(?:from|to)parquet\z/
+    || (@ARGV == 2 && $ARGV[0] eq 'help' && $ARGV[1] =~ /\A(?:from|to)parquet\z/))) {
+  my $native = $ENV{RECS_NATIVE};
+  require File::Spec;
+  die "Set RECS_NATIVE to the absolute path of native recs for parquet\n"
+    unless $native && File::Spec->file_name_is_absolute($native) && !$ENV{RECS_CODEC_ACTIVE};
+  $ENV{RECS_CODEC_ACTIVE} = 1;
+  exec { $native } $native, @ARGV or die "Cannot start native recs: $!\n";
+}
+
 # Run a subcommand
 my $operation = shift or die usage();
 my $recs = basename($0);
@@ -6738,7 +8034,7 @@ sub known_ops {
   my %seen;
   sort { $a cmp $b }
   grep { not $seen{$_}++ }
-  _lib_ops(), _path_ops()
+  _lib_ops(), qw(fromarrow toarrow), qw(fromparquet toparquet), _path_ops()
 }
 
 sub _lib_ops {

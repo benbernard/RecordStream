@@ -2,6 +2,7 @@
  * CLI dispatcher: looks up operations by name, wires I/O, and runs the pipeline.
  */
 
+import { FatalRecordError } from "../FatalRecordError.ts";
 import { Operation, HelpExit, PrinterReceiver } from "../Operation.ts";
 import type { RecordReceiver } from "../Operation.ts";
 import { Record } from "../Record.ts";
@@ -10,6 +11,7 @@ import { loadDocForCommand, docToHelpText } from "./help.ts";
 // -- Input operations --
 import { FromApache } from "../operations/input/fromapache.ts";
 import { FromAtomFeed } from "../operations/input/fromatomfeed.ts";
+import { FromArchive } from "../operations/input/fromarchive.ts";
 import { FromCsv } from "../operations/input/fromcsv.ts";
 import { FromDb } from "../operations/input/fromdb.ts";
 import { FromJsonArray } from "../operations/input/fromjsonarray.ts";
@@ -18,6 +20,7 @@ import { FromMongo } from "../operations/input/frommongo.ts";
 import { FromMultiRe } from "../operations/input/frommultire.ts";
 import { FromPs } from "../operations/input/fromps.ts";
 import { FromRe } from "../operations/input/fromre.ts";
+import { FromFixed } from "../operations/input/fromfixed.ts";
 import { FromSplit } from "../operations/input/fromsplit.ts";
 import { FromTcpdump } from "../operations/input/fromtcpdump.ts";
 import { FromXferlog } from "../operations/input/fromxferlog.ts";
@@ -29,6 +32,8 @@ import { GrepOperation } from "../operations/transform/grep.ts";
 import { EvalOperation } from "../operations/transform/eval.ts";
 import { XformOperation } from "../operations/transform/xform.ts";
 import { SortOperation } from "../operations/transform/sort.ts";
+import { Validate } from "../operations/transform/validate.ts";
+import { AsOfJoin } from "../operations/transform/asofjoin.ts";
 import { TopnOperation } from "../operations/transform/topn.ts";
 import { AssertOperation } from "../operations/transform/assert.ts";
 import { DeltaOperation } from "../operations/transform/delta.ts";
@@ -47,7 +52,10 @@ import { ChainOperation, registerOperationFactory } from "../operations/transfor
 import { MultiplexOperation } from "../operations/transform/multiplex.ts";
 
 // -- Output operations --
+import { ToFiles } from "../operations/output/tofiles.ts";
+import { ToIndex } from "../operations/output/toindex.ts";
 import { ToCsv } from "../operations/output/tocsv.ts";
+import { ToJsonl } from "../operations/output/tojsonl.ts";
 import { ToJsonArray } from "../operations/output/tojsonarray.ts";
 import { ToPrettyPrint } from "../operations/output/toprettyprint.ts";
 import { ToTable } from "../operations/output/totable.ts";
@@ -67,6 +75,7 @@ const operationRegistry = new Map<string, OpConstructor>([
   // Input
   ["fromapache", FromApache],
   ["fromatomfeed", FromAtomFeed],
+  ["fromarchive", FromArchive],
   ["fromcsv", FromCsv],
   ["fromdb", FromDb],
   ["fromjsonarray", FromJsonArray],
@@ -75,6 +84,7 @@ const operationRegistry = new Map<string, OpConstructor>([
   ["frommultire", FromMultiRe],
   ["fromps", FromPs],
   ["fromre", FromRe],
+  ["fromfixed", FromFixed],
   ["fromsplit", FromSplit],
   ["fromtcpdump", FromTcpdump],
   ["fromxferlog", FromXferlog],
@@ -85,7 +95,9 @@ const operationRegistry = new Map<string, OpConstructor>([
   ["eval", EvalOperation],
   ["xform", XformOperation],
   ["sort", SortOperation],
+  ["asofjoin", AsOfJoin],
   ["topn", TopnOperation],
+  ["validate", Validate],
   ["assert", AssertOperation],
   ["delta", DeltaOperation],
   ["expandjson", ExpandJsonOperation],
@@ -103,7 +115,10 @@ const operationRegistry = new Map<string, OpConstructor>([
   ["multiplex", MultiplexOperation],
   // Output
   ["tocsv", ToCsv],
+  ["tofiles", ToFiles],
+  ["toindex", ToIndex],
   ["tojsonarray", ToJsonArray],
+  ["tojsonl", ToJsonl],
   ["toprettyprint", ToPrettyPrint],
   ["totable", ToTable],
   ["toptable", ToPtable],
@@ -148,9 +163,9 @@ async function readAllStdin(): Promise<string> {
 /**
  * Read stdin line by line, calling callback for each non-empty line.
  */
-async function readStdinLines(callback: (line: string) => boolean): Promise<void> {
+async function readStdinLines(callback: (line: string) => boolean, strict = false): Promise<void> {
   const reader = Bun.stdin.stream().getReader();
-  const decoder = new TextDecoder();
+  const decoder = new TextDecoder("utf-8", { fatal: strict });
   let buffer = "";
 
   while (true) {
@@ -162,7 +177,7 @@ async function readStdinLines(callback: (line: string) => boolean): Promise<void
     while (newlineIdx >= 0) {
       const line = buffer.slice(0, newlineIdx).trim();
       buffer = buffer.slice(newlineIdx + 1);
-      if (line !== "") {
+      if (strict || line !== "") {
         if (!callback(line)) return;
       }
       newlineIdx = buffer.indexOf("\n");
@@ -171,7 +186,7 @@ async function readStdinLines(callback: (line: string) => boolean): Promise<void
 
   // Handle remaining content
   buffer += decoder.decode();
-  const remaining = buffer.trim();
+  const remaining = strict ? buffer : buffer.trim();
   if (remaining !== "") {
     callback(remaining);
   }
@@ -323,6 +338,12 @@ function getHelpOptionsSection(op: Operation): string | null {
  * 3. Self-contained ops (fromps, fromdb, fromtcpdump, etc.): just finish
  */
 async function feedOperation(command: string, op: Operation): Promise<void> {
+  const first = op instanceof ChainOperation ? op.operations[0] : op;
+  if (first instanceof FromFixed) {
+    await first.readInput();
+    await op.finish();
+    return;
+  }
   const fileArgs = getFileArgs(op);
   const isBulk = BULK_CONTENT_OPS.has(command);
   const isLineOriented = !isBulk && hasCustomAcceptLine(op);
@@ -348,7 +369,8 @@ async function feedOperation(command: string, op: Operation): Promise<void> {
           try {
             const record = Record.fromJSON(line);
             return op.acceptRecord(record);
-          } catch {
+          } catch (error) {
+            if (error instanceof FatalRecordError) throw error;
             return true;
           }
         });
@@ -358,13 +380,14 @@ async function feedOperation(command: string, op: Operation): Promise<void> {
   } else if (op.wantsInput()) {
     // --- Feed from stdin (line or record oriented) ---
     if (isLineOriented) {
-      await readStdinLines((line) => op.acceptLine(line));
+      await readStdinLines((line) => op.acceptLine(line), command === "asofjoin");
     } else {
       await readStdinLines((line) => {
         try {
           const record = Record.fromJSON(line);
           return op.acceptRecord(record);
-        } catch {
+        } catch (error) {
+          if (error instanceof FatalRecordError) throw error;
           return true;
         }
       });

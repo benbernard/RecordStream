@@ -1,0 +1,212 @@
+[
+  {
+    "driver": "pg",
+    "case": "typed columns",
+    "engine": "rust",
+    "perl_status": 0,
+    "ts_status": 0,
+    "native_status": 0,
+    "ts_matches_perl": false,
+    "native_matches_perl": true,
+    "exception": null
+  },
+  {
+    "driver": "pg",
+    "case": "binary octets",
+    "engine": "rust",
+    "perl_status": 0,
+    "ts_status": 0,
+    "native_status": 0,
+    "ts_matches_perl": false,
+    "native_matches_perl": false,
+    "exception": "binary"
+  },
+  {
+    "driver": "pg",
+    "case": "empty result",
+    "engine": "rust",
+    "perl_status": 0,
+    "ts_status": 0,
+    "native_status": 0,
+    "ts_matches_perl": true,
+    "native_matches_perl": true,
+    "exception": null
+  },
+  {
+    "driver": "pg",
+    "case": "create and insert",
+    "engine": "rust",
+    "perl_status": 255,
+    "ts_status": 0,
+    "native_status": 0,
+    "ts_matches_perl": false,
+    "native_matches_perl": false,
+    "exception": "postgres identity"
+  },
+  {
+    "driver": "pg",
+    "case": "created row",
+    "engine": "rust",
+    "perl_status": 0,
+    "ts_status": 0,
+    "native_status": 0,
+    "ts_matches_perl": true,
+    "native_matches_perl": true,
+    "exception": null
+  },
+  {
+    "driver": "pg",
+    "case": "append and round trip",
+    "engine": "rust",
+    "perl_status": 0,
+    "ts_status": 0,
+    "native_status": 0,
+    "ts_matches_perl": false,
+    "native_matches_perl": false,
+    "exception": "Perl double-encodes non-ASCII input"
+  },
+  {
+    "driver": "pg",
+    "case": "ordered rows",
+    "engine": "rust",
+    "perl_status": 0,
+    "ts_status": 0,
+    "native_status": 0,
+    "ts_matches_perl": false,
+    "native_matches_perl": false,
+    "exception": "Perl wide character warning"
+  },
+  {
+    "driver": "pg",
+    "case": "dump entire table via --type pg",
+    "source": "tests/operations/input/fromdb.test.ts",
+    "engine": "rust",
+    "native_status": 0,
+    "reference": "upstream TS assertion"
+  },
+  {
+    "driver": "pg",
+    "case": "run SQL query with WHERE clause",
+    "source": "tests/operations/input/fromdb.test.ts",
+    "engine": "rust",
+    "native_status": 0,
+    "reference": "upstream TS assertion"
+  },
+  {
+    "driver": "pg",
+    "case": "supports --port option",
+    "source": "tests/operations/input/fromdb.test.ts",
+    "engine": "rust",
+    "native_status": 0,
+    "reference": "upstream TS assertion"
+  },
+  {
+    "driver": "pg",
+    "case": "connects via Unix socket by default (no --host)",
+    "source": "tests/operations/input/fromdb.test.ts",
+    "engine": "rust",
+    "native_status": 0,
+    "reference": "upstream TS assertion"
+  },
+  {
+    "driver": "mysql",
+    "case": "typed columns",
+    "engine": "rust",
+    "perl_status": 0,
+    "ts_status": 0,
+    "native_status": 0,
+    "ts_matches_perl": false,
+    "native_matches_perl": true,
+    "exception": null
+  },
+  {
+    "driver": "mysql",
+    "case": "binary octets",
+    "engine": "rust",
+    "perl_status": 0,
+    "ts_status": 0,
+    "native_status": 0,
+    "ts_matches_perl": false,
+    "native_matches_perl": false,
+    "exception": "binary"
+  },
+  {
+    "driver": "mysql",
+    "case": "empty result",
+    "engine": "rust",
+    "perl_status": 0,
+    "ts_status": 0,
+    "native_status": 0,
+    "ts_matches_perl": true,
+    "native_matches_perl": true,
+    "exception": null
+  },
+  {
+    "driver": "mysql",
+    "case": "create and insert",
+    "engine": "rust",
+    "perl_status": 0,
+    "ts_status": 1,
+    "native_status": 0,
+    "ts_matches_perl": false,
+    "native_matches_perl": true,
+    "exception": null
+  },
+  {
+    "driver": "mysql",
+    "case": "created row",
+    "engine": "rust",
+    "perl_status": 0,
+    "ts_status": 0,
+    "native_status": 0,
+    "ts_matches_perl": true,
+    "native_matches_perl": true,
+    "exception": null
+  },
+  {
+    "driver": "mysql",
+    "case": "append and round trip",
+    "engine": "rust",
+    "perl_status": 0,
+    "ts_status": 1,
+    "native_status": 0,
+    "ts_matches_perl": false,
+    "native_matches_perl": false,
+    "exception": "Perl double-encodes non-ASCII input"
+  },
+  {
+    "driver": "mysql",
+    "case": "ordered rows",
+    "engine": "rust",
+    "perl_status": 0,
+    "ts_status": 0,
+    "native_status": 0,
+    "ts_matches_perl": true,
+    "native_matches_perl": true,
+    "exception": null
+  },
+  {
+    "driver": "mysql",
+    "case": "dump entire table via --type mysql",
+    "source": "tests/operations/input/fromdb.test.ts",
+    "engine": "rust",
+    "native_status": 0,
+    "reference": "upstream TS assertion"
+  },
+  {
+    "driver": "mysql",
+    "case": "run SQL query with WHERE clause",
+    "source": "tests/operations/input/fromdb.test.ts",
+    "engine": "rust",
+    "native_status": 0,
+    "reference": "upstream TS assertion"
+  },
+  {
+    "driver": "mysql",
+    "case": "supports --port option",
+    "source": "tests/operations/input/fromdb.test.ts",
+    "engine": "rust",
+    "native_status": 0,
+    "reference": "upstream TS assertion"
+  }
+]

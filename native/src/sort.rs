@@ -1,0 +1,561 @@
+//! Stable external sort. Sequence numbers break ties across runs, including
+//! when -r reverses Perl's final (already stable) sequence.
+use crate::expr::{key, lookup, path_mut, scalar, Row};
+use rayon::prelude::*;
+use std::{
+    cmp::Ordering,
+    collections::BinaryHeap,
+    fs::File,
+    io::{self, BufReader, BufWriter, Seek, Write},
+};
+use tempfile::tempfile;
+
+#[derive(PartialOrd, Ord, PartialEq, Eq)]
+enum Key {
+    Number(u128),
+    Bytes(Vec<u8>),
+}
+type Entry = (Key, u64, Vec<u8>);
+
+#[derive(PartialEq, Eq)]
+struct Head {
+    entry: Entry,
+    run: usize,
+    reverse: bool,
+}
+impl Ord for Head {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let cmp = self.entry.cmp(&other.entry).then(self.run.cmp(&other.run));
+        if self.reverse {
+            cmp
+        } else {
+            cmp.reverse()
+        }
+    }
+}
+impl PartialOrd for Head {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+const RUN_BYTES: usize = 64 * 1024 * 1024;
+const FAN_IN: usize = 32;
+
+struct Field {
+    name: String,
+    numeric: bool,
+    descending: bool,
+    all: bool,
+}
+
+pub struct Sort {
+    fields: Vec<Field>,
+    first: Option<(Row, Option<u64>)>,
+    numeric: bool,
+    lazy_columns: bool,
+    invalid: Option<String>,
+    reverse: bool,
+    records: Vec<Entry>,
+    runs: Vec<File>,
+    seq: u64,
+    bytes: usize,
+    limit: usize,
+}
+
+impl Sort {
+    pub fn flat_keys(&self) -> bool {
+        !self.fields.is_empty() && self.fields.iter().all(|f| !f.all && !f.name.contains('/'))
+    }
+    pub fn parse(args: &[String]) -> Option<Self> {
+        let mut it = args.iter();
+        let mut reverse = false;
+        let mut fields = vec![];
+        let mut invalid = None;
+        while let Some(arg) = it.next() {
+            match arg.as_str() {
+                "-r" | "--reverse" => reverse = true,
+                "--key" | "-k" => {
+                    for spec in it
+                        .next()?
+                        .trim_end_matches(',')
+                        .split(',')
+                        .filter(|k| !k.is_empty())
+                    {
+                        let (name, kind) = spec.rsplit_once('=').unwrap_or((spec, ""));
+                        let name = crate::groups::canonical_key(name);
+                        if name.is_empty() {
+                            return None;
+                        }
+                        let descending = kind.starts_with('-');
+                        let kind = kind.strip_prefix(['+', '-']).unwrap_or(kind);
+                        let all = kind.ends_with('*');
+                        let numeric = match kind.strip_suffix('*').unwrap_or(kind) {
+                            "n" | "num" | "nat" | "natural" | "numeric" => true,
+                            "" | "l" | "lex" | "lexical" => false,
+                            other => {
+                                invalid.get_or_insert_with(|| other.to_owned());
+                                false
+                            }
+                        };
+                        crate::expr::register_nested_key(name);
+                        fields.push(Field {
+                            name: name.into(),
+                            numeric,
+                            descending,
+                            all,
+                        });
+                    }
+                }
+                _ => return None,
+            }
+        }
+        let numeric = matches!(fields.as_slice(), [f] if f.numeric && !f.descending && !f.all);
+        Some(Self {
+            fields,
+            first: None,
+            numeric,
+            lazy_columns: false,
+            invalid,
+            reverse,
+            records: vec![],
+            runs: vec![],
+            seq: 0,
+            bytes: 0,
+            limit: RUN_BYTES,
+        })
+    }
+
+    pub fn compare(&self, a: &Row, b: &Row) -> Ordering {
+        let key =
+            |row: &Row| self.make_key(|name| Some(lookup(row, name).cloned().unwrap_or_default()));
+        key(a).cmp(&key(b))
+    }
+    pub fn push_line(&mut self, line: &[u8]) -> io::Result<bool> {
+        // Perl does not evaluate the comparator for a singleton. Delay
+        // resolving absent paths until we actually have a second record.
+        if self.invalid.is_some() {
+            // The comparator is only invoked during finalization. Continue
+            // validating input, but retain at most the singleton result.
+            let Some(row) = crate::json::decode(line, false) else {
+                return Ok(false);
+            };
+            if self.seq == 0 {
+                self.first = Some((row, crate::json::frame_id(line)));
+            }
+            self.seq += 1;
+            return Ok(true);
+        }
+        // A prior chain stage can bind a short key to a longer name.
+        // Use the same name for both flat and general object decoders.
+        if self.seq == 0 && self.first.is_none() {
+            for field in &mut self.fields {
+                if let Some(name) = crate::expr::chain_alias(&field.name) {
+                    field.name = name;
+                }
+            }
+        }
+        let id = crate::json::frame_id(line);
+        let plain = |tag: &u64| *tag & crate::json::UNBLESSED != 0;
+        if self
+            .first
+            .as_ref()
+            .and_then(|(_, tag)| tag.as_ref())
+            .is_some_and(plain)
+            || ((self.seq != 0 || self.first.is_some()) && id.as_ref().is_some_and(plain))
+        {
+            eprintln!("Can't call method on unblessed reference");
+            return Err(crate::status_error(255));
+        }
+        if let Some((first, tag)) = self.first.take() {
+            if !crate::groups::TYPESCRIPT.get().copied().unwrap_or_default() {
+                for field in &mut self.fields {
+                    if let Some(spec) = field.name.strip_prefix('@') {
+                        field.name = crate::expr::fuzzy(&first, spec);
+                    }
+                }
+            }
+            self.comparable(first, tag)?;
+        }
+        if let Some(flat) = crate::flat::Flat::parse(line).filter(|r| {
+            id.is_none()
+                && self.fields.iter().all(|f| {
+                    key(&f.name)
+                        && r.get(&f.name).is_some_and(|v| {
+                            // The first comparator call may warn about malformed
+                            // strings. Defer that check until there are two records.
+                            !v.is_null() && (!f.numeric || v.as_str().is_none())
+                        })
+                })
+        }) {
+            let Some(k) = self.make_key(|name| flat.get(name)) else {
+                return Ok(false);
+            };
+            let mut encoded = Vec::with_capacity(line.len() + 1);
+            flat.write(&mut encoded, None);
+            return self.insert(k, encoded);
+        }
+        let Some(row) = crate::json::decode(line, false) else {
+            return Ok(false);
+        };
+        if self.seq == 0 {
+            self.first = Some((row, id));
+            return Ok(true);
+        }
+        self.comparable(row, id)
+    }
+    fn comparable(&mut self, mut row: Row, id: Option<u64>) -> io::Result<bool> {
+        // A later key is only read if the preceding keys tie. It is
+        // safe to sort with missing inputs represented by null, but
+        // creating those paths eagerly would change the emitted records.
+        if self.fields.len() > 1
+            && self
+                .fields
+                .iter()
+                .skip(1)
+                .any(|f| lookup(&row, &f.name).is_none_or(|v| v.is_null()))
+        {
+            self.lazy_columns = true;
+        }
+        for field in self.fields.iter().take(1) {
+            let name = field
+                .name
+                .strip_prefix('@')
+                .map(|s| crate::expr::fuzzy(&row, s))
+                .or_else(|| crate::expr::chain_alias(&field.name));
+            let name = name.as_deref().unwrap_or(&field.name);
+            crate::expr::bind_chain_key(field.name.trim_start_matches('@'), name);
+            crate::groups::container_exists(&row, name)?;
+            if crate::groups::missing_tied(&row, name, id) {
+                eprintln!("Use of uninitialized value in comparison");
+                continue;
+            }
+            let create = id.filter(|_| name.contains('/') && lookup(&row, name).is_none());
+            let Some(v) = path_mut(&mut row, name) else {
+                continue;
+            };
+            if v.is_null() {
+                eprintln!("Use of uninitialized value in comparison");
+            } else if field.numeric && !(field.all && v.as_str() == Some("ALL")) {
+                v.warn_numeric("numeric comparison");
+                if v.num().float().is_nan() {
+                    // Perl's <=> returns undef when either operand is NaN.
+                    eprintln!("Use of uninitialized value $val in numeric ne (!=)");
+                }
+            }
+            if let Some(tag) = create {
+                // Taking the sort key's reference can create its parents.
+                // A later stage may still own this record in Perl.
+                crate::snippets::ChainPerl::patch(tag, &row, std::iter::once(&name.to_owned()))?;
+            }
+        }
+        self.push(&row, id)
+    }
+
+    // Lexicographically comparable composite keys. Escape NUL and use a
+    // smaller terminator so a prefix sorts before any longer field. Flip
+    // the sign bit for signed integers and invert descending components.
+    fn make_key(&self, get: impl Fn(&str) -> Option<crate::value::Value>) -> Option<Key> {
+        if self.numeric {
+            return Some(Key::Number(get(&self.fields[0].name)?.num().sort_key()));
+        }
+        let mut bytes = vec![];
+        for field in &self.fields {
+            let v = get(&field.name)?;
+            let start = bytes.len();
+            let all = field.all && v.as_str() == Some("ALL");
+            if field.all {
+                bytes.push(u8::from(all));
+            }
+            if !all {
+                if field.numeric {
+                    bytes.extend_from_slice(&v.num().sort_key().to_be_bytes());
+                } else {
+                    for b in scalar(&v)?.bytes() {
+                        bytes.push(b);
+                        if b == 0 {
+                            bytes.push(255);
+                        }
+                    }
+                    bytes.extend_from_slice(&[0, 0]);
+                }
+            }
+            if field.descending {
+                for b in &mut bytes[start..] {
+                    *b = !*b;
+                }
+            }
+        }
+        Some(Key::Bytes(bytes))
+    }
+    fn push(&mut self, row: &Row, id: Option<u64>) -> io::Result<bool> {
+        let Some(k) = self.make_key(|name| Some(lookup(row, name).cloned().unwrap_or_default()))
+        else {
+            return Ok(false);
+        };
+        let mut line = vec![];
+        crate::value::write_tagged(&mut line, row, id)?;
+        line.push(10);
+        self.insert(k, line)
+    }
+    fn insert(&mut self, k: Key, line: Vec<u8>) -> io::Result<bool> {
+        if let Key::Bytes(bytes) = &k {
+            self.bytes += bytes.capacity();
+        }
+        self.bytes += std::mem::size_of::<Entry>() + line.capacity();
+        self.records.push((k, self.seq, line));
+        self.seq += 1;
+        if self.bytes >= self.limit {
+            self.spill()?;
+        }
+        Ok(true)
+    }
+
+    fn order(&mut self) {
+        let cmp = |a: &Entry, b: &Entry| {
+            let ord = a.0.cmp(&b.0).then(a.1.cmp(&b.1));
+            if self.reverse {
+                ord.reverse()
+            } else {
+                ord
+            }
+        };
+        if self.records.len() < 16384 {
+            self.records.sort_unstable_by(cmp);
+        } else {
+            self.records.par_sort_unstable_by(cmp);
+        }
+    }
+
+    fn spill(&mut self) -> io::Result<()> {
+        self.order();
+        let mut f = BufWriter::with_capacity(128 * 1024, tempfile()?);
+        for entry in self.records.drain(..) {
+            write_entry(&mut f, &entry)?;
+        }
+        self.bytes = 0;
+        self.runs.push(f.into_inner()?);
+        if self.runs.len() == FAN_IN {
+            let mut merged = BufWriter::with_capacity(128 * 1024, tempfile()?);
+            self.merge(|entry| write_entry(&mut merged, entry))?;
+            self.runs.push(merged.into_inner()?);
+        }
+        Ok(())
+    }
+
+    fn merge(&mut self, mut emit: impl FnMut(&Entry) -> io::Result<()>) -> io::Result<()> {
+        let mut inputs = vec![];
+        let mut heap = BinaryHeap::new();
+        // Each run contains distinct (key, sequence) pairs. Comparing the
+        // line payload is therefore never necessary.
+        let push = |heap: &mut BinaryHeap<_>, entry: Entry, run: usize| {
+            heap.push(Head {
+                entry,
+                run,
+                reverse: self.reverse,
+            });
+        };
+        for (i, mut file) in self.runs.drain(..).enumerate() {
+            file.rewind()?;
+            let mut input = BufReader::with_capacity(128 * 1024, file);
+            if let Some(entry) = read_entry(&mut input, self.numeric)? {
+                push(&mut heap, entry, i);
+            }
+            inputs.push(input);
+        }
+        while let Some(Head { entry, run: i, .. }) = heap.pop() {
+            emit(&entry)?;
+            if let Some(entry) = read_entry(&mut inputs[i], self.numeric)? {
+                push(&mut heap, entry, i);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn finish(mut self, out: &mut impl Write) -> io::Result<()> {
+        if let Some(kind) = self.invalid.as_ref().filter(|_| self.seq > 1) {
+            eprintln!("Not a valid comparator: {kind}");
+            return Err(crate::status_error(255));
+        }
+        if let Some((single, id)) = self.first.take() {
+            crate::value::write_tagged(out, &single, id)?;
+            return writeln!(out);
+        }
+        // Evaluating a secondary comparator also binds its key for
+        // subsequent chain stages, but only when a tie exists. Detect
+        // ties across run boundaries before forwarding the first row.
+        if self.lazy_columns
+            || (crate::value::is_intermediate()
+                && self
+                    .fields
+                    .iter()
+                    .skip(1)
+                    .any(|field| field.name.contains('/')))
+        {
+            // No run needs to fit in memory. Each row in a tie group
+            // has an equal neighbour in the final merge order, even
+            // if that neighbour was spilled to another temporary file.
+            let fields = std::mem::take(&mut self.fields);
+            // A type error in a later tie group must fail the sort before
+            // it emits anything. Stage only potentially fallible paths,
+            // spilling the staged output as well as the sorted runs.
+            let mut staged = fields
+                .iter()
+                .skip(1)
+                .any(|f| f.name.contains('/') || f.name.starts_with('@'))
+                .then(|| tempfile::spooled_tempfile(1024 * 1024));
+            let mut sink: &mut dyn Write = match staged.as_mut() {
+                Some(file) => file,
+                None => out,
+            };
+            let mut previous: Option<(Row, Option<u64>)> = None;
+            let mut visit = |entry: &Entry| -> io::Result<()> {
+                // Runs contain our own encoded rows. Restore nested record
+                // methods and comparison flags before the final key walk.
+                let mut row =
+                    crate::json::internal_input(true, || crate::json::decode(&entry.2, false))
+                        .ok_or_else(|| io::Error::other("invalid sorted record"))?;
+                let id = crate::json::internal_input(true, || {
+                    crate::json::row_id(entry.2.strip_suffix(b"\n").unwrap_or(&entry.2))
+                });
+                if let Some((mut last, tag)) = previous.take() {
+                    for (i, field) in fields.iter().enumerate() {
+                        let get =
+                            |row: &mut Row, id: Option<u64>| -> io::Result<crate::value::Value> {
+                                let key = field
+                                    .name
+                                    .strip_prefix('@')
+                                    .map(|s| crate::expr::fuzzy(row, s))
+                                    .or_else(|| crate::expr::chain_alias(&field.name));
+                                let name = key.as_deref().unwrap_or(&field.name);
+                                if i > 0 && field.name.contains('/') {
+                                    crate::expr::bind_chain_key(
+                                        field.name.trim_start_matches('@'),
+                                        name,
+                                    );
+                                }
+                                crate::groups::container_exists(row, name)?;
+                                let v = if crate::groups::missing_tied(row, name, id) {
+                                    crate::value::Value::Null
+                                } else {
+                                    path_mut(row, name).cloned().unwrap_or_default()
+                                };
+                                if i > 0 && v.is_null() {
+                                    eprintln!("Use of uninitialized value in comparison");
+                                }
+                                Ok(v)
+                            };
+                        let (a, b) = (get(&mut last, tag)?, get(&mut row, id)?);
+                        let equal = if field.all
+                            && (a.as_str() == Some("ALL") || b.as_str() == Some("ALL"))
+                        {
+                            a == b
+                        } else if field.numeric {
+                            a.num().cmp_numeric(b.num()) == Some(Ordering::Equal)
+                        } else {
+                            a.text() == b.text()
+                        };
+                        if !equal {
+                            break;
+                        }
+                    }
+                    crate::value::write_tagged(&mut sink, &last, tag)?;
+                    writeln!(sink)?;
+                }
+                previous = Some((row, id));
+                Ok(())
+            };
+            if self.runs.is_empty() {
+                self.order();
+                self.records.iter().try_for_each(visit)?;
+            } else {
+                if !self.records.is_empty() {
+                    self.spill()?;
+                }
+                self.merge(&mut visit)?;
+            }
+            if let Some((last, tag)) = previous {
+                crate::value::write_tagged(&mut sink, &last, tag)?;
+                writeln!(sink)?;
+            }
+            if let Some(mut file) = staged {
+                file.rewind()?;
+                io::copy(&mut file, out)?;
+            }
+            return Ok(());
+        }
+        if self.runs.is_empty() {
+            self.order();
+            for (_, _, line) in self.records {
+                out.write_all(&line)?;
+            }
+            Ok(())
+        } else {
+            if !self.records.is_empty() {
+                self.spill()?;
+            }
+            self.merge(|e| out.write_all(&e.2))
+        }
+    }
+}
+
+fn write_entry(w: &mut impl Write, (k, seq, line): &Entry) -> io::Result<()> {
+    w.write_all(&seq.to_le_bytes())?;
+    match k {
+        Key::Number(n) => w.write_all(&n.to_le_bytes())?,
+        Key::Bytes(s) => {
+            w.write_all(&(s.len() as u64).to_le_bytes())?;
+            w.write_all(s)?;
+        }
+    }
+    w.write_all(&(line.len() as u64).to_le_bytes())?;
+    w.write_all(line)
+}
+
+fn read_entry(r: &mut impl io::BufRead, numeric: bool) -> io::Result<Option<Entry>> {
+    if r.fill_buf()?.is_empty() {
+        return Ok(None);
+    }
+    let mut buf = [0; 8];
+    r.read_exact(&mut buf)?;
+    let seq = u64::from_le_bytes(buf);
+    r.read_exact(&mut buf)?;
+    let key = if numeric {
+        let mut wide = [0; 16];
+        wide[..8].copy_from_slice(&buf);
+        r.read_exact(&mut wide[8..])?;
+        Key::Number(u128::from_le_bytes(wide))
+    } else {
+        let mut s = vec![0; u64::from_le_bytes(buf) as usize];
+        r.read_exact(&mut s)?;
+        Key::Bytes(s)
+    };
+    r.read_exact(&mut buf)?;
+    let mut line = vec![0; u64::from_le_bytes(buf) as usize];
+    r.read_exact(&mut line)?;
+    Ok(Some((key, seq, line)))
+}
+
+#[test]
+fn external_matches_memory() {
+    for spec in ["x", "x=n", "x=-n,n", "x=lex,n=-num"] {
+        for reverse in [true, false] {
+            let mut args = vec!["-k".into(), spec.into()];
+            if reverse {
+                args.push("-r".into());
+            }
+            let run = |limit| {
+                let mut sort = Sort::parse(&args).unwrap();
+                sort.limit = limit;
+                for n in 0..100 {
+                    let row =
+                        Row::from([("x".into(), (n * 37 % 11).into()), ("n".into(), n.into())]);
+                    assert!(sort.push(&row, None).unwrap());
+                }
+                let mut bytes = vec![];
+                sort.finish(&mut bytes).unwrap();
+                bytes
+            };
+            assert_eq!(run(1), run(RUN_BYTES));
+        }
+    }
+}

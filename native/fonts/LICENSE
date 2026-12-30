@@ -1,0 +1,28 @@
+The three bitmap fonts in native/fonts are packed from libgd.
+
+Copyright: 1991-2002, Thomas G. Lane
+ 1994-2002, Cold Spring Harbor Laboratory
+ 1996-2002, Thomas Boutell (Boutell.Com, Inc.)
+ 1999-2002, Greg Roelofs
+ 1999-2002, John Ellson <ellson@lucent.com>
+ 1999-2002, Philip Warner
+ 2000-2002, Maurice Szmurlo <Maurice.Szmurlo@info.unicaen.fr>
+ 2000-2002, Johan Van den Brande <johan@vandenbrande.com>
+ 2000-2002, Doug Becker <thebeckers@home.com>
+ 2000-2007 Pierre-Alain Joye <pierre@libgd.org>
+License: GD
+License: GD
+ Permission has been granted to copy, distribute and modify gd in any
+ context without fee, including a commercial application, provided that
+ this notice is present in user-accessible supporting documentation.
+ .
+ This does not affect your ownership of the derived work itself, and the
+ intent is to assure proper credit for the authors of gd, not to
+ interfere with your productive use of gd. If you have questions, ask.
+ "Derived works" includes all programs that utilize the library. Credit
+ must be given in user-accessible documentation.
+ .
+ This software is provided "AS IS." The copyright holders disclaim all
+ warranties, either express or implied, including but not limited to
+ implied warranties of merchantability and fitness for a particular
+ purpose, with respect to this code and accompanying documentation.

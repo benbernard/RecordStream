@@ -1,0 +1,24 @@
+=head1 NAME
+
+recs-toindex - Build or update a local SQLite lookup index
+
+=head1 USAGE
+
+ Usage: recs-toindex -k <key> [--upsert] INDEX
+    Store full JSON records by a unique string or safe integer key in SQLite.
+    Commit once at EOF. By default require a new index and unique input keys.
+
+ Arguments:
+    --key|k <key>  Index by one concrete key spec.
+    --upsert       Update an existing recs index. Last input row wins.
+
+   Help Options:
+       --help  This help screen
+
+ Examples:
+    Build an index
+       recs-toindex -k sku catalog.idx
+    Replace matching rows
+       recs-toindex -k sku --upsert catalog.idx
+
+=cut

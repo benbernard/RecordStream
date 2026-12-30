@@ -1,8 +1,12 @@
-import { describe, test, expect } from "bun:test";
+import { beforeEach, describe, test, expect } from "bun:test";
+import { clearKeySpecCaches } from "../src/KeySpec.ts";
 import { Record } from "../src/Record.ts";
 import { Executor, transformCode } from "../src/Executor.ts";
 
 describe("Executor", () => {
+  // Other test files can resolve "foo" against a different record shape.
+  beforeEach(clearKeySpecCaches);
+
   describe("transformCode", () => {
     test("transforms {{key}} to accessor", () => {
       const result = transformCode("{{foo}}");

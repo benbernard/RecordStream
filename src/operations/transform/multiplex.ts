@@ -267,6 +267,11 @@ export class MultiplexOperation extends Operation {
     }
 
     const operationName = remaining[0]!;
+    if (operationName === "tojsonl") throw new Error("Use a shell pipe to feed tojsonl directly");
+    if (operationName === "fromarchive" || operationName === "recs-fromarchive") {
+      throw new Error("fromarchive cannot consume a multiplex group");
+    }
+    if (operationName === "toindex") throw new Error("Use a shell pipe to feed toindex directly");
     const operationArgs = remaining.slice(1);
 
     const callback = new MultiplexClumperCallback(

@@ -1,0 +1,14 @@
+Usage: recs todb [--sqlite] FILE [TABLE] [--drop] [-k FIELD[=TYPE],...]
+       recs fromdb [--sqlite] FILE [TABLE] [--sql QUERY]
+
+  Create a SQLite file and table, then append JSON lines from standard input.
+  For files ending in .db, .sqlite or .sqlite3, --sqlite is optional.
+  The default table is recs. Use --table NAME or a second positional argument.
+  The shorthand keeps input ids, adds columns as keys appear, stores missing
+  values as NULL and retains nested JSON. Use --dbfile for Perl's schema.
+
+Examples:
+  printf '%s\n' '{"id":7,"price":2.50}' | recs todb sales.db
+  recs fromdb sales.db
+  recs todb --sqlite archive orders < orders.jsonl
+  recs fromdb --sqlite archive --sql 'SELECT * FROM orders LIMIT 5'

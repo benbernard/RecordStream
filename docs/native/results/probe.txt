@@ -1,0 +1,13 @@
+memchr                      0.251 ms  56355.1 MB/s
+AVX2 assembly               0.197 ms  71768.7 MB/s
+parse                      47.853 ms    295.6 MB/s
+parse + filter             52.070 ms    271.6 MB/s
+parse + serialize          62.004 ms    228.1 MB/s
+sonic lazy filter          23.975 ms    590.0 MB/s
+sonic parse + filter       29.150 ms    485.2 MB/s
+sonic parse + serialize    39.600 ms    357.2 MB/s
+Rust SIMD JSON strings      1.326 ms  12666.9 MB/s
+asm JSON strings            1.236 ms  13586.6 MB/s
+flat input order           37.388 ms    378.3 MB/s
+flat sorted keys           38.278 ms    369.5 MB/s
+parse + stable sort       218.763 ms     64.7 MB/s

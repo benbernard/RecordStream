@@ -10,7 +10,7 @@ _recs() {
   prev="${COMP_WORDS[COMP_CWORD-1]}"
 
   # All known subcommands
-  local subcommands="annotate assert chain collate decollate delta eval flatten fromapache fromatomfeed fromcsv fromdb fromjsonarray fromkv frommongo frommultire fromps fromre fromsplit fromtcpdump fromxferlog fromxml generate grep join multiplex normalizetime sort stream2table substream tocsv todb togdgraph tognuplot tohtml tojsonarray topn toprettyprint toptable totable xform"
+  local subcommands="annotate assert chain collate decollate delta eval flatten fromapache fromatomfeed fromcsv fromarchive fromdb fromfixed fromjsonarray fromkv frommongo frommultire fromps fromre fromsplit fromtcpdump fromxferlog fromxml generate grep join asofjoin multiplex normalizetime sort stream2table substream tocsv todb tofiles toindex togdgraph tognuplot tohtml tojsonarray tojsonl topn validate toprettyprint toptable totable xform"
 
   # Complete the subcommand (first argument)
   if [[ $COMP_CWORD -eq 1 ]]; then
@@ -28,8 +28,14 @@ _recs() {
     fromatomfeed)
       COMPREPLY=( $(compgen -W "--follow --nofollow --max" -- "$cur") )
       ;;
+    fromarchive)
+      COMPREPLY=( $(compgen -W "--match --format --header --name-key --row-key --max-bytes" -- "$cur") )
+      ;;
     fromcsv)
       COMPREPLY=( $(compgen -W "--key -k --field -f --header --strict --delim -d --escape --quote" -- "$cur") )
+      ;;
+    fromfixed)
+      COMPREPLY=( $(compgen -W "--fields --key -k --chars --no-trim" -- "$cur") )
       ;;
     fromdb)
       COMPREPLY=( $(compgen -W "--table --sql --dbfile --type" -- "$cur") )
@@ -94,6 +100,9 @@ _recs() {
     grep)
       COMPREPLY=( $(compgen -W "--invert-match -v --context -C --after-context -A --before-context -B" -- "$cur") )
       ;;
+    asofjoin)
+      COMPREPLY=( $(compgen -W "--by --key -k --time --field -f --max-age" -- "$cur") )
+      ;;
     join)
       COMPREPLY=( $(compgen -W "--left --right --inner --outer --operation --accumulate-right" -- "$cur") )
       ;;
@@ -112,6 +121,9 @@ _recs() {
     substream)
       COMPREPLY=( $(compgen -W "--begin -b --end -e" -- "$cur") )
       ;;
+    validate)
+      COMPREPLY=( $(compgen -W "--schema --key -k --coerce --errors-key --rejects" -- "$cur") )
+      ;;
     topn)
       COMPREPLY=( $(compgen -W "--key -k --topn -n --delimiter" -- "$cur") )
       ;;
@@ -120,6 +132,12 @@ _recs() {
       ;;
     tocsv)
       COMPREPLY=( $(compgen -W "--key -k --noheader --nh --delim -d" -- "$cur") )
+      ;;
+    tofiles)
+      COMPREPLY=( $(compgen -W "--by --key -k --max-open --replace-document" -- "$cur") )
+      ;;
+    toindex)
+      COMPREPLY=( $(compgen -W "--key -k --upsert" -- "$cur") )
       ;;
     todb)
       COMPREPLY=( $(compgen -W "--drop --table --debug --key -k --fields -f --dbfile --type" -- "$cur") )
@@ -132,6 +150,9 @@ _recs() {
       ;;
     tohtml)
       COMPREPLY=( $(compgen -W "--keys -k --key --fields -f --noheader --rowattributes --row --cellattributes --cell" -- "$cur") )
+      ;;
+    tojsonl)
+      COMPREPLY=( $(compgen -W "--rows --batch-id --gzip" -- "$cur") )
       ;;
     tojsonarray)
       COMPREPLY=()

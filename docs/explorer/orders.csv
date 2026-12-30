@@ -1,0 +1,9 @@
+order,city,amount,status
+401,東京,44,paid
+402,Boston,12,returned
+403,Paris,27,paid
+404,東京,19,pending
+405,Montréal,35,paid
+406,Paris,82,paid
+407,Boston,60,paid
+408,Montréal,22,pending

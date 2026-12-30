@@ -1,0 +1,209 @@
+{
+  "version": 1,
+  "sessionId": "nqSAmR1khk29YJvZrA5pU",
+  "name": "tokyo",
+  "createdAt": 1798502325374,
+  "lastAccessedAt": 1798502325374,
+  "pipeline": {
+    "stages": [
+      [
+        "W7uYz-XPZIsieOEBkvMyz",
+        {
+          "id": "W7uYz-XPZIsieOEBkvMyz",
+          "config": {
+            "operationName": "fromcsv",
+            "args": [
+              "--header"
+            ],
+            "enabled": true
+          },
+          "parentId": null,
+          "childIds": [],
+          "forkId": "QnebMAhK2rbY_VyBZQnnf",
+          "position": 0
+        }
+      ]
+    ],
+    "forks": [
+      [
+        "QnebMAhK2rbY_VyBZQnnf",
+        {
+          "id": "QnebMAhK2rbY_VyBZQnnf",
+          "name": "main",
+          "forkPointStageId": null,
+          "parentForkId": null,
+          "stageIds": [
+            "W7uYz-XPZIsieOEBkvMyz"
+          ],
+          "createdAt": 1798502281689
+        }
+      ],
+      [
+        "x5H0aykr6Njxo6q-xhBBx",
+        {
+          "id": "x5H0aykr6Njxo6q-xhBBx",
+          "name": "fork-1",
+          "forkPointStageId": "W7uYz-XPZIsieOEBkvMyz",
+          "parentForkId": "QnebMAhK2rbY_VyBZQnnf",
+          "stageIds": [],
+          "createdAt": 1798502293744
+        }
+      ]
+    ],
+    "inputs": [
+      [
+        "LMdizalIpVbeEewKpOfSU",
+        {
+          "id": "LMdizalIpVbeEewKpOfSU",
+          "source": {
+            "kind": "file",
+            "path": "orders.csv"
+          },
+          "label": "orders.csv"
+        }
+      ]
+    ],
+    "activeInputId": "LMdizalIpVbeEewKpOfSU",
+    "activeForkId": "QnebMAhK2rbY_VyBZQnnf",
+    "cursorStageId": "W7uYz-XPZIsieOEBkvMyz"
+  },
+  "undoStack": [
+    {
+      "label": "Add input \"orders.csv\"",
+      "snapshot": {
+        "stages": [],
+        "forks": [
+          [
+            "QnebMAhK2rbY_VyBZQnnf",
+            {
+              "id": "QnebMAhK2rbY_VyBZQnnf",
+              "name": "main",
+              "forkPointStageId": null,
+              "parentForkId": null,
+              "stageIds": [],
+              "createdAt": 1798502281689
+            }
+          ]
+        ],
+        "inputs": [],
+        "activeInputId": "UVn26lBEqr_Tk6rugynAr",
+        "activeForkId": "QnebMAhK2rbY_VyBZQnnf",
+        "cursorStageId": null
+      },
+      "timestamp": 1798502281692
+    },
+    {
+      "label": "Add fromcsv stage",
+      "snapshot": {
+        "stages": [],
+        "forks": [
+          [
+            "QnebMAhK2rbY_VyBZQnnf",
+            {
+              "id": "QnebMAhK2rbY_VyBZQnnf",
+              "name": "main",
+              "forkPointStageId": null,
+              "parentForkId": null,
+              "stageIds": [],
+              "createdAt": 1798502281689
+            }
+          ]
+        ],
+        "inputs": [
+          [
+            "LMdizalIpVbeEewKpOfSU",
+            {
+              "id": "LMdizalIpVbeEewKpOfSU",
+              "source": {
+                "kind": "file",
+                "path": "orders.csv"
+              },
+              "label": "orders.csv"
+            }
+          ]
+        ],
+        "activeInputId": "LMdizalIpVbeEewKpOfSU",
+        "activeForkId": "QnebMAhK2rbY_VyBZQnnf",
+        "cursorStageId": null
+      },
+      "timestamp": 1798502281692
+    },
+    {
+      "label": "Create fork \"fork-1\"",
+      "snapshot": {
+        "stages": [
+          [
+            "W7uYz-XPZIsieOEBkvMyz",
+            {
+              "id": "W7uYz-XPZIsieOEBkvMyz",
+              "config": {
+                "operationName": "fromcsv",
+                "args": [
+                  "--header"
+                ],
+                "enabled": true
+              },
+              "parentId": null,
+              "childIds": [],
+              "forkId": "QnebMAhK2rbY_VyBZQnnf",
+              "position": 0
+            }
+          ]
+        ],
+        "forks": [
+          [
+            "QnebMAhK2rbY_VyBZQnnf",
+            {
+              "id": "QnebMAhK2rbY_VyBZQnnf",
+              "name": "main",
+              "forkPointStageId": null,
+              "parentForkId": null,
+              "stageIds": [
+                "W7uYz-XPZIsieOEBkvMyz"
+              ],
+              "createdAt": 1798502281689
+            }
+          ]
+        ],
+        "inputs": [
+          [
+            "LMdizalIpVbeEewKpOfSU",
+            {
+              "id": "LMdizalIpVbeEewKpOfSU",
+              "source": {
+                "kind": "file",
+                "path": "orders.csv"
+              },
+              "label": "orders.csv"
+            }
+          ]
+        ],
+        "activeInputId": "LMdizalIpVbeEewKpOfSU",
+        "activeForkId": "QnebMAhK2rbY_VyBZQnnf",
+        "cursorStageId": "W7uYz-XPZIsieOEBkvMyz"
+      },
+      "timestamp": 1798502293744
+    }
+  ],
+  "redoStack": [],
+  "cacheConfig": {
+    "maxMemoryBytes": 536870912,
+    "cachePolicy": "all",
+    "pinnedStageIds": []
+  },
+  "cacheManifest": [
+    {
+      "key": "LMdizalIpVbeEewKpOfSU:W7uYz-XPZIsieOEBkvMyz",
+      "cacheKey": "LMdizalIpVbeEewKpOfSU:W7uYz-XPZIsieOEBkvMyz",
+      "recordCount": 2,
+      "fieldNames": [
+        "name",
+        "price"
+      ],
+      "sizeBytes": 108,
+      "computedAt": 1798502293113,
+      "computeTimeMs": 15.537814999999682,
+      "file": "cache/LMdizalIpVbeEewKpOfSU-W7uYz-XPZIsieOEBkvMyz.jsonl"
+    }
+  ]
+}

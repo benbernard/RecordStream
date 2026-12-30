@@ -10,7 +10,7 @@ export interface RegistryEntry<T> {
   /** The implementation class/factory */
   create: (...args: string[]) => T;
   /** Valid argument counts */
-  argCounts: number[];
+  argCounts: number[] | { min: number };
   /** Short one-line description */
   shortUsage: string;
   /** Full usage text */
@@ -56,10 +56,12 @@ export class BaseRegistry<T> {
       throw new Error(`Bad ${this.typeName}: ${name}`);
     }
 
-    if (!entry.argCounts.includes(args.length)) {
+    const counts = entry.argCounts;
+    if (Array.isArray(counts) ? !counts.includes(args.length) : args.length < counts.min) {
+      const expected = Array.isArray(counts) ? counts.join(" or ") : `at least ${counts.min}`;
       throw new Error(
         `Wrong number of arguments for ${this.typeName} ${name}: ` +
-          `expected ${entry.argCounts.join(" or ")}, got ${args.length}\n` +
+          `expected ${expected}, got ${args.length}\n` +
           entry.longUsage
       );
     }

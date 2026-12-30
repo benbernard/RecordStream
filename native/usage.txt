@@ -1,0 +1,10 @@
+usage: recs command [arguments]
+       recs -l|--list-commands
+       recs -h|--help
+       recs --version
+
+       recs ./file.pl [arguments]     # Runs the given Perl script with the
+       recs -- file.pl [arguments]    # App::RecordStream libraries available
+
+Run `recs examples` to see examples and `recs story` to read a humorous
+introduction to recs.

@@ -19,7 +19,9 @@ import type {
 import { groupResponses } from "./SnippetRunner.ts";
 import { transformCode } from "../Executor.ts";
 
-const SNIPPETS_DIR = dirname(fileURLToPath(import.meta.url));
+const SNIPPETS_DIR = process.env["RECS_RUNTIME"]
+  ? join(process.env["RECS_RUNTIME"], "src", "snippets")
+  : dirname(fileURLToPath(import.meta.url));
 const RUNNER_DIR = join(SNIPPETS_DIR, "perl");
 const RUNNER_PATH = join(RUNNER_DIR, "runner.pl");
 

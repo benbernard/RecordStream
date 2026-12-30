@@ -16,6 +16,12 @@ Records are JSON objects, one per line. RecordStream provides 40+ composable CLI
 commands that pipe together to build data processing pipelines — Unix philosophy
 meets structured data.
 
+The [native Rust CLI](docs/native/README.md) is opt-in. The default installer
+still selects the TypeScript release. [Database verification](docs/native/README.md#database-verification)
+covers SQLite, PostgreSQL and MariaDB. Oracle execution, MongoDB authentication
+and remote TLS are unverified. Tests use disposable local servers or protocol
+fixtures without an Oracle instance, authenticated MongoDB or remote endpoints.
+
 ## Install
 
 ```bash
@@ -32,7 +38,14 @@ INSTALL_DIR=~/bin curl -fsSL https://raw.githubusercontent.com/benbernard/Record
 
 # Specific version
 VERSION=v1.0.0 curl -fsSL https://raw.githubusercontent.com/benbernard/RecordStream/master/install.sh | bash
+
+# Opt into the native Rust recs (keeps an existing recs as recs.previous)
+curl -fsSL https://raw.githubusercontent.com/benbernard/RecordStream/master/install.sh | NATIVE=1 bash
 ```
+
+On Windows x64, PowerShell installs the native recs with
+`irm https://raw.githubusercontent.com/benbernard/RecordStream/master/install.ps1 | iex`.
+See [installing the native recs](docs/native/README.md#installing-the-native-recs).
 
 ### Auto-update
 
@@ -98,7 +111,7 @@ help on any command.
 
 Read data from various sources into record streams.
 
-`fromapache` `fromatomfeed` `fromcsv` `fromdb` `fromjsonarray` `fromkv`
+`fromapache` `fromatomfeed` `fromcsv` `fromarchive` `fromdb` `fromfixed` `fromjsonarray` `fromkv`
 `frommongo` `frommultire` `fromps` `fromre` `fromsplit` `fromtcpdump`
 `fromxferlog` `fromxml`
 
@@ -107,14 +120,14 @@ Read data from various sources into record streams.
 Filter, sort, aggregate, and modify record streams.
 
 `annotate` `assert` `chain` `collate` `decollate` `delta` `eval` `expandjson`
-`flatten` `generate` `grep` `join` `multiplex` `normalizetime` `sort`
-`stream2table` `substream` `topn` `xform`
+`flatten` `generate` `grep` `join` `asofjoin` `multiplex` `normalizetime` `sort`
+`stream2table` `substream` `topn` `validate` `xform`
 
 ### Output (`to*`)
 
 Format and output record streams.
 
-`tocsv` `todb` `togdgraph` `tognuplot` `tohtml` `tojsonarray` `toprettyprint`
+`tocsv` `todb` `tofiles` `toindex` `togdgraph` `tognuplot` `tohtml` `tojsonarray` `tojsonl` `toprettyprint`
 `toptable` `totable`
 
 ## Documentation

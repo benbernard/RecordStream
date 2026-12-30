@@ -1,0 +1,28 @@
+Usage: recs grep|eval|xform --lang fast EXPRESSION [file]
+
+Read fields with .name or {{name}}. Use .event.tags[0] or
+{{event/tags/#0}} for a nested value. Missing fields read as null.
+Literals include integers, decimals, exponents, quoted strings, true,
+false and null. Assign with =. Use parentheses to group operations.
+
+Arithmetic       + - * / %
+Comparison       == != < <= > >=  (numeric), eq ne lt le gt ge (string)
+Logic            ! && ||
+Text             . (concatenate), length, upper, lower, trim, index,
+                 substr, contains, starts_with, ends_with, replace
+Regular patterns =~ /pattern/i, !~ /pattern/, match(text, "pattern")
+Other functions  defined, coalesce, abs, int
+
+Comparisons yield 1 or an empty string. Length and offsets count Unicode
+code points. Numeric context accepts leading numeric text. Integers beyond
+the signed and unsigned 64-bit ranges promote to double for arithmetic.
+Untouched JSON numbers keep their spelling, including 1.50 and -0.
+Whole values like 1e18 use exact integer arithmetic within those ranges.
+Invalid UTF-8, malformed input, invalid expressions and division by zero
+return 2. No scripting runtime is used for fast expressions.
+
+Examples
+  recs grep --lang fast '.score >= 90.5 && .name =~ /^m/i'
+  recs xform --lang fast '.invoice.total = .price * .count'
+  recs eval --lang fast 'upper(trim(.user.name))'
+  recs eval --lang fast 'coalesce(.event.tags[0], "unknown")'
