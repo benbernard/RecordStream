@@ -432,8 +432,11 @@ mod tests {
         let mut expected = vec![];
         for i in 0..108 {
             let tag = ["a", "z", "a"][(i / 12) % 3];
+            // Exercise typed slot reuse in both the direct field and a
+            // nested array. Only unescaped strings can travel as slices.
+            let v = ["true", "null", "32", r#""s""#, r#""s\n""#, "-3.25"][i % 6];
             let src = format!(
-                r#"{{"x":"str{i}","{tag}":true,"n":{i}.1234567890123456789,"r":[null,{{"u":"🦉\t","a":{i}}}]}}"#
+                r#"{{"x":"str{i}","{tag}":{v},"n":{i}.1234567890123456789,"r":[{v},{{"u":"🦉\t","a":{i}}}]}}"#
             );
             let bytes = src.as_bytes();
             let row = json::decode(bytes, false).unwrap();
