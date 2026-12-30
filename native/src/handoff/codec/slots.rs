@@ -9,10 +9,10 @@ use crate::{
     },
     value::{Row, Value},
 };
-use std::{io, ops::Range, rc::Rc};
+use std::{io, ops::Range, sync::Arc};
 
 pub(crate) trait Wire: Slots {
-    fn shared(&self) -> Option<&Rc<Layout>> {
+    fn shared(&self) -> Option<&Arc<Layout>> {
         None
     }
     fn send(&self, index: usize, out: &mut Vec<u8>) -> Option<usize>;
@@ -88,7 +88,7 @@ fn ordered<'a>(
 #[derive(Default)]
 pub(in crate::handoff) struct Dictionary {
     names: Vec<Range<usize>>,
-    layout: Option<Rc<Layout>>,
+    layout: Option<Arc<Layout>>,
     extra: Option<Box<str>>,
     order: Vec<usize>,
     width: usize,
@@ -115,7 +115,7 @@ pub(in crate::handoff) fn record<S: Wire>(
     const ADDED: usize = usize::MAX;
     if shared
         .zip(previous.layout.as_ref())
-        .is_some_and(|(a, b)| Rc::ptr_eq(a, b))
+        .is_some_and(|(a, b)| Arc::ptr_eq(a, b))
         && extra == previous.extra.as_deref()
     {
         out.push(1);
@@ -201,7 +201,7 @@ impl Slots for &Frame<'_> {
 }
 
 impl Wire for &Frame<'_> {
-    fn shared(&self) -> Option<&Rc<Layout>> {
+    fn shared(&self) -> Option<&Arc<Layout>> {
         Some(self.layout)
     }
     fn send(&self, index: usize, out: &mut Vec<u8>) -> Option<usize> {
@@ -278,7 +278,7 @@ impl<'a> Cursor<'a> {
 }
 
 pub(crate) struct Frame<'a> {
-    layout: &'a Rc<Layout>,
+    layout: &'a Arc<Layout>,
     values: &'a [Cell<'a>],
 }
 
@@ -302,7 +302,7 @@ pub(in crate::handoff) struct Frames<'a> {
     input: Cursor<'a>,
     values: Vec<Cell<'a>>,
     names: Vec<&'a str>,
-    shapes: Vec<Rc<Layout>>,
+    shapes: Vec<Arc<Layout>>,
     previous: Option<usize>,
     count: usize,
 }
@@ -351,7 +351,7 @@ impl<'a> Frames<'a> {
                     i
                 } else {
                     let names = self.names.iter().map(|&s| s.into()).collect();
-                    let layout = Rc::new(Layout::new(names)?);
+                    let layout = Arc::new(Layout::new(names)?);
                     if self.shapes.len() == 32 {
                         self.shapes.clear();
                     }
@@ -392,6 +392,37 @@ impl<'a> Frames<'a> {
 mod tests {
     use super::*;
     use crate::{flat::Cache, handoff::codec, json, value::write_row};
+
+    #[test]
+    fn independent_frames_can_be_read_by_different_workers() {
+        fn send_sync<T: Send + Sync>() {}
+        send_sync::<Frames<'_>>();
+        send_sync::<Record<'_, &Frame<'_>>>();
+        send_sync::<Dictionary>();
+
+        let chunk = |n: i64| {
+            let row = Row::from([("n".into(), Value::from(n))]);
+            let mut bytes = vec![];
+            codec::push(&mut bytes, &row, None).unwrap();
+            codec::push(&mut bytes, &row, Some(&row)).unwrap();
+            bytes
+        };
+        let read = |bytes: &[u8]| {
+            let mut frames = Frames::new(bytes);
+            let mut output = vec![];
+            while let Some(frame) = frames.next().unwrap() {
+                output.push(frame.record().get("n").unwrap());
+            }
+            output
+        };
+        let a = chunk(3);
+        let b = chunk(7);
+        std::thread::scope(|scope| {
+            let second = scope.spawn(|| read(&b));
+            assert_eq!(read(&a), [Value::from(3), Value::from(3)]);
+            assert_eq!(second.join().unwrap(), [Value::from(7), Value::from(7)]);
+        });
+    }
 
     #[test]
     fn borrowed_dictionary_matches_owned_writes_and_replay() {
