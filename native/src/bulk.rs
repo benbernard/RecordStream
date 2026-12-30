@@ -559,7 +559,7 @@ impl Bulk {
         Ok(0)
     }
     /// Parse the rest of the input on worker threads. Each piece comes
-    /// back as decoded rows, or as sort entries, and is applied here in
+    /// back as selected values, decoded rows or sort entries and is applied in
     /// input order exactly as the sequential loop applies a block. Returns
     /// the status of a failed line, or None at the end of the input.
     fn pool(
@@ -572,28 +572,54 @@ impl Bulk {
         out: &mut impl Write,
     ) -> io::Result<Option<i32>> {
         use crate::parallel::Verdict;
+        let projection = match &self.kind {
+            Kind::Group(a) => a.projection(),
+            _ => None,
+        };
+        enum Decoded {
+            Row(Row),
+            // First operand in the piece's flat buffer of projected values.
+            Fields(usize),
+        }
         #[derive(Default)]
         struct Parsed {
-            rows: Vec<Row>,
+            rows: Vec<Decoded>,
+            values: Vec<Value>,
             /// Where the line of each row starts in the piece.
             starts: Vec<usize>,
             batch: crate::sort::Batch,
             /// Where the first line that failed to decode starts.
             failed: Option<usize>,
         }
-        let work = |_: &mut (), piece: &[u8], parsed: &mut Parsed| {
+        let work = |cache: &mut crate::flat::Cache, piece: &[u8], parsed: &mut Parsed| {
             parsed.rows.clear();
             parsed.starts.clear();
+            parsed.values.clear();
             parsed.failed = None;
             if let Some(keys) = &keys {
-                return keys.prepare(piece, &mut parsed.batch);
+                return keys.prepare(piece, &mut parsed.batch, cache);
             }
             let mut start = 0;
             for end in memchr::memchr_iter(10, piece).chain(std::iter::once(piece.len())) {
                 if start == piece.len() {
                     break;
                 }
-                let Some(row) = quiet(&piece[start..end]) else {
+                let line = &piece[start..end];
+                let mark = parsed.values.len();
+                let projected = projection.as_ref().is_some_and(|plan| {
+                    if let Some(record) = cache.parse(line, false) {
+                        plan.append(|key| record.get(key), &mut parsed.values)
+                    } else if let Some(flat) = crate::flat::Flat::parse(line) {
+                        plan.append(|key| flat.get(key), &mut parsed.values)
+                    } else {
+                        false
+                    }
+                });
+                let row = if projected {
+                    Decoded::Fields(mark)
+                } else if let Some(row) = quiet(line) {
+                    Decoded::Row(row)
+                } else {
                     parsed.failed = Some(start);
                     return;
                 };
@@ -607,7 +633,7 @@ impl Bulk {
             crate::jobs::threads(),
             None,
             crate::parallel::STRIDE,
-            || (),
+            crate::flat::Cache::default,
             work,
             |engine| {
                 engine.stream(
@@ -632,10 +658,20 @@ impl Bulk {
                         // worker that allocated them, which frees them.
                         for (row, &start) in parsed.rows.iter().zip(&parsed.starts) {
                             *line_number += 1;
-                            let accepted = match &mut self.kind {
-                                Kind::Group(a) => a.push(row, out).map(|()| true)?,
-                                Kind::Table(t) => t.push(row, None)?,
-                                Kind::Sort(_) => unreachable!(),
+                            let accepted = match (&mut self.kind, row) {
+                                (Kind::Group(a), Decoded::Fields(first)) => {
+                                    a.push_values(
+                                        projection.as_ref().unwrap(),
+                                        &parsed.values[*first..],
+                                    )?;
+                                    true
+                                }
+                                (Kind::Group(a), Decoded::Row(row)) => {
+                                    a.push(row, out)?;
+                                    true
+                                }
+                                (Kind::Table(t), Decoded::Row(row)) => t.push(row, None)?,
+                                _ => unreachable!(),
                             };
                             if !accepted {
                                 let end = memchr::memchr(10, &piece[start..])

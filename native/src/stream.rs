@@ -546,8 +546,9 @@ impl Plan {
         json(out, &row)
     }
 
-    // A complete line-aligned chunk may run on any worker, in any order.
-    // Only the serial reader keeps predictions across calls.
+    // Exercise the same entry point with an empty cache. Any complete
+    // line-aligned piece must work even if no worker saw its predecessor.
+    #[cfg(test)]
     fn chunk<'a>(&self, data: &'a [u8]) -> Chunk<'a> {
         self.chunk_into(
             data,
@@ -622,9 +623,10 @@ impl Plan {
         Ok(())
     }
 
-    /// One piece on a worker thread. Nothing here may print or keep state.
-    fn work(&self, data: &[u8], piece: &mut Piece) {
-        let chunk = self.chunk(data);
+    /// A worker keeps its own predictions, never references to the
+    /// previous piece. Only the coordinator may report an error.
+    fn work(&self, cache: &mut crate::flat::Cache, data: &[u8], piece: &mut Piece) {
+        let chunk = self.chunk_into(data, cache, std::mem::take(&mut piece.bytes), false);
         piece.failure = chunk.failure.map(|(line, error)| {
             (
                 line.as_ptr() as usize - data.as_ptr() as usize,
@@ -662,7 +664,11 @@ impl Plan {
                 .take()
                 .map(|(start, len, error)| (&data[start..start + len], error)),
         };
-        Ok(match chunk.emit(out, &mut progress.emitted, self.fast)? {
+        let status = chunk.emit(out, &mut progress.emitted, self.fast)?;
+        if chunk.bytes.capacity() <= 4 * 1024 * 1024 {
+            piece.bytes = chunk.bytes;
+        }
+        Ok(match status {
             Some(status) => Verdict::Stop(status),
             None => Verdict::Next,
         })
@@ -726,8 +732,8 @@ impl Plan {
             crate::jobs::threads(),
             Some(file),
             stride,
-            || (),
-            |_: &mut (), data: &[u8], piece: &mut Piece| self.work(data, piece),
+            crate::flat::Cache::default,
+            |cache, data, piece| self.work(cache, data, piece),
             |engine| {
                 let ended = engine.ranges(base, metadata.len(), sink)?;
                 if ended.status.is_some() || ended.handback {
@@ -772,8 +778,8 @@ impl Plan {
             crate::jobs::threads(),
             None,
             parallel::STRIDE,
-            || (),
-            |_: &mut (), data: &[u8], piece: &mut Piece| self.work(data, piece),
+            crate::flat::Cache::default,
+            |cache, data, piece| self.work(cache, data, piece),
             |engine| {
                 engine.stream(
                     source,
@@ -910,10 +916,9 @@ impl Plan {
                 }
             }
             // This loop is sequential. Parallel work goes through the pool.
-            let result = vec![self.chunk_into(block, &mut cache, std::mem::take(&mut spare), consumed == 0)];
-            if matches!(self.actions[0], Action::Input { .. })
-                && result.iter().any(|c| c.failure.is_some())
-            {
+            let chunk =
+                self.chunk_into(block, &mut cache, std::mem::take(&mut spare), consumed == 0);
+            if matches!(self.actions[0], Action::Input { .. }) && chunk.failure.is_some() {
                 // Continue the uncommitted block in the stateful Rust
                 // CSV scanner when quoted records span physical lines.
                 let opts = &args[..args.len() - usize::from(self.file.is_some())];
@@ -935,13 +940,11 @@ impl Plan {
             if matches!(self.actions[0], Action::Input { .. }) {
                 progress.lines += lines(block);
             }
-            for chunk in result {
-                if let Some(status) = chunk.emit(out, &mut progress.emitted, self.fast)? {
-                    return Ok(status);
-                }
-                if chunk.bytes.capacity() <= 4 * 1024 * 1024 {
-                    spare = chunk.bytes;
-                }
+            if let Some(status) = chunk.emit(out, &mut progress.emitted, self.fast)? {
+                return Ok(status);
+            }
+            if chunk.bytes.capacity() <= 4 * 1024 * 1024 {
+                spare = chunk.bytes;
             }
             reader.consume(consumed);
             seen += consumed.max(block_len) as u64;

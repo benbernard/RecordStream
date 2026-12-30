@@ -624,7 +624,7 @@ impl Sort {
 impl Keys {
     /// The part of `Sort::push_line` that neither warns nor changes
     /// state: the same key and the same bytes. Anything else stays raw.
-    pub fn prepare(&self, piece: &[u8], batch: &mut Batch) {
+    pub fn prepare(&self, piece: &[u8], batch: &mut Batch, cache: &mut crate::flat::Cache) {
         batch.arena.clear();
         batch.items.clear();
         let mut start = 0;
@@ -633,63 +633,81 @@ impl Keys {
                 break;
             }
             let item = self
-                .ready(&piece[start..end], &mut batch.arena)
+                .ready(&piece[start..end], &mut batch.arena, cache)
                 .unwrap_or(Item::Raw(start, end));
             batch.items.push(item);
             start = end + 1;
         }
     }
-    fn ready(&self, line: &[u8], arena: &mut Vec<u8>) -> Option<Item> {
+    fn ready(
+        &self,
+        line: &[u8],
+        arena: &mut Vec<u8>,
+        cache: &mut crate::flat::Cache,
+    ) -> Option<Item> {
         let sort = &self.0;
-        let mark = arena.len();
-        let flat = crate::flat::Flat::parse(line).filter(|r| {
-            sort.fields.iter().all(|f| {
-                key(&f.name)
-                    && r.get(&f.name)
-                        .is_some_and(|v| !v.is_null() && (!f.numeric || v.as_str().is_none()))
+        if let Some(record) = cache.parse(line, false) {
+            if let Some(key) = sort.borrowed_key(|name| record.get(name)) {
+                return Self::store(arena, key, |out| record.write(out, None));
+            }
+        } else if let Some(flat) = crate::flat::Flat::parse(line) {
+            if let Some(key) = sort.borrowed_key(|name| flat.get(name)) {
+                return Self::store(arena, key, |out| flat.write(out, None));
+            }
+        }
+        // The general decoder. `comparable` only warns or changes the
+        // record for a key that is missing, null or, under a numeric
+        // comparison, not a number. Those lines stay raw.
+        let row = crate::bulk::quiet(line)?;
+        let plain = sort.fields.iter().all(|f| {
+            lookup(&row, &f.name).is_some_and(|v| {
+                !v.is_null() && (!f.numeric || matches!(v, crate::value::Value::Number(_)))
             })
         });
-        let made = if let Some(flat) = &flat {
-            sort.make_key(|name| flat.get(name))?
-        } else {
-            // The general decoder. `comparable` only warns or changes the
-            // record for a key that is missing, null or, under a numeric
-            // comparison, not a number. Those lines stay raw.
-            let row = crate::bulk::quiet(line)?;
-            let plain = sort.fields.iter().all(|f| {
-                lookup(&row, &f.name).is_some_and(|v| {
-                    !v.is_null() && (!f.numeric || matches!(v, crate::value::Value::Number(_)))
-                })
-            });
-            if !plain {
-                return None;
-            }
-            let made = sort.make_key(|name| lookup(&row, name).cloned())?;
-            match &made {
-                Key::Bytes(bytes) => arena.extend_from_slice(bytes),
-                Key::Number(_) => {}
-            }
-            let from = arena.len();
-            if crate::value::write_tagged(arena, &row, None).is_err() {
-                arena.truncate(mark);
-                return None;
-            }
-            arena.push(10);
-            return Some(match made {
-                Key::Bytes(_) => Item::Bytes(mark, from, arena.len()),
-                Key::Number(n) => Item::Number(n, from, arena.len()),
-            });
-        };
-        match &made {
-            Key::Bytes(bytes) => arena.extend_from_slice(bytes),
-            Key::Number(_) => {}
+        if !plain {
+            return None;
+        }
+        let key = sort.make_key(|name| lookup(&row, name).cloned())?;
+        Self::store(arena, key, |out| {
+            crate::value::write_tagged(out, &row, None).ok()?;
+            out.push(10);
+            Some(())
+        })
+    }
+
+    // The caller can replay an unencodable row in order. Neither a
+    // partial record nor its key should remain in the worker's buffer.
+    fn store(
+        arena: &mut Vec<u8>,
+        key: Key,
+        write: impl FnOnce(&mut Vec<u8>) -> Option<()>,
+    ) -> Option<Item> {
+        let mark = arena.len();
+        if let Key::Bytes(bytes) = &key {
+            arena.extend_from_slice(bytes);
         }
         let from = arena.len();
-        flat?.write(arena, None);
-        Some(match made {
+        if write(arena).is_none() {
+            arena.truncate(mark);
+            return None;
+        }
+        Some(match key {
             Key::Bytes(_) => Item::Bytes(mark, from, arena.len()),
             Key::Number(n) => Item::Number(n, from, arena.len()),
         })
+    }
+}
+
+#[test]
+fn failed_worker_write_discards_the_key_and_the_partial_record() {
+    let mut arena = b"previous row\n".to_vec();
+    for key in [Key::Number(42), Key::Bytes(b"foo".to_vec())] {
+        let item = Keys::store(&mut arena, key, |out| {
+            out.extend_from_slice(b"partial");
+            None
+        });
+        assert!(item.is_none());
+        assert_eq!(&arena, b"previous row\n");
     }
 }
 

@@ -12,6 +12,31 @@ pub(crate) struct Projection {
     values: Vec<Value>,
 }
 
+// Append all operands or leave the buffer unchanged. The serial path
+// reuses a single row of values. A worker packs a whole piece into one
+// vector and sends offsets to the coordinator along with it.
+fn gather(names: &[String], get: impl Fn(&str) -> Option<Value>, values: &mut Vec<Value>) -> bool {
+    let mark = values.len();
+    for name in names {
+        let Some(value) = get(name) else {
+            values.truncate(mark);
+            return false;
+        };
+        values.push(value);
+    }
+    true
+}
+
+impl Projection {
+    pub(crate) fn append(
+        &self,
+        get: impl Fn(&str) -> Option<Value>,
+        values: &mut Vec<Value>,
+    ) -> bool {
+        gather(&self.names, get, values)
+    }
+}
+
 impl Aggregate {
     pub(crate) fn projection(&self) -> Option<Projection> {
         if !self.bound
@@ -74,18 +99,24 @@ impl Aggregate {
         get: impl Fn(&str) -> Option<Value>,
     ) -> io::Result<bool> {
         projection.values.clear();
-        for name in &projection.names {
-            let Some(value) = get(name) else {
-                return Ok(false);
-            };
-            projection.values.push(value);
+        if !gather(&projection.names, get, &mut projection.values) {
+            return Ok(false);
         }
+        self.push_values(projection, &projection.values)?;
+        Ok(true)
+    }
+
+    pub(crate) fn push_values(
+        &mut self,
+        projection: &Projection,
+        values: &[Value],
+    ) -> io::Result<()> {
         let mut bucket = &mut self.root;
         for (level, &i) in self.levels.iter().zip(&projection.groups) {
             let Level::Key { name, .. } = level else {
                 unreachable!()
             };
-            bucket = bucket.child(&self.plan, name, &projection.values[i], None, false);
+            bucket = bucket.child(&self.plan, name, &values[i], None, false);
         }
         bucket.count += 1;
         if bucket.count == 1 {
@@ -104,10 +135,10 @@ impl Aggregate {
             if let Some(i) = arg {
                 // These operations use only the supplied operand. Use the
                 // existing accumulator for numeric context and diagnostics.
-                let value = projection.values[*i].clone();
+                let value = values[*i].clone();
                 state.update(f, &empty, bucket.count, 0, [None; 2], Some(value))?;
             }
         }
-        Ok(true)
+        Ok(())
     }
 }

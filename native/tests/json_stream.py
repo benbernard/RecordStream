@@ -85,9 +85,10 @@ def main():
     checked = 0
 
     def run(binary, cmd, data, backend, regular=False, threads=2):
-        env = dict(os.environ, RAYON_NUM_THREADS=str(threads), RECS_JSON_BACKEND=backend,
+        env = dict(os.environ, RECS_THREADS=str(threads), RAYON_NUM_THREADS=str(threads), RECS_JSON_BACKEND=backend,
                    RECS_TRACE_BACKEND="1", HARNESS_ACTIVE="1")
-        for flag in ("RECS_PIPE_HANDOFF", "RECS_CHAIN_HANDOFF"):
+        for flag in ("RECS_PIPE_HANDOFF", "RECS_CHAIN_HANDOFF", "RECS_JOBS_GRAIN",
+                     "RECS_JOBS_FORCE", "RECS_TRACE_JOBS"):
             env.pop(flag, None)
         options = dict(capture_output=True, timeout=30, env=env)
         if regular:
@@ -234,6 +235,21 @@ def main():
                 assert err != b"recs-backend=rust\n"
                 lines = {"sort": 0, "collate": 0, "tocsv": 13}.get(cmd[0], 12)
                 assert output.count(b"\n") == lines, (cmd, backend, trial)
+    # Let sequential binding finish before the bulk pool starts. Repeated
+    # layouts, missing operands and escaped keys share a worker piece.
+    # A partial projection must not shift the next group's value slots.
+    row = b'{"team":"blue","value":12,"text":"' + b"z" * 400 + b'"}\n'
+    bulk = (row * 5 + b'{"team":"red","value":-2}\n'
+            + b'{"team":"red","v\\u0061lue":4,"text":"end"}\n'
+            + b'{"team":"green","value":null,"text":"new"}\n') * 1024
+    for backend in ("XS", "PP", "JSONXS"):
+        for cmd in [GROUP + ["-a", "last,text"], ["collate", "-a", "count"], COMMANDS[9]]:
+            for end in (b"", b'{"broken":\n{"value":"\xff"}\n'):
+                data = bulk + end
+                serial = run(args.candidate, cmd, data, backend, threads=1)
+                parallel = compare(cmd, data, backend, threads=3)
+                assert serial == parallel, (backend, cmd, end)
+                assert serial[2] == (255 if end else 0), (backend, cmd, serial[1][:120])
     # Two 1 MiB file ranges plus a tail. Check ordering, then make two
     # workers fail differently. Only the earlier failure may be observed.
     # The regular reader must agree with both stdin and the saved binary.
