@@ -41,6 +41,7 @@ if (-not $tag) {
 if ($tag -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw "Unexpected release tag '$tag'." }
 $base = "https://github.com/$repo/releases/download/$tag"
 
+$created = -not (Test-Path $dir)
 New-Item -ItemType Directory -Force $dir | Out-Null
 $stage = Join-Path $dir ('.recs-install-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $stage | Out-Null
@@ -78,6 +79,37 @@ if ((Test-Path $current) -and -not (Test-Path $marker)) {
 }
 Copy-Item -Force (Join-Path $dest 'recs.exe') $current
 Set-Content -Path $marker -Value $tag
+
+# A session with administrator rights, such as SSH or an elevated terminal,
+# creates files that belong to the Administrators group. Inside the user's
+# profile, hand what this install wrote to the user it ran as. Elsewhere,
+# such as Program Files, that ownership is what keeps the files protected.
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$userHome = [Environment]::GetFolderPath('UserProfile').TrimEnd('\') + '\'
+if ($identity.Owner.Value -ne $identity.User.Value -and
+    $dir.StartsWith($userHome, [StringComparison]::OrdinalIgnoreCase)) {
+  try {
+    # List the new directory without entering links, then name each entry.
+    $own = New-Object 'Collections.Generic.List[string]'
+    $own.Add($dest)
+    for ($i = 0; $i -lt $own.Count; $i++) {
+      if (-not [IO.Directory]::Exists($own[$i])) { continue }
+      foreach ($entry in Get-ChildItem -Force -LiteralPath $own[$i]) {
+        if (-not ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) { $own.Add($entry.FullName) }
+      }
+    }
+    $own.Add($current)
+    $own.Add($marker)
+    if ($created) { $own.Add($dir) }
+    foreach ($path in $own) {
+      if ((Get-Item -Force -LiteralPath $path).Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+      & "$env:SystemRoot\System32\icacls.exe" $path /setowner ('*' + $identity.User.Value) /L /Q | Out-Null
+      if ($LASTEXITCODE -ne 0) { Write-Warning "Could not make $($identity.Name) the owner of $path." }
+    }
+  } catch {
+    Write-Warning "Could not make $($identity.Name) the owner of the installed files: $_"
+  }
+}
 
 # Add the directory to the user's PATH, keeping the stored value unexpanded.
 $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
