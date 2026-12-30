@@ -617,10 +617,12 @@ function autoReturn(code) {
     let lastSemi = stripped.lastIndexOf(";"), prefix = stripped.substring(0, lastSemi + 1), lastExpr = stripped.substring(lastSemi + 1).trim();
     if (lastExpr)
       return `${prefix}
-return (${lastExpr})`;
+return (${lastExpr}
+)`;
     return stripped;
   }
-  return `return (${stripped})`;
+  return `return (${stripped}
+)`;
 }
 function compileSnippet(code, argNames, state, closureVars) {
   let allArgNames = [...argNames, "$line", "$filename"], fnBody = `
@@ -1240,9 +1242,12 @@ class BaseRegistry {
     let name = parts[0], args = parts.slice(1), entry = this.implementations.get(name);
     if (!entry)
       throw Error(`Bad ${this.typeName}: ${name}`);
-    if (!entry.argCounts.includes(args.length))
-      throw Error(`Wrong number of arguments for ${this.typeName} ${name}: expected ${entry.argCounts.join(" or ")}, got ${args.length}
+    let counts = entry.argCounts;
+    if (Array.isArray(counts) ? !counts.includes(args.length) : args.length < counts.min) {
+      let expected = Array.isArray(counts) ? counts.join(" or ") : `at least ${counts.min}`;
+      throw Error(`Wrong number of arguments for ${this.typeName} ${name}: expected ${expected}, got ${args.length}
 ` + entry.longUsage);
+    }
     return entry.create(...args);
   }
   has(name) {
@@ -1390,7 +1395,8 @@ async function main() {
         let code = q.mode === "aggregate" ? q[phase] ? autoReturn(q[phase]) : "" : phase !== "code" ? q[phase] : q.mode === "xform" || q.mode === "annotate" ? q.code + `
 ;return r;` : q.mode === "join" ? q.code + `
 ;return d;` : autoReturn(q.code);
-        methods.set(phase, Function("r", "$line", "$filename", "state", "__F", "push_input", "push_output", "B", "A", "filename", "d", "i", "Record", "$a", "$b", code));
+        methods.set(phase, Function("r", "$line", "$filename", "state", "__F", "push_input", "push_output", "B", "A", "filename", "d", "i", "Record", "$a", "$b", code ? "{" + code + `
+}` : code));
       }
       await send({});
       continue;

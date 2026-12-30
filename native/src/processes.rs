@@ -18,7 +18,10 @@ fn projection<'a>(args: &'a [String], defaults: &'static str) -> Option<Projecti
         }
         let s = it.next()?;
         match a.as_str() {
-            "-k" | "--key" | "-f" | "--field" => keys.extend(s.split(',')),
+            // The help documents --keys, and Getopt takes --fields too.
+            "-k" | "--key" | "--keys" | "-f" | "--field" | "--fields" => {
+                keys.extend(s.split(','))
+            }
             "--fk" | "--filename-key" => filename = Some(s),
             _ => return None,
         }

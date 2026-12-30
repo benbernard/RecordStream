@@ -23,6 +23,16 @@ fn notice() -> Value {
         s.chars()
             .all(|c| c.is_ascii_alphanumeric() || ".+-".contains(c))
     }) {
+        // A notice an older TypeScript installation left behind names a
+        // version this one already includes.
+        let parts = |v: &str| {
+            v.split(['.', '-', '+'])
+                .map(|part| part.parse::<u64>().unwrap_or(0))
+                .collect::<Vec<_>>()
+        };
+        if parts(next) <= parts(&version()) {
+            return update;
+        }
         eprintln!(
             "TypeScript recs v{next} available (current: v{}). Only the TypeScript installation supports recs --update.",
             version()

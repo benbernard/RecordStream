@@ -116,12 +116,18 @@ activate_native() {
   tar -xzf "$STAGE/recs-archive.tar.gz" -C "$STAGE"
   rm "$STAGE/recs-archive.tar.gz"
   chmod +x "$STAGE/recs"
+  # mktemp made the directory private. Give it the mode a plain mkdir
+  # would, so that a shared INSTALL_DIR serves every user.
+  chmod "$(printf '%o' $((0777 & ~$(umask))))" "$STAGE"
   "$STAGE/recs" --version
   "$STAGE/recs" --ts --version
   local dest="$TARGET_DIR/.recs-native-$label-$PLATFORM"
   if [[ ! -e "$dest" ]]; then
     mv "$STAGE" "$dest"
     trap - EXIT
+  else
+    # An earlier install of this version may have left it private.
+    chmod "$(printf '%o' $((0777 & ~$(umask))))" "$dest" 2>/dev/null || true
   fi
   local current="$TARGET_DIR/$BINARY_NAME" previous="$TARGET_DIR/$BINARY_NAME.previous"
   if [[ -e "$current" || -L "$current" ]]; then

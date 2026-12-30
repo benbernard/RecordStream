@@ -302,6 +302,21 @@ pub fn available(spec: &str, row: &Row) -> io::Result<Vec<String>> {
     available_unbound(spec, row)
 }
 
+thread_local! {
+    static WRITTEN_OUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Select group keys for collate, multiplex and topn. There a key written out
+/// in full belongs to every record, also when the first record lacks its
+/// parent. The commands that rewrite or print the selected fields keep
+/// selecting from the first record.
+pub fn written_out<T>(select: impl FnOnce() -> T) -> T {
+    let before = WRITTEN_OUT.replace(true);
+    let result = select();
+    WRITTEN_OUT.set(before);
+    result
+}
+
 fn available_unbound(spec: &str, row: &Row) -> io::Result<Vec<String>> {
     let mut fields = expand(spec, row)?;
     if TYPESCRIPT.get().copied().unwrap_or_default() {
@@ -311,10 +326,19 @@ fn available_unbound(spec: &str, row: &Row) -> io::Result<Vec<String>> {
     for field in fields.drain(..) {
         // A regex walk already found its containers, also for the
         // literal #index path that Perl rejects only on access.
+        // A group key written out in full is a key of every record. Perl
+        // took the key list from the first record and dropped a nested
+        // key whose parent that record lacked, so the whole stream fell
+        // into one group.
+        let literal = WRITTEN_OUT.get()
+            && spec
+                .split(',')
+                .any(|part| !part.starts_with(['!', '@']) && canonical_key(part) == field);
         let mut found = (spec.contains('!') && row.contains_key(&field))
             || field.ends_with("/#index")
             || field.contains("/#index/")
-            || container_exists(row, &field)?;
+            || container_exists(row, &field)?
+            || literal;
         if field.contains('/') && !spec.contains(['!', '@', '\\']) {
             found |= crate::expr::selection_cached(&field, found);
         }

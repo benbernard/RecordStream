@@ -153,7 +153,8 @@ fn flatten(row: &mut Row, name: String, value: Value, depth: i32, sep: &str) -> 
     if depth != 0 {
         match value {
             Value::Shared(_, v) => return flatten(row, name, *v, depth, sep),
-            Value::Object(obj) => {
+            // A record made by an earlier chain stage is a hash as well.
+            Value::Object(obj) | Value::Record(obj) => {
                 for (k, v) in obj {
                     flatten(
                         row,
@@ -346,7 +347,9 @@ fn top(args: &[String]) -> Option<Operation> {
             fields = if spec.is_empty() {
                 vec![]
             } else {
-                let selected = match crate::groups::select(&spec, &mut row) {
+                let selected = match crate::groups::written_out(|| {
+                    crate::groups::select(&spec, &mut row)
+                }) {
                     Ok(keys) => keys,
                     Err(e) => {
                         eprintln!("{e}");
@@ -447,7 +450,14 @@ fn delta(args: &[String]) -> Option<Operation> {
             for k in &fields {
                 let next = crate::expr::path_mut(&mut row, k)?;
                 let old = crate::expr::path_mut(&mut last, k)?;
-                *old = if !truth(next) || !truth(old) {
+                // Perl tested truth here, so a counter at 0 lost its
+                // delta. Only a missing value has no difference.
+                let absent = |v: &Value| match v.inner() {
+                    Value::Null => true,
+                    Value::String(s) => s.is_empty(),
+                    _ => false,
+                };
+                *old = if absent(next) || absent(old) {
                     Value::Null
                 } else if matches!(old, Value::PerlRef(_)) || matches!(next, Value::PerlRef(_)) {
                     crate::snippets::ChainPerl::operand("subtract", next, old).ok()?
@@ -523,6 +533,7 @@ fn resolve_key(row: &Row, spec: &str, bound: &mut Option<String>) -> Option<Stri
 
 fn normalize(args: &[String]) -> Option<Operation> {
     let (mut epoch, mut strict, mut field, mut threshold) = (false, false, None, None);
+    let mut seconds = None;
     let mut it = args.iter();
     while let Some(flag) = it.next() {
         match flag.as_str() {
@@ -531,7 +542,16 @@ fn normalize(args: &[String]) -> Option<Operation> {
             "-k" | "--key" => field = Some(it.next()?.clone()),
             "-n" | "--n" | "--threshold" => {
                 let raw = it.next()?;
-                threshold = Some((duration(raw)?, raw.parse::<i64>().is_err()));
+                if raw.parse::<i64>().is_err()
+                    && raw.bytes().any(|b| b.is_ascii_digit())
+                    && raw.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+                {
+                    // Digits and dots are a number of seconds, such as 1.5.
+                    seconds = Some(raw.parse::<f64>().ok().filter(|x| *x > 0.0)?);
+                    threshold = Some((1, true));
+                } else {
+                    threshold = Some((duration(raw)?, raw.parse::<i64>().is_err()));
+                }
             }
             _ => return None,
         }
@@ -542,6 +562,7 @@ fn normalize(args: &[String]) -> Option<Operation> {
         return None;
     }
     let mut prior = None;
+    let mut fractional_prior: Option<f64> = None;
     let mut bound = None;
     Some(Box::new(move |line, out| {
         let Some(data) = line else {
@@ -557,8 +578,9 @@ fn normalize(args: &[String]) -> Option<Operation> {
         } else {
             &*crate::expr::path_mut(&mut row, key)?
         };
+        let exact = v.num().float();
         let time = if epoch {
-            v.num().float() as i64
+            exact as i64
         } else if let Some(n) = crate::dates::timestamp(&v.text()).filter(|n| *n != 0) {
             n
         } else {
@@ -572,7 +594,19 @@ fn normalize(args: &[String]) -> Option<Operation> {
         }
         // Date::Manip yields a floating threshold. Comparing the previous
         // period as an integer changes the scalar reused for this row.
-        let value = if fractional && !reuse {
+        let value = if let Some(step) = seconds {
+            // A fractional period needs the unrounded time and threshold.
+            let time = if epoch { exact } else { time as f64 };
+            let current = (time / step).trunc() * step;
+            if strict || fractional_prior != Some(current - step) {
+                fractional_prior = Some(current);
+            }
+            // A whole number of seconds prints without a fraction.
+            match fractional_prior? {
+                whole if whole.fract() == 0.0 && whole.abs() < 9e15 => (whole as i64).into(),
+                other => Value::from(other),
+            }
+        } else if fractional && !reuse {
             Value::from(prior? as f64)
         } else {
             prior?.into()
@@ -677,10 +711,18 @@ pub(crate) fn substream_stage(
     let end_filename = filename.clone();
     let has_end = end.is_some();
     let mut seen = false;
+    // The substream ends once. Perl's stage inside a chain could not stop
+    // its upstream, so it began another range on the next begin match, and
+    // with no begin snippet it passed every record after the end.
+    let finished = std::rc::Rc::new(std::cell::Cell::new(false));
+    let ended = finished.clone();
     let push: Operation = Box::new(move |line, out| {
         let Some(line) = line else {
             return Some(Flow::Exit(i32::from(!seen)));
         };
+        if finished.get() {
+            return Some(Flow::Next);
+        }
         let id = crate::json::row_id(line);
         let mut row = match previous.take() {
             Some((tag, prior)) if id == Some(tag) => prior,
@@ -761,6 +803,7 @@ pub(crate) fn substream_stage(
         match result {
             Some(true) => {
                 end_active.set(false);
+                ended.set(true);
                 Some(Flow::Exit(0))
             }
             Some(false) => Some(Flow::Next),
@@ -1435,7 +1478,7 @@ fn join(args: &[String]) -> Option<Operation> {
                         json(out, &merged)?;
                     }
                 }
-                if js || (left && !accumulate) {
+                if js || left != accumulate {
                     seen.insert(k);
                 }
             } else if right {
@@ -1449,10 +1492,14 @@ fn join(args: &[String]) -> Option<Operation> {
                     }
                 }
             }
-        } else if left {
+        } else if left || accumulate {
+            // With --left every unmatched db record follows, and with
+            // --accumulate-right the accumulated ones as well. Without
+            // --left Perl printed nothing: the matched records are the
+            // result of the join.
             let mut remaining: Vec<_> = lookup
                 .iter()
-                .filter(|(name, _)| !seen.contains(*name))
+                .filter(|(name, _)| seen.contains(*name) != left)
                 .collect();
             remaining.sort_unstable_by_key(|(k, _)| *k);
             for (_, rows) in remaining {
@@ -1600,7 +1647,10 @@ fn ordered_snippet(cmd: &str, opts: &[String]) -> Option<Operation> {
                 Some(Flow::Next)
             }
             "assert" if !truth(&result) => {
-                eprintln!("Assertion failed! {diagnostic}\nExpression: « {code} »\nFilename: -\nLine: {number}");
+                eprintln!(
+                    "Assertion failed! {diagnostic}\nExpression: « {code} »\nFilename: {}\nLine: {number}",
+                    crate::files::current()
+                );
                 if verbose {
                     eprintln!("Record: $r = {}", Value::Object(row));
                 }
