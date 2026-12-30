@@ -2127,7 +2127,7 @@ impl Bucket {
         } else {
             GroupKey::Text(value.text())
         };
-        if !self.groups.contains_key(&k) {
+        let build = || {
             let mut keys = self.keys.clone();
             // A cube can put the scalar ALL where another key
             // expects an object. Perl diagnoses it at emission.
@@ -2160,21 +2160,21 @@ impl Bucket {
             } else {
                 conflicting_key = true;
             }
-            self.groups.insert(
-                k.clone(),
-                Bucket {
-                    keys,
-                    conflicting_key,
-                    ..Default::default()
-                },
-            );
+            Bucket {
+                keys,
+                conflicting_key,
+                ..Default::default()
+            }
+        };
+        if capacity.is_none() {
+            // Plain groups retain insertion order. An occupied entry gives
+            // us the existing child after just one hash and lookup.
+            return self.groups.entry(k).or_insert_with(build);
         }
-        if capacity.is_some() {
-            self.groups.get_refresh(&k)
-        } else {
-            self.groups.get_mut(&k)
+        if !self.groups.contains_key(&k) {
+            self.groups.insert(k.clone(), build());
         }
-        .unwrap()
+        self.groups.get_refresh(&k).unwrap()
     }
     fn push(
         &mut self,
