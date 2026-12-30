@@ -204,6 +204,7 @@ impl Wire for &Frame<'_> {
     fn shared(&self) -> Option<&Arc<Layout>> {
         Some(self.layout)
     }
+    #[inline]
     fn send(&self, index: usize, out: &mut Vec<u8>) -> Option<usize> {
         match &self.values[index] {
             Cell::Text(s) => {
@@ -257,6 +258,7 @@ impl<'a> Cursor<'a> {
         }
     }
 
+    #[inline]
     fn cell(&mut self) -> Option<Cell<'a>> {
         match self.0.first()? {
             3 => {

@@ -29,12 +29,22 @@ fn quoted_len(s: &str) -> usize {
     {
         return bytes;
     }
+    const EXTRA: [u8; 256] = {
+        let mut widths = [0; 256];
+        let mut b = 0;
+        while b < 32 {
+            widths[b] = match b {
+                8 | 9 | 10 | 12 | 13 => 1,
+                _ => 5,
+            };
+            b += 1;
+        }
+        widths[b'"' as usize] = 1;
+        widths[b'\\' as usize] = 1;
+        widths
+    };
     for b in s.bytes() {
-        bytes += match b {
-            b'"' | b'\\' | 8 | 9 | 10 | 12 | 13 => 1,
-            0..=31 => 5,
-            _ => 0,
-        };
+        bytes += EXTRA[b as usize] as usize;
     }
     bytes
 }

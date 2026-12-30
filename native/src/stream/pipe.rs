@@ -195,14 +195,19 @@ impl Plan {
         if !checked_bom && reader.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
             reader.consume(3);
         }
-        let mut line = Vec::new();
+        let mut extra = Vec::new();
+        let mut consumed = 0;
         let mut cache = crate::flat::Cache::default();
         let mut retiring = false;
         let mut seen = 0;
         loop {
+            // A complete input line can stay borrowed until this point,
+            // even on paths that continued after a successful projection.
+            reader.consume(consumed);
+            let end = memchr::memchr(b'\n', reader.buffer());
             // Like before_line, flush before the next serial read. Even
             // a regular file can feed a consumer that stops after one row.
-            if ranges.is_none() && !reader.buffer().contains(&b'\n') {
+            if ranges.is_none() && end.is_none() {
                 dest.flush()?;
             }
             // Losing the input layout also means rebuilding a dictionary
@@ -224,12 +229,19 @@ impl Plan {
                     .run_buffered(args, dest.out, reader, ready, progress)
                     .map(Some);
             }
-            line.clear();
-            if reader.read_until(10, &mut line)? == 0 {
-                break;
-            }
-            seen += line.len() as u64;
-            let bytes = line.strip_suffix(b"\n").unwrap_or(&line);
+            let bytes = if let Some(end) = end {
+                consumed = end + 1;
+                seen += consumed as u64;
+                &reader.buffer()[..end]
+            } else {
+                consumed = 0;
+                extra.clear();
+                if reader.read_until(b'\n', &mut extra)? == 0 {
+                    break;
+                }
+                seen += extra.len() as u64;
+                extra.strip_suffix(b"\n").unwrap_or(&extra)
+            };
             let mut row = if let Action::Input {
                 csv,
                 fields,
@@ -253,11 +265,16 @@ impl Plan {
                     let opts = &args[..args.len() - usize::from(self.file.is_some())];
                     let op = crate::ordered::parse(opts)
                         .ok_or_else(|| io::Error::other("invalid delimited input"))?;
+                    // The current line is either still in the buffer or
+                    // spans refills and needs prepending in its entirety.
+                    if consumed != 0 {
+                        extra.clear();
+                    }
                     return crate::ordered::resume(
                         op,
                         opts,
                         out,
-                        io::Cursor::new(line).chain(reader),
+                        io::Cursor::new(extra).chain(reader),
                     )
                     .map(Some);
                 };
