@@ -27,29 +27,32 @@ builds. Each cell is one gigabyte, seven trials per build on CPU 3.
 Ratios are calculated before rounding the displayed rates. The
 [raw samples](results/json-parse.csv) include the per-trial CPU and wall
 times. One-minute load at the start of each pair of series ranged from
-7.46 to 20.12 on this six-core machine.
+4.98 to 9.27 on this six-core machine.
 
 | Input | GB/s before | GB/s after | Rows/s before | Rows/s after | Speedup |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| flat | 0.267 | 0.882 | 4,781,124 | 15,779,197 | 3.30× |
-| wide | 0.092 | 1.464 | 43,736 | 694,961 | 15.89× |
-| deep | 0.126 | 1.854 | 135,154 | 1,993,529 | 14.75× |
-| strings | 0.321 | 1.793 | 158,696 | 885,387 | 5.58× |
-| numbers | 0.178 | 0.815 | 182,605 | 835,321 | 4.57× |
-| long | 9.122 | 18.512 | 8,700 | 17,654 | 2.03× |
-| log | 0.219 | 1.671 | 728,064 | 5,562,122 | 7.64× |
-| mixed | 0.226 | 0.744 | 4,151,870 | 13,685,835 | 3.30× |
-| unique | 0.279 | 0.712 | 3,678,154 | 9,376,172 | 2.55× |
+| flat | 0.270 | 0.935 | 4,836,057 | 16,721,576 | 3.46× |
+| wide | 0.096 | 1.461 | 45,337 | 693,621 | 15.30× |
+| deep | 0.128 | 1.692 | 137,235 | 1,819,340 | 13.26× |
+| strings | 0.327 | 1.805 | 161,287 | 890,943 | 5.52× |
+| numbers | 0.175 | 0.797 | 179,445 | 816,793 | 4.55× |
+| long | 9.081 | 19.070 | 8,660 | 18,186 | 2.10× |
+| log | 0.237 | 1.857 | 790,109 | 6,182,701 | 7.83× |
+| mixed | 0.250 | 0.877 | 4,593,599 | 16,129,959 | 3.51× |
+| unique | 0.292 | 0.703 | 3,840,395 | 9,257,498 | 2.41× |
 
 All nine ratios of medians exceeded 2×. The changing-key input measured
-2.53× to 2.61× across seven pairs even though it could never reuse a
+2.33× to 2.49× across seven pairs even though it could never reuse a
 layout. The 1 MiB ASCII field had the smallest margin. Its seven pairs
-ranged from 1.93× to 2.09×, with three below 2×. All 56 pairs on the
-other inputs exceeded 2×. A [longer repeat](results/json-long.csv)
-of just that case with `--shapes long --cases stream --copies 3 --runs 9`
-measured 8.93 and 19.00 GB/s, or 2.13×. Each trial processed 3,001,147,578
-bytes and verified 2,862 rows. Each batch is larger than the last-level cache. Other users of memory
-bandwidth can affect the measured rate.
+ranged from 1.85× to 2.16×, with two below 2×. All 56 pairs on the other
+inputs exceeded 2×.
+
+A [longer repeat](results/json-long.csv) of just that case with
+`--shapes long --cases stream --copies 3 --runs 9` measured 9.13 and
+18.77 GB/s, or 2.06× at load 8.81. The nine pairs ranged from 1.84× to
+2.28×, with two below 2×. Each trial processed 3,001,147,578 bytes and
+verified 2,862 rows. Each batch is larger than the last-level cache.
+Other users of memory bandwidth can affect the measured rate.
 
 ## Library controls
 
