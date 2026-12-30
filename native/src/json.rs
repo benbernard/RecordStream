@@ -470,6 +470,14 @@ fn check_json() {
     );
     assert_eq!(
         decode(br#"{"a":-9223372036854775808}"#, false).unwrap()["a"],
+        if *crate::value::JSON_XS {
+            Value::String(i64::MIN.to_string())
+        } else {
+            i64::MIN.into()
+        }
+    );
+    assert_eq!(
+        decode(br#"{"a":-9223372036854775808}"#, true).unwrap()["a"],
         i64::MIN.into()
     );
     assert_eq!(
