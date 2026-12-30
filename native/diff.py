@@ -63,8 +63,6 @@ def invoke(cmd, case, *, capture=None, control=None):
                     input=case.data, capture_output=True, timeout=25,
                     env=env)
     data = result.stdout
-    if cmd == NATIVE:
-        data = data.removesuffix(JOBS_HELP)
     if not case.args and cmd in [PERL,NATIVE]:
         assert result.stderr.removeprefix(b"recs-backend=rust\n") == Path("native/usage.txt").read_bytes()
     if case.artifact:
@@ -102,6 +100,9 @@ def invoke(cmd, case, *, capture=None, control=None):
         capture.append((data, result.stderr, result.returncode))
     message = result.stderr.lower()
     if cmd == NATIVE:
+        # The control has this trailer too. Only the cross-language
+        # comparison needs it removed.
+        data = data.removesuffix(JOBS_HELP)
         marks = re.findall(rb"^recs-backend=(rust|perl|ts|mongo)\n", message, re.M)
         assert marks and set(marks)=={b"rust"}, f"unexpected engine trace for {case.name}: {marks}"
         case.backend = marks[-1].decode()

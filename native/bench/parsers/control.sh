@@ -3,7 +3,7 @@
 # Run at the checkout root on Linux. Both builds reuse one release directory.
 set -euo pipefail
 dest=${1:-.cache/json-before}
-base=${2:-2b17dbe9e23bd482bb844f54fd09bc38fb855271}
+base=${2:-010e83abbba7c608435f0a09c1bf4bc4b1d141a2}
 mkdir -p "$dest"
 tmp=$(mktemp -d)
 trap 'rm -r -- "$tmp"' EXIT

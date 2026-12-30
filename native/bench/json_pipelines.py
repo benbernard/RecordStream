@@ -39,9 +39,10 @@ def blocks(name, count):
 
 
 def trial(binary, stages, pieces, socket, cpus):
-    env = dict(os.environ, HARNESS_ACTIVE="1", RAYON_NUM_THREADS="1", RECS_JSON_BACKEND="XS",
+    env = dict(os.environ, HARNESS_ACTIVE="1", RECS_THREADS="1", RAYON_NUM_THREADS="1", RECS_JSON_BACKEND="XS",
                RECS_TRACE_BACKEND="1")
-    for key in ("RECS_NO_HANDOFF", "RECS_PIPE_HANDOFF", "RECS_CHAIN_HANDOFF", "RECS_TRACE_HANDOFF"):
+    for key in ("RECS_NO_HANDOFF", "RECS_PIPE_HANDOFF", "RECS_CHAIN_HANDOFF", "RECS_TRACE_HANDOFF",
+                "RECS_JOBS_GRAIN", "RECS_JOBS_FORCE", "RECS_TRACE_JOBS"):
         env.pop(key, None)
     if socket:
         env.update(RECS_PIPE_HANDOFF="1", RECS_TRACE_HANDOFF="1")

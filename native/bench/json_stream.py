@@ -243,7 +243,9 @@ def main():
         return
     if args.cpu not in os.sched_getaffinity(0):
         cli.error("CPU outside this process's affinity mask")
-    os.environ.update(RAYON_NUM_THREADS="1", HARNESS_ACTIVE="1", RECS_JSON_BACKEND="XS")
+    os.environ.update(RECS_THREADS="1", RAYON_NUM_THREADS="1", HARNESS_ACTIVE="1", RECS_JSON_BACKEND="XS")
+    for name in ("RECS_JOBS_GRAIN", "RECS_JOBS_FORCE", "RECS_TRACE_JOBS"):
+        os.environ.pop(name, None)
     for key in ("RECS_PIPE_HANDOFF", "RECS_CHAIN_HANDOFF"):
         os.environ.pop(key, None)
     print(platform.platform(), "cpu", args.cpu, file=sys.stderr)
