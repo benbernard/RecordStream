@@ -383,8 +383,9 @@ impl Shape {
     }
 }
 
-/// One cache per input worker. Predict the successor of the last match, so
-/// recurring sequences can be cheap even when adjacent records differ.
+/// Reusable scratch for one chunk or serial reader. A worker can start
+/// with an empty cache at any record boundary. No record depends on the
+/// previous worker's predictions. The learned successor is just a hint.
 #[derive(Default)]
 pub struct Cache {
     shapes: Vec<Shape>,
@@ -461,6 +462,11 @@ impl Cache {
         None
     }
 
+    /// Try one complete public JSON record, excluding the LF. A miss is
+    /// inconclusive, including when this call learned a new layout. Pass
+    /// the same line to the compact or general decoder before diagnosing
+    /// input. The result borrows both the chunk and this cache. Own any
+    /// retained values or output before advancing to the next record.
     #[inline]
     pub fn parse<'a>(&'a mut self, line: &'a [u8], fast: bool) -> Option<Record<'a, Json<'a>>> {
         if self.skip != 0 {

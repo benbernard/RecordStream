@@ -45,8 +45,8 @@ ranged from 1.93× to 2.09×, with three below 2×. All 56 pairs on the
 other inputs exceeded 2×. A [longer repeat](results/json-long.csv)
 of just that case with `--shapes long --cases stream --copies 3 --runs 9`
 measured 8.93 and 19.00 GB/s, or 2.13×. Each trial processed 3,001,147,578
-bytes and verified 2,862 rows. The input has to fit through memory on
-every pass, so this result depends on other users of the memory bus.
+bytes and verified 2,862 rows. Each batch is larger than the last-level cache. Other users of memory
+bandwidth can affect the measured rate.
 
 ## Library controls
 
@@ -196,6 +196,29 @@ whole stream. Other commands always use one process per trial.
   within its range can be emitted by moving the point. Zero, precision
   limits and exceptional exponents retain the original conversion path.
 
+## Reading chunks in parallel
+
+Use one `flat::Cache::default()` per serial reader or parallel task.
+`flat::Cache`, the borrowed JSON record and `flat::Flat` are `Send + Sync`.
+There is no global prediction state. A task can start cold at any line
+boundary or reuse its cache across chunks. The existing file and pipe
+paths use Rayon's `map_init` with an indexed, ordered collection.
+
+* Feed `cache.parse(line, fast)` a complete public record without the
+  trailing LF. On a hit, use `record.get(name)`, `record.eval(expr)` or
+  `record.write(out, change)`. Copy retained results before the next
+  call. The record borrows the line and the cache's offsets.
+* A miss includes the first occurrence of a new layout. For public
+  records try `flat::Flat::parse(line)` where appropriate, then
+  `json::decode(line, fast)`. A missing scalar or unsupported operation
+  also needs the owned decoder. Only the general path diagnoses a bad
+  line. Private type tags belong to the original decoder.
+* Bind fuzzy keys in input order before sharing a read-only expression.
+  Keep the output prefix, offending line and thread-local operand error
+  together in each chunk. Emit completed chunks in input order up to
+  the first failure. Later chunks may have finished and must be dropped.
+  The [stream reader](../../native/src/stream.rs) implements this rule.
+
 ## Instruction counts
 
 Build both examples with the libc clock path for Valgrind. Use Callgrind
@@ -302,14 +325,15 @@ are median CPU seconds for the control divided by those for the trial.
 `original` means the native code at `01ac4db5`. Comparisons to a previous
 prototype are marked separately. `pre-word` is the first candidate
 to cross 2× on every 1 GB stream (`9b4ab325`), before checking the first
-word of a string and extending the collate projection to compact rows. These experiments used different input
-lengths and shared-machine loads. The full runs are the primary results.
+word of a string and extending the collate projection to compact rows.
+These experiments used different input lengths and shared-machine loads. The full runs are the primary results.
 
 | Trial | What the measurements showed | Decision |
 |---|---|---|
 | Learned layouts, 30 MB | Flat 2.50×, wide 17.61× and deep 14.62×. Strings reached 1.70×. Long fell to 0.94× and unique to 0.83×. | Keep layout prediction, bound failed learning and improve the scanner and compact fallback. |
 | Compact fields | Byte offsets on the stack and exact duplicate checks brought unique to 2.10× at 30 MB. One 1 GB run still gave 1.97×. | Add a short ASCII name table and a separate narrow integer scan. The next 1 GB unique run reached 2.43×. |
 | AVX2 and prefetch | Checking a group of four vectors reached 1.80× on long lines. Prefetching 2 KiB ahead after an uninterrupted group reached 2.10×. | Retain the bounded prefetch for large ASCII spans. |
+| Prefetch sweep | A separate AVX2 scan of a 32 MiB stream tested 41 combinations of group width, cache hint, stride and lookahead in shuffled order, 51 samples each. The 128-byte loop measured 21.05 GB/s with 2 KiB lookahead, 21.31 at 3 KiB and 18.28 without prefetch. The best 256-byte loop reached 21.52. | Keep 128-byte groups. The 2.3% difference was smaller than the interquartile spread and wider groups inspect more unrelated bytes for short strings. |
 | Short prefixes | Against the previous prototype, masked eight-byte comparisons gained 29% on flat, 24% on deep and 18% on mixed at 60 MB. Unique fell 6%. | Check the 1 GB worst case separately. It still measured 2.39× over the original. |
 | Numeric output | Early number-heavy xform reached only 1.02× and sort 0.95× at 20 MB. Exact scaled rounding brought those to 2.83× and 2.56×. | Keep the exact fallback. Direct short-decimal output later gained a further 2.24× and 2.17× against the pre-decimal prototype at 30 MB. |
 | CSV and serial buffers | CSV initially measured 0.96× for strings and 0.95× for unique. Borrowing fields and copying runs between escapes reached 1.29× and 2.53×. Reuse and skipping the second LF scan improved all six long-line commands at 250 MB. | Reuse serial output capacity up to 4 MiB. |

@@ -2,6 +2,51 @@ use super::{Cache, Flat};
 use crate::{json, value};
 use std::{fs, path::PathBuf};
 
+#[test]
+fn independent_chunks_can_start_cold_on_different_threads() {
+    fn send_sync<T: Send + Sync>() {}
+    send_sync::<Cache>();
+    send_sync::<super::layout::Record<'_, super::shape::Json<'_>>>();
+    send_sync::<Flat<'_>>();
+
+    fn read(cache: &mut Cache, chunk: &[u8]) -> (Vec<u8>, Option<usize>) {
+        let mut output = Vec::new();
+        for (i, line) in chunk.split(|b| *b == b'\n').enumerate() {
+            if let Some(row) = cache.parse(line, false) {
+                row.write(&mut output, None).unwrap();
+            } else if let Some(row) = json::decode(line, false) {
+                value::write_row(&mut output, &row).unwrap();
+                output.push(b'\n');
+            } else {
+                return (output, Some(i));
+            }
+        }
+        (output, None)
+    }
+
+    let a = br#"{"v":0,"a":[2]}
+{"v":1,"a":[3]}
+{"a":"one","v":2}"#;
+    let b = br#"{"a":"two","v":3}
+{"a":"three","v":4}
+{"a":"four","v":5,}
+{"a":"five","v":6}"#;
+    let mut serial = Cache::default();
+    let expected = [read(&mut serial, a), read(&mut serial, b)];
+    assert_eq!(expected[0].1, None);
+    assert_eq!(expected[1].1, Some(2));
+    assert_eq!(
+        expected[1].0,
+        b"{\"a\":\"two\",\"v\":3}\n{\"a\":\"three\",\"v\":4}\n"
+    );
+    let chunks = std::thread::scope(|s| {
+        let second = s.spawn(|| read(&mut Cache::default(), b));
+        let first = read(&mut Cache::default(), a);
+        [first, second.join().unwrap()]
+    });
+    assert_eq!(chunks, expected);
+}
+
 fn check(cache: &mut Cache, line: &[u8], fast: bool) -> bool {
     let mut output = Vec::new();
     let expected = json::decode(line, fast);
