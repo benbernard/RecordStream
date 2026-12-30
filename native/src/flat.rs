@@ -28,6 +28,13 @@ impl Field {
     }
 }
 
+/// The delimited writer accepts a validated string interior with its
+/// JSON escapes, or an unquoted number, 0, 1 or the empty field.
+pub enum FieldText<'a> {
+    JsonString(&'a [u8]),
+    Unquoted(std::borrow::Cow<'a, [u8]>),
+}
+
 pub struct Flat<'a> {
     line: &'a [u8],
     fields: [Field; 16],
@@ -122,15 +129,15 @@ impl<'a> Flat<'a> {
         Some(f.raw(self.line))
     }
 
-    pub fn text(&self, k: &str) -> Option<std::borrow::Cow<'_, str>> {
+    pub fn text(&self, k: &str) -> Option<FieldText<'_>> {
         let bytes = match self.raw(k).unwrap_or(b"null") {
             b"null" => &[][..],
             b"true" => b"1",
             b"false" => b"0",
-            s if s.starts_with(b"\"") => &s[1..s.len() - 1],
+            s if s.starts_with(b"\"") => return Some(FieldText::JsonString(&s[1..s.len() - 1])),
             n => n,
         };
-        Some(simdutf8::basic::from_utf8(bytes).ok()?.into())
+        Some(FieldText::Unquoted(bytes.into()))
     }
 
     #[inline]

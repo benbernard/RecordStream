@@ -326,8 +326,10 @@ fn borrowed_csv<'a>(
     out: &mut Vec<u8>,
     fields: &[String],
     sep: u8,
-    text: impl Fn(&str) -> Option<std::borrow::Cow<'a, str>>,
+    text: impl Fn(&str) -> Option<crate::flat::FieldText<'a>>,
 ) -> bool {
+    use crate::flat::FieldText;
+    debug_assert!(matches!(sep, b',' | b';' | b':' | b'\t'));
     let start = out.len();
     for (i, key) in fields.iter().enumerate() {
         let Some(v) = text(key) else {
@@ -337,7 +339,15 @@ fn borrowed_csv<'a>(
         if i != 0 {
             out.push(sep);
         }
-        crate::delimited::csv_field(out, &v, char::from(sep));
+        match v {
+            FieldText::Unquoted(bytes) => out.extend_from_slice(&bytes),
+            FieldText::JsonString(bytes) => {
+                if crate::delimited::csv_token(out, bytes, sep).is_none() {
+                    out.truncate(start);
+                    return false;
+                }
+            }
+        }
     }
     out.push(b'\n');
     true

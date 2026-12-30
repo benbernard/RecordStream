@@ -3,6 +3,25 @@ use crate::{json, value};
 use std::{fs, path::PathBuf};
 
 #[test]
+fn layout_lookup_resolves_collisions_by_exact_name() {
+    // The first and last bytes and lengths all agree. Exercise both
+    // linear and binary search with input order different from key order.
+    for count in [4, 128] {
+        let mut names: Vec<Box<str>> = (0..count)
+            .rev()
+            .map(|i| format!("k{i:03}x").into_boxed_str())
+            .collect();
+        names.push("".into());
+        let layout = super::layout::Layout::new(names).unwrap();
+        for i in 0..count {
+            assert_eq!(layout.index(&format!("k{i:03}x")), Some(count - 1 - i));
+        }
+        assert_eq!(layout.index("k999x"), None);
+        assert_eq!(layout.index(""), Some(count));
+    }
+}
+
+#[test]
 fn independent_chunks_can_start_cold_on_different_threads() {
     fn send_sync<T: Send + Sync>() {}
     send_sync::<Cache>();

@@ -6,6 +6,9 @@ pub struct Layout {
     names: Vec<Box<str>>,
     order: Vec<usize>,
     escaped: bool,
+    // 1-based candidate index. A collision can only cause a second
+    // lookup, since we compare the entire name before using a slot.
+    names_by_tag: [u16; 64],
 }
 
 impl Layout {
@@ -20,14 +23,41 @@ impl Layout {
         let escaped = names
             .iter()
             .any(|k| k.bytes().any(|b| matches!(b, 0..=31 | b'"' | b'\\')));
+        // Both public templates and frame dictionaries are bounded.
+        // Leave a larger layout to the owned decoder.
+        u16::try_from(names.len()).ok()?;
+        let mut names_by_tag = [0; 64];
+        for (i, name) in names.iter().enumerate().rev() {
+            names_by_tag[Self::tag(name)] = (i + 1) as u16;
+        }
         Some(Self {
+            names_by_tag,
             names,
             order,
             escaped,
         })
     }
 
+    fn tag(name: &str) -> usize {
+        let bytes = name.as_bytes();
+        let head = bytes.first().copied().unwrap_or_default() as usize;
+        let tail = bytes.last().copied().unwrap_or_default() as usize;
+        (head.wrapping_mul(13) ^ tail ^ bytes.len().wrapping_mul(7)) & 63
+    }
+
     pub fn index(&self, key: &str) -> Option<usize> {
+        let id = self.names_by_tag[Self::tag(key)] as usize;
+        if id == 0 {
+            return None;
+        }
+        if self.names[id - 1].as_ref() == key {
+            return Some(id - 1);
+        }
+        self.find(key)
+    }
+
+    #[cold]
+    fn find(&self, key: &str) -> Option<usize> {
         if self.names.len() <= 12 {
             self.names.iter().position(|name| **name == *key)
         } else {

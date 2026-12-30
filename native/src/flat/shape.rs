@@ -4,7 +4,7 @@
 //! current line change. Nested keys have their own canonical emission order.
 use super::{
     layout::{write_key, Layout, Record, Slots},
-    scan,
+    scan, FieldText,
 };
 use crate::value::Value;
 
@@ -153,9 +153,9 @@ impl Json<'_> {
 }
 
 impl Record<'_, Json<'_>> {
-    pub fn text(&self, key: &str) -> Option<std::borrow::Cow<'_, str>> {
+    pub fn text(&self, key: &str) -> Option<FieldText<'_>> {
         let Some(index) = self.layout.index(key) else {
-            return Some("".into());
+            return Some(FieldText::Unquoted(std::borrow::Cow::Borrowed(&[])));
         };
         let Node::Scalar(i) = self.slots.shape.fields[index] else {
             return None;
@@ -163,8 +163,7 @@ impl Record<'_, Json<'_>> {
         let span = self.slots.spans[i];
         let raw = self.slots.raw(span);
         let text = match self.slots.shape.steps[i].kind {
-            Kind::String if memchr::memchr(b'\\', raw).is_none() => &raw[1..raw.len() - 1],
-            Kind::String => return Some(sonic_rs::from_slice::<String>(raw).ok()?.into()),
+            Kind::String => return Some(FieldText::JsonString(&raw[1..raw.len() - 1])),
             Kind::Number if span.copy => raw,
             Kind::Bool => {
                 if raw.len() == 4 {
@@ -174,9 +173,12 @@ impl Record<'_, Json<'_>> {
                 }
             }
             Kind::Null => &[][..],
-            _ => return Some(self.slots.scalar(index)?.text().into()),
+            Kind::Number => {
+                let s = self.slots.scalar(index)?.text();
+                return Some(FieldText::Unquoted(s.into_bytes().into()));
+            }
         };
-        Some(simdutf8::basic::from_utf8(text).ok()?.into())
+        Some(FieldText::Unquoted(text.into()))
     }
 }
 
