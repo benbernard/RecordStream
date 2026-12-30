@@ -11,8 +11,8 @@ command interface. No switch is needed.
 The native comparison starts at `627e3dd0981b7b2f3ae22d571b51cad6c82e8d12`,
 the integrated CLI and Explorer on `fast-recs`. Its tree is identical to
 the merge into `master` at `32569b2a`. The runs used enterprise,
-a shared Intel Core i5-9500 with six physical
-cores, AVX2, 9 MiB L3 and 30 GiB memory. It ran Ubuntu 26.04.1 LTS,
+a shared Intel Core i5-9500 with six physical cores, AVX2, 9 MiB L3 and
+30 GiB memory. It ran Ubuntu 26.04.1 LTS,
 Linux 7.0.0-48, the powersave governor, Rust 1.101.0, GCC 15.2 and Python
 3.14.4. Cargo used the release profile with the checked-in lockfiles.
 Only the consumer was pinned. Runs alternated the order of the old and new
@@ -53,6 +53,37 @@ A [longer repeat](results/json-long.csv) of just that case with
 2.28×, with two below 2×. Each trial processed 3,001,147,578 bytes and
 verified 2,862 rows. Each batch is larger than the last-level cache.
 Other users of memory bandwidth can affect the measured rate.
+
+## End-to-end commands
+
+The table gives the original CPU seconds divided by the current CPU
+seconds. Each build processed 1 GB three times per cell on CPU 4.
+One-minute load ranged from 4.43 to 11.43. All 54 medians improved.
+The smallest ratio was 1.09×, the largest 11.87× and the median across
+cases 3.51×. All 162 individual pairs also improved. The [raw command
+samples](results/json-cli.csv) include absolute CPU seconds, GB/s,
+rows/s, wall time and the number of processes started.
+
+| Input | grep | xform | eval | collate | sort | tocsv |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| flat | 1.68× | 1.53× | 1.67× | 3.22× | 1.38× | 3.49× |
+| wide | 8.55× | 7.26× | 11.03× | 11.87× | 5.98× | 11.09× |
+| deep | 6.36× | 4.95× | 8.35× | 9.93× | 4.28× | 9.24× |
+| strings | 4.44× | 4.75× | 4.10× | 4.21× | 3.14× | 2.20× |
+| numbers | 6.03× | 6.96× | 3.25× | 3.79× | 5.51× | 3.37× |
+| long | 1.29× | 1.27× | 1.30× | 3.61× | 1.09× | 6.57× |
+| log | 4.22× | 3.65× | 3.84× | 4.16× | 3.08× | 3.52× |
+| mixed | 1.70× | 1.47× | 1.63× | 3.16× | 1.42× | 3.50× |
+| unique | 1.55× | 1.35× | 1.59× | 2.97× | 1.30× | 3.08× |
+
+The commands use the existing [benchmark arguments](../../native/bench/run.py).
+Grep tests whether `value` exceeds 49. Xform adds one and stores the
+result as `adjusted`. Eval doubles the value. Collate groups by team and
+computes count, sum and maximum. Sort uses the numeric value key. Tocsv
+writes id, team, value and text. To bound temporary storage, each sort
+trial runs 58–63 independent sorts of about 16 MB each. This includes
+all process starts and output but excludes a global merge. The other
+commands each process a continuous stream.
 
 ## Library controls
 
@@ -266,27 +297,43 @@ records, with a warm layout.
 
 | Input | Instructions/row before | After | Reduction factor |
 | --- | ---: | ---: | ---: |
-| flat | 2,522 | 765 | 3.30× |
-| wide | 229,193 | 16,632 | 13.78× |
-| deep | 76,193 | 5,947 | 12.81× |
-| strings | 60,268 | 10,535 | 5.72× |
-| numbers | 65,937 | 16,202 | 4.07× |
-| long | 690,536 | 336,612 | 2.05× |
-| log | 12,175 | 1,696 | 7.18× |
-| mixed | 2,548 | 755 | 3.38× |
-| unique | 3,182 | 1,217 | 2.61× |
+| flat | 2,522 | 704 | 3.58× |
+| wide | 229,193 | 16,147 | 14.19× |
+| deep | 76,193 | 5,886 | 12.94× |
+| strings | 60,268 | 10,474 | 5.75× |
+| numbers | 65,937 | 16,141 | 4.09× |
+| long | 690,536 | 336,544 | 2.05× |
+| log | 12,175 | 1,634 | 7.45× |
+| mixed | 2,548 | 696 | 3.66× |
+| unique | 3,182 | 1,218 | 2.61× |
 
-The AVX2 string loop accounted for 99.8% of the remaining instructions
-on long lines. The string-heavy case spent 77.3% in that loop and 15.8%
-validating UTF-8. In the real log the scanner used 31.3% and trying
-alternate layouts used 7.8%. Looking up the requested key used 7.5% on
-flat records and 7.4% on mixed records. The compiler inlined most of the
-remaining work, including matching literals and scanning numbers, into
-the record visitor. That visitor alone accounted for 98.2% on the
-number-heavy case. These shares are instruction counts. They do not
-assign a time cost to a cache miss.
+On long lines, 99.8% of the remaining instructions were in the AVX2
+string loop. String-heavy input spent 77.7% there and 15.9% validating
+UTF-8. In the real log the scanner used 32.5% and trying alternate
+layouts used 8.1%. The compiler inlined matching literals, scanning
+numbers and the name hint into the record visitor. That visitor used
+86.4% on flat rows, 83.3% on mixed, 85.5% on unique and 98.7% on numbers.
+Converting the requested value to a number used a further 4.1% on flat
+and 4.2% on mixed. These shares count instructions. They do not measure
+the cost of a cache miss.
 
 ## Correctness checks
+
+The integrated run passed all 1,106 main cases and 67 driver cases.
+Of those 1,173 cases, 1,147 stayed in Rust and 26 invoked an explicit
+snippet interpreter. The earlier run before command integration passed
+1,073 main and 66 driver cases, including the original 1,113 checks
+without snippets. The integrated PP fuzz group passed 1,624 cases.
+All these comparisons matched the prior native output, diagnostics and
+exit status under the existing exceptions for live processes and reference
+addresses. The 12 documented arithmetic differences against the other
+implementations remain. There are no new intentional differences from Perl.
+
+The release CLI also passed 65 unit tests, 46 pipe and FIFO checks,
+3,014 exact moment comparisons and the PP and Cpanel XS literal checks
+(80 rows in both orders and 552 nested records each). The CSV subset
+passed another 44 main and 54 fuzz cases under Cpanel XS. The dedicated
+tojsonl, dedup, session, validate and asofjoin suites also passed.
 
 Run at the checkout root after building both native binaries. For
 `diff.py` also build the TypeScript CLI and install the reference
@@ -327,7 +374,9 @@ one-field record. The test checks all 95 required accepts and 188
 required rejects under the selected duplicate-name policy. Two legal
 duplicate names are rejected by Cpanel XS and accepted by PP and JSONXS.
 For the 35 implementation-defined cases, compare any speculative result
-against the native decoder.
+against the native decoder. All 318 cases passed with each of PP, XS and
+JSONXS and again with PP and the portable scanner forced. The external
+fixture test is ignored in a normal Cargo invocation.
 
 ```sh
 export RECS_JSON_TEST_SUITE=/path/to/JSONTestSuite/test_parsing
@@ -343,6 +392,10 @@ To run the isolated scanner with AddressSanitizer, use a Rust toolchain
 supporting `-Zsanitizer=address` and the matching release build of
 `simdutf8`. The two tests compare scalar and dispatched results for all
 byte values, offsets, truncated escapes, vector boundaries and tails.
+Both passed under AddressSanitizer on Linux x86-64. The scanner tests
+also compiled to Mach-O objects for Apple Silicon and Intel Macs with
+default and forced scalar code generation. Those cross-compilation
+checks covered the scanner alone. They did not link or run the macOS CLI.
 
 ```sh
 printf '#[path="%s/native/src/flat/scan.rs"] mod scan;\n' "$PWD" > .cache/sanitize.rs
