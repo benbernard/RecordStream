@@ -26,31 +26,36 @@ the furthest stage any row reached tells us which filters emitted a row.
   up to 32 stages of simple scalar grep tests and literal string
   assignments. Referenced keys must exist exactly. The fast evaluator
   handles one distinct edited field per row.
-* The source needs seekable regular-file stdin. Both input and final
-  output must fit within 512 MiB each. The sink accepts a terminal,
-  the null device or an empty regular output at offset zero for which
-  space can be reserved. The optimizable links must all be ordinary
-  anonymous pipes. An intermediate redirect, pipe shared with stderr,
-  tee, an old binary, another program or an unknown endpoint prevents
-  negotiation. No shell command text is executed on behalf of a peer.
-* The source reads by offset, leaving the shared cursor untouched.
-  Workers return batches in order. Only final stdout bytes are staged in
-  a sealed memory file on Linux or an unlinked temporary file on macOS. Its descriptor travels over the private
-  control channel. No intermediate record crosses a process boundary.
-  The sink reserves space before voting ready. Each ready process waits
-  for a commit or a closed channel. The source advances the cursor only
-  after all stages are ready.
-* Any unsupported expression, layout miss that cannot be learned, bad
-  record, handshake failure or resource limit detected before commit
-  leaves the ordinary processes to run. Each then writes its own output
-  and diagnostics, including multiple failures. A pipe to `head` never
-  qualifies, preserving SIGPIPE and any suffix for a later reader.
-  After commitment a broken connection is an error. Restarting could
-  duplicate visible output.
+* On Linux the first stage reads stdin directly, including pipes and
+  files that grow while it reads. As in a normal command, EOF ends input.
+  The sink can write to a regular file, a terminal or the null device.
+  Unknown downstream consumers such as `head` still use ordinary pipes.
+  The source uses a bounded window of ordered work and sends only final
+  stdout bytes over a private socket to the sink. Each complete batch is
+  flushed before waiting for more input. There is no whole-file staging,
+  seek or size limit. An individual record must fit in memory.
+* If a worker encounters an unfamiliar shape or bad input, it hands
+  the first unpublished piece and all read-ahead back to the first
+  process. Each stage resumes on its original descriptors with its
+  previous filter status and key binding. A bad line is diagnosed by
+  the stage that read it. Completed output is never replayed.
+* macOS still reads seekable stdin by offset and stages the final bytes
+  in an unlinked temporary file. Input and output are limited to 512 MiB
+  each. The sink accepts an empty regular file with reservable space, a
+  terminal or the null device. The source advances the shared offset
+  only after all stages are ready.
+* Only verified, exclusive anonymous pipes can be bypassed. A redirect,
+  shared pipe, non-native program or old binary keeps its ordinary byte
+  stream. No shell command text is executed on behalf of a peer.
 
-This trades memory and time to first output for lower total work.
-Prefer an explicit parallel `recs chain` when possible. It can stream,
-avoids the final staging copy and has the status of its last operation.
+On idle daro, five runs of six stages with 500,000 wide records at
+`-j 6` gave these medians and ranges in seconds. All output hashes matched.
+
+| Mode | Wall | CPU |
+| --- | --- | --- |
+| Ordinary JSON | 0.800 (0.798–0.817) | 3.041 (3.027–3.045) |
+| Linux streaming collapse | 0.223 (0.210–0.259) | 0.923 (0.910–0.938) |
+| Explicit chain | 0.130 (0.129–0.131) | 0.727 (0.724–0.733) |
 
 ## Can two shells have the same pipe ID?
 
