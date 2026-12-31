@@ -17,6 +17,9 @@ pub fn before_line(reader: &BufReader<impl Read>, out: &mut impl Write) -> io::R
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+mod collapse;
+
 enum Action {
     Grep(Expr, bool),
     Eval(Expr),
@@ -483,9 +486,9 @@ impl Plan {
         &self,
         record: &crate::flat::layout::Record<'_, S>,
         out: &mut Vec<u8>,
-    ) -> Option<()> {
+    ) -> Option<usize> {
         let mut edit: Option<(&str, Value)> = None;
-        for step in &self.actions {
+        for (index, step) in self.actions.iter().enumerate() {
             let (expr, invert) = match step {
                 Action::Grep(e, invert) => (e, Some(*invert)),
                 Action::Xform(e) => (e, None),
@@ -504,7 +507,7 @@ impl Plan {
                 },
             })?;
             if invert.is_some_and(|invert| truth(&result.value) == invert) {
-                return Some(());
+                return Some(index);
             }
             if let Some(key) = expr.dest() {
                 if edit.as_ref().is_some_and(|(changed, _)| *changed != key)
@@ -520,7 +523,7 @@ impl Plan {
         if result.is_none() {
             out.truncate(start);
         }
-        result
+        result.map(|()| self.actions.len())
     }
 
     fn record(&self, line: &[u8], out: &mut Vec<u8>, cache: &mut crate::flat::Cache) -> Option<()> {
@@ -906,6 +909,15 @@ impl Plan {
     }
 
     pub fn run(&self, args: &[String], out: &mut impl Write) -> io::Result<i32> {
+        #[cfg(target_os = "linux")]
+        if !self.fast && !self.typescript && self.file.is_none() && self.actions.len() == 1
+            && std::env::var("RECS_PIPE_HANDOFF").as_deref() == Ok("1")
+            && std::env::var_os("RECS_NO_HANDOFF").is_none()
+        {
+            if let Some(code) = collapse::run(args, out)? {
+                return Ok(code);
+            }
+        }
         let _source = crate::json::named_input(self.file.is_some());
         let mut progress = Progress::default();
         // A chain returns its final operation's status. An earlier grep
