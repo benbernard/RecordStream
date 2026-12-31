@@ -225,20 +225,42 @@ impl Sort {
         {
             self.lazy_columns = true;
         }
+        self.check_first_key(&row, id)?;
+        self.push(&row, id)
+    }
+
+    // The projected sorter retains the input line, not the edited row.
+    // A borrowed key already passed the no-warning checks. Even when the
+    // second key is borrowed it starts comparison of a deferred first row.
+    pub(crate) fn check_projected(&mut self, row: Option<Row>) -> io::Result<()> {
+        if self.seq == 0 {
+            self.first = row.map(|row| (row, None));
+        } else {
+            if let Some((first, id)) = self.first.take() {
+                self.check_first_key(&first, id)?;
+            }
+            if let Some(row) = row {
+                self.check_first_key(&row, None)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn check_first_key(&self, row: &Row, id: Option<u64>) -> io::Result<()> {
         for field in self.fields.iter().take(1) {
             let name = field
                 .name
                 .strip_prefix('@')
-                .map(|s| crate::expr::fuzzy(&row, s))
+                .map(|s| crate::expr::fuzzy(row, s))
                 .or_else(|| crate::expr::chain_alias(&field.name));
             let name = name.as_deref().unwrap_or(&field.name);
             crate::expr::bind_chain_key(field.name.trim_start_matches('@'), name);
-            crate::groups::container_exists(&row, name)?;
-            if crate::groups::missing_tied(&row, name, id) {
+            crate::groups::container_exists(row, name)?;
+            if crate::groups::missing_tied(row, name, id) {
                 eprintln!("Use of uninitialized value in comparison");
                 continue;
             }
-            let Some(v) = crate::expr::read(&row, name) else {
+            let Some(v) = crate::expr::read(row, name) else {
                 continue;
             };
             if v.is_null() {
@@ -251,7 +273,7 @@ impl Sort {
                 }
             }
         }
-        self.push(&row, id)
+        Ok(())
     }
 
     // The first comparison may warn about malformed numbers or undef.
@@ -314,7 +336,7 @@ impl Sort {
         line.push(10);
         self.insert(k, line)
     }
-    fn insert(&mut self, k: Key, line: Vec<u8>) -> io::Result<bool> {
+    pub(crate) fn insert(&mut self, k: Key, line: Vec<u8>) -> io::Result<bool> {
         if let Key::Bytes(bytes) = &k {
             self.bytes += bytes.capacity();
         }
@@ -364,33 +386,55 @@ impl Sort {
         Ok(())
     }
 
-    fn merge(&mut self, mut emit: impl FnMut(&Entry) -> io::Result<()>) -> io::Result<()> {
-        let mut inputs = vec![];
-        let mut heap = BinaryHeap::new();
-        // Each run contains distinct (key, sequence) pairs. Comparing the
-        // line payload is therefore never necessary.
-        let push = |heap: &mut BinaryHeap<_>, entry: Entry, run: usize| {
-            heap.push(Head {
-                entry,
-                run,
-                reverse: self.reverse,
-            });
+    fn runs(&mut self) -> io::Result<Runs> {
+        let mut runs = Runs {
+            inputs: Vec::new(),
+            heap: BinaryHeap::new(),
+            numeric: self.numeric,
+            reverse: self.reverse,
         };
-        for (i, mut file) in self.runs.drain(..).enumerate() {
+        for mut file in self.runs.drain(..) {
             file.rewind()?;
-            let mut input = BufReader::with_capacity(128 * 1024, file);
-            if let Some(entry) = read_entry(&mut input, self.numeric)? {
-                push(&mut heap, entry, i);
-            }
-            inputs.push(input);
+            let index = runs.inputs.len();
+            runs.inputs.push(BufReader::with_capacity(128 * 1024, file));
+            runs.advance(index)?;
         }
-        while let Some(Head { entry, run: i, .. }) = heap.pop() {
+        Ok(runs)
+    }
+
+    fn merge(&mut self, mut emit: impl FnMut(&Entry) -> io::Result<()>) -> io::Result<()> {
+        let mut runs = self.runs()?;
+        while let Some(entry) = runs.next()? {
             emit(&entry)?;
-            if let Some(entry) = read_entry(&mut inputs[i], self.numeric)? {
-                push(&mut heap, entry, i);
-            }
         }
         Ok(())
+    }
+
+    // The chain orders original input slices, keeping the ordinary
+    // stable tie breaker and the same memory limit and spill strategy.
+    pub(crate) fn ordered_input(mut self) -> io::Result<impl io::Read> {
+        if self.runs.is_empty() {
+            self.order();
+        } else if !self.records.is_empty() {
+            self.spill()?;
+        }
+        Ok(OrderedInput {
+            runs: self.runs()?,
+            records: self.records.into_iter(),
+            pending: io::Cursor::new(vec![]),
+        })
+    }
+
+    pub(crate) fn projected_keys(&self) -> Option<Keys> {
+        if self.invalid.is_some() || !self.flat_keys() || !self.fields.iter().all(|f| key(&f.name))
+        {
+            return None;
+        }
+        Some(Keys(Self {
+            fields: self.fields.clone(),
+            numeric: self.numeric,
+            ..Self::parse(&[])?
+        }))
     }
 
     pub fn finish(mut self, out: &mut impl Write) -> io::Result<()> {
@@ -535,6 +579,60 @@ impl Sort {
     }
 }
 
+struct Runs {
+    inputs: Vec<BufReader<File>>,
+    heap: BinaryHeap<Head>,
+    numeric: bool,
+    reverse: bool,
+}
+
+impl Runs {
+    fn advance(&mut self, run: usize) -> io::Result<()> {
+        if let Some(entry) = read_entry(&mut self.inputs[run], self.numeric)? {
+            self.heap.push(Head {
+                entry,
+                run,
+                reverse: self.reverse,
+            });
+        }
+        Ok(())
+    }
+    fn next(&mut self) -> io::Result<Option<Entry>> {
+        let Some(head) = self.heap.pop() else {
+            return Ok(None);
+        };
+        self.advance(head.run)?;
+        Ok(Some(head.entry))
+    }
+}
+
+struct OrderedInput {
+    runs: Runs,
+    records: std::vec::IntoIter<Entry>,
+    pending: io::Cursor<Vec<u8>>,
+}
+
+impl io::Read for OrderedInput {
+    fn read(&mut self, dst: &mut [u8]) -> io::Result<usize> {
+        let mut n = 0;
+        while n < dst.len() {
+            if self.pending.position() < self.pending.get_ref().len() as u64 {
+                n += self.pending.read(&mut dst[n..])?;
+                continue;
+            }
+            let item = match self.records.next() {
+                Some(entry) => entry,
+                None => match self.runs.next()? {
+                    Some(entry) => entry,
+                    None => break,
+                },
+            };
+            self.pending = io::Cursor::new(item.2);
+        }
+        Ok(n)
+    }
+}
+
 /// What a worker thread made of one piece of input: a key and an
 /// encoded record for each line it could handle, laid end to end in one
 /// buffer. The sorting thread copies them out, so nothing a worker
@@ -616,6 +714,16 @@ impl Sort {
 }
 
 impl Keys {
+    pub(crate) fn borrowed(
+        &self,
+        get: impl Fn(&str) -> Option<crate::value::Value>,
+    ) -> Option<Key> {
+        self.0.borrowed_key(get)
+    }
+    pub(crate) fn project(&self, get: impl Fn(&str) -> Option<crate::value::Value>) -> Option<Key> {
+        self.0.make_key(|key| Some(get(key).unwrap_or_default()))
+    }
+
     /// The part of `Sort::push_line` that neither warns nor changes
     /// state: the same key and the same bytes. Anything else stays raw.
     pub fn prepare(&self, piece: &[u8], batch: &mut Batch, cache: &mut crate::flat::Cache) {

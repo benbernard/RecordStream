@@ -114,7 +114,11 @@ impl Pipe {
                 return None;
             }
         }
-        exclusive(self, parent.trim().parse().ok()?, cred.pid, other)?;
+        // One scan per link, before the reader answers the identity
+        // challenge. The writer waits for the answer before reopening.
+        if other == 1 {
+            exclusive(self, parent.trim().parse().ok()?, cred.pid, other)?;
+        }
         let exe = fs::metadata("/proc/self/exe").ok()?;
         let peer = fs::metadata(format!("{path}/exe")).ok()?;
         let fd = fs::metadata(format!("{path}/fd/{other}")).ok()?;
@@ -166,20 +170,44 @@ impl Pipe {
     }
 }
 
-// Work backwards from an eligible sink. No participant opens a listener
-// until its downstream socket exists. Thus an unknown consumer costs
-// one overlapping discovery interval, without a series of /proc scans.
-pub(super) fn outgoing() -> Option<impl FnOnce() -> Option<UnixStream>> {
+pub(super) fn pipe_output() -> bool {
+    Pipe::get(1).is_some()
+}
+
+// An already execed, different sibling reading this link cannot
+// implement our protocol. This hint can only skip a connection.
+fn foreign_reader(pipe: &Pipe) -> Option<bool> {
+    // SAFETY: getppid has no preconditions.
+    let parent = unsafe { libc::getppid() };
+    let children = fs::read_to_string(format!("/proc/{parent}/task/{parent}/children")).ok()?;
+    for pid in children.split_whitespace().rev() {
+        let Ok(input) = fs::metadata(format!("/proc/{pid}/fd/0")) else {
+            continue;
+        };
+        if (input.dev(), input.ino()) != (pipe.dev, pipe.ino) {
+            continue;
+        }
+        let peer = fs::metadata(format!("/proc/{pid}/exe")).ok()?;
+        for path in ["/proc/self/exe".to_owned(), format!("/proc/{parent}/exe")] {
+            let exe = fs::metadata(path).ok()?;
+            if (peer.dev(), peer.ino()) == (exe.dev(), exe.ino()) {
+                return Some(false);
+            }
+        }
+        return Some(true);
+    }
+    None
+}
+
+pub(super) fn outgoing() -> Option<UnixStream> {
     let pipe = Pipe::get(1)?;
     let start = std::time::Instant::now();
     loop {
         if let Some(s) = pipe.connect() {
-            return Some(move || {
-                pipe.verify(&s, 0)?;
-                Some(s)
-            });
+            pipe.verify(&s, 0)?;
+            return Some(s);
         }
-        if start.elapsed() >= Duration::from_millis(4) {
+        if start.elapsed() >= Duration::from_millis(10) || foreign_reader(&pipe) == Some(true) {
             return None;
         }
         std::thread::sleep(Duration::from_micros(100));
@@ -197,7 +225,7 @@ pub(super) fn incoming() -> Option<UnixStream> {
         revents: 0,
     });
     // SAFETY: both entries are initialized and live through poll.
-    if unsafe { libc::poll(fds.as_mut_ptr(), 2, 100) } <= 0 || fds[0].revents != 0 {
+    if unsafe { libc::poll(fds.as_mut_ptr(), 2, 15) } <= 0 || fds[0].revents != 0 {
         return None;
     }
     let (s, _) = listener.accept().ok()?;
@@ -233,7 +261,10 @@ pub(super) fn sink() -> bool {
         && (std::io::IsTerminal::is_terminal(&std::io::stdout()) || m.rdev() == libc::makedev(1, 3))
 }
 pub(super) fn valid(f: &File) -> bool {
-    f.metadata().is_ok_and(|m| m.file_type().is_socket())
+    use rustix::fs::{fcntl_getfl, OFlags};
+    fcntl_getfl(f).is_ok_and(|flags| flags & OFlags::ACCMODE != OFlags::RDONLY)
+        && f.metadata()
+            .is_ok_and(|m| m.is_file() || m.file_type().is_fifo() || m.file_type().is_char_device())
 }
 
 // A programmatic launcher can retain an endpoint, feed a second writer

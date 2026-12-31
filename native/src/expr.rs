@@ -952,36 +952,6 @@ impl Expr {
             self.root.eval(read, Context::Scalar)
         }
     }
-    #[cfg(target_os = "linux")]
-    pub(crate) fn direct_keys(&self) -> bool {
-        fn eager(atom: &Atom) -> bool {
-            match atom {
-                Atom::Binary(a, op, b) => {
-                    !matches!(op.as_str(), "&&" | "||") && eager(a) && eager(b)
-                }
-                Atom::Not(a) | Atom::Regex(a, ..) => eager(a),
-                Atom::Function(_, args) => args.iter().all(eager),
-                Atom::Field(name, _) => key(name),
-                Atom::Literal(_) => true,
-            }
-        }
-        eager(&self.root) && self.dest.as_deref().is_none_or(key)
-    }
-
-    // Parallel command groups admit only exact resolutions. If the first
-    // use could choose another spelling, evaluation returns to the owner.
-    #[cfg(target_os = "linux")]
-    pub(crate) fn bind_exact(&self) {
-        for (name, slot) in &self.resolved {
-            slot.get_or_init(|| name.clone());
-        }
-    }
-    #[cfg(target_os = "linux")]
-    pub(crate) fn exact(&self, row: &Row) -> bool {
-        self.resolved
-            .iter()
-            .all(|(k, _)| row.contains_key(k) || fuzzy_name(row, k) == *k)
-    }
     // A key binds on its first actual read or write. Earlier operands
     // may create fields, and a short-circuited operand may bind on a
     // later record. Once all slots are filled the plan is read-only.

@@ -94,12 +94,6 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
         [name, flags @ ..] => (name.as_str(), flags),
         _ => ("", &[][..]),
     };
-    // An operation with state or external effects stays in this process.
-    // Its upstream neighbours may still run together up to this boundary.
-    #[cfg(target_os = "linux")]
-    if !matches!(name, "grep" | "xform") {
-        stream::boundary();
-    }
     if matches!(name, "toarrow" | "fromarrow") {
         if flags
             .iter()
@@ -269,6 +263,12 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
         "grep" | "eval" | "xform" | "annotate" | "generate" | "assert"
     );
     let fast = snippets && arguments::fast_options(flags).is_some();
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    if !ts && !fast {
+        if let Some(code) = stream::automatic(&args)? {
+            return Ok(code);
+        }
+    }
     {
         let mut out = io::BufWriter::with_capacity(128 * 1024, io::stdout().lock());
         if ts && command == "frommultire" {
@@ -493,6 +493,35 @@ pub(crate) fn javascript_default(args: &mut Vec<String>) {
     }
 }
 
+// Report exactly once, including when the chain leader must send
+// the resulting code to other processes before it exits.
+fn report_error(e: io::Error) -> i32 {
+    if let Some(code) = exit_code(&e) {
+        return code;
+    }
+    let message = e.to_string();
+    if let Some(key) = e.get_ref().and_then(|e| e.downcast_ref::<KeyError>()) {
+        eprintln!("{key}");
+        key.0
+    } else if [
+        "Can't use an undefined value as an ARRAY reference",
+        "Not an ARRAY reference",
+        "Not a HASH reference",
+        "Can't use string (",
+        "Cannot select non-numeric index",
+        "Illegal division by zero",
+    ]
+    .iter()
+    .any(|prefix| message.starts_with(prefix))
+    {
+        eprintln!("{e}");
+        255
+    } else {
+        eprintln!("recs: {e}");
+        1
+    }
+}
+
 fn main() {
     if env::var_os("RECS_TRACE_BACKEND").is_some() {
         eprintln!("recs-backend=rust");
@@ -521,29 +550,7 @@ fn main() {
             }
             141
         }
-        Err(e) => {
-            let message = e.to_string();
-            if let Some(key) = e.get_ref().and_then(|e| e.downcast_ref::<KeyError>()) {
-                eprintln!("{key}");
-                key.0
-            } else if [
-                "Can't use an undefined value as an ARRAY reference",
-                "Not an ARRAY reference",
-                "Not a HASH reference",
-                "Can't use string (",
-                "Cannot select non-numeric index",
-                "Illegal division by zero",
-            ]
-            .iter()
-            .any(|prefix| message.starts_with(prefix))
-            {
-                eprintln!("{e}");
-                255
-            } else {
-                eprintln!("recs: {e}");
-                1
-            }
-        }
+        Err(e) => report_error(e),
     };
     std::process::exit(snippets::end_status().unwrap_or(status));
 }

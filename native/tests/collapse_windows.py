@@ -98,38 +98,67 @@ def probe(ops, data, opt, trace=False, suffix=False, extra=False):
         )
 
 
-for name, ops, data, expected in [
-    ("two", [edit, keep], one * 5000, True),
-    ("all", normal, one * 150000, True),
-    ("six", normal + normal, (one + zero) * 5000, True),
-    ("none", normal, zero * 5000, True),
-    ("two-filters", [keep, keep, edit], zero * 5000, True),
-    ("last", [edit, keep], zero, True),
-    ("empty", normal, b"", False),
-    ("first", normal, b"bad\n", False),
-    ("late", normal, one * 150000 + b"bad\n", False),
-    ("middle", [edit, fail, edit], one + zero, False),
-    ("dual", [edit, fail, edit], zero + b"bad\n", False),
-    ("sink", [edit, edit, fail], zero, False),
-    ("cat", [edit, cat, keep], one * 1000, False),
-    ("short-head", normal + [head], one, False),
-    ("head", normal + [head], one * 100000, False),
-    ("suffix", [edit, keep, head], one * 50000, False),
-    ("retained-writer", [edit, keep], one, False),
-]:
+divide = [str(exe), "xform", "{{score}}={{value}}/3"]
+multiply = [str(exe), "xform", "{{twice}}={{score}}*2"]
+sort = [str(exe), "sort", "-k", "value"]
+collate = [str(exe), "collate", "-k", "team", "-a", "ct"]
+errors = {"first", "late", "middle", "dual", "sink", "comparator"}
 
+for name, ops, data, expected in [
+    ("two", [edit, keep], one * 5000, 2),
+    ("all", normal, one * 150000, 3),
+    ("six", normal + normal, (one + zero) * 5000, 6),
+    ("none", normal, zero * 5000, 3),
+    ("two-filters", [keep, keep, edit], zero * 5000, 3),
+    ("last", [edit, keep], zero, 2),
+    ("empty", normal, b"", 3),
+    ("first", normal, b"bad\n", 3),
+    ("late", normal, one * 150000 + b"bad\n", 3),
+    ("middle", [edit, fail, edit], one + zero, 3),
+    ("dual", [edit, fail, edit], zero + b"bad\n", 3),
+    ("sink", [edit, edit, fail], zero, 3),
+    ("comparator", [edit, sort[:-1] + ["value=bogus"]], one * 2, 2),
+    ("math", [divide, multiply, keep], (one + zero) * 5000, 3),
+    ("sort", [edit, keep, sort, keep, edit], (one + zero) * 5000, 5),
+    ("combined", [divide, keep, sort, multiply,
+                  collate[:-1] + ["sum,twice"]], (one + zero) * 5000, 5),
+    ("two-sorts", [sort, sort[:-1] + ["team"]], (one + zero) * 5000, 2),
+    ("collate", [edit, keep, collate], (one + zero) * 5000, 3),
+    ("cat", [edit, cat, keep], one * 1000, 0),
+    ("full-read", normal + [cat], one * 100000, 3),
+    ("short-head", normal + [head], one, 3),
+    ("head", normal + [head], one * 100000, 3),
+    ("suffix", [edit, keep, head], one * 50000, 0),
+    ("retained-writer", [edit, keep], one, 0),
+]:
     def run(opt, trace=False):
         return probe(ops, data, opt, trace, name == "suffix", name == "retained-writer")
 
     plain = run(0)
     actual = run(1)
-    assert actual == plain, (name, actual[:2], plain[:2], actual[-1], plain[-1])
-    for _ in range(4):
+    if not expected:
+        assert actual == plain, (name, actual[:2], plain[:2], actual[-1], plain[-1])
+    elif name not in errors:
+        assert actual[2] == plain[2], (name, actual[:2], plain[:2])
+    else:
+        assert actual[1] != 0, (name, actual[:2])
+    for _ in range(5):
         traced = run(1, True)
-        count = sum(x.count(b"recs-collapse pid=") for x in traced[-1])
-        if count or not expected:
+        logs = b"".join(traced[-1])
+        count = logs.count(b"recs-collapse pid=")
+        if count == expected and logs.count(b"leader=true") == int(bool(expected)):
             break
-    assert count == (len(ops) if expected else 0), (name, count, traced[-1])
+    else:
+        raise AssertionError((name, expected, count, traced[-1]))
+    if name in errors:
+        messages = [line for line in logs.splitlines()
+                    if not line.startswith(b"recs-collapse pid=")]
+        assert all(traced[0]) and len(messages) == 1, (name, traced[:2], messages)
+        assert messages[0] in b"".join(plain[-1]), (name, messages, plain[-1])
+    else:
+        assert traced[2] == plain[2], name
+        if expected and name != "head":
+            assert set(traced[0]) == {int(name == "last")}, (name, traced[:2])
     print(name, plain[:2], count, flush=True)
 
 
@@ -284,3 +313,49 @@ def aliased(shared):
 aliased(False)
 aliased(True)
 print("shared handle and separate-handle control passed")
+
+
+def live():
+    # Supply the second row only after the first has reached the output.
+    import time
+
+    with tempfile.TemporaryDirectory() as tmp:
+        dst = Path(tmp) / "output"
+        procs = []
+        try:
+            with dst.open("wb") as out:
+                for i, cmd in enumerate(normal):
+                    p = subprocess.Popen(
+                        cmd, stdin=procs[-1].stdout if i else subprocess.PIPE,
+                        stdout=out if i == 2 else subprocess.PIPE,
+                        stderr=subprocess.PIPE, env=env(1, True),
+                    )
+                    if i:
+                        procs[-1].stdout.close()
+                    procs.append(p)
+                source = procs[0].stdin
+                source.write(one)
+                source.flush()
+                for _ in range(500):
+                    if dst.stat().st_size:
+                        break
+                    time.sleep(.01)
+                assert dst.read_bytes() == b'{"team":"checked","value":1}\n'
+                source.write(b"bad\n")
+                source.close()
+                codes = [p.wait(timeout=10) for p in procs]
+                errors = b"".join(p.stderr.read() for p in procs)
+                assert errors.count(b"malformed JSON") == 1, errors
+                if errors.count(b"recs-collapse pid=") == 3:
+                    assert all(codes), codes
+                    return True
+        finally:
+            for p in procs:
+                if p.poll() is None:
+                    p.kill()
+                    p.wait()
+    return False
+
+
+assert any(live() for _ in range(5))
+print("streaming response before EOF and late error passed")
