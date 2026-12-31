@@ -87,6 +87,9 @@ jobs:
       - name: Unit tests
         run: |
           cargo test --release --locked --manifest-path native/Cargo.toml
+      - name: Compare native shell pipelines on macOS
+        if: runner.os == 'macOS'
+        run: python native/tests/collapse.py
       - name: Drive the native Explorer in tmux
         if: matrix.platform == 'linux-x64'
         run: |

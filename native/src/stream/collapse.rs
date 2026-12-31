@@ -1,8 +1,15 @@
 //! Speculate on seekable input only. No participant consumes stdin,
 //! writes stdout or reports a speculative error before commitment.
+mod descriptor;
+#[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
 use super::{parallel, Action, Plan, Verdict};
+#[cfg(target_os = "linux")]
 use linux as platform;
+#[cfg(target_os = "macos")]
+use macos as platform;
 use std::{
     fs::File,
     io::{self, Read, Seek, SeekFrom, Write},
@@ -235,7 +242,7 @@ fn prepare(args: &[String]) -> Option<Prepared> {
         prev.write_all(&(buf.len() as u32).to_le_bytes()).ok()?;
         prev.write_all(&buf).ok()?;
         prev.set_read_timeout(Some(Duration::from_secs(30))).ok()?;
-        platform::receive(prev)?
+        descriptor::receive(prev)?
     } else {
         let f = file.as_mut()?;
         let pos = f.stream_position().ok()?;
@@ -261,7 +268,7 @@ fn prepare(args: &[String]) -> Option<Prepared> {
     }
     let code = i32::from(args[0] == "grep" && passed == 0);
     if let Some(next) = &mut after {
-        platform::send(next, &output, passed.saturating_sub(1))?;
+        descriptor::send(next, &output, passed.saturating_sub(1))?;
         expect(next, b'R')?;
     } else {
         platform::reserve(&output)?;

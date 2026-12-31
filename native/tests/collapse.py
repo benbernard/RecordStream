@@ -39,7 +39,11 @@ def probe(ops, data, opt, suffix=False, trace=False):
             + ' >output\necho "$?" "${PIPESTATUS[@]}" >status'
         )
         result = subprocess.run(
-            ["bash", "-c", command], cwd=tmp, env=env, capture_output=True, timeout=20
+            ["/bin/bash", "-c", command],
+            cwd=tmp,
+            env=env,
+            capture_output=True,
+            timeout=20,
         )
         result.check_returncode()
         return {p.name: p.read_bytes() for p in root.iterdir() if p.name != "input"} | {
@@ -138,7 +142,7 @@ def limited(opt):
 echo "$?" "${PIPESTATUS[@]}"'''
         command = command.replace(">&3", f">&{dst.fileno()}")
         r = subprocess.run(
-            ["bash", "-c", command],
+            ["/bin/bash", "-c", command],
             env=env,
             stdin=src,
             pass_fds=(dst.fileno(),),
@@ -219,3 +223,36 @@ if sys.platform == "linux":
         ") & ); exec", ") >/proc/self/fd/1 & ); sleep 0.02; exec"
     )
     assert probe([reopened, keep], one, 1, trace=True) == plain
+
+if sys.platform == "darwin":
+    # A socket left by a dead listener must not be adopted or removed.
+    import shlex
+
+    stale = """
+import os,socket,sys,ctypes
+data=(ctypes.c_uint64*23)()
+assert ctypes.CDLL(None).proc_pidfdinfo(os.getpid(),1,6,ctypes.byref(data),184)==184
+base=f'/tmp/recs-pipe-{os.getuid()}'
+os.makedirs(base,mode=0o700,exist_ok=True)
+for suffix in ['00','01','10','11']:
+    path=f'{base}/{data[20]:x}-{data[21]:x}-{suffix}'
+    sock=socket.socket(socket.AF_UNIX)
+    sock.bind(path)
+    sock.close()
+    print(path, file=sys.stderr)
+os.execv(sys.argv[1],sys.argv[1:])
+"""
+    wrapped = shlex.quote(sys.executable) + " -c " + shlex.quote(stale) + " " + edit
+    late = "/bin/bash -c " + shlex.quote("sleep 0.15; exec " + keep)
+    actual = probe([wrapped, late], one, 1, trace=True)
+    paths = actual["err0"].decode().splitlines()
+    assert len(paths) == 4, paths
+    for path in paths:
+        marker = Path(path)
+        assert (
+            marker.parent == Path(f"/tmp/recs-pipe-{os.getuid()}")
+            and marker.is_socket()
+        )
+        marker.unlink()
+    actual["err0"] = b""
+    assert actual == probe([edit, keep], one, 0)
