@@ -1,0 +1,10 @@
+{
+ "native": "recs/4.0.25 (native, commit 00df497c94db)",
+ "perl": "App::RecordStream 4.0.25, perl v5.40.1, Cpanel::JSON::XS 4.86, Text::CSV_XS 1.65",
+ "ts": "recs 0.1.15, compiled with Bun v1.5.0+9749a871a",
+ "next": "recs/4.0.25 (native, commit d64754057cf3)",
+ "release": "v0.1.15",
+ "cpus": 6,
+ "cpu": "Intel(R) Core(TM) i5-9500 CPU @ 3.00GHz",
+ "kernel": "7.0.0-56-generic"
+}

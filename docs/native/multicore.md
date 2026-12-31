@@ -13,7 +13,8 @@ column is the one-minute load average while the row was measured, the
 measured command included. An idle machine would show 1 for `-j 1` and at
 most 6 for all cores, so a row at 10 or more had about half of the machine.
 The wall times therefore understate what an idle machine gives, and CPU
-seconds are the number to trust. Wall times are the fastest of two or
+seconds are the number to trust. [The comparison with Perl and
+TypeScript](comparison.md) repeats the 1 GB tables on an idle machine. Wall times are the fastest of two or
 three runs, in seconds. The `Before` columns of the shapes table and the
 10 GB table are one run each. Every cell of the 1 GB tables produced the
 same SHA-256 of the output at every thread count. The 10 GB runs were not
@@ -23,7 +24,10 @@ Columns: `Before` is the build this branch started from, on one thread and
 on all cores. `Pool on 1` is `-j 1` forced through the splitting and
 reassembly code, so its distance from `-j 1` is what splitting and
 recombining cost. `Gain` is `-j 1` over all six. `Per core` is that gain
-divided by six. `MiB` is peak resident memory.
+divided by six. `MiB` is peak resident memory. Its floor of 14 to 19 MiB
+is partly the harness: it started each process straight from Python, and
+a child reports at least the resident set of the process that forked it.
+Started through GNU `time`, release v0.1.15 holds 11 MiB on one thread.
 
 ### 1 GB of mixed JSON lines (CSV for `fromcsv` and `fromsplit`), regular file
 

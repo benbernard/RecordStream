@@ -17,6 +17,9 @@ are required for the differential tests.
   changing keys, full validation, CLI timings and shell pipelines.
 * [Using more than one core](multicore.md) describes `-j N`, which commands
   run on several threads, what each core buys and what stays on one.
+* [Native against Perl and TypeScript](comparison.md) times the three
+  implementations on the same inputs on an idle machine, with CPU seconds,
+  peak memory and a record-by-record comparison of their outputs.
 * [Parser research](parsing.md) compares Rust and handwritten SIMD.
   [Performance and reproduction](performance.md) tracks small invocations,
   the 1 GB and 10 GB corpora, memory use and the separate integer control.
