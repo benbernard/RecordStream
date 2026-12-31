@@ -17,7 +17,7 @@ pub fn before_line(reader: &BufReader<impl Read>, out: &mut impl Write) -> io::R
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod collapse;
 
 enum Action {
@@ -909,7 +909,7 @@ impl Plan {
     }
 
     pub fn run(&self, args: &[String], out: &mut impl Write) -> io::Result<i32> {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         if !self.fast && !self.typescript && self.file.is_none() && self.actions.len() == 1
             && std::env::var("RECS_PIPE_HANDOFF").as_deref() == Ok("1")
             && std::env::var_os("RECS_NO_HANDOFF").is_none()

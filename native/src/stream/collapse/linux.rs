@@ -3,7 +3,7 @@
 use std::{
     fs, mem,
     os::{
-        fd::{AsRawFd, FromRawFd, RawFd},
+        fd::{AsFd, AsRawFd, FromRawFd, RawFd},
         linux::net::SocketAddrExt,
         unix::{
             fs::{FileTypeExt, MetadataExt},
@@ -197,19 +197,8 @@ pub(super) fn incoming() -> Option<UnixStream> {
     Some(s)
 }
 
-use rustix::{
-    fs::{fcntl_add_seals, fcntl_get_seals, memfd_create, MemfdFlags, SealFlags},
-    net::{
-        recvmsg, sendmsg, RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags,
-        SendAncillaryBuffer, SendAncillaryMessage, SendFlags,
-    },
-};
-use std::{
-    fs::File,
-    io::{IoSlice, IoSliceMut},
-    mem::MaybeUninit,
-    os::fd::AsFd,
-};
+use rustix::fs::{fcntl_add_seals, fcntl_get_seals, memfd_create, MemfdFlags, SealFlags};
+use std::fs::File;
 pub(super) fn sink() -> bool {
     let Ok(m) = fs::metadata("/proc/self/fd/1") else {
         return false;
@@ -234,47 +223,8 @@ fn seals() -> SealFlags {
 pub(super) fn seal(f: &File) -> Option<()> {
     fcntl_add_seals(f, seals()).ok()
 }
-pub(super) fn receive(prev: &UnixStream) -> Option<(File, usize)> {
-    let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
-    let mut control = RecvAncillaryBuffer::new(&mut space);
-    let mut passed = [0];
-    if recvmsg(
-        prev,
-        &mut [IoSliceMut::new(&mut passed)],
-        &mut control,
-        RecvFlags::CMSG_CLOEXEC,
-    )
-    .ok()?
-    .bytes
-        != 1
-    {
-        return None;
-    }
-    let RecvAncillaryMessage::ScmRights(mut fds) = control.drain().next()? else {
-        return None;
-    };
-    let f = File::from(fds.next()?);
-    if !fcntl_get_seals(&f).ok()?.contains(seals()) || f.metadata().ok()?.len() > super::MAX_BYTES {
-        return None;
-    }
-    Some((f, passed[0] as usize))
-}
-pub(super) fn send(next: &UnixStream, file: &File, passed: usize) -> Option<()> {
-    let fds = [file.as_fd()];
-    let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
-    let mut control = SendAncillaryBuffer::new(&mut space);
-    if !control.push(SendAncillaryMessage::ScmRights(&fds)) {
-        return None;
-    }
-    (sendmsg(
-        next,
-        &[IoSlice::new(&[passed as u8])],
-        &mut control,
-        SendFlags::NOSIGNAL,
-    )
-    .ok()?
-        == 1)
-        .then_some(())
+pub(super) fn valid(f: &File) -> bool {
+    fcntl_get_seals(f).is_ok_and(|s| s.contains(seals()))
 }
 
 // A programmatic launcher can retain an endpoint, feed a second writer

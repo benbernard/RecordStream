@@ -1,6 +1,6 @@
 # Opt-in collapse of native shell pipelines
 
-On Linux, set `RECS_PIPE_HANDOFF=1` for the **whole** pipeline. The default
+On Linux and macOS, set `RECS_PIPE_HANDOFF=1` for the **whole** pipeline. The default
 remains ordinary JSON. Use `RECS_TRACE_HANDOFF=1` to see one
 `recs-collapse` line per participating process on its own stderr after
 commit. No trace means the commands ran separately.
@@ -35,7 +35,7 @@ the furthest stage any row reached tells us which filters emitted a row.
   negotiation. No shell command text is executed on behalf of a peer.
 * The source reads by offset, leaving the shared cursor untouched.
   Workers return batches in order. Only final stdout bytes are staged in
-  a sealed anonymous memory file. Its descriptor travels over the private
+  a sealed memory file on Linux or an unlinked temporary file on macOS. Its descriptor travels over the private
   control channel. No intermediate record crosses a process boundary.
   The sink reserves space before voting ready. Each ready process waits
   for a commit or a closed channel. The source advances the cursor only
@@ -75,11 +75,13 @@ the original description. A surviving watch detects an inherited or
 duplicated end even in another process namespace. The replacement keeps
 the pipe continuously open. Failure to verify means JSON.
 
-**macOS.** The Darwin probe found reciprocal live pipe handles through
+**macOS.** Darwin provides reciprocal live pipe handles through
 `PROC_PIDFDPIPEINFO`, peer PID and UID on a Unix socket and a shared
-descriptor via SCM_RIGHTS. The kernel's `PROC_FP_SHARED` bit distinguished
-a subshell retaining stdin. Numeric handles can be recycled. The CLI
-continues to use JSON here until these checks pass the differential suite.
+descriptor via SCM_RIGHTS. The kernel's `PROC_FP_SHARED` bit identifies
+a subshell retaining stdin. Numeric handles can be recycled. Both peers
+verify the reciprocal handles, executable, credentials and common shell
+parent before accepting a connection. A socket in the private per-user
+directory that already exists is left untouched and causes JSON fallback.
 
 **Windows.** Anonymous pipes can have an empty file name. A matching
 `FileInternalInformation` index on the session-zero runner is a lookup
@@ -89,7 +91,7 @@ opposite end. This build therefore keeps standard streams on Windows.
 
 ## Verification
 
-Run `python3 native/tests/collapse.py native/target/release/recs` on Linux.
+Run `python3 native/tests/collapse.py native/target/release/recs` on Linux or macOS.
 It compares output, per-stage stderr, Bash PIPESTATUS, pipefail and the
 unread suffix, then checks commitment separately. Cases include competing
 shells, a squatted discovery address, retained and reparented writers,
