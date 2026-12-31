@@ -51,7 +51,20 @@ def probe(ops, data, opt, suffix=False, trace=False):
         }
 
 
+divide = """"$RECS" xform '{{score}}={{value}}/3' """
+multiply = """"$RECS" xform '{{out}}={{score}}*3' """
+rounded = """"$RECS" grep '{{score}}*3==1' """
+sort = '"$RECS" sort -k value'
+legacy = """RECS_JSON_BACKEND=XS37 "$RECS" xform '{{z}}={{value}}==2' """
 linux_cases = [
+    ("legacy-xs", [keep, legacy], one, False),
+    ("rounding", [divide, rounded, edit], one, False),
+    ("multiple-edits", [divide, multiply, edit], (one+zero)*5000, False),
+    ("stateful", [edit, keep, sort, keep, edit], (one+zero)*5000, False),
+    ("collate", [edit, keep, '"$RECS" collate -k team -a ct'], one*1000, False),
+    ("tocsv", [edit, keep, '"$RECS" tocsv -k value,team'], one*1000, False),
+    ("array-warning", [divide, multiply, keep], b'[1]\n', False),
+    ("inverted", [edit, """"$RECS" grep -v '{{value}}==0' """, edit], one+zero, False),
     ("read-error", normal, b"<directory>", False),
     ("large-handback", normal, b'{"value":1}\n' + one*400000, False),
 ] if sys.platform == "linux" else []
@@ -92,8 +105,13 @@ for name, ops, data, suffix in linux_cases + [
     expected = (
         len(ops) if name in ("all", "six", "two-filters", "last-filter", "none") else 0
     )
-    if sys.platform=="linux" and name in ("late-malformed", "changed-shape", "first", "empty", "large-handback", "read-error"):
-        expected=len(ops)
+    if sys.platform == "linux":
+        if name in ("late-malformed", "changed-shape", "first", "empty", "large-handback",
+                    "read-error", "middle", "dual", "sink", "rounding", "multiple-edits",
+                    "array-warning", "inverted"):
+            expected = len(ops)
+        elif name in ("stateful", "collate", "tocsv"):
+            expected = len(ops) - 1
     for _ in range(4):
         result = probe(ops, data, 1, suffix, True)
         count = sum(
@@ -104,6 +122,8 @@ for name, ops, data, suffix in linux_cases + [
         if count == expected or not expected:
             break
     assert count == expected, (name, count, expected)
+    if name in ("multiple-edits", "rounding", "inverted", "stateful"):
+        assert not any(b"resume=true" in v for v in result.values())
     print(name, a["status"].decode().strip(), count)
 
 
@@ -199,7 +219,7 @@ import os,socket,sys
 fd=os.fstat(1)
 sockets=[]
 for pure in [0,1]:
-    for xs in [0,1]:
+    for xs in [0,1,2]:
         sock=socket.socket(socket.AF_UNIX)
         sock.bind(chr(0)+f"recs-collapse-{os.getuid()}-{fd.st_dev}-{fd.st_ino}-{pure}-{xs}")
         sock.listen()

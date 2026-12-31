@@ -14,9 +14,8 @@ commit. No trace means the commands ran separately.
 )
 ```
 
-The first command runs the borrowed chain with its own thread budget.
-One validated record layout and a pending field edit suffice across all
-stages. The shell still owns each process. A filter returns 1 if no row
+The first command of each group runs the chain with its own thread budget.
+Simple predicates and a single pending edit share a borrowed record layout. The shell still owns each process. A filter returns 1 if no row
 passed it, even when a later transform returns 0. For these operations
 the furthest stage any row reached tells us which filters emitted a row.
 
@@ -26,6 +25,16 @@ the furthest stage any row reached tells us which filters emitted a row.
   up to 32 stages of simple scalar grep tests and literal string
   assignments. Referenced keys must exist exactly. The fast evaluator
   handles one distinct edited field per row.
+* Linux also accepts arithmetic, multiple assignments, scalar functions
+  and inverted filters. Those groups use one owned record with the same
+  numeric rounding as a public JSON boundary. A short-circuit expression,
+  nested path or ambiguous binding can require the ordinary evaluator.
+* Other native operations keep their own process, state, diagnostics
+  and standard streams. A verified neighbour that needs JSON answers
+  with an empty plan. This ends the group immediately before it.
+  For example, `xform | grep | sort | grep | xform` can run as two
+  parallel pairs separated by a normal sort. The two links touching
+  sort carry real JSON. Each group discovers its neighbours independently.
 * On Linux the first stage reads stdin directly, including pipes and
   files that grow while it reads. As in a normal command, EOF ends input.
   The sink can write to a regular file, a terminal or the null device.
@@ -56,6 +65,17 @@ On idle daro, five runs of six stages with 500,000 wide records at
 | Ordinary JSON | 0.800 (0.798–0.817) | 3.041 (3.027–3.045) |
 | Linux streaming collapse | 0.223 (0.210–0.259) | 0.923 (0.910–0.938) |
 | Explicit chain | 0.130 (0.129–0.131) | 0.727 (0.724–0.733) |
+
+On 500,000 narrow rows, the benefit varies with the work. Five runs on
+the same machine at `-j 6` gave the following medians in seconds with
+matching hashes. The arithmetic group spends more CPU on owned values
+and public numeric conversions. Keep the switch opt-in.
+
+| Operations | Ordinary wall / CPU | Grouped wall / CPU |
+| --- | --- | --- |
+| Two pairs around sort | 0.357 / 0.691 | 0.398 / 0.653 |
+| Divide, multiply, filter | 0.217 / 0.604 | 0.226 / 1.284 |
+| Assign, filter, collate | 0.116 / 0.304 | 0.104 / 0.278 |
 
 ## Can two shells have the same pipe ID?
 
