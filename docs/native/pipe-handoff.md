@@ -47,11 +47,12 @@ channels. No record bytes pass through bypassed shell pipes.
   retains the same precision as its public spelling. In particular,
   dividing 1 by 3 then multiplying by 3 in another stage still gives the
   ordinary comparison result. No rounding change was necessary.
-* For a single flat sort among scalar stages, workers calculate keys
+* For each flat sort among scalar stages, workers calculate keys
   from edited records. The stable sorter keeps the original input with
   the key, spilling ordered runs at its usual 64 MiB threshold. The
-  final parallel pass reapplies the pure prefix to the sorted input
-  and binds later expressions in sorted order. This trades some repeated
+  next parallel pass reapplies the pure prefix to the sorted input
+  and binds later expressions in sorted order. This can feed further
+  sorts or a terminal aggregation without encoding the edited rows. This trades some repeated
   evaluation for avoiding an intermediate encoding. Non-object inputs
   that acquire generated field names are normalized once. Terminal
   collate can project grouping and aggregate operands directly from the
@@ -146,6 +147,49 @@ from 0.1033 to 0.8427 seconds in automatic mode. Narrow arithmetic used
 | Wide head | 0.0142 | 0.0097 | 0.0068 |
 | Wide cat | 0.4332 | 0.1299 | 0.1262 |
 | Wide file | 0.3788 | 0.1071 | 0.1117 |
+
+## Windows measurements
+
+The Windows x64 session-zero runner repeated the same matrix with the
+native pipe launcher described below. All 60 automatic trials formed a
+complete group and all hashes matched. Narrow arithmetic is slower even
+in the explicit chain. The automatic mode saves CPU there (0.6406 s
+versus 0.7344 s) but the single parallel chain takes longer than three
+processes with independent worker budgets. These results and the short
+reader startup cost are reasons to keep the feature opt-in.
+
+| Median wall seconds | Ordinary | Automatic | Explicit |
+| --- | ---: | ---: | ---: |
+| Narrow sort | 0.3746 | 0.3063 | 0.2881 |
+| Narrow collate | 0.1042 | 0.1025 | 0.0937 |
+| Narrow math | 0.1096 | 0.1488 | 0.1487 |
+| Narrow head | 0.0668 | 0.0613 | 0.0437 |
+| Narrow cat | 0.2008 | 0.1862 | 0.1644 |
+| Narrow file | 0.1753 | 0.1431 | 0.1160 |
+| Wide sort | 1.6573 | 1.0285 | 0.9140 |
+| Wide collate | 0.3310 | 0.1698 | 0.1678 |
+| Wide math | 0.7882 | 0.2592 | 0.2460 |
+| Wide head | 0.0595 | 0.0588 | 0.0402 |
+| Wide cat | 0.8581 | 0.3443 | 0.3249 |
+| Wide file | 0.7409 | 0.2349 | 0.2201 |
+
+## Sorting and grouping in the same pipeline
+
+The combined case divides value by three, filters, sorts numerically on
+the computed score, doubles the score and sums by team. The 500,000-row
+wide sort spills to disk. All three modes gave the same output hash on
+all three platforms. Each cell gives median wall / total child CPU
+seconds, with the range over five trials. One narrow Linux trial fell
+back to JSON and is included in the range.
+
+| Platform | Rows | Ordinary | Automatic | Explicit |
+| --- | --- | ---: | ---: | ---: |
+| Linux | Narrow | 0.4699 (0.4324–0.4944) / 1.0298 (1.0118–1.0434) | 0.2144 (0.2122–0.4539) / 0.8651 (0.8620–1.0431) | 0.2098 (0.2094–0.2114) / 0.8457 (0.8416–0.8684) |
+| Linux | Wide | 1.1293 (1.0991–1.1727) / 3.1803 (3.1566–3.2271) | 0.4700 (0.4595–0.4732) / 1.4636 (1.4224–1.4762) | 0.4629 (0.4614–0.4654) / 1.4468 (1.4336–1.4573) |
+| macOS | Narrow | 0.1315 (0.1295–0.1365) / 0.5996 (0.5951–0.6060) | 0.1149 (0.1142–0.1184) / 0.4731 (0.4696–0.4758) | 0.1127 (0.1122–0.1141) / 0.4497 (0.4479–0.4541) |
+| macOS | Wide | 0.5147 (0.5096–0.5174) / 2.4583 (2.4206–2.4625) | 0.2588 (0.2535–0.2673) / 0.9193 (0.8890–0.9233) | 0.2552 (0.2530–0.2704) / 0.8922 (0.8871–0.9049) |
+| Windows | Narrow | 0.4233 (0.4051–0.4588) / 1.3594 (1.2500–1.5000) | 0.3394 (0.3227–0.3474) / 1.3125 (1.1875–1.3594) | 0.3293 (0.3105–0.3475) / 1.2344 (1.1875–1.2812) |
+| Windows | Wide | 1.7640 (1.6814–2.1071) / 3.9531 (3.7812–4.0781) | 1.0395 (0.7505–1.6102) / 2.1562 (2.0625–2.2812) | 0.7803 (0.7662–1.2489) / 2.1250 (1.9844–2.2812) |
 
 ## Can two shells have the same pipe ID?
 

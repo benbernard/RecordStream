@@ -31,6 +31,8 @@ def cases():
     multiply = ["xform", "{{twice}}={{score}}*2"]
     yield "sort", [x, g, ["sort", "-k", "value"], g, x], []
     yield "collate", [x, g, ["collate", "-k", "team", "-a", "ct"]], []
+    yield "combined", [divide, g, ["sort", "-k", "score=n"], multiply,
+                       ["collate", "-k", "team", "-a", "sum,twice"]], []
     yield "math", [divide, multiply, g], []
     for name, end in (("head", ["head", "-n1"]), ("cat", ["cat"]), ("file", [])):
         yield name, [x, g] + [x] * 4, end

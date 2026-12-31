@@ -9,15 +9,13 @@ use crate::{
 
 struct Reduction {
     before: Plan,
-    after: Vec<Action>,
-    sort: Option<(Sort, Keys)>,
+    sorts: Vec<(Sort, Keys, Vec<Action>)>,
     group: Option<Aggregate>,
 }
 
 fn parse(args: &[String]) -> Option<Reduction> {
     let mut before = Vec::new();
-    let mut after = Vec::new();
-    let mut sort = None;
+    let mut sorts = Vec::new();
     let mut group = None;
     for stage in args.split(|s| s == "|") {
         let (cmd, flags) = stage.split_first()?;
@@ -25,17 +23,17 @@ fn parse(args: &[String]) -> Option<Reduction> {
             return None;
         }
         match cmd.strip_prefix("recs-")? {
-            "sort" if sort.is_none() => {
+            "sort" => {
                 let op = Sort::parse(flags)?;
                 let keys = op.projected_keys()?;
-                sort = Some((op, keys));
+                sorts.push((op, keys, Vec::new()));
             }
-            "collate" if sort.is_none() && simple_group(flags) => {
+            "collate" if simple_group(flags) => {
                 group = Some(Aggregate::parse(flags)?);
             }
             cmd @ ("grep" | "xform") => {
                 let step = snippet(cmd, flags, false)?;
-                if sort.is_some() {
+                if let Some((_, _, after)) = sorts.last_mut() {
                     after.push(step)
                 } else {
                     before.push(step)
@@ -44,7 +42,7 @@ fn parse(args: &[String]) -> Option<Reduction> {
             _ => return None,
         }
     }
-    if (before.is_empty() && after.is_empty()) || (sort.is_none() && group.is_none()) {
+    if sorts.is_empty() && group.is_none() || !args.iter().any(|s| s == "|") {
         return None;
     }
     Some(Reduction {
@@ -54,8 +52,7 @@ fn parse(args: &[String]) -> Option<Reduction> {
             fast: false,
             typescript: false,
         },
-        after,
-        sort,
+        sorts,
         group,
     })
 }
@@ -141,17 +138,77 @@ fn invalid(line: &[u8]) -> i32 {
 pub(crate) fn run(args: &[String], out: &mut impl Write) -> io::Result<Option<i32>> {
     let Some(Reduction {
         mut before,
-        after,
-        mut sort,
-        mut group,
+        sorts,
+        group,
     }) = parse(args)
     else {
         return Ok(None);
     };
-    let mut src = BufReader::with_capacity(128 * 1024, io::stdin().lock());
+    let mut src =
+        BufReader::with_capacity(128 * 1024, Box::new(io::stdin().lock()) as Box<dyn Read>);
     if src.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
         src.consume(3);
     }
+
+    // Each sorter owns the original input slices, in the preceding
+    // sort's order. Append only the scalar steps up to the next barrier.
+    // The previously bound prefix can be reapplied without serializing
+    // edited rows between the sorts or before the final aggregation.
+    let mut after_empty = true;
+    for (mut sort, keys, after) in sorts {
+        if let Some(code) = project(&before, &mut src, Some((&mut sort, &keys)), None, out)? {
+            return Ok(Some(code));
+        }
+        src = BufReader::with_capacity(128 * 1024, Box::new(sort.ordered_input()?));
+        after_empty = after.is_empty();
+        before.actions.extend(after);
+    }
+    if let Some(mut group) = group {
+        if let Some(code) = project(&before, &mut src, None, Some(&mut group), out)? {
+            return Ok(Some(code));
+        }
+        group.finish(out)?;
+        return Ok(Some(0));
+    }
+    // A sort-only chain still needs the public row writer to canonicalize
+    // whitespace and key order. Its plan has no user scalar action.
+    if before.actions.is_empty() {
+        before
+            .actions
+            .push(snippet("grep", &["1".into()], false).unwrap());
+    }
+    let mut ordered = src;
+    let mut line = Vec::new();
+    let mut progress = Progress::default();
+    let mut cache = crate::flat::Cache::default();
+    while !before.bound() {
+        line.clear();
+        if ordered.read_until(10, &mut line)? == 0 {
+            break;
+        }
+        before.bind(&line);
+        let chunk = before.chunk_into(&line, &mut cache, vec![], true);
+        if let Some(code) = chunk.emit(out, &mut progress.emitted, false)? {
+            return Ok(Some(code));
+        }
+    }
+    let end = before.parallel_stream(vec![], &mut ordered, &|| Some(true), out, &mut progress)?;
+    Ok(Some(end.status.unwrap_or_else(|| {
+        i32::from(
+            !progress.emitted
+                && matches!(before.actions.last(), Some(Action::Grep(..)))
+                && !after_empty,
+        )
+    })))
+}
+
+fn project(
+    before: &Plan,
+    src: &mut BufReader<Box<dyn Read>>,
+    mut sort: Option<(&mut Sort, &Keys)>,
+    mut group: Option<&mut Aggregate>,
+    out: &mut impl Write,
+) -> io::Result<Option<i32>> {
     let mut line = Vec::new();
     let mut pending = 0usize;
     loop {
@@ -194,9 +251,9 @@ pub(crate) fn run(args: &[String], out: &mut impl Write) -> io::Result<Option<i3
             }
         }
     }
-    let projection = group.as_ref().and_then(Aggregate::projection);
-    let (mut store, keys) = match sort.as_mut() {
-        Some((store, keys)) => (Some(store), Some(&*keys)),
+    let projection = group.as_deref().and_then(Aggregate::projection);
+    let (mut store, keys) = match sort {
+        Some((store, keys)) => (Some(store), Some(keys)),
         None => (None, None),
     };
     let work = |cache: &mut crate::flat::Cache, data: &[u8], batch: &mut Batch| {
@@ -291,7 +348,7 @@ pub(crate) fn run(args: &[String], out: &mut impl Write) -> io::Result<Option<i3
         work,
         |engine| {
             engine.stream(
-                &mut src,
+                src,
                 &|| Some(true),
                 vec![],
                 crate::jobs::grain(parallel::PIPE_PIECE),
@@ -300,38 +357,5 @@ pub(crate) fn run(args: &[String], out: &mut impl Write) -> io::Result<Option<i3
             )
         },
     )?;
-    if ended.status.is_some() {
-        return Ok(ended.status);
-    }
-    if let Some(group) = group {
-        group.finish(out)?;
-        return Ok(Some(0));
-    }
-    // Order input slices, never an encoded intermediate row. The prefix
-    // is pure and already bound, so the final pass can apply its edits
-    // again in sorted order. Later expressions bind only in that order.
-    let mut ordered = BufReader::new(sort.unwrap().0.ordered_input()?);
-    let after_empty = after.is_empty();
-    before.actions.extend(after);
-    let mut progress = Progress::default();
-    let mut cache = crate::flat::Cache::default();
-    while !before.bound() {
-        line.clear();
-        if ordered.read_until(10, &mut line)? == 0 {
-            break;
-        }
-        before.bind(&line);
-        let chunk = before.chunk_into(&line, &mut cache, vec![], true);
-        if let Some(code) = chunk.emit(out, &mut progress.emitted, false)? {
-            return Ok(Some(code));
-        }
-    }
-    let end = before.parallel_stream(vec![], &mut ordered, &|| Some(true), out, &mut progress)?;
-    Ok(Some(end.status.unwrap_or_else(|| {
-        i32::from(
-            !progress.emitted
-                && matches!(before.actions.last(), Some(Action::Grep(..)))
-                && !after_empty,
-        )
-    })))
+    Ok(ended.status)
 }

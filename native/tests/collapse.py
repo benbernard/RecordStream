@@ -73,6 +73,10 @@ direct_cases = [
     ("legacy-xs", [keep, legacy], one, False),
     ("rounding", [divide, rounded, edit], one, False),
     ("multiple-edits", [divide, multiply, edit], (one+zero)*5000, False),
+    ("two-sorts", [sort, '"$RECS" sort -k team'], (one+zero)*5000, False),
+    ("sort-count", [sort, '"$RECS" collate -k value -a ct'], (one+zero)*5000, False),
+    ("sort-group", [divide, sort, multiply, '"$RECS" collate -k team -a sum,out'], (one+zero)*5000, False),
+    ("sort-again", [divide, sort, multiply, '"$RECS" sort -k out', keep], (one+zero)*5000, False),
     ("stateful", [edit, keep, sort, keep, edit], (one+zero)*5000, False),
     ("collate", [edit, keep, '"$RECS" collate -k team -a ct'], one*1000, False),
     ("tocsv", [edit, keep, '"$RECS" tocsv -k value,team'], one*1000, False),
@@ -139,6 +143,7 @@ for name, ops, data, suffix in direct_cases + [
         if name in ("late-malformed", "changed-shape", "first", "empty", "large-handback",
                     "read-error", "middle", "dual", "sink", "rounding", "multiple-edits",
                     "array-warning", "inverted", "stateful", "collate", "short-circuit-boundary",
+                    "two-sorts", "sort-count", "sort-group", "sort-again",
                     "tocsv", "csv-empty", "eval", "aggregate-edited", "sort-edited"):
             expected = len(ops)
         elif name in ("language-boundary",
