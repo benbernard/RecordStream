@@ -224,6 +224,19 @@ pub(super) fn sink() -> bool {
     m.file_type().is_char_device()
         && (std::io::IsTerminal::is_terminal(&std::io::stdout()) || m.rdev() == libc::makedev(1, 3))
 }
+// The real stdout stays with its owner. A consumer of any kind can
+// read it, fork, stop reading or close it. We bypass only internal links.
+pub(super) fn output_pipe() -> bool {
+    let Some(pipe) = Pipe::get(1) else {
+        return false;
+    };
+    if fs::metadata("/proc/self/fd/2").is_ok_and(|m| (m.dev(), m.ino()) == (pipe.dev, pipe.ino)) {
+        return false;
+    }
+    use rustix::fs::{fcntl_getfl, OFlags};
+    fcntl_getfl(std::io::stdout())
+        .is_ok_and(|flags| !flags.intersects(OFlags::NONBLOCK | OFlags::DIRECT | OFlags::ASYNC))
+}
 pub(super) fn valid(f: &File) -> bool {
     f.metadata().is_ok_and(|m| m.file_type().is_socket())
 }

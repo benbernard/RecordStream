@@ -57,6 +57,12 @@ rounded = """"$RECS" grep '{{score}}*3==1' """
 sort = '"$RECS" sort -k value'
 legacy = """RECS_JSON_BACKEND=XS37 "$RECS" xform '{{z}}={{value}}==2' """
 linux_cases = [
+    ("pipe-pass", normal + ["cat"], one*100000, False),
+    ("pipe-reject", normal + ["cat"], one*100000 + zero*4000, False),
+    ("pipe-closed", normal + ["head -c 0"], one*100000, False),
+    ("pipe-early", normal + ["head -c 8193"], one*100000, False),
+    ("pipe-two", [keep, keep, "head -n1"], one*100000, False),
+    ("pipe-long", normal*2 + ["head -n1"], one*200000, False),
     ("legacy-xs", [keep, legacy], one, False),
     ("rounding", [divide, rounded, edit], one, False),
     ("multiple-edits", [divide, multiply, edit], (one+zero)*5000, False),
@@ -110,7 +116,8 @@ for name, ops, data, suffix in linux_cases + [
                     "read-error", "middle", "dual", "sink", "rounding", "multiple-edits",
                     "array-warning", "inverted"):
             expected = len(ops)
-        elif name in ("stateful", "collate", "tocsv"):
+        elif name in ("stateful", "collate", "tocsv", "head", "pipe-pass",
+                      "pipe-reject", "pipe-early", "pipe-two", "pipe-long", "pipe-closed"):
             expected = len(ops) - 1
     for _ in range(4):
         result = probe(ops, data, 1, suffix, True)

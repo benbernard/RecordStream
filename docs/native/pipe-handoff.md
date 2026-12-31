@@ -38,7 +38,7 @@ the furthest stage any row reached tells us which filters emitted a row.
 * On Linux the first stage reads stdin directly, including pipes and
   files that grow while it reads. As in a normal command, EOF ends input.
   The sink can write to a regular file, a terminal or the null device.
-  Unknown downstream consumers such as `head` still use ordinary pipes.
+  If stdout is another pipe, see the early-close behavior below.
   The source uses a bounded window of ordered work and sends only final
   stdout bytes over a private socket to the sink. Each complete batch is
   flushed before waiting for more input. There is no whole-file staging,
@@ -76,6 +76,36 @@ and public numeric conversions. Keep the switch opt-in.
 | Two pairs around sort | 0.357 / 0.691 | 0.398 / 0.653 |
 | Divide, multiply, filter | 0.217 / 0.604 | 0.226 / 1.284 |
 | Assign, filter, collate | 0.116 / 0.304 | 0.104 / 0.278 |
+
+## Early close on Linux
+
+The last command can be `head`, a child of a subshell, or a program
+that reads a prefix and closes stdout's read end. A private socket in
+place of the real pipes changed which writes fit before the close.
+With 9,000 rows one experiment changed the three producer statuses
+from 0, 141, 141 to 141, 141, 141. Even running the stock commands
+twice can yield different statuses around the last buffered write.
+
+When the downstream reader is unknown, the shell's original pipes and
+writers stay in place. The first process runs its ordinary parallel
+reader. For simple filters and repeated identical assignments it checks
+whether the remaining commands would pass a block unchanged. A length
+on the control channel lets each following process forward those bytes
+through its own stdout. The first block that would change ends this
+optimization. The ordinary readers run from that block onward. No
+control message is part of the public output. The kernel determines
+which writers receive SIGPIPE. Trace lines show `mode=pipe`.
+
+Small regular inputs below the normal two-stride parallel threshold
+(2 MiB), incompatible expressions and shared links use ordinary JSON.
+A subshell that retains the read end can therefore read the unread suffix.
+
+On idle daro, five trials each on 500,000 narrow rows with six stages
+at `-j 6` gave the same hashes and statuses in both modes. With
+`head -n1`, all six writers returned 141 and head returned 0. Median
+wall / CPU seconds were 0.037 / 0.143 on ordinary pipes and 0.096 / 0.226
+with the switch. With `cat` all returned 0, taking 0.146 / 0.499 and
+0.276 / 0.370 respectively. Keep this mode off by default.
 
 ## Can two shells have the same pipe ID?
 
