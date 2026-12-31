@@ -22,7 +22,9 @@ fn number(value: &Value) -> Option<f64> {
 }
 
 fn parse_row(line: &[u8], time: &str, by: Option<&str>, previous: &mut f64) -> Option<Observation> {
-    let row = crate::json::decode(line, true)?;
+    observation(crate::json::decode(line, true)?, time, by, previous)
+}
+fn observation(row: Row, time: &str, by: Option<&str>, previous: &mut f64) -> Option<Observation> {
     let time = number(path(&row, time)?)?;
     if time < *previous {
         return None;
@@ -103,7 +105,10 @@ pub fn parse(args: &[String]) -> Option<Operation> {
     let mut next: Option<Observation> = None;
     Some(Box::new(move |data, out| {
         let mut event = if let Some(line) = data {
-            let Some(event) = parse_row(line, &time, by.as_deref(), &mut previous_event) else {
+            let Some(event) = out
+                .read_row(line, true)
+                .and_then(|row| observation(row, &time, by.as_deref(), &mut previous_event))
+            else {
                 return error("event");
             };
             Some(event)

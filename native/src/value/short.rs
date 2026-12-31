@@ -214,3 +214,17 @@ mod tests {
         }
     }
 }
+
+/// Numeric value of a plain fractional public token, without writing it
+/// and parsing it again. Both the 15-digit integer and 10^scale are
+/// exactly representable as f64. The division does the single rounding
+/// a correctly rounded decimal parser would do. Leave whole values,
+/// negative zero and exponents to the backend-specific decoder.
+pub(crate) fn fractional(x: f64) -> Option<f64> {
+    let (digits, scale) = rounded(x)?;
+    if scale > 18 {
+        return None;
+    }
+    let value = (digits as f64 / (10u64.pow(scale as u32) as f64)).copysign(x);
+    (value.fract() != 0.).then_some(value)
+}

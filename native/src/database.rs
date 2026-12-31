@@ -439,7 +439,7 @@ impl Database {
         } else if let Some(sql) = &self.sql {
             let path = std::path::Path::new(&self.path);
             let missing = legacy_query && !path.exists();
-            let result = self.select(sql, out);
+            let result = self.select(sql, |row| self.emit(row, out));
             created = missing && result.is_err() && path.is_file();
             result
         } else if self.easy {
@@ -474,7 +474,18 @@ impl Database {
         }
         Ok(0)
     }
-    fn select(&self, sql: &str, out: &mut impl Write) -> io::Result<()> {
+    pub(crate) fn sqlite_source(self) -> Option<Self> {
+        (self.driver == "sqlite" && self.sql.is_some() && !self.debug).then_some(self)
+    }
+    pub(crate) fn rows(self, emit: &mut dyn FnMut(Row) -> io::Result<()>) -> io::Result<()> {
+        self.select(self.sql.as_deref().unwrap(), |mut row| {
+            if let Some(k) = &self.filename {
+                row.insert(k.clone(), "NONE".into());
+            }
+            emit(row)
+        })
+    }
+    fn select(&self, sql: &str, mut emit: impl FnMut(Row) -> io::Result<()>) -> io::Result<()> {
         let db = if self.easy {
             Connection::open_with_flags(&self.path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
         } else {
@@ -504,11 +515,60 @@ impl Database {
                 };
                 values.insert(k.clone(), v);
             }
-            self.emit(values, out)?;
+            emit(values)?;
         }
         Ok(())
     }
+    pub(crate) fn sqlite_sink(self) -> Option<Self> {
+        (self.driver == "sqlite" && self.sql.is_none() && !self.debug && self.inputs.is_empty())
+            .then_some(self)
+    }
+    pub(crate) fn store(
+        self,
+        produce: impl FnOnce(&mut dyn FnMut(Row) -> io::Result<()>) -> io::Result<i32>,
+    ) -> io::Result<i32> {
+        if self.easy {
+            self.create_rows(&mut io::sink(), produce)
+        } else {
+            self.insert_rows(&mut io::sink(), produce)
+        }
+    }
     fn insert(mut self, input: &mut dyn BufRead, out: &mut impl Write) -> io::Result<()> {
+        let mut paths = std::mem::take(&mut self.inputs);
+        self.insert_rows(out, |emit| {
+            if paths.is_empty() {
+                paths.push("-".into());
+            }
+            for path in paths {
+                let mut file;
+                let reader: &mut dyn BufRead = if path == "-" {
+                    &mut *input
+                } else {
+                    match std::fs::File::open(&path) {
+                        Ok(f) => {
+                            file = io::BufReader::new(f);
+                            &mut file
+                        }
+                        Err(e) => {
+                            crate::files::cannot_open(&path, e);
+                            continue;
+                        }
+                    }
+                };
+                for line in reader.split(10) {
+                    let row = input_row(&line?, "SQLite")?;
+                    emit(row)?;
+                }
+            }
+            Ok(0)
+        })
+        .map(|_| ())
+    }
+    fn insert_rows(
+        mut self,
+        out: &mut impl Write,
+        produce: impl FnOnce(&mut dyn FnMut(Row) -> io::Result<()>) -> io::Result<i32>,
+    ) -> io::Result<i32> {
         let mut db = Connection::open(&self.path).map_err(io::Error::other)?;
         let tx = db.transaction().map_err(io::Error::other)?;
         if self.drop_table {
@@ -518,55 +578,50 @@ impl Database {
                 .map_err(io::Error::other)?;
         }
         let mut insert = None;
-        let mut paths = std::mem::take(&mut self.inputs);
-        if paths.is_empty() {
-            paths.push("-".into());
-        }
-        for path in paths {
-            let mut file;
-            let reader: &mut dyn BufRead = if path == "-" {
-                &mut *input
-            } else {
-                match std::fs::File::open(&path) {
-                    Ok(f) => {
-                        file = io::BufReader::new(f);
-                        &mut file
-                    }
-                    Err(e) => {
-                        crate::files::cannot_open(&path, e);
-                        continue;
-                    }
-                }
-            };
-            for line in reader.split(10) {
-                let row = input_row(&line?, "SQLite")?;
-                if insert.is_none() {
-                    self.infer(&row);
-                    let create = self.create_sql();
-                    self.trace(out, &create)?;
-                    tx.execute(
-                        &create.replacen("CREATE TABLE", "CREATE TABLE IF NOT EXISTS", 1),
-                        [],
-                    )
-                    .map_err(io::Error::other)?;
-                    let (prefix, sql) = self.insert_sql();
-                    insert = Some((prefix, tx.prepare(&sql).map_err(io::Error::other)?));
-                }
-                let (prefix, stmt) = insert.as_mut().unwrap();
-                let values = self.values(&row)?;
-                self.trace_insert(out, prefix, &values)?;
-                stmt.execute(params_from_iter(values))
-                    .map_err(io::Error::other)?;
+        let code = produce(&mut |row| {
+            if insert.is_none() {
+                self.infer(&row);
+                let create = self.create_sql();
+                self.trace(out, &create)?;
+                tx.execute(
+                    &create.replacen("CREATE TABLE", "CREATE TABLE IF NOT EXISTS", 1),
+                    [],
+                )
+                .map_err(io::Error::other)?;
+                let (prefix, sql) = self.insert_sql();
+                insert = Some((prefix, tx.prepare(&sql).map_err(io::Error::other)?));
             }
-        }
+            let (prefix, stmt) = insert.as_mut().unwrap();
+            let values = self.values(&row)?;
+            self.trace_insert(out, prefix, &values)?;
+            stmt.execute(params_from_iter(values))
+                .map_err(io::Error::other)?;
+            Ok(())
+        })?;
         drop(insert);
-        tx.commit().map_err(io::Error::other)
+        if code == 0 {
+            tx.commit().map_err(io::Error::other)?;
+        }
+        Ok(code)
     }
 
     // The path shorthand preserves the caller's id and never adds a
     // synthetic key. SQLite's no-affinity columns keep numbers and strings
     // distinct. Mark structured values so fromdb can decode them losslessly.
-    fn create_file(mut self, input: &mut dyn BufRead, out: &mut impl Write) -> io::Result<()> {
+    fn create_file(self, input: &mut dyn BufRead, out: &mut impl Write) -> io::Result<()> {
+        self.create_rows(out, |emit| {
+            for line in input.split(10) {
+                emit(input_row(&line?, "SQLite")?)?;
+            }
+            Ok(0)
+        })
+        .map(|_| ())
+    }
+    fn create_rows(
+        mut self,
+        out: &mut impl Write,
+        produce: impl FnOnce(&mut dyn FnMut(Row) -> io::Result<()>) -> io::Result<i32>,
+    ) -> io::Result<i32> {
         let mut db = Connection::open(&self.path).map_err(io::Error::other)?;
         let tx = db.transaction().map_err(io::Error::other)?;
         let table = quote(&self.table);
@@ -586,8 +641,7 @@ impl Database {
             .map_err(io::Error::other)?;
         let infer = self.fields.is_empty();
         let mut stmt = None;
-        for line in input.split(10) {
-            let row = input_row(&line?, "SQLite")?;
+        let code = produce(&mut |row| {
             if infer {
                 for (k, v) in &row {
                     if !self.fields.iter().any(|(name, _)| name == k) {
@@ -665,9 +719,13 @@ impl Database {
                 .unwrap()
                 .execute(params_from_iter(values))
                 .map_err(io::Error::other)?;
-        }
+            Ok(())
+        })?;
         drop(stmt);
-        tx.commit().map_err(io::Error::other)
+        if code == 0 {
+            tx.commit().map_err(io::Error::other)?;
+        }
+        Ok(code)
     }
 }
 

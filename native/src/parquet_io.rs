@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     fs::{self, File},
-    io::{self, BufRead, BufWriter, Write},
+    io::{self, BufWriter, Write},
     path::{Path, PathBuf},
 };
 
@@ -60,12 +60,7 @@ fn load(path: &Path) -> Result<Manifest> {
     Ok(manifest)
 }
 
-fn write_parts(
-    dir: &Path,
-    key: &str,
-    input: &mut Input<impl BufRead>,
-    batch_rows: usize,
-) -> Result<()> {
+fn write_parts(dir: &Path, key: &str, input: &mut Input<'_>, batch_rows: usize) -> Result<()> {
     let column = input.schema.index_of(key)?;
     fs::create_dir_all(dir)?;
     let path = dir.join("manifest.json");
@@ -263,7 +258,14 @@ impl Predicate {
 }
 
 fn read_file(file: &Path, opt: &Options, out: &mut impl Write) -> Result<()> {
-    let mut builder = ParquetRecordBatchReaderBuilder::try_new(File::open(file)?)?;
+    let builder = ParquetRecordBatchReaderBuilder::try_new(File::open(file)?)?;
+    batches(builder, opt, |batch| emit(out, batch))
+}
+pub(crate) fn batches(
+    mut builder: ParquetRecordBatchReaderBuilder<File>,
+    opt: &Options,
+    mut send: impl FnMut(&arrow_array::RecordBatch) -> Result<()>,
+) -> Result<()> {
     let mut roots = projection(builder.schema(), &opt.keys)?;
     let predicate = opt
         .filter
@@ -296,28 +298,33 @@ fn read_file(file: &Path, opt: &Options, out: &mut impl Write) -> Result<()> {
             batch = p.filter(&batch)?;
         }
         let order = projection(&batch.schema(), &opt.keys)?;
-        emit(out, &batch.project(&order)?)?;
+        send(&batch.project(&order)?)?;
     }
     Ok(())
+}
+
+pub(crate) fn write_batches(options: &Options, mut input: Input<'_>) -> Result<()> {
+    let path = PathBuf::from(options.path.as_ref().unwrap());
+    if let Some(key) = &options.partition {
+        return write_parts(&path, key, &mut input, options.batch);
+    }
+    publish(&path, options.replace, |file| {
+        let mut out = writer(file, options.batch, input.schema.clone())?;
+        while let Some(batch) = input.next()? {
+            out.write(&batch)?;
+            out.flush()?;
+        }
+        out.close()?;
+        Ok(())
+    })
 }
 
 pub fn run(write: bool, args: &[String]) -> Result<()> {
     let options = Options::parse(args, write, false)?;
     let path = PathBuf::from(options.path.as_ref().unwrap());
     if write {
-        let mut input = Input::new(io::stdin().lock(), &options)?;
-        if let Some(key) = &options.partition {
-            return write_parts(&path, key, &mut input, options.batch);
-        }
-        publish(&path, options.replace, |file| {
-            let mut out = writer(file, options.batch, input.schema.clone())?;
-            while let Some(batch) = input.next()? {
-                out.write(&batch)?;
-                out.flush()?;
-            }
-            out.close()?;
-            Ok(())
-        })
+        let input = Input::new(io::stdin().lock(), &options)?;
+        write_batches(&options, input)
     } else {
         let mut out = BufWriter::new(io::stdout().lock());
         if path.is_dir() {

@@ -2537,6 +2537,7 @@ dependencies = [
  "hickory-proto",
  "itoa",
  "json5",
+ "lexical-core",
  "libc",
  "linked-hash-map",
  "memchr",

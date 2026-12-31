@@ -157,7 +157,7 @@ impl Stage {
             }
             Self::Ordered(op) | Self::AsofJoin(op) | Self::Substream(op, _) => {
                 let failed = || crate::status_error(crate::json::invalid(line, false));
-                return match op(Some(line), out).ok_or_else(failed)? {
+                return match op(Some(line), &mut ordered::Port::bytes(out)).ok_or_else(failed)? {
                     Flow::Exit(n) if n != 0 => Err(crate::status_error(n)),
                     flow => Ok(flow),
                 };
@@ -203,7 +203,9 @@ impl Stage {
                 return Ok(code);
             }
             Self::Ordered(mut op) | Self::AsofJoin(mut op) | Self::Substream(mut op, _) => {
-                if let Flow::Exit(code) = op(None, &mut buf).ok_or_else(invalid)? {
+                if let Flow::Exit(code) =
+                    op(None, &mut ordered::Port::bytes(&mut buf)).ok_or_else(invalid)?
+                {
                     // An unused observation tail is still input. A bad
                     // tail is a data error, unlike grep finding no matches.
                     if validate_tail && code != 0 {

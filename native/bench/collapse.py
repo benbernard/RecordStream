@@ -91,6 +91,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--trials", type=int, default=5)
+    parser.add_argument("--pause", type=float, default=0, help="seconds between measurements for disk writeback")
     args = parser.parse_args()
     binary = str(args.binary.resolve())
     with tempfile.TemporaryDirectory() as tmp:
@@ -103,6 +104,8 @@ def main():
                 traces = []
                 for trial in range(args.trials):
                     for mode in list(times)[::1 - 2 * (trial % 2)]:
+                        if args.pause:
+                            time.sleep(args.pause)
                         digest, sample, trace = measure(binary, ops, end, mode, src, dst)
                         expected = expected or digest
                         assert digest == expected, (width, name, mode, digest, expected)

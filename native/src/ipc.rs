@@ -20,34 +20,41 @@ fn read(reader: impl RecordBatchReader, keys: &[String]) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn write_batches(
+    options: &Options,
+    mut input: Input<'_>,
+    out: &mut impl Write,
+) -> Result<()> {
+    if options.stream {
+        let mut writer = StreamWriter::try_new(&mut *out, &input.schema)?;
+        while let Some(batch) = input.next()? {
+            writer.write(&batch)?;
+        }
+        writer.finish()?;
+        drop(writer);
+        out.flush()?;
+    } else {
+        publish(
+            Path::new(options.path.as_ref().unwrap()),
+            options.replace,
+            |file| {
+                let mut writer = FileWriter::try_new(file, &input.schema)?;
+                while let Some(batch) = input.next()? {
+                    writer.write(&batch)?;
+                }
+                writer.finish()?;
+                Ok(())
+            },
+        )?;
+    }
+    Ok(())
+}
+
 pub fn run(write: bool, args: &[String]) -> Result<()> {
     let options = Options::parse(args, write, true)?;
     if write {
-        let mut input = Input::new(io::stdin().lock(), &options)?;
-        if options.stream {
-            let mut out = BufWriter::new(io::stdout().lock());
-            let mut writer = StreamWriter::try_new(&mut out, &input.schema)?;
-            while let Some(batch) = input.next()? {
-                writer.write(&batch)?;
-            }
-            writer.finish()?;
-            drop(writer);
-            out.flush()?;
-        } else {
-            publish(
-                Path::new(options.path.as_ref().unwrap()),
-                options.replace,
-                |file| {
-                    let mut writer = FileWriter::try_new(file, &input.schema)?;
-                    while let Some(batch) = input.next()? {
-                        writer.write(&batch)?;
-                    }
-                    writer.finish()?;
-                    Ok(())
-                },
-            )?;
-        }
-        Ok(())
+        let input = Input::new(io::stdin().lock(), &options)?;
+        write_batches(&options, input, &mut BufWriter::new(io::stdout().lock()))
     } else if options.stream {
         if let Some(path) = options.path {
             read(

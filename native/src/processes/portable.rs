@@ -9,6 +9,16 @@ const FIELDS: &str =
     "pid ppid uid gid euid egid size rss sess time start pctcpu pctmem state cmndline fname";
 
 pub fn run(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<Option<i32>> {
+    records(args, ts, |row| {
+        serde_json::to_writer(&mut *out, &row)?;
+        out.write_all(b"\n")
+    })
+}
+pub(crate) fn records(
+    args: &[String],
+    ts: bool,
+    mut send: impl FnMut(serde_json::Value) -> io::Result<()>,
+) -> io::Result<Option<i32>> {
     let Some(Projection {
         keys,
         convert,
@@ -124,8 +134,7 @@ pub fn run(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<Option
             row.insert(k.clone(), "NONE".into());
         }
         row.sort_keys();
-        serde_json::to_writer(&mut *out, &row)?;
-        writeln!(out)?;
+        send(Value::Object(row))?;
     }
     Ok(Some(0))
 }

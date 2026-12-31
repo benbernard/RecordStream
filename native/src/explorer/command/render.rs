@@ -99,7 +99,7 @@ pub fn run(args: &[String]) -> io::Result<i32> {
 fn feed(
     options: &[String],
     mut paths: Vec<String>,
-    mut op: impl FnMut(Option<&[u8]>, &mut Vec<u8>) -> Option<Flow>,
+    mut op: impl FnMut(Option<&[u8]>, &mut ordered::Port) -> Option<Flow>,
     out: &mut impl Write,
 ) -> io::Result<i32> {
     if paths.is_empty() {

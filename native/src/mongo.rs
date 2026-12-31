@@ -56,6 +56,15 @@ impl Query {
         })
     }
     pub fn run(self, out: &mut impl Write) -> io::Result<i32> {
+        self.records(|row| {
+            serde_json::to_writer(&mut *out, &row)?;
+            out.write_all(b"\n")
+        })
+    }
+    pub(crate) fn records(
+        self,
+        send: impl FnMut(serde_json::Value) -> io::Result<()>,
+    ) -> io::Result<i32> {
         let mut opts = ClientOptions::parse(&self.uri)
             .run()
             .map_err(|_| io::Error::other("invalid MongoDB URI"))?;
@@ -85,7 +94,7 @@ impl Query {
                 return Ok(255);
             }
         } else {
-            write_rows(cursor, out)?;
+            each(cursor, send)?;
         }
         Ok(0)
     }
@@ -122,16 +131,25 @@ fn query_value(value: serde_json::Value) -> Option<Bson> {
         }
     })
 }
+#[cfg(test)]
 fn write_rows(
     rows: impl IntoIterator<Item = mongodb::error::Result<Document>>,
     out: &mut impl Write,
+) -> io::Result<()> {
+    each(rows, |row| {
+        serde_json::to_writer(&mut *out, &row)?;
+        out.write_all(b"\n")
+    })
+}
+fn each(
+    rows: impl IntoIterator<Item = mongodb::error::Result<Document>>,
+    mut send: impl FnMut(serde_json::Value) -> io::Result<()>,
 ) -> io::Result<()> {
     for row in rows {
         let doc = row.map_err(|_| io::Error::other("MongoDB cursor failed"))?;
         let mut value = Bson::Document(doc).into_relaxed_extjson();
         value.sort_all_objects();
-        serde_json::to_writer(&mut *out, &value)?;
-        out.write_all(b"\n")?;
+        send(value)?;
     }
     Ok(())
 }

@@ -945,6 +945,32 @@ impl Expr {
             }
         })
     }
+    /// Prove that a projection depends only on scalar arithmetic inputs.
+    /// Deliberately exclude calls, regex state and short circuits.
+    pub(crate) fn numeric_inputs<'a>(&'a self, names: &mut Vec<&'a str>) -> Option<()> {
+        fn collect<'a>(expr: &'a Expr, atom: &'a Atom, names: &mut Vec<&'a str>) -> Option<()> {
+            match atom {
+                Atom::Field(k, fuzzy) if key(k) => {
+                    names.push(if *fuzzy { expr.resolution(k) } else { k })
+                }
+                Atom::Literal(Value::Number(_) | Value::String(_)) => (),
+                Atom::Binary(a, op, b)
+                    if matches!(
+                        op.as_str(),
+                        "+" | "-" | "*" | "/" | "==" | "!=" | ">" | "<" | ">=" | "<="
+                    ) =>
+                {
+                    collect(expr, a, names)?;
+                    collect(expr, b, names)?;
+                }
+                _ => return None,
+            }
+            Some(())
+        }
+        self.bound().then_some(())?;
+        collect(self, &self.root, names)
+    }
+
     fn result(&self, read: &mut impl FnMut(&str, bool, Context) -> Option<Value>) -> Option<Value> {
         if self.dest.is_some() && !self.fast {
             self.root.assigned(read)

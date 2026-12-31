@@ -4,7 +4,6 @@ use crate::value::Value;
 use crate::{
     expr::Row,
     ordered::{json, Flow, Operation},
-    stream::decode,
 };
 
 fn one(s: &str) -> Option<char> {
@@ -468,7 +467,7 @@ fn output(args: &[String]) -> Option<Operation> {
         let Some(line) = data else {
             return Some(Flow::Next);
         };
-        let row = decode(line, false)?;
+        let row = out.read_row(line, false)?;
         let unblessed = crate::json::unblessed(line);
         if first && unblessed && !fields.is_empty() {
             eprintln!("Can't call method on unblessed reference");
@@ -479,7 +478,9 @@ fn output(args: &[String]) -> Option<Operation> {
                 inferred = true;
                 fields.extend(row.keys().cloned());
             } else {
-                fields = match crate::groups::columns(&fields.join(","), || crate::groups::available(&fields.join(","), &row)) {
+                fields = match crate::groups::columns(&fields.join(","), || {
+                    crate::groups::available(&fields.join(","), &row)
+                }) {
                     Ok(f) => f,
                     Err(e) => {
                         eprintln!("{e}");

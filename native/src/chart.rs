@@ -473,6 +473,20 @@ pub(crate) fn input_files(flags: &[String]) -> io::Result<Vec<String>> {
 }
 
 pub fn run(flags: &[String], out: &mut dyn Write) -> io::Result<i32> {
+    render(flags, out, |files, emit| {
+        records(files, |row| emit(row, None))?;
+        Ok(0)
+    })
+}
+
+pub(crate) fn render(
+    flags: &[String],
+    out: &mut dyn Write,
+    produce: impl FnOnce(
+        &[String],
+        &mut dyn FnMut(Value, Option<crate::value::Row>) -> io::Result<()>,
+    ) -> io::Result<i32>,
+) -> io::Result<i32> {
     let Parsed {
         chart: mut c,
         specs,
@@ -492,9 +506,12 @@ pub fn run(flags: &[String], out: &mut dyn Write) -> io::Result<i32> {
         }
     }
     let mut count = 0;
-    records(&files, |row| {
+    let code = produce(&files, &mut |row, native| {
         if count == 0 {
-            let first = crate::json::driver(&serde_json::to_vec(&row)?).unwrap_or_default();
+            let first = match native {
+                Some(first) => first,
+                None => crate::json::driver(&serde_json::to_vec(&row)?).unwrap_or_default(),
+            };
             for spec in &specs {
                 c.fields.extend(crate::groups::expand(spec, &first)?);
             }
@@ -542,6 +559,9 @@ pub fn run(flags: &[String], out: &mut dyn Write) -> io::Result<i32> {
         }
         Ok(())
     })?;
+    if code != 0 {
+        return Ok(code);
+    }
     if c.dump || c.data.is_empty() {
         return Ok(0);
     }

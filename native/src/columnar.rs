@@ -10,7 +10,7 @@ use std::{
 use tempfile::NamedTempFile;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
-type Row = Map<String, Value>;
+pub(crate) type Row = Map<String, Value>;
 
 #[derive(Default)]
 pub struct Options {
@@ -153,17 +153,30 @@ fn infer(rows: &[Row]) -> Result<SchemaRef> {
     )))
 }
 
-pub struct Input<R> {
-    lines: io::Lines<R>,
+pub struct Input<'a> {
+    lines: Box<dyn Iterator<Item = Result<Row>> + 'a>,
     rows: Vec<Row>,
     start: usize,
     size: usize,
     pub schema: SchemaRef,
 }
-impl<R: BufRead> Input<R> {
-    pub fn new(reader: R, opt: &Options) -> Result<Self> {
-        let mut lines = reader.lines();
-        let rows = Self::read(&mut lines, opt.batch, 1)?;
+impl<'a> Input<'a> {
+    pub fn new(reader: impl BufRead + 'a, opt: &Options) -> Result<Self> {
+        Self::from_rows(
+            reader.lines().enumerate().map(|(i, line)| {
+                let row =
+                    serde_json::from_str(&line?).map_err(|e| format!("row {}: {e}", i + 1))?;
+                Ok(row)
+            }),
+            opt,
+        )
+    }
+    pub(crate) fn from_rows(
+        rows: impl Iterator<Item = Result<Row>> + 'a,
+        opt: &Options,
+    ) -> Result<Self> {
+        let mut lines = Box::new(rows);
+        let rows = lines.by_ref().take(opt.batch).collect::<Result<Vec<_>>>()?;
         let schema = match &opt.schema {
             Some(spec) => explicit(spec)?,
             None => infer(&rows)?,
@@ -176,20 +189,9 @@ impl<R: BufRead> Input<R> {
             schema,
         })
     }
-    fn read(lines: &mut io::Lines<R>, size: usize, start: usize) -> Result<Vec<Row>> {
-        lines
-            .take(size)
-            .enumerate()
-            .map(|(i, line)| {
-                let row: Row =
-                    serde_json::from_str(&line?).map_err(|e| format!("row {}: {e}", start + i))?;
-                Ok(row)
-            })
-            .collect()
-    }
     pub fn next(&mut self) -> Result<Option<RecordBatch>> {
         if self.rows.is_empty() {
-            self.rows = Self::read(&mut self.lines, self.size, self.start)?;
+            self.rows = self.lines.by_ref().take(self.size).collect::<Result<_>>()?;
         }
         if self.rows.is_empty() {
             return Ok(None);

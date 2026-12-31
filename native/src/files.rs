@@ -262,7 +262,7 @@ pub fn delimited(args: &[String], out: &mut impl Write) -> io::Result<Option<i32
         } else {
             path.clone()
         };
-        let op = |line: Option<&[u8]>, buf: &mut Vec<u8>| {
+        let op = |line: Option<&[u8]>, buf: &mut crate::ordered::Port| {
             let result = parse(line, buf)?;
             if let Some(k) = &field {
                 if !buf.is_empty() {
@@ -434,7 +434,9 @@ pub fn operations(args: &[String], out: &mut impl Write) -> io::Result<Option<i3
             let data = line.strip_suffix(b"\n").unwrap_or(&line);
             bytes.clear();
             if let Some(operation) = &mut op {
-                let Some(flow) = operation(Some(data), &mut bytes) else {
+                let Some(flow) =
+                    operation(Some(data), &mut crate::ordered::Port::bytes(&mut bytes))
+                else {
                     return Ok(Some(crate::json::invalid(&line, false)));
                 };
                 sink.write_all(&bytes)?;
@@ -449,7 +451,8 @@ pub fn operations(args: &[String], out: &mut impl Write) -> io::Result<Option<i3
     }
     if let Some(mut op) = op {
         bytes.clear();
-        let flow = op(None, &mut bytes).ok_or_else(|| io::Error::other("invalid final input"))?;
+        let flow = op(None, &mut crate::ordered::Port::bytes(&mut bytes))
+            .ok_or_else(|| io::Error::other("invalid final input"))?;
         sink.write_all(&bytes)?;
         if let Flow::Exit(status) = flow {
             return Ok(Some(status));

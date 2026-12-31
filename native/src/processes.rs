@@ -19,9 +19,7 @@ fn projection<'a>(args: &'a [String], defaults: &'static str) -> Option<Projecti
         let s = it.next()?;
         match a.as_str() {
             // The help documents --keys, and Getopt takes --fields too.
-            "-k" | "--key" | "--keys" | "-f" | "--field" | "--fields" => {
-                keys.extend(s.split(','))
-            }
+            "-k" | "--key" | "--keys" | "-f" | "--field" | "--fields" => keys.extend(s.split(',')),
             "--fk" | "--filename-key" => filename = Some(s),
             _ => return None,
         }
@@ -222,6 +220,16 @@ mod linux {
         }
     }
     pub fn run(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<Option<i32>> {
+        records(args, ts, |row| {
+            serde_json::to_writer(&mut *out, &row)?;
+            out.write_all(b"\n")
+        })
+    }
+    pub(crate) fn records(
+        args: &[String],
+        ts: bool,
+        mut send: impl FnMut(serde_json::Value) -> io::Result<()>,
+    ) -> io::Result<Option<i32>> {
         let Some(super::Projection {
             keys,
             convert,
@@ -271,8 +279,7 @@ mod linux {
             }
             let mut value = Value::Object(row);
             value.sort_all_objects();
-            serde_json::to_writer(&mut *out, &value)?;
-            out.write_all(b"\n")?;
+            send(value)?;
         }
         Ok(Some(0))
     }
@@ -332,8 +339,8 @@ mod linux {
     }
 }
 #[cfg(target_os = "linux")]
-pub use linux::run;
+pub(crate) use linux::{records, run};
 #[cfg(any(not(target_os = "linux"), test))]
 mod portable;
 #[cfg(not(target_os = "linux"))]
-pub use portable::run;
+pub(crate) use portable::{records, run};

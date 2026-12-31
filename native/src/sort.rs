@@ -128,6 +128,33 @@ impl Sort {
         })
     }
 
+    // Mixed stateful chains already own rows. Keep those objects intact,
+    // with the same comparator, stable order and final reversal as a run.
+    pub(crate) fn order_rows(&mut self, rows: &mut [Row]) -> io::Result<()> {
+        if rows.len() < 2 {
+            return Ok(());
+        }
+        if let Some(kind) = &self.invalid {
+            eprintln!("Not a valid comparator: {kind}");
+            return Err(crate::status_error(255));
+        }
+        for field in &mut self.fields {
+            if let Some(spec) = field.name.strip_prefix('@') {
+                field.name = crate::expr::fuzzy(&rows[0], spec);
+            }
+        }
+        for row in rows.iter() {
+            self.check_first_key(row, None)?;
+        }
+        rows.sort_by_cached_key(|row| {
+            self.make_key(|k| Some(lookup(row, k).cloned().unwrap_or_default()))
+        });
+        if self.reverse {
+            rows.reverse();
+        }
+        Ok(())
+    }
+
     pub fn compare(&self, a: &Row, b: &Row) -> Ordering {
         let key =
             |row: &Row| self.make_key(|name| Some(lookup(row, name).cloned().unwrap_or_default()));

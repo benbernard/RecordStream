@@ -216,7 +216,7 @@ pub fn parse(args: &[String]) -> Option<Operation> {
                 if crate::json::is_internal() {
                     ids.push(crate::json::row_id(line));
                 }
-                rows.push(decode(line, false)?)
+                rows.push(out.read_row(line, false)?)
             }
             return Some(Flow::Next);
         }

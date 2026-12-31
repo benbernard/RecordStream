@@ -148,6 +148,16 @@ fn layers<'a>(
     Some(())
 }
 pub fn run(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<Option<i32>> {
+    records(args, ts, |row| {
+        serde_json::to_writer(&mut *out, &row)?;
+        out.write_all(b"\n")
+    })
+}
+pub(crate) fn records(
+    args: &[String],
+    ts: bool,
+    mut send: impl FnMut(serde_json::Value) -> io::Result<()>,
+) -> io::Result<Option<i32>> {
     let mut keep = false;
     let mut files = vec![];
     let mut key = None;
@@ -244,8 +254,7 @@ pub fn run(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<Option
                 crate::extensions::put(&mut value, k, name.clone().into())?;
             }
             value.sort_all_objects();
-            serde_json::to_writer(&mut *out, &value)?;
-            out.write_all(b"\n")?;
+            send(value)?;
         }
     }
     Ok(Some(0))
@@ -260,5 +269,8 @@ fn short_captures() {
         assert_eq!(row.contains_key("ethernet"), n >= 14);
         assert_eq!(row["type"], if n >= 34 { "ip" } else { "ethernet" });
     }
-    assert_eq!(packet(&bytes[40..124], false, false)["udp"]["dest_port"], 53);
+    assert_eq!(
+        packet(&bytes[40..124], false, false)["udp"]["dest_port"],
+        53
+    );
 }
