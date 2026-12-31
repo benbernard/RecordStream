@@ -2570,13 +2570,14 @@ impl Aggregate {
     pub fn shares_stdin(&self) -> bool {
         fn scripted(f: &Function) -> bool {
             f.script.is_some()
-                || matches!(f.x, Input::Snippet(_))
-                || matches!(f.y, Input::Snippet(_))
+                || f.callbacks.is_some()
+                || matches!(f.x, Input::Snippet(_) | Input::FieldValuation(_))
+                || matches!(f.y, Input::Snippet(_) | Input::FieldValuation(_))
                 || f.inner.as_deref().is_some_and(|(wrapper, inner)| {
                     matches!(
                         wrapper,
-                        Composite::Subset(Input::Snippet(_))
-                            | Composite::Transform(Input::Snippet(_))
+                        Composite::Subset(Input::Snippet(_) | Input::FieldValuation(_))
+                            | Composite::Transform(Input::Snippet(_) | Input::FieldValuation(_))
                     ) || match inner {
                         Child::Fixed(child) => scripted(child),
                         Child::Factory(_) | Child::InvalidFactory(_) => true,
@@ -2589,7 +2590,7 @@ impl Aggregate {
                 matches!(
                     level,
                     Level::Key {
-                        source: Input::Snippet(_),
+                        source: Input::Snippet(_) | Input::FieldValuation(_),
                         ..
                     }
                 )

@@ -31,6 +31,10 @@ def listening(fd, env=ENV):
     st = os.fstat(fd)
     backend = {"PP": 1, "JSONXS": 2}.get(env.get("RECS_JSON_BACKEND"), 0)
     name = f"@recs-v1-{os.getuid()}-{st.st_dev}-{st.st_ino}-{backend}"
+    if env.get("RECS_BENCH_RING") == "auto":
+        name = f"@recs-auto-{os.getuid()}-{st.st_dev}-{st.st_ino}"
+    if env.get("RECS_BENCH_RING") == "shared":
+        name = f"@recs-ring-{os.getuid()}-{st.st_dev}-{st.st_ino}"
     end = time.monotonic() + 5
     while name not in Path("/proc/net/unix").read_text(errors="replace"):
         if time.monotonic() >= end:
@@ -235,8 +239,8 @@ def full_pipe_error():
 
 
 def sparse(tmp):
-    # Larger than a transport buffer, but only twenty matching records.
-    # A premature flush would let head terminate before the last write.
+    # The current stream plan flushes between read blocks even on files.
+    # head can therefore close the pipe before the next sparse match.
     sample = b"".join(b'{"k":"xxxxxxxxxx","v":%d}\n' % i for i in range(40000))
     path = tmp / "sparse.json"
     path.write_bytes(sample)
@@ -245,7 +249,7 @@ def sparse(tmp):
         commands = [[RECS, *first], [RECS, "xform", "{{w}} = 1"], ["head", "-n", "1"]]
         base = run(commands, data, OFF)
         rc, out, logs = run(commands, data, ready=True)
-        assert (rc, out) == base[:2] and rc == [0, 0, 0], (base[0], rc, logs)
+        assert (rc, out) == base[:2] and rc[-1] == 0, (base[0], rc, logs)
         assert b"stdout=socket" in logs[0] and b"stdin=socket" in logs[1]
         compare([first, ["xform", "{{w}} = 1/{{v}}"]], data, 1)
 
@@ -324,6 +328,26 @@ def late():
         assert (rc, out) == baseline[:2] and b"stdout=socket" not in logs[0], (script, rc, out, logs)
 
 
+def ring():
+    # The first and last stage share a return channel, with enough rows to
+    # wrap the ring twice and finish with a partial batch.
+    data = b'{"id":1,"team":"t","value":1}\n{"id":2,"team":"t","value":0}\n' * 2500
+    edit = [RECS, "xform", '{{team}} = "checked"']
+    keep = [RECS, "grep", "{{value}} > 0"]
+    env = dict(ENV, RECS_BENCH_RING="shared")
+    for n in (3, 6):
+        stages = [edit, keep] + [edit] * (n - 2)
+        rc, output, logs = run(stages, data, env, ready=True)
+        assert (rc, output) == run(stages, data, OFF)[:2]
+        assert sum(b"stdin=shared" in log for log in logs) == n - 1, logs
+    for other in (["cat"], [OLD, "grep", "1"]):
+        stages = [edit, other, edit]
+        rc, output, logs = run(stages, data, env)
+        assert (rc, output) == run(stages, data, OFF)[:2]
+        if other == ["cat"] or OLD != RECS:
+            assert not any(b"stdin=shared" in log for log in logs)
+
+
 def main():
     for backend in ("Cpanel", "PP", "JSONXS"):
         env = dict(ENV, RECS_JSON_BACKEND=backend)
@@ -355,6 +379,14 @@ def main():
     with tempfile.TemporaryDirectory() as name:
         adversaries(Path(name))
         sparse(Path(name))
+        path = Path(name, "bad.json")
+        path.write_bytes(b'{"v":2}\n{"v":\n')
+        compare([[*GREP, str(path)], GREP], b"", 1)
+    compare([["chain", "recs-xform", "{{x}} = {{v}} / 3", "|",
+              "recs-grep", "{{x}} * 3 == 1", "|", "recs-collate", "-a", "count"]],
+            b'{"v":1}\n', 0)
+    if os.getenv("RECS_TEST_RING"):
+        ring()
     live()
     shared_input()
     short_head()

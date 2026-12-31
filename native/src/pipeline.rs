@@ -37,9 +37,6 @@ fn normal(args: &[String]) -> Option<Vec<String>> {
     }
     Some(cmd)
 }
-mod handoff;
-use handoff::Transform;
-
 type Filename = Rc<RefCell<String>>;
 
 enum Source {
@@ -60,8 +57,6 @@ pub enum Stage {
         key: String,
         stdin_label: &'static str,
     },
-    Input(crate::delimited::Input),
-    Transform(Box<Transform>),
     Ordered(Operation),
     AsofJoin(Operation),
     Substream(Operation, ordered::AfterPush),
@@ -160,7 +155,6 @@ impl Stage {
                 })?;
                 return flow;
             }
-            Self::Input(_) | Self::Transform(_) => unreachable!("handled by chain feed"),
             Self::Ordered(op) | Self::AsofJoin(op) | Self::Substream(op, _) => {
                 let failed = || crate::status_error(crate::json::invalid(line, false));
                 return match op(Some(line), out).ok_or_else(failed)? {
@@ -208,15 +202,6 @@ impl Stage {
                 crate::json::internal_input(true, || io::copy(&mut spool, &mut sink))?;
                 return Ok(code);
             }
-            Self::Input(mut read) => {
-                use crate::delimited::Parsed;
-                match read(None).ok_or_else(invalid)? {
-                    Parsed::Row(row) => { ordered::json(&mut buf, &row).ok_or_else(invalid)?; },
-                    Parsed::Skip => (),
-                    Parsed::Exit(code) => status = code,
-                }
-            }
-            Self::Transform(op) => status = op.status(),
             Self::Ordered(mut op) | Self::AsofJoin(mut op) | Self::Substream(mut op, _) => {
                 if let Flow::Exit(code) = op(None, &mut buf).ok_or_else(invalid)? {
                     // An unused observation tail is still input. A bad
@@ -524,9 +509,6 @@ fn feed_record(
         writeln!(out)?;
         return Ok(Flow::Next);
     };
-    if matches!(head, Stage::Input(_) | Stage::Transform(_)) {
-        return handoff::feed(head, tail, line, out, typed);
-    }
     let mut buf = vec![];
     let internal = connected() && !matches!(
         tail.first(),
@@ -1062,14 +1044,7 @@ fn plan_chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32
                 }
             })
         };
-        let try_handoff = !ts
-            && key.is_none()
-            && std::env::var("RECS_CHAIN_HANDOFF").as_deref() == Ok("1")
-            && std::env::var_os("RECS_NO_HANDOFF").is_none();
-        let mut parsed = match try_handoff.then(|| handoff::stage(&cmd, i == 0)).flatten() {
-            Some(stage) => Some(stage),
-            None => parse(&cmd)?,
-        };
+        let mut parsed = parse(&cmd)?;
         if i > 0 && !ts && !matches!(cmd[0].as_str(), "join" | "asofjoin") {
             while cmd.len() > 1
                 && cmd.last().is_some_and(|s| crate::files::is_input(s))
@@ -1266,9 +1241,6 @@ fn plan_chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32
     }
     if dry {
         return Ok(0);
-    }
-    if std::env::var_os("RECS_TRACE_HANDOFF").is_some() {
-        handoff::trace(&stages);
     }
     ChainPerl::running(segments, streaming, || {
         for stage in &stages {

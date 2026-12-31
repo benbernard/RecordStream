@@ -2,6 +2,7 @@
 #![allow(dead_code)]
 #[path = "../src/expr.rs"]
 mod expr;
+#[allow(unused_imports)]
 #[path = "../src/flat.rs"]
 mod flat;
 #[path = "../src/json.rs"]
@@ -92,7 +93,8 @@ fn main() {
         buf.clear();
         flat::Flat::parse(line.as_bytes())
             .unwrap()
-            .write(&mut buf, None);
+            .write(&mut buf, None)
+            .unwrap();
         assert_eq!(buf.strip_suffix(b"\n"), Some(line.as_bytes()));
     }
     const COUNT: usize = 524288;
@@ -121,8 +123,8 @@ fn main() {
                 buf.clear();
                 if lazy {
                     let row = flat::Flat::parse(line.as_bytes()).unwrap();
-                    if expr::truth(&row.eval(&predicate).unwrap()) {
-                        row.write(&mut buf, None);
+                    if expr::truth(&row.eval(&predicate).unwrap().value) {
+                        row.write(&mut buf, None).unwrap();
                     }
                 } else {
                     let mut row = json::decode(line.as_bytes(), false).unwrap();

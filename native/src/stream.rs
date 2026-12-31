@@ -17,6 +17,9 @@ pub fn before_line(reader: &BufReader<impl Read>, out: &mut impl Write) -> io::R
     Ok(())
 }
 
+#[cfg(all(target_os = "linux", feature = "handoff-bench"))]
+#[path = "../bench/collapse.rs"]
+mod collapse;
 #[cfg(target_os = "linux")]
 mod pipe;
 #[cfg(all(target_os = "linux", feature = "handoff-bench"))]
@@ -919,6 +922,14 @@ impl Plan {
     }
 
     pub fn run(&self, args: &[String], out: &mut impl Write) -> io::Result<i32> {
+        self.run_source(args, out, None)
+    }
+    fn run_source(
+        &self,
+        args: &[String],
+        out: &mut impl Write,
+        _source_file: Option<File>,
+    ) -> io::Result<i32> {
         let _source = crate::json::named_input(self.file.is_some());
         let mut progress = Progress::default();
         // A chain returns its final operation's status. An earlier grep
@@ -927,7 +938,9 @@ impl Plan {
         #[cfg(unix)]
         let (source, checked_bom, ready) = {
             use std::os::fd::AsFd;
-            let mut f = if let Some(name) = &self.file {
+            let mut f = if let Some(file) = _source_file {
+                file
+            } else if let Some(name) = &self.file {
                 File::open(name)?
             } else {
                 File::from(io::stdin().as_fd().try_clone_to_owned()?)

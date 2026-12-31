@@ -1,5 +1,5 @@
 // Standalone Darwin probe. Run in a fresh private directory under TMPDIR.
-// Each process discovers its own pipe endpoint. No bytes go down the pipe.
+// Each process discovers its own pipe endpoint. Only an ordinary JSON line goes down the pipe.
 #include <assert.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/ucred.h>
@@ -37,6 +38,52 @@ static void exchange(int fd, struct identity me) {
     fprintf(stderr, "pid=%d peer_pid=%d uid_ok=1 both_handles_match=1\n", me.pid, pid);
 }
 
+// Complete commitment on the private channel before sharing a slot.
+// The sender unlinks the backing file before transferring its descriptor.
+static void slot(int socket, int writer) {
+    char byte = 'C';
+    assert(write(socket, &byte, 1) == 1);
+    assert(read(socket, &byte, 1) == 1 && byte == 'C');
+    union { struct cmsghdr align; char bytes[CMSG_SPACE(sizeof(int))]; } control = {0};
+    struct iovec iov = {&byte, 1};
+    struct msghdr msg = {.msg_iov = &iov, .msg_iovlen = 1, .msg_control = control.bytes,
+                         .msg_controllen = sizeof(control.bytes)};
+    int fd;
+    if (writer) {
+        char path[] = "slot.XXXXXX";
+        fd = mkstemp(path);
+        assert(fd >= 0 && unlink(path) == 0 && ftruncate(fd, 4096) == 0);
+        struct cmsghdr *c = CMSG_FIRSTHDR(&msg);
+        c->cmsg_len = CMSG_LEN(sizeof(fd));
+        c->cmsg_level = SOL_SOCKET;
+        c->cmsg_type = SCM_RIGHTS;
+        memcpy(CMSG_DATA(c), &fd, sizeof(fd));
+    } else {
+        assert(recvmsg(socket, &msg, 0) == 1 && !(msg.msg_flags & MSG_CTRUNC));
+        struct cmsghdr *c = CMSG_FIRSTHDR(&msg);
+        assert(c && c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS);
+        assert(c->cmsg_len == CMSG_LEN(sizeof(fd)));
+        memcpy(&fd, CMSG_DATA(c), sizeof(fd));
+    }
+    int prot = writer ? PROT_READ | PROT_WRITE : PROT_READ;
+    uint32_t *value = mmap(NULL, 4096, prot, MAP_SHARED, fd, 0);
+    assert(value != MAP_FAILED);
+    if (writer) {
+        *value = 125;
+        assert(sendmsg(socket, &msg, 0) == 1);
+        assert(read(socket, &byte, 1) == 1 && byte == 'A');
+        assert(write(STDOUT_FILENO, "{}\n", 3) == 3);
+    } else {
+        assert(*value == 125 && write(socket, "A", 1) == 1);
+        char line[4];
+        assert(read(STDIN_FILENO, line, sizeof(line)) == 3 && !memcmp(line, "{}\n", 3));
+        assert(read(STDIN_FILENO, line, sizeof(line)) == 0);
+        fprintf(stderr, "shared_slot=125 stdio_clean=1\n");
+    }
+    assert(munmap(value, 4096) == 0);
+    close(fd);
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2);
     alarm(5);
@@ -59,6 +106,7 @@ int main(int argc, char **argv) {
             assert(s >= 0);
             if (connect(s, sa, sizeof(addr)) == 0) {
                 exchange(s, me);
+                slot(s, 1);
                 close(s);
                 return 0;
             }
@@ -92,6 +140,7 @@ int main(int argc, char **argv) {
     assert(c >= 0);
     assert(unlink(addr.sun_path) == 0);
     exchange(c, me);
+    slot(c, 0);
     close(c);
     close(s);
     close(guard);

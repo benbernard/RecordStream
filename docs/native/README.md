@@ -7,10 +7,9 @@ are required for the differential tests.
 
 * [Intentional differences from Perl](intentional-differences.md) explain
   numeric accuracy, join keys, Unicode and process-dependent behavior.
-* [Experimental pipe handoff](pipe-handoff.md) describes the Linux
-  socket protocol and measurements. Export `RECS_PIPE_HANDOFF=1` for all
-  stages to try it, `RECS_TRACE_HANDOFF=1` to see each choice on stderr
-  and `RECS_NO_HANDOFF=1` to force the default JSON path.
+* [Pipe handoff experiments](pipe-handoff.md) compare JSON, typed socket
+  frames, shared memory and parallel chain execution. The prototypes have
+  observable shell compatibility failures and are for measurement only.
 * [Database commands](databases.md) include SQLite creation with
   `recs todb sales.db`, PostgreSQL and MySQL.
 * [Command examples and three-way differences](coverage.md) cover 44 Perl

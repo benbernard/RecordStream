@@ -11,7 +11,7 @@ using System.IO;
 using System.IO.Pipes;
 using System.Text;
 using System.Runtime.InteropServices;
-using System.Diagnostics;
+using System.IO.MemoryMappedFiles;
 
 class Probe {
     [DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int which);
@@ -43,7 +43,12 @@ class Probe {
                 s.Connect(2000);
                 s.WriteByte(1);
                 if (s.ReadByte() != 2) return 3;
-                s.WriteByte(3);
+                using (var map = MemoryMappedFile.CreateNew(channel + "-slot", 4096))
+                using (var view = map.CreateViewAccessor()) {
+                    view.Write(0, 125);
+                    s.WriteByte(3);
+                    if (s.ReadByte() != 4) return 8;
+                }
             }
             Console.WriteLine("ordinary");
         } else {
@@ -55,9 +60,14 @@ class Probe {
                 if (s.ReadByte() != 1) return 5;
                 s.WriteByte(2);
                 if (s.ReadByte() != 3) return 6;
+                using (var map = MemoryMappedFile.OpenExisting(channel + "-slot", MemoryMappedFileRights.Read))
+                using (var view = map.CreateViewAccessor(0, 4096, MemoryMappedFileAccess.Read)) {
+                    if (view.ReadInt32(0) != 125) return 9;
+                    s.WriteByte(4);
+                }
             }
             if (Console.ReadLine() != "ordinary") return 7;
-            Console.WriteLine("committed and stdio clean");
+            Console.WriteLine("committed, shared slot 125 and stdio clean");
         }
         return 0;
     }

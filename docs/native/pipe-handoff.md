@@ -1,487 +1,455 @@
-# Passing records between native stages
+# Can native commands skip JSON between shell stages?
 
-**Recommendation.** Try an opt-in, out-of-band Unix socket for adjacent
-Linux processes. Keep one process per stage and the original pipe for
-plain JSON, EOF and broken-pipe handling. Both ends must opt in. There is
-no change to the command syntax, default transport or public record format.
+**Close PR 125. Keep ordinary shell pipes on JSON. Pursue the borrowed
+parallel plan inside explicit `recs chain` separately.** As of 31 December
+2026 the socket costs more than JSON, the shared ring loses unread input
+on an early exit, and automatic chain conversion can turn failure into
+success under `pipefail`. All three findings were reproduced.
 
-```sh
-export RECS_PIPE_HANDOFF=1 RECS_TRACE_HANDOFF=1
-recs fromcsv -k team,value < sales.csv |
-  recs xform '{{adjusted}} = {{value}} + 1' |
-  recs grep '{{value}} > 9' |
-  recs collate -k team -a count -a sum,adjusted
-```
+On 500,000 wide rows through six stages, one CPU per process, JSON took
+0.571 s elapsed and 2.888 CPU seconds. The socket took 4.831 / 13.384 s.
+Passing references into one shared region gave 0.328 / 0.605 s. With
+six cores available to the chain, automatic conversion took 0.150 / 0.762 s
+and an explicit borrowed chain took 0.134 / 0.753 s. The explicit chain
+has a single documented status and gives its worker pool the entire job.
+The released chain took 0.506 / 2.932 s for this case. The 0.134 s
+result requires the experimental borrowed plan.
 
-Each participating process reports the direction and mode on stderr.
-`RECS_NO_HANDOFF=1` overrides both opt-ins. Remove the trace variable
-to silence it. `RECS_CHAIN_HANDOFF=1` is a separate, portable experiment
-for explicit chains. Neither optimization is enabled by default.
+At five million wide rows and six stages, JSON took 5.607 / 28.761 s,
+socket 46.860 / 134.446 s, shared memory 2.970 / 5.654 s and automatic
+parallel collapse 1.247 / 7.210 s. Automatic collapse minimized wall
+time here. The ring used less CPU, thanks in part to a narrower writer.
 
-The Linux experiment supports native single-operation stream plans for
-`grep`, `xform`, `fromcsv` and `fromsplit` as writers. Native stream
-`grep` and `xform`, and bulk grouping and table plans can receive records
-on stdin. Aggregates that use snippet interpreters, including nested
-functions and grouping keys, and all multiplex plans stay on JSON.
-Their snippets or child processes can read fd 0. Waiting there for EOF
-while the source waits for a socket acknowledgement would deadlock.
-Sort keeps its original line reader. A file argument never
-registers a reader. Arbitrary snippets, fast-language plans, TS mode,
-unsupported flags and unrelated commands stay on their existing paths.
-The negotiated loop runs one lane per process. Benchmark file inputs
-separately if the default Rayon file parallelism matters.
+## Reproducing the original puzzle
 
-## Shared layout for the parser and the pipeline
+First I ran the published Linux x64 v0.1.19 executable on daro. Its tag
+and master both point at `e65ad8f4`. Then I tested the older PR binary
+and the rebased implementation. These are the original 500,000-row
+fixtures from `native/bench/run.py`. Mixed reads 127,318,530 JSONL bytes,
+filters value > 9, sets adjusted to value + 1 and groups counts and sums by
+team. CSV reads 41,649,399 bytes, imports four columns, transforms, filters,
+groups, sorts the 16 summaries and formats a table. Only three CSV edges
+carry row-scale traffic. All hashes agree with the
+[earlier trials](results/pipe-handoff.csv).
 
-A shape describes **decoded keys in encounter order**, with a separate
-permutation for canonical output (the current Row is a BTreeMap). Match
-the complete key sequence, including length, before reusing slot numbers.
-Keep expected token kinds and raw key spellings as optional parser hints.
-They cannot substitute for checking each value. Escaped aliases, duplicate
-keys, missing fields, changed order and extra keys must preserve the active
-backend's normal validation and duplicate policy. On a miss, restart from
-the original line before evaluating any expression.
+Every timing below is in seconds, median (minimum–maximum) over three
+runs. CPU sums user and system time across processes, including workers.
+The clock stops before hashing. Values are rounded independently.
 
-A parser can own a small bounded cache of shared immutable shapes with
-slot lookup by name. Each record owns its values, or borrows validated spans
-only until the input buffer is reused. Promote retained data before sorting,
-grouping or buffering. Preserve null versus absent, signed zero, literal
-number spellings, comparison versus boolean, nesting and Unicode. An
-assignment that changes the shape can materialize an ordinary Row.
-The first implementation uses the existing owned Row at the operator
-boundary. A new top-level shape sends all keys in canonical order with
-their values. The next record may reuse that shape only after comparing
-every key. The decoder borrows names from the current frame and builds
-an owned Row lazily, one record at a time. The previous shape is the
-entire dictionary and expires at every frame. A parser with cached
-layouts can reuse the canonical permutation and the same slot iteration
-without exposing pointers or assigning process-global shape IDs.
+| Fixture | Build and transport | Wall | CPU |
+|---|---|---:|---:|
+| Mixed | v0.1.19 JSON | 0.395 (0.394–0.395) | 0.973 (0.971–0.975) |
+| Mixed | Original PR JSON | 2.533 (2.522–2.535) | 3.627 (3.589–3.628) |
+| Mixed | Original PR socket | 2.493 (2.481–2.521) | 3.496 (3.453–3.524) |
+| Mixed | Revised JSON | 0.396 (0.394–0.399) | 0.979 (0.973–0.980) |
+| Mixed | Revised socket | 2.086 (2.064–2.118) | 3.198 (3.118–3.281) |
+| CSV | v0.1.19 JSON | 0.262 (0.260–0.263) | 0.738 (0.737–0.741) |
+| CSV | Original PR JSON | 1.014 (0.980–1.046) | 2.212 (2.175–2.236) |
+| CSV | Original PR socket | 1.388 (1.376–1.434) | 1.971 (1.958–2.028) |
+| CSV | Revised JSON | 0.264 (0.262–0.264) | 0.749 (0.746–0.751) |
+| CSV | Revised socket | 0.932 (0.930–0.940) | 1.460 (1.457–1.470) |
 
-## Can an ordinary shell pipe identify its reader?
+The socket never removed the cost of owning each row. On the original
+binary a separate glibc allocation trace counted 40.13 million calls
+for mixed JSON and 38.30 million for the socket. CSV went from 24.56
+to 23.64 million. Thus the socket kept over 95% of allocation calls
+in both cases. For mixed it also increased system CPU from 0.092 to
+0.251 s, consuming much of the 0.289 s user CPU improvement.
 
-I tested the proposed out-of-band rendezvous first. On Linux, fstat on
-a fresh pipe returned device 16, inode 62974506 at both ends. In a shell
-pipeline with an intervening `sh -c 'exec ...'`, the two processes reported
-(16, 62974510) and (16, 62974510). Reproduce with
+The old puzzle survives an idle host. Mixed saved 3.6% CPU and 1.6%
+elapsed. CSV saved 10.9% CPU and took 36.9% longer. Mixed stage CPU
+changed from 1.207 / 1.380 / 1.036 to 1.356 / 1.367 / 0.770 s.
+Most savings were in the last stage. The busiest stage barely changed.
+On CSV the producer grew from 0.103 to 0.130 s and the main transform
+fell from 0.918 to 0.817 s. Voluntary switches jumped from 3,724 to
+26,286. The frame acknowledgements and flushes limit overlap. Subtracting
+CPU from all stages gives no prediction of how long a blocked reader waits.
 
-```sh
-python3 -c 'import os,sys; s=os.fstat(1); print(s.st_dev,s.st_ino,file=sys.stderr)' |
-  sh -c 'exec python3 -c "import os; s=os.fstat(0); print(s.st_dev,s.st_ino)"'
-```
+The 45–57% figure was an optimistic removal budget on an earlier revision
+(PR 111, `0daf28f5`). It charged 2.704 / 4.761 CPU seconds on mixed and
+1.332 / 2.927 on CSV to intermediate decoding and writing. I updated
+the sampler for the learned layouts and borrowed writers in PR 131.
+Every 127th call uses the thread CPU clock with an adjacent empty interval
+subtracted. Initial parsing and terminal formatting are excluded. This
+estimates CPU within a set of functions, including work a replacement
+might still need. It misses unsampled work and changes code generation.
 
-### Discovery, commitment and recovery
-
-1. Only a stage about to read records from its own fd 0 listens. Require
-   an anonymous pipe (`pipe:[inode]` in procfs), the correct access mode,
-   matching pipe owner and real/effective credentials, and no set-ID
-   transition. Bind an abstract socket named by version, uid, device,
-   inode and JSON backend. Poll the listener and stdin together. Data or
-   EOF on the pipe wins and permanently selects normal stdin.
-2. The writer waits for readable input before choosing its output path,
-   or until its first output row when receiving socket records. An
-   explicit file source can try immediately. Try a nonblocking connect,
-   retry once after 2 ms to cover an exec race, then stay with JSON.
-   Missing a slow reader is safe. No late upgrade is attempted.
-3. Both ends require SO_PEERCRED, the same uid and a positive peer PID.
-   Inspect only that PID's executable and opposite standard descriptor
-   through procfs. Match executable device and inode, pipe device and
-   inode and direction. Even a copy of the same binary on another inode
-   falls back. A guessed address or a matching uid alone is insufficient.
-   The writer sends the version, the reader offers a progress descriptor
-   and the two exchange commit bytes. Control reads and writes have
-   250 ms timeouts. Before agreement, any error selects normal I/O.
-   There are no protocol bytes on the pipe, including after commitment.
-4. Each private frame has a little-endian u32 byte count and at most
-   256 records. Target 32 KiB and reject frames above 64 KiB. Strings
-   are length-delimited UTF-8. Validate lengths, tags and nesting, and
-   loop on short reads and writes. Retain one outstanding encoded frame
-   and build the next while the reader works. A complete frame is read
-   before any of its rows are delivered. An ACK releases the previous
-   frame. A zero-length socket frame propagates a source flush. Keeping
-   transport batches separate from flushes lets a short writer finish
-   before head closes and still delivers live records before EOF.
-   File sources use the normal reader's 4 MiB buffer and batch arithmetic
-   to flush when the parallel prefix would give way to the buffered tail.
-   This matters for a large file filtered down to a handful of records.
-   In addition, propagate an implicit flush when public output reaches
-   the smaller of the normal 128 KiB stdout buffer and the current pipe
-   capacity (F_GETPIPE_SZ, 64 KiB on the test host). Count the byte lengths
-   of keys, punctuation, escapes, integer digits and number tokens even
-   when keys are omitted. A dense source feeding a rare filter can then
-   stop promptly on head. The flush occurs at a record boundary. Kernel
-   pipe capacity, the grouping of writes and scheduling can still affect
-   which stages finish before a downstream reader exits.
-   Slow consumers have no transfer timeout.
-5. The reader creates a four-byte memfd, maps it writable and seals it
-   against resizing and new writable mappings. The authenticated writer
-   opens it read-only via procfs, verifies its seals and size and maps
-   it before commitment. This counter carries **no records**. The reader
-   publishes each row just before handing it to the operator. If the
-   socket disappears before the ACK, the writer reads the cursor and
-   replays only the undelivered suffix in public JSON on stdout, then
-   continues in JSON. Subtraction wraps modulo 2³² with at most 256
-   outstanding rows. If nobody holds the read end, the normal write
-   path observes EPIPE/SIGPIPE. No extra pipe end is retained. On an
-   orderly mid-frame error the reader signals an early stop, then keeps
-   fd 0 open until the writer flushes or 250 ms elapse. This gives short
-   producers room for their last buffered write without reading the
-   suffix intended for a later consumer. A full pipe or a live source
-   cannot make the exiting reader wait indefinitely.
-6. Between frames the reader polls both stdin and the socket. Ordinary
-   pipe data from a second writer retires the socket immediately. The
-   connected writer can then replay unconsumed records on the same pipe,
-   so a long-lived source cannot starve another writer. Socket EOF also
-   returns the reader to fd 0. A short frame is discarded
-   before delivery. Oversized rows, excessive depth, nonfinite values
-   and delimited input requiring the stateful scanner finish prior work
-   and switch to JSON. A killed producer leaves no stale socket name,
-   mapping or service. A killed consumer can lose work it already took
-   responsibility for, just as a process can die after read(2). Delivery
-   means transfer to a reader, not a transaction on its eventual output.
-
-Public shell boundaries can round or reclassify numbers. Preserve the
-sender's exact spelling for replay. Stable small integers use binary
-slots. Default-backend doubles with magnitude below 10¹⁵ use the same
-15-significant-digit conversion as public output. The sender computes
-the width and the rounded binary slot together, including fractions that
-round to integer spellings. Other numbers use the public token and the
-existing number parser. Nested maps,
-arrays, strings and null are typed. Comparison results become public
-booleans. No field is reserved.
-
-In `producer | (recs grep 1 </dev/null; cat)` there is no listener on
-the pipe. In `producer | (head -n 1; recs grep 1)` the writer has already
-chosen JSON by the time head can return. A later reader after a committed
-consumer gets the undelivered suffix. Ordinary buffered readers can
-already consume part of the next line before exiting, so sequential
-readers have no fixed byte split. Concurrent readers compete
-nondeterministically. Only one recs can commit to a given listener.
-
-### Why identity alone is insufficient
-
-The checks assume normal same-user processes and a trustworthy kernel
-and procfs. They do not defend against a process with the ability to
-modify another process's memory. A pidfd pins a process identity across
-PID reuse, without freezing its program or its descriptor table.
-pidfd_getfd requires permission and takes another reference. SCM_RIGHTS
-can prove possession of a descriptor but holding the duplicate could
-suppress SIGPIPE. The controlled IPC prototype checks a passed read end
-and closes it immediately. The implementation avoids taking a duplicate.
-See [unix(7)](https://man7.org/linux/man-pages/man7/unix.7.html),
-[pipe(7)](https://man7.org/linux/man-pages/man7/pipe.7.html) and
-[pidfd_getfd(2)](https://man7.org/linux/man-pages/man2/pidfd_getfd.2.html).
-
-* On macOS [XNU's pipe implementation](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/sys_pipe.c)
-  derives st_ino from the individual endpoint. Do not assume matching
-  fstat results. proc_pidfdinfo with PROC_PIDFDPIPEINFO exposes
-  [pipe_handle and pipe_peerhandle](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/proc_info.h)
-  for cross-matching where permitted. Handles can be recycled. Linux
-  abstract sockets, eventfd and memfd would need replacements.
-* Windows [CreatePipe](https://learn.microsoft.com/en-us/windows/win32/api/namedpipeapi/nf-namedpipeapi-createpipe)
-  uses a uniquely named pipe internally and permits duplicate handles.
-  [GetNamedPipeClientProcessId](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-getnamedpipeclientprocessid)
-  targets a CreateNamedPipe server handle. It cannot prove the future
-  reader of inherited shell handles. Use the normal text path.
-* An exec wrapper may inherit a direct connection. A shell that remains
-  alive may retain duplicates. sudo can change credentials or insert a
-  pty. ssh, tee and pv are themselves readers and create different edges.
-  Process substitutions can use /dev/fd, a pipe or a FIFO. Named pipes can
-  acquire new readers, while ordinary files and terminals have no exclusive
-  peer. Containers may isolate sockets, credentials and /proc separately.
-  A direct inherited anonymous pipe can negotiate when both native
-  endpoints pass every check. Otherwise use JSON/text. This includes
-  older binaries, Perl and TS, denied procfs access, unavailable sealing,
-  mismatched namespaces or backends, named pipes, files and terminals.
-* An in-band hello is observable. jq sees an extra property or object,
-  cat and tee copy it literally, head can return just the hello, and ssh
-  forwards it. A legitimate user key can collide. Whitespace changes bytes
-  too. Checking for a pipe rather than a tty or file is insufficient.
-  A server address in a record would also let input data direct connections.
-  No field is reserved or stripped.
-* A per-pipeline server could own private endpoints but adds scheduling,
-  relay and startup costs to the direct design. Only anonymous resources
-  tied to open descriptors would be acceptable on SIGKILL. A server
-  retaining extra pipe ends could stall EOF or suppress SIGPIPE. The
-  direct experiment needs no daemon, files or named segments.
-
-### Real macOS rendezvous test
-
-**The handles matched.** I ran the [C probe](../../native/bench/handoff_macos.c)
-on Apple Silicon running macOS 26.7, from a noninteractive SSH shell.
-The product still uses ordinary streams on Darwin. This is a discovery
-and recovery test, with no macOS throughput measurements.
-
-Each endpoint independently called
-`proc_pidfdinfo(getpid(), fd, PROC_PIDFDPIPEINFO, &info, sizeof(info))`
-on its own standard descriptor. The writer used fd 1 and the reader fd 0.
-In every case the writer's `pipe_peerhandle` equalled the reader's
-`pipe_handle`, and the reader's `pipe_peerhandle` equalled the writer's
-`pipe_handle`. Both were nonzero and distinct within each pipe.
-
-| Shell arrangement | Reciprocal handles | UID and PID checks at both ends |
-|---|---:|---:|
-| Direct writer to reader | 3/3 | 3/3 |
-| Reader via `sh -c 'exec ./probe read'` | 3/3 | 3/3 |
-| Kill a listening reader with SIGKILL, replace it on the same fd | 3/3 | 3/3 |
-
-Order the pair as (writer handle, reader handle). This is (own, peer)
-at the sender and (peer, own) at the receiver. Both derived the same
-filesystem socket name from two 16-digit hex handles. In these nine
-pipelines there were only five distinct ordered pairs. **Reuse is real.**
-Do not use a handle as a credential. Each endpoint verified the effective
-UID in `LOCAL_PEERCRED` and compared `LOCAL_PEERPID` to the PID sent by
-the other process on the socket. Production also needs executable and
-opposite-fd validation, a version handshake, progress recovery and a
-fail-closed path if access is denied. No information travelled over
-the shell pipe itself.
-
-The [runner](../../native/bench/handoff_macos.sh) creates a private
-directory under the user's TMPDIR, compiles there, and uses relative
-socket names to stay within sun_path. For unrelated launchers both ends
-would need the same verified owner-only runtime directory, a versioned
-name and a per-pair lock. Reject overlong paths, untrusted parents and
-symlinks. The probe holds an advisory lock while binding. SIGKILL drops
-the lock even though the socket pathname remains. The successor checks
-the type and owner with lstat, requires ECONNREFUSED from a trial connect,
-then unlinks and rebinds under the lock. All three replacement listeners
-recovered the stale socket. A successful accept unlinks the name. The
-runner verified no sockets remained and removed its entire directory.
-For production, a bounded sweep under the same locks would also need
-to reclaim abandoned addresses that are never reused.
-
-Reproduce on macOS from the repository root with the command below.
-It deliberately kills only a disposable probe subprocess.
-
-```sh
-bash native/bench/handoff_macos.sh < native/bench/handoff_macos.c
-```
-
-## Transport measurements
-
-On Linux x86-64, Core i5-9500, affinity 2–5, the IPC benchmark moved
-2,097,152 four-field rows between forked processes. These are medians of
-five runs with reversed ordering on alternate trials. The source repeats
-a pre-encoded block. The consumer checks its CRC and byte count. Times
-include fork, setup, traffic and wait. This isolates movement from codecs.
-The machine was heavily shared, with load often above 40 on six cores.
-CPU is far more repeatable than elapsed time. In particular the hello
-cannot materially accelerate the same JSON stream by adding 41 bytes.
-
-| Private experiment | MB | Wall s | Total CPU s | CPU ratio vs JSON |
+| Fixture | Parse CPU | Write CPU | Instrumented total CPU | Per-run share |
 |---|---:|---:|---:|---:|
-| Ordinary pipe, 64 KiB | 134.62 | 2.170 | 0.211 | 1.00× |
-| One extra hello record | 134.62 | 1.407 | 0.207 | 1.02× |
-| F_SETPIPE_SZ to 1 MiB | 134.62 | 0.600 | 0.098 | 2.14× |
-| Shape once, packed slots on pipe | 65.97 | 0.676 | 0.095 | 2.23× |
-| Same packed slots on pipe-ID socket | 65.97 | 0.537 | 0.069 | 3.04× |
-| Four-slot memfd ring | 65.97 | 0.513 | 0.040 | 5.29× |
+| Mixed | 0.197 | 0.213 | 1.022 | 40.1% (39.7–41.5%) |
+| CSV | 0.172 | 0.134 | 0.808 | 37.9% (35.7–42.2%) |
 
-The wall columns record host contention and should not be used to infer
-speedups. The ring prototype passes a memfd and an eventfd via SCM_RIGHTS
-and uses a private pipe for block notifications. Such notifications must
-stay off a public pipe. The ring saves only about 0.03 CPU seconds versus the
-socket across two million records. It still needs a transferable layout.
-The IPC fixture uses a fixed little-endian integer/string schema. The
-separate Rust codec test uses three u32 fields and a length-prefixed string.
-Both specialize to the known shape and omit general shape changes.
-For 524,288 rows in memory the Rust JSON write/read control used 0.271
-CPU seconds versus 0.105 for packed slots and rebuilding an owned Row
-(2.59×). For a predicate and canonical output, owned parsing used 0.316
-CPU seconds versus 0.171 with PR 111's borrowed Flat fields (1.85×).
-These are medians of five trials on the same host.
-These microbenchmarks measure different work. Their ratios cannot be
-multiplied together.
+The [individual meter readings](results/handoff-meter.csv) include
+the initial parser for inspection. The denominator and the removable
+work both shrank. Relative to the old
+PR binary, current stock JSON uses about 73% less CPU on mixed and 67%
+less on CSV. That comparison includes other landed work too.
 
-| Option | Cost, failure and portability |
-|---|---|
-| Shape frames | Moderate codec work, high negotiation risk. Bound lengths, shape count and nesting. Loop on partial reads and writes. Truncated frames fail. Ordinary pipe backpressure, EOF and SIGPIPE still work, but any accidental reader sees binary. Portable only on private endpoints. |
-| Pipe-ID socket | Additional Linux-specific discovery, authentication, framing and commit state. Bound socket buffers. The cursor distinguishes a lost ACK from an unconsumed row. Backpressure can change which short writers finish before head closes. |
-| Shared ring | Highest complexity. Four 64,426-byte slots, eventfd credits, pipe EOF. Consumers release a slot only after finishing it. Poll peer death with credits or a dead reader strands a writer. A writer dying before publication must leave the unfinished slot invisible. Anonymous mappings and abstract names die with the last reference, even after SIGKILL. Other kernels need different primitives. |
-| Bigger pipe | Low Linux-only effort. May fail due to quotas or permissions. More unsent data can accumulate before head closes, affecting how much work completes and whether a short writer sees EPIPE. No codec savings. splice is useful for a relay, but transforms need the values. vmsplice adds page lifetime constraints. Only resizing was timed. |
-| Explicit fusion | Portable, no negotiation. Move one owned record, keep existing group/sort memory bounds, flush points, shell boundaries and final SIGPIPE path. One process loses pipeline parallelism and has the existing chain's exit semantics. |
-| Lazy fields | Portable for the validated grammar. Retention requires copying borrowed bytes. Validate unused fields before output. Unsorted keys, escapes, duplicate names, numeric conversion and mutable fields preclude blind byte forwarding. No change to EOF or backpressure. |
+## Where the cycles went
 
-## End-to-end profile and recommendation
+PR 131 validates a learned layout and borrows field spans. An unchanged
+canonical row can pass through a filter by copying its input line. The
+socket path instead decodes an owned map at the first stage, walks keys
+and values, measures their public widths for flushes, packs typed frames
+and rebuilds strings and ordered maps at every receiver. Only the
+previous shape within a frame can be reused. The final writer escapes
+strings and formats JSON from that owned map.
 
-The pipe-ID socket is the lead design. Keep the ring as a prototype.
-Automatically running another process's argv would duplicate side effects
-and change credentials, job control, signal handling and per-stage exit
-status. Explicit chains avoid discovery but lose stage parallelism.
+The strongest control is a 23-field, 500,000-row transform/filter/transform
+pipeline. An isolated glibc counter interposed on malloc, calloc and
+realloc counted calls, including startup, in stage order. These runs
+are excluded from the timings.
 
-The PR 111 baseline was 0daf28f5, locked release build, one Rayon worker
-per process. I reused the mixed fixture from bench/run.py for 500,000
-rows per case, with three runs per mode. Mixed JSONL (127,318,530 bytes)
-uses grep on value > 9, xform to add one, then collate count and sum by
-team. CSV (41,649,399 bytes) uses fromcsv, xform, grep, the same collate,
-sort by team and totable. Perl 5.40.1 used Cpanel::JSON::XS 4.40,
-Text::CSV_XS 1.61 and HARNESS_ACTIVE. No macOS or Windows timing. Treat all loaded wall observations as diagnostic only.
+| Transport | First transform | Filter | Last transform |
+|---|---:|---:|---:|
+| JSON | 500,150 | 141 | 496,241 |
+| Socket | 25,500,106 | 24,032,374 | 25,333,067 |
+| Ring with inherited mapping | 500,116 | 98 | 496,169 |
 
-| Pipeline | Native shell wall / CPU s | 1 MiB pipes | Native chain before | Perl shell |
-|---|---:|---:|---:|---:|
-| Mixed, three stages | 20.913 / 4.565 | 13.573 / 4.554 | 15.379 / 4.029 | 84.728 / 33.024 |
-| CSV, six stages | 11.691 / 2.794 | 12.811 / 2.807 | 16.980 / 3.173 | 75.008 / 34.091 |
+Separate perf runs explain the gap. In the JSON filter 31% of sampled
+cycles were in the AVX2 scanner, 12% in scalar scanning and 12% in shape
+matching. In the socket filter 10% were in tree insertion alone, 9% in
+value encoding, 5% in object encoding, 5% in UTF-8 conversion and 4%
+in malloc. The first socket stage spent 14.7% in object parsing and 9.4%
+in string parsing. The last spent 9.5% in map insertion and 8.7% in
+escaping. The endpoints together used 4.419 of 6.640 CPU seconds on
+socket versus 0.988 of 1.300 on JSON. Optimizing only the middle stage
+would miss much of the penalty.
 
-Larger pipes changed CPU by less than 1% in either direction. The old
-general chain still builds private JSON even though it never goes through
-a kernel pipe. PR 111 already fuses simple grep/xform-only plans. For
-both decimal fixtures the original native shell and Perl shell hashes
-agree. The original native **chain** hashes differ from the shell ones.
-The private encoder preserves operand precision and comparison tags.
-Substituting one CLI for the other automatically would change results.
+The filter retired 3.03 vs 21.49 billion instructions, with 0.595 vs
+0.835 million cache misses. Across the three stages cache misses were
+roughly flat at 16.0 vs 15.6 million. The filter made 5,120 reads and
+5,076 writes on JSON. On socket it made 28,232 receives, 28,230 sends
+and 12,100 polls. The transport uses separate length and payload writes,
+ACKs and flush notifications. Across all stages voluntary switches went
+from 5,100 to 47,516. System CPU grew from 0.203 to 0.418 s while user
+CPU grew from 1.100 to 6.238 s. Scheduling and copying matter, but most
+extra CPU is in userspace. Generic cache counters give no evidence that
+cache misses explain the slowdown. See [per-stage counters and hottest
+symbols](results/handoff-perf.csv) and [trial data](results/handoff-daro.csv).
 
-In a separate instrumented run I sampled every 127th call to decode,
-Flat parse/write, stream JSON output and the output part of simple CSV
-import, subtracting an adjacent empty thread-clock interval. I excluded
-initial JSON parsing. Only 16 groups reach sort/table, below the sampling
-stride. No pipe waits or final text formatting count as codec work.
+The negotiated ring filter retired 0.414 billion instructions, with
+0.396 million cache misses, 1,963 receives and 1,962 sends. Its first
+stage still paid for scanning (30% AVX2 self cycles). In the measured
+wide three-stage run the first and last stages used 0.290 and 0.119 CPU
+seconds, leaving 0.042 s for the filter. This is where the bottleneck
+moves after eliminating intermediate record conversion. For five million
+wide rows at six stages the ring used 5.654 CPU seconds versus 4.687
+for the same loop fused, about 21% overhead, while overlapping the
+stages cut wall time from 4.688 to 2.970 s.
 
-| Pipeline | Parse CPU s | Write CPU s | Combined / instrumented CPU s | CPU ceiling | Ideal wall reduction |
-|---|---:|---:|---:|---:|---:|
-| Mixed | 1.305 | 1.399 | 2.704 / 4.761 | 56.7% | 0.723 s (40.5%) |
-| CSV | 0.734 | 0.597 | 1.332 / 2.927 | 45.3% | 0.588 s (47.5%) |
+## What was built
 
-The wall column models a continuously fed pipeline with one dedicated
-core per busy stage. For each trial subtract the largest remaining stage
-CPU from the original largest stage CPU, then take medians. This is an
-optimistic service-time estimate. Wall seconds on the loaded host include
-descheduling, pipe waits and overlapping stages, so adding CPU samples
-or multiplying them by elapsed time would misattribute that cost. Measured
-instrumented elapsed medians were 25.059 and 12.043 s. The ceilings are
-large enough to continue, but a serial chain may lose wall time on an
-otherwise idle multicore machine.
+These are research controls. No opt-in is enabled in a normal shell.
+`RECS_NO_HANDOFF=1` disables both pipe and chain experiments. Set
+`RECS_TRACE_HANDOFF=1` for decisions on stderr. The experimental Linux
+build adds the following modes under `RECS_PIPE_HANDOFF=1`.
 
-## Paired implementation results
+* **Socket** is the original control. The reader listens on an abstract
+  Unix socket derived from the anonymous pipe device, inode, uid and JSON
+  backend. Data or EOF on stdin wins. The writer retries once after 2 ms.
+  Peers check SO_PEERCRED, executable identity and the opposite fd and
+  direction in procfs. A version and commit exchange precede any transfer.
+  Typed frames hold up to 256 rows, target 32 KiB and cap at 64 KiB.
+  A sealed memory counter records delivery for suffix replay. The counter
+  contains no records. The revised codec uses the public decimal token to
+  preserve the current parser's lexical-number semantics.
+* **Shared ring** uses `RECS_BENCH_RING=shared` in a `handoff-bench`
+  build. Stages start with ordinary stdio. After peer discovery the source
+  passes a resize-sealed memfd and a credit pipe through SCM_RIGHTS.
+  Each peer maps that same region. Readiness travels back from the sink
+  before the source consumes input. Eight slots of 256 rows circulate.
+  The source validates canonical input once with PR 131's cache, retains
+  the original bytes and projects an integer and the offsets of the team
+  field. A transform changes a small string overlay. A filter marks a
+  dropped row. A single byte identifying a slot transfers exclusive
+  ownership. The sink splices the edit into the original bytes and returns
+  the slot. There is no record encoding or decoding between stages.
+  The launcher supplies ordinary pipes only. An earlier control inherited
+  the mapping and credit descriptors from the harness.
+* **Same loop fused** uses `RECS_BENCH_RING=fused` with an explicit
+  chain. One thread processes the same slots and edits without IPC.
+  This isolates the cost of process boundaries. The ring can finish sooner
+  through overlap even while it spends more CPU.
+* **Borrowed chain** uses `RECS_CHAIN_HANDOFF=1` with a native stream
+  chain. It calls each expression against one validated layout with a
+  single pending edit. Unsupported edits resume normal chain evaluation.
+  The ordinary parallel file reader and ordered worker pool still run.
+  This more general writer visits fields to emit canonical output. The
+  ring's specialized splice can therefore beat it in CPU time.
+* **Automatic chain** uses `RECS_BENCH_RING=auto` in the benchmark build.
+  Adjacent processes discover one another as above. The first sends its
+  regular input descriptor and a bounded list of operation IDs downstream.
+  Only four fixed benchmark operations are eligible. No arbitrary argv
+  or code is accepted. The last process prepares one borrowed chain,
+  readiness propagates upstream, then commit propagates downstream.
+  The last process reads the passed file with its own `-j` limit and
+  writes its own stdout. Other stages wait for completion on their
+  control sockets. There is no data relay. The input has to be a regular
+  file in this prototype. Failures during setup can leave the ordinary
+  byte path in use. No control bytes appear in user data.
 
-### Current codec
+Neither ring nor automatic chain is a general-purpose transport. In
+particular the ring assumes these canonical fixtures, at most 768 bytes
+per row and 32 bytes per edit. It has one lane per process and does not
+implement intra-stage `-j`. Unsupported input after commitment can fail
+and there is no safe replay of mutated batches. It must stay confined to
+the benchmark. A production design would need immutable originals, edit
+ownership, bounded replay and per-stage progress across cancellation.
 
-After the early-exit checks, the sender counts public scalar widths while
-packing the frame. Named, unquoted CSV fields use the native importer's
-existing validation and canonical column order. They go directly into
-typed string slots without building an intermediate map. An irregular
-row switches to a full shape. Quoted input can still switch to the
-stateful scanner and ordinary JSON.
+## Controlled comparisons
 
-Three alternating pairs on the same Linux host, built on dc16175b, gave
-the following medians in seconds. All 15 eligible connections negotiated,
-and the outputs matched native JSON and Perl. CSV source CPU alone was
-0.150 s with direct slots versus 0.108 s with the native JSON fast path.
-The parser and operators still allocate maps downstream. This accounts
-for part of the gap from the 45–57% ceiling.
+Daro has six physical i5-9500 cores. I checked active processes and
+services, found no recs-compare service, and sampled 93–100% idle before
+the tests. Benchmarks ran sequentially, with other normal system services
+still present. No Oracle instance was started and extra cloud spend was
+$0. Input and output files were in tmpfs. The first executable was the
+checksum-verified release. Local builds used locked release dependencies.
+The older cached PR executable matched the previous release build in the
+worktree, SHA-256 `0fc89762a4cb6f83cf3e27c036da6ad76fadc4ee16f0c87473c1c1b300b10b1f`.
 
-| Pipeline | JSON CPU | Socket CPU | CPU saved | JSON wall | Socket wall |
-|---|---:|---:|---:|---:|---:|
-| Mixed | 4.104 | 3.713 | 9.5% | 4.208 | 3.321 |
-| CSV | 2.416 | 2.082 | 13.8% | 1.481 | 1.768 |
+The harness uses anonymous pipes, starts readers first, checks all exit
+codes, and records wait4 user/system seconds and voluntary/involuntary
+switches per stage. It hashes the whole output after timing. Three runs
+per cell alternate mode order. The shared and automatic tests wait for
+the expected listeners before launching each writer and include that
+startup time. Normal shell startup may miss a listener. A missed
+negotiation is a failed measurement. The early rebased control checked
+initial negotiation only. The revised harness also rejects socket replay
+traces. The synthetic rows contain no oversized values.
 
-Host load exceeded the six available cores. The elapsed results, including
-the slower CSV runs, do not establish a general speedup. See the
-[per-trial CPU, wall times and hashes](results/pipe-handoff.csv), under
-`direct-slots`. A short pipeline can also encounter different schedules
-when the final consumer exits. For example, in a 200 KB float-heavy
-filter into head, the middle stage received SIGPIPE while the source
-sometimes finished before closure. Both source statuses also occurred
-with handoff disabled. Do not depend on a particular split of buffered
-data between competing readers.
+Narrow rows have id, team and value. Wide rows add 20 string fields.
+A 4,096-row block repeats. The first stage sets team to "checked", the
+second keeps value > 0 and every remaining stage repeats the assignment.
+This stresses transport with a low-cost operator and stable projected
+fields. It does not demonstrate a gain for arbitrary schemas, multiple
+edits, aggregation, external programs or live streams.
 
-### Repeat after bounding flushes by pipe capacity
+For JSON and socket in the following table, and for both single-thread
+controls, the executable is the rebased experiment at `bcb96b2f` or its
+equivalent slot loop. Each shell process gets its own physical CPU.
+The borrowed chain and fused loop each get one CPU. Shared ring timings
+use the later shell-negotiated mapping. The automatic chain gets all
+six cores and `-j 6` to measure its intended deployment. The table that
+follows compares equal six-core budgets.
 
-I ran five alternating pairs per pipeline on each of two subsequent
-PR 111 bases. Each set matched the original hashes on all 20 runs.
-The CPU savings varied with the base and scheduling. At a load of 9–14
-on six cores, 22 of 25 eligible connections negotiated. The next set
-had 24 of 25 at a load of 7.4. The other connections stayed on JSON.
-See the `pipe-cap-` rows in the results file. In particular, both
-pipelines took longer by elapsed time in the second set. Keep this
-experiment off by default.
+| Rows | Fields | Stages | Mode | Wall s | CPU s |
+|---:|---:|---:|---|---:|---:|
+| 500,000 | 3 | 3 | JSON | 0.135 (0.135–0.141) | 0.262 (0.260–0.272) |
+| 500,000 | 3 | 3 | Socket | 0.285 (0.285–0.286) | 0.640 (0.638–0.640) |
+| 500,000 | 3 | 3 | Borrowed chain | 0.192 (0.183–0.213) | 0.191 (0.183–0.213) |
+| 500,000 | 3 | 3 | Shared ring | 0.083 (0.083–0.083) | 0.171 (0.171–0.172) |
+| 500,000 | 3 | 3 | Same loop fused | 0.138 (0.138–0.141) | 0.138 (0.138–0.141) |
+| 500,000 | 3 | 3 | Automatic chain | 0.056 (0.056–0.057) | 0.208 (0.207–0.210) |
+| 500,000 | 3 | 6 | JSON | 0.146 (0.143–0.157) | 0.572 (0.561–0.609) |
+| 500,000 | 3 | 6 | Socket | 0.309 (0.302–0.310) | 1.300 (1.287–1.304) |
+| 500,000 | 3 | 6 | Borrowed chain | 0.275 (0.275–0.277) | 0.275 (0.275–0.276) |
+| 500,000 | 3 | 6 | Shared ring | 0.097 (0.096–0.171) | 0.298 (0.297–0.309) |
+| 500,000 | 3 | 6 | Same loop fused | 0.216 (0.210–0.219) | 0.215 (0.210–0.219) |
+| 500,000 | 3 | 6 | Automatic chain | 0.088 (0.087–0.088) | 0.320 (0.318–0.321) |
+| 500,000 | 23 | 3 | JSON | 0.526 (0.522–0.527) | 1.300 (1.296–1.303) |
+| 500,000 | 23 | 3 | Socket | 4.249 (4.209–4.293) | 6.640 (6.607–6.674) |
+| 500,000 | 23 | 3 | Borrowed chain | 0.576 (0.573–0.652) | 0.576 (0.572–0.580) |
+| 500,000 | 23 | 3 | Shared ring | 0.298 (0.293–0.306) | 0.451 (0.443–0.453) |
+| 500,000 | 23 | 3 | Same loop fused | 0.401 (0.400–0.402) | 0.401 (0.400–0.401) |
+| 500,000 | 23 | 3 | Automatic chain | 0.124 (0.123–0.145) | 0.659 (0.656–0.666) |
+| 500,000 | 23 | 6 | JSON | 0.571 (0.565–0.594) | 2.888 (2.859–2.900) |
+| 500,000 | 23 | 6 | Socket | 4.831 (4.495–4.837) | 13.384 (13.358–13.432) |
+| 500,000 | 23 | 6 | Borrowed chain | 0.685 (0.684–0.690) | 0.684 (0.683–0.690) |
+| 500,000 | 23 | 6 | Shared ring | 0.328 (0.325–0.345) | 0.605 (0.604–0.610) |
+| 500,000 | 23 | 6 | Same loop fused | 0.471 (0.470–0.472) | 0.471 (0.470–0.471) |
+| 500,000 | 23 | 6 | Automatic chain | 0.150 (0.149–0.152) | 0.762 (0.760–0.762) |
+| 5,000,000 | 3 | 3 | JSON | 1.317 (1.310–1.322) | 2.549 (2.536–2.553) |
+| 5,000,000 | 3 | 3 | Socket | 2.826 (2.814–2.850) | 6.339 (6.301–6.405) |
+| 5,000,000 | 3 | 3 | Borrowed chain | 1.735 (1.732–1.823) | 1.735 (1.732–1.745) |
+| 5,000,000 | 3 | 3 | Shared ring | 0.730 (0.730–0.730) | 1.628 (1.623–1.637) |
+| 5,000,000 | 3 | 3 | Same loop fused | 1.346 (1.346–1.382) | 1.346 (1.346–1.381) |
+| 5,000,000 | 3 | 3 | Automatic chain | 0.333 (0.333–0.334) | 1.868 (1.854–1.871) |
+| 5,000,000 | 3 | 6 | JSON | 1.385 (1.383–1.447) | 5.498 (5.498–5.504) |
+| 5,000,000 | 3 | 6 | Socket | 3.072 (3.012–3.075) | 12.961 (12.855–13.045) |
+| 5,000,000 | 3 | 6 | Borrowed chain | 2.766 (2.738–2.819) | 2.748 (2.737–2.765) |
+| 5,000,000 | 3 | 6 | Shared ring | 0.777 (0.775–0.799) | 2.787 (2.784–2.796) |
+| 5,000,000 | 3 | 6 | Same loop fused | 2.064 (2.060–2.090) | 2.063 (2.060–2.089) |
+| 5,000,000 | 3 | 6 | Automatic chain | 0.519 (0.517–0.546) | 2.883 (2.879–2.911) |
+| 5,000,000 | 23 | 3 | JSON | 5.198 (5.155–5.248) | 12.886 (12.832–12.909) |
+| 5,000,000 | 23 | 3 | Socket | 42.296 (41.724–42.481) | 66.110 (65.505–66.399) |
+| 5,000,000 | 23 | 3 | Borrowed chain | 5.800 (5.703–5.861) | 5.728 (5.702–5.860) |
+| 5,000,000 | 23 | 3 | Shared ring | 2.826 (2.819–2.893) | 4.315 (4.308–4.432) |
+| 5,000,000 | 23 | 3 | Same loop fused | 3.950 (3.940–3.969) | 3.950 (3.939–3.969) |
+| 5,000,000 | 23 | 3 | Automatic chain | 1.049 (1.043–1.059) | 6.188 (6.169–6.248) |
+| 5,000,000 | 23 | 6 | JSON | 5.607 (5.554–6.087) | 28.761 (28.338–28.822) |
+| 5,000,000 | 23 | 6 | Socket | 46.860 (46.501–47.268) | 134.446 (134.392–134.616) |
+| 5,000,000 | 23 | 6 | Borrowed chain | 6.840 (6.827–6.899) | 6.826 (6.826–6.839) |
+| 5,000,000 | 23 | 6 | Shared ring | 2.970 (2.963–3.046) | 5.654 (5.650–5.729) |
+| 5,000,000 | 23 | 6 | Same loop fused | 4.688 (4.657–4.727) | 4.687 (4.656–4.725) |
+| 5,000,000 | 23 | 6 | Automatic chain | 1.247 (1.222–1.281) | 7.210 (7.180–7.299) |
 
-| Base | Pipeline | JSON CPU | Socket CPU | CPU saved | JSON wall | Socket wall |
-|---|---|---:|---:|---:|---:|---:|
-| d35bd7a4 | Mixed | 4.018 | 3.764 | 6.3% | 3.956 | 3.615 |
-| d35bd7a4 | CSV | 2.475 | 2.223 | 10.2% | 1.705 | 2.312 |
-| 67348023 | Mixed | 3.875 | 3.728 | 3.8% | 3.224 | 3.380 |
-| 67348023 | CSV | 2.332 | 2.095 | 10.2% | 1.152 | 1.509 |
+### Multicore comparison
 
-### Earlier implementation and quieter repeat
+At `-j 2` with a disjoint pair of cores for each stage, 500,000 wide
+rows through three stages took 0.461 (0.452–0.462) wall and 1.474
+(1.449–1.483) CPU on JSON. Socket took 4.117 (4.091–4.304) and 6.455
+(6.424–6.762). Its negotiated loop bypassed the pool. A two-core
+borrowed chain took 0.300 (0.300–0.309) and 0.594 (0.593–0.609).
+Increasing parallelism helps when the execution path can use it.
 
-On the same six-core Linux host, the earlier release binary built on 4ffe62b8
-ran the two shell cases with the feature off and on in alternating order.
-The table reports medians of three runs, in seconds. The shell matched
-both PR 111 and Perl byte for byte. The trace confirmed all 15 eligible
-edges across the six enabled runs. The remaining edges carry JSON or
-table output. See the [individual runs and hashes](results/pipe-handoff.csv).
+Here every command can use CPUs 0–5 and requests six jobs. A shell
+pipeline can create several pools competing on those same cores.
+In the automatic plan the first five processes used around 3 ms each
+in the wide six-stage case. The sink used 0.746 CPU seconds in about
+0.150 elapsed. A single pool does useful parallel work. The explicit
+chain avoids the control sockets and waiting processes altogether.
 
-| Pipeline | JSON CPU | Socket CPU | CPU saved | JSON wall | Socket wall |
-|---|---:|---:|---:|---:|---:|
-| Mixed | 4.291 | 3.672 | 14.4% | 6.327 | 4.792 |
-| CSV | 2.394 | 2.211 | 7.7% | 1.592 | 2.093 |
+| Fields | Stages | 500,000 rows, six cores | Wall s | CPU s |
+|---:|---:|---|---:|---:|
+| 3 | 3 | JSON | 0.117 (0.113–0.119) | 0.304 (0.300–0.308) |
+| 3 | 3 | Stock chain | 0.088 (0.088–0.089) | 0.401 (0.399–0.404) |
+| 3 | 3 | Borrowed chain | 0.051 (0.049–0.051) | 0.209 (0.204–0.209) |
+| 3 | 3 | Automatic chain | 0.056 (0.056–0.057) | 0.208 (0.207–0.210) |
+| 3 | 6 | JSON | 0.164 (0.163–0.170) | 0.618 (0.599–0.624) |
+| 3 | 6 | Stock chain | 0.126 (0.125–0.128) | 0.596 (0.594–0.604) |
+| 3 | 6 | Borrowed chain | 0.071 (0.070–0.071) | 0.308 (0.307–0.311) |
+| 3 | 6 | Automatic chain | 0.088 (0.087–0.088) | 0.320 (0.318–0.321) |
+| 23 | 3 | JSON | 0.432 (0.411–0.459) | 1.433 (1.420–1.461) |
+| 23 | 3 | Stock chain | 0.450 (0.448–0.454) | 2.600 (2.599–2.607) |
+| 23 | 3 | Borrowed chain | 0.117 (0.117–0.117) | 0.649 (0.646–0.651) |
+| 23 | 3 | Automatic chain | 0.124 (0.123–0.145) | 0.659 (0.656–0.666) |
+| 23 | 6 | JSON | 0.784 (0.784–0.789) | 2.989 (2.985–3.025) |
+| 23 | 6 | Stock chain | 0.506 (0.504–0.543) | 2.932 (2.927–2.937) |
+| 23 | 6 | Borrowed chain | 0.134 (0.134–0.134) | 0.753 (0.752–0.754) |
+| 23 | 6 | Automatic chain | 0.150 (0.149–0.152) | 0.762 (0.760–0.762) |
 
-These are CPU savings below the 45–57% ceiling. The codec still creates
-owned maps, copies values, rounds numbers, verifies shapes and tracks
-delivery. CSV import in particular takes about 0.32 CPU seconds with
-owned rows versus 0.10 with direct JSON generation. Host load was still
-above the core count. Wall readings are included to make the trials
-auditable and do not establish a wall-clock speedup. The earlier,
-much more heavily contended PR 111 and Perl trials are separate controls.
+## Why the faster paths remain experiments
 
-I repeated five pairs per case on the same machine after the one-minute
-load fell to 4.37. It reached 6.52 by the end on six cores. All 25
-eligible edges negotiated and hashes still matched. Median mixed elapsed
-time fell from 2.896 to 2.401 s (17.1% faster by elapsed time), while
-CSV rose from 1.135 to 1.196 s (5.4% longer). Median CPU fell from
-3.832 to 3.325 s and 2.320 to 2.045 s respectively. The CSV result is
-a reason to keep this opt-in. Even the quieter repeat was shared, so
-neither elapsed result should be treated as an isolated-machine estimate.
+I compared the public output bytes, process statuses and diagnostics
+on Linux. The [status probe](../../native/bench/handoff_status.py)
+uses a common stderr destination, converts signal deaths to shell status
+numbers and reports the rightmost nonzero status as Bash pipefail does.
+A passing fixture produced identical bytes in all three modes. Below,
+`T` stands for the team transform and `F` for the positive-value filter.
+The divide operation sets x to 1/value. Dashes mark unsupported cases.
 
-For the secondary explicit-chain experiment, enabling direct owned
-records between compatible delimited input, transforms and grouping
-reduced CPU from 3.836 to 1.369 s on mixed input and from 2.904 to
-1.365 s on CSV in three paired trials. Both matched their disabled chain
-hashes. Unstable scalar representations and unsupported stages retain the
-chain's own adapters. External programs are still byte boundaries.
+| Pipeline | JSON statuses | Automatic | Ring |
+|---|---|---|---|
+| T, F, T with matches | 0 0 0 | 0 0 0 | 0 0 0 |
+| T, F, T without matches | 0 1 0 | 0 0 0 | 0 1 0 |
+| T, divide, T with a zero | 0 255 0 | 0 0 255 | — |
+| T, divide, T with a zero then malformed input | 255 255 0 | 0 0 255 | — |
+| T, F, T, head -n 1 on one row | 0 0 0 0 | 0 0 0 0 | 0 0 0 0 |
+| Same with 500,000 rows | 141 141 141 0 | 141 141 141 0 | 141 141 141 0 |
 
-## Verification and reproduction
+Automatic conversion changed pipefail from 1 to 0 on a no-match filter.
+It attributed a middle failure to the sink. In the double-error case
+ordinary stderr contained a malformed-record diagnostic followed by a
+division error. The chain emitted only the division error. Independent
+writers can race on stderr, but omitting a diagnostic is an observable
+change in any ordering. Even a status vector would require tracking the
+rows each stage would have read after a later stage failed. A closed
+control socket also cannot identify which waiting processes should
+receive SIGPIPE. Passing these two head cases is insufficient.
 
-The Linux integration suite checks stdout and individual statuses,
-including snippet and child reads from stdin, empty output, late parse
-errors, invalid UTF-8, changing shapes,
-nested Unicode, three numeric backends, oversized rows, multiline CSV,
-live delivery before EOF, concurrent writers, short and long head
-pipelines, a failing receiver in the middle of a frame,
-SIGKILL with a later reader, a same-uid socket squatter, late exec,
-ignored stdin and early head/SIGPIPE. Local controls also included cat,
-tee, jq, Perl recs, the TS executable, a previous native build and an
-isolated SSH client/server with a forced cat command. No remote shell or
-SSH credentials are required in CI.
+A stronger test on 50,000 wide rows ran
+`T < input | (T | head -n 1 >/dev/null; wc -l)`. Three ordinary runs
+left 49,752 lines for wc with producer status 0. Three ring runs left
+zero and the producer died with SIGPIPE. The exact ordinary suffix
+depends on buffering. The ring discarded the entire unread suffix
+because the next reader inherited only the shell pipe. A committed ring
+cannot promise the requested JSON fallback on early exit. In contrast,
+pre-commit tests with cat and the older release preserved ordinary bytes.
 
-Run from the checkout root with the normal native build prerequisites,
-Python 3.12 and Perl dependencies. The `large` and ring experiments need
-permission to resize pipes and use Linux memfd/eventfd. The external
-compatibility checks accept optional `RECS_PREVIOUS`, `RECS_TEST_TS` and
-`RECS_TEST_SSH` paths. The last must be a local executable that transports
-stdin through SSH and returns stdout verbatim.
+## Can macOS and Windows discover neighbors?
+
+**Yes for the tested shells.** The experiments also transferred a shared
+slot. Neither probe enables transport in the shipping CLI.
+
+A universal in-band greeting fails before it can negotiate. A shell pipe
+is one-way. A writer cannot know whether cat, head, jq, an older recs or
+an SSH relay will consume the first bytes. Even whitespace changes the
+observable stream. A reader cannot send an acknowledgement back through
+that same pipe. Use the pipe as an identifier, keep public data clean
+and exchange control messages over a separate channel.
+
+* On an idle Apple Silicon Mac mini, `PROC_PIDFDPIPEINFO` returned
+  reciprocal handle/peerhandle pairs. The private Unix socket probe
+  checked LOCAL_PEERCRED and LOCAL_PEERPID, exchanged commit bytes and
+  passed an unlinked shared file via SCM_RIGHTS. All nine direct, exec
+  and stale-listener trials read slot 125 and exactly one ordinary
+  `{}\n` on stdin. The stale test kills the listener before commitment.
+  The same descriptor transfer could give a chain leader a file, subject
+  to verifying peer executable and fd ownership and handling reuse.
+* On the Windows runner via SSH in session zero, cmd.exe anonymous pipes
+  returned empty FileNameInfo strings. NtQueryInformationFile with
+  FileInternalInformation gave matching indices on both ends and distinct
+  indices across three runs (40565, 40569, 40576). Each pair rendezvoused
+  over a named duplex pipe, read 125 from a named memory mapping and
+  verified an ordinary line on stdin. That index is a discovery hint.
+  It does not authenticate the intended peer or establish uniqueness
+  across time. Production use would require identity and access checks,
+  bounded cancellation, safe handle duplication and more shell coverage.
+  PowerShell adapters and redirected streams were not established by
+  these cmd tests. No desktop session was used.
+
+The explicit parallel chain needs no discovery, handle transfer, helper
+processes or synthetic exit statuses on any of these platforms. The
+automatic chain still needs all of them and equivalent cancellation and
+broken-pipe semantics on every platform. I would prioritize a separate,
+reviewable explicit-chain optimization and leave shell pipelines alone.
+
+## Reproduce on Linux
+
+Use Python 3.11 or later and the native release build prerequisites.
+The opt-ins in the commands below are for controlled tests only.
+On a six-core test host run from the checkout root.
 
 ```sh
 export CARGO_BUILD_JOBS=2 RUST_TEST_THREADS=2
-cargo build --release --locked --manifest-path native/Cargo.toml
-cargo test --release --locked --manifest-path native/Cargo.toml
-python3 native/tests/handoff.py
-taskset -c 2-5 python3 native/bench/handoff.py --runs 3 \
-  --modes pipe,socket,large,chain,off,perl > runs.csv 2> trace.log
-python3 native/bench/handoff_ipc.py
-cargo run --release --locked --manifest-path native/Cargo.toml --example handoff
+cargo test --release --locked --manifest-path native/Cargo.toml --features handoff-bench
+cargo build --release --locked --manifest-path native/Cargo.toml --features handoff-bench
+bin=native/target/release/recs
+bench=native/bench/handoff_pinned.py
+RECS_TEST_RING=1 RECS_PREVIOUS=/path/to/v0.1.19/recs python3 native/tests/handoff.py
+python3 native/bench/handoff_status.py "$bin"
+python3 "$bench" "$bin" --runs 3
+for case in mixed csv; do
+  python3 "$bench" "$bin" --legacy "$case" --modes pipe,socket --rows 500000 --runs 3
+done
+python3 "$bench" "$bin" --jobs 6 --cores '0-5;0-5;0-5;0-5;0-5;0-5' \
+  --modes pipe,auto,borrowed-chain --runs 3
+python3 "$bench" "$bin" --jobs 2 --cores '0,1;2,3;4,5' --stages 3 \
+  --modes pipe,socket,borrowed-chain --rows 500000 --runs 3
 ```
 
-For the profile use a fresh disposable sibling of `native` so the relative
-include paths still resolve. The instrumenter copies the checked-out
-sources. To measure an older baseline, run the script against a checkout
-of that revision. The harness records user plus system CPU via wait4 and
-getrusage and elapsed time via perf_counter. Group stderr by pipeline and
-trial, exclude the first stage's input parsing, and sum the sampled
-parse_ns and write_ns before taking medians.
+Run the released binary with `--modes pipe` or `--modes chain`.
+Use `--jobs 0` only with the pre-multicore PR (one Rayon thread via
+environment). In the CSV files stage usage arrays contain user seconds,
+system seconds, voluntary and involuntary switches, in upstream order.
+`extra_fields=-1` denotes the original mixed or CSV fixture. The
+`rebased` build records the initial socket port and inherited mapping
+at `bcb96b2f`. The `shell` build includes the descriptor handshake
+and correctness fixes. The `parallel` build adds the automatic plan.
+All 288 timed runs have matching output SHA-256 within each fixture
+and length. Hashing alone says nothing about status or diagnostic parity.
+
+The per-process perf wrapper uses sudo for perf on a restricted host
+and drops back to the benchmark user before running the native commands.
+Repeat with `--legacy mixed` to profile the original workload without
+the shared mode. Use separate runs for counters, sampling and allocation.
 
 ```sh
+for mode in stat record; do
+  python3 "$bench" "$bin" --runs 1 --rows 500000 --widths 20 --stages 3 \
+    --modes pipe,socket,shared --profile wide --instrument "$mode"
+done
+sudo perf report --stdio --no-children -g none --sort symbol -i wide-500000-20-3.socket.1.perf
+cc -shared -fPIC -O2 native/bench/handoff_alloc.c -o alloc.so
+LD_PRELOAD="$PWD/alloc.so" python3 "$bench" "$bin" --runs 1 --rows 500000 \
+  --widths 20 --stages 3 --modes pipe,socket,shared
 python3 native/bench/handoff_profile.py native-profile
 cargo build --release --locked --manifest-path native-profile/Cargo.toml
-python3 native/bench/handoff.py --binary native-profile/target/release/recs \
-  --modes pipe --runs 3 > profile.csv 2> samples.log
+python3 "$bench" native-profile/target/release/recs --runs 3 --rows 500000 \
+  --legacy mixed --modes pipe
 ```
+
+On the Mac run `bash native/bench/handoff_macos.sh <native/bench/handoff_macos.c`.
+On Windows run `native/bench/handoff_windows.ps1` from a session-zero
+PowerShell process. Both are standalone discovery probes.

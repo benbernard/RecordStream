@@ -68,6 +68,9 @@ impl Pipe {
     fn name(&self) -> String {
         #[cfg(feature = "handoff-bench")]
         if std::env::var_os("RECS_BENCH_RING").is_some() {
+            if std::env::var("RECS_BENCH_RING").as_deref() == Ok("auto") {
+                return format!("recs-auto-{}-{}-{}", self.uid, self.dev, self.ino);
+            }
             return format!("recs-ring-{}-{}-{}", self.uid, self.dev, self.ino);
         }
         format!(

@@ -357,7 +357,7 @@ impl Bulk {
         if self.file.is_none() && self.accepts_row() && crate::handoff::enabled() {
             // A snippet could block reading stdin while its upstream waits
             // for a socket ACK. Leave every record on the pipe in this case.
-            if matches!(&self.kind, Kind::Group(a) if a.shares_stdin()) {
+            if matches!(&self.kind, Kind::Group(a) if a.shares_stdin() || _args.iter().any(|s| s.contains("<<"))) {
                 crate::handoff::trace("stdin=json reason=shared-stdin");
             } else if let Some(mut reader) = crate::handoff::Reader::open() {
                 while let Some(event) = reader.next() {

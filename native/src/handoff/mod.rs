@@ -4,10 +4,10 @@
 mod codec;
 mod peer;
 #[cfg(feature = "handoff-bench")]
-pub(crate) fn controls(first: bool, last: bool) -> Option<(Option<UnixStream>, Option<UnixStream>)> {
-    let input = if first { None } else { Some(peer::reader()?.0) };
-    let output = if last { None } else { Some(peer::writer()?.0) };
-    Some((input, output))
+pub(crate) fn controls() -> (Option<UnixStream>, Option<UnixStream>) {
+    let input = peer::reader().map(|pair| pair.0);
+    let output = peer::writer().map(|pair| pair.0);
+    (input, output)
 }
 mod progress;
 use progress::Progress;

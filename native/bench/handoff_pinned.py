@@ -1,7 +1,6 @@
-"""Measure same-core-equivalent shell stages and a one-process chain on Linux."""
+"""Measure pinned shell stages and one-process controls on Linux."""
 import argparse
 import csv
-import fcntl
 import hashlib
 import json
 import os
@@ -27,9 +26,17 @@ def fixture(path, width, count):
 def trial(binary, mode, stages, src, cores, jobs, profile, instrument, socket_edges):
     env = {k: v for k, v in os.environ.items() if not k.startswith("RECS_")}
     env.update(HARNESS_ACTIVE="1", RECS_TRACE_HANDOFF="1")
-    if mode in ("socket","shared"):
+    if not jobs:
+        env["RAYON_NUM_THREADS"] = "1"
+    ring_mode = mode in ("shared", "fused")
+    if ring_mode and any(stage not in (["xform", '{{team}} = "checked"'],
+                                       ["grep", "{{value}} > 0"]) for stage in stages):
+        raise ValueError("ring benchmark requires the generated fixture and default operations")
+    if ring_mode or mode == "auto":
+        env["RECS_BENCH_RING"] = mode
+    if mode in ("socket", "auto") or ring_mode:
         env["RECS_PIPE_HANDOFF"] = "1"
-    if mode in ("chain", "borrowed-chain"):
+    if mode in ("chain", "borrowed-chain", "fused"):
         if mode == "borrowed-chain":
             env["RECS_CHAIN_HANDOFF"] = "1"
         command = ["chain"]
@@ -40,20 +47,13 @@ def trial(binary, mode, stages, src, cores, jobs, profile, instrument, socket_ed
         stages = [command]
     with src.open("rb") as inp, tempfile.TemporaryFile() as out, tempfile.TemporaryDirectory() as tmp:
         edges = [os.pipe() for _ in stages[1:]]
-        if mode == "shared":
-            if profile or any(stage not in (["xform", '{{team}} = "checked"'], ["grep", "{{value}} > 0"]) for stage in stages):
-                raise ValueError("shared benchmark requires the generated fixture and default operations")
-            ring = os.memfd_create("recs-bench", os.MFD_ALLOW_SEALING)
-            os.ftruncate(ring, 2 << 20)
-            fcntl.fcntl(ring, fcntl.F_ADD_SEALS, fcntl.F_SEAL_GROW | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_SEAL)
-            ack = os.pipe()
         procs = [None] * len(stages)
         logs = [None] * len(stages)
         begin = time.perf_counter()
         # Give receivers a head start without stretching the protocol timeout.
         for i in reversed(range(len(stages))):
             stage = stages[i]
-            cmd = ["taskset", "-c", cores[i], str(binary), stage[0], "-j", str(jobs), *stage[1:]]
+            cmd = ["taskset", "-c", cores[i], str(binary), stage[0], *(["-j", str(jobs)] if jobs else []), *stage[1:]]
             if profile:
                 # perf needs CAP_PERFMON on hosts with perf_event_paranoid=4.
                 # Run recs with the benchmark user's original credentials.
@@ -71,27 +71,23 @@ def trial(binary, mode, stages, src, cores, jobs, profile, instrument, socket_ed
                     cmd = ["sudo", "-n", "perf", "stat", "-x,", "-e", events,
                            "-o", stem + ".stat", "--", *run]
             log = Path(tmp, str(i))
-            passed = ()
-            if mode == "shared":
-                endpoint = ack[0] if i == 0 else ack[1] if i == len(stages)-1 else 0
-                passed = (ring, endpoint) if endpoint else (ring,)
-                env["RECS_BENCH_RING"] = f"{ring},{i},{len(stages)},{endpoint}"
             with log.open("wb") as err:
                 procs[i] = subprocess.Popen(
-                    cmd, pass_fds=passed, stdin=edges[i - 1][0] if i else inp, stderr=err, env=env,
+                    cmd, stdin=edges[i - 1][0] if i else inp, stderr=err, env=env,
                     stdout=edges[i][1] if i < len(edges) else out)
             logs[i] = log
-            if profile and mode == "socket" and i <= socket_edges and i:
+            if (mode in ("shared", "auto") or (profile and mode == "socket")) and i <= socket_edges and i:
                 pipe = os.fstat(edges[i - 1][0])
                 name = f"@recs-v1-{os.getuid()}-{pipe.st_dev}-{pipe.st_ino}-0"
+                if ring_mode:
+                    name = f"@recs-ring-{os.getuid()}-{pipe.st_dev}-{pipe.st_ino}"
+                if mode == "auto":
+                    name = f"@recs-auto-{os.getuid()}-{pipe.st_dev}-{pipe.st_ino}"
                 deadline = time.monotonic() + 2
                 while name not in Path("/proc/net/unix").read_text(errors="replace"):
                     if time.monotonic() >= deadline:
                         break
                     time.sleep(0.001)
-        if mode == "shared":
-            for fd in (ring,*ack):
-                os.close(fd)
         for edge in edges:
             for fd in edge:
                 os.close(fd)
@@ -106,9 +102,15 @@ def trial(binary, mode, stages, src, cores, jobs, profile, instrument, socket_ed
             print(trace, file=os.sys.stderr)
         if any(p.returncode for p in procs):
             raise RuntimeError(trace)
+        if mode == "auto" and (trace.count("chain=waiting") != socket_edges or
+                               trace.count("chain=leader") != 1):
+            raise RuntimeError(f"partial chain: {trace}")
+        if mode == "fused" and "ring=fused" not in trace:
+            raise RuntimeError(f"missing fused control: {trace}")
         if mode == "shared" and trace.count("stdin=shared") != socket_edges:
             raise RuntimeError(f"shared fallback during negotiation: {trace}")
-        if mode == "socket" and trace.count("stdin=socket") != socket_edges:
+        if mode == "socket" and (trace.count("stdin=socket") != socket_edges or
+                                 "reason=" in trace):
             raise RuntimeError(f"socket fallback during negotiation: {trace}")
         out.seek(0)
         return wall, *(sum(u[j] for u in usages) for j in range(4)), json.dumps(usages), hashlib.file_digest(out, "sha256").hexdigest()
@@ -121,8 +123,8 @@ def main():
     parser.add_argument("--rows", default="500000,5000000")
     parser.add_argument("--widths", default="0,20")
     parser.add_argument("--stages", default="3,6")
-    parser.add_argument("--modes", default="pipe,socket,borrowed-chain,shared")
-    parser.add_argument("--jobs", type=int, default=1)
+    parser.add_argument("--modes", default="pipe,socket,borrowed-chain,shared,fused")
+    parser.add_argument("--jobs", type=int, default=1, help="0 uses RAYON_NUM_THREADS=1 on pre-j builds")
     parser.add_argument("--cores", help="One taskset CPU list per stage, separated by semicolons")
     parser.add_argument("--legacy", choices=["mixed", "csv"])
     parser.add_argument("--transform", default='{{team}} = "checked"')

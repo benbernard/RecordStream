@@ -155,7 +155,7 @@ impl Csv {
 }
 
 pub(crate) fn csv_records(args: &[String]) -> Option<Operation> {
-    operation(args, true, false)
+    input(args, true, false)
 }
 
 /// Archive CSV records must fit on one physical line.
@@ -172,15 +172,7 @@ pub(crate) fn strict_csv_line(text: &str) -> Option<Vec<String>> {
     parser.line(text, true)?
 }
 
-// A physical line may emit one record, a header, or part of a quoted field.
-pub(crate) enum Parsed {
-    Row(Row),
-    Skip,
-    Exit(i32),
-}
-pub(crate) type Input = Box<dyn FnMut(Option<&[u8]>) -> Option<Parsed>>;
-
-pub(crate) fn input(args: &[String], csv: bool, physical: bool) -> Option<Input> {
+fn input(args: &[String], csv: bool, physical: bool) -> Option<Operation> {
     let mut fields = vec![];
     let mut header = false;
     let mut delim = ",".to_string();
@@ -240,18 +232,18 @@ pub(crate) fn input(args: &[String], csv: bool, physical: bool) -> Option<Input>
             Ok(re) => Some(re),
             // Perl evaluates split only when a physical line arrives.
             Err(error) => {
-                return Some(Box::new(move |data| {
+                return Some(Box::new(move |data, _| {
                     if data.is_some() {
                         eprintln!("fromsplit: {error}");
-                        Some(Parsed::Exit(255))
+                        Some(Flow::Exit(255))
                     } else {
-                        Some(Parsed::Skip)
+                        Some(Flow::Next)
                     }
                 }))
             }
         }
     };
-    Some(Box::new(move |data| {
+    Some(Box::new(move |data, out| {
         let Some(bytes) = data else {
             if parser.state == State::Plain {
                 parser.finish_field();
@@ -265,14 +257,14 @@ pub(crate) fn input(args: &[String], csv: bool, physical: bool) -> Option<Input>
                             .unwrap_or_else(|| i.to_string());
                         if let Err(e) = crate::groups::check_index(&key, &row) {
                             eprintln!("{e}");
-                            return Some(Parsed::Exit(255));
+                            return Some(Flow::Exit(255));
                         }
                         *crate::expr::path_mut(&mut row, &key)? = v.into();
                     }
-                    return Some(Parsed::Row(row));
+                    return json(out, &row);
                 }
             }
-            return (parser.state != State::Quoted).then_some(Parsed::Skip);
+            return (parser.state != State::Quoted).then_some(Flow::Next);
         };
         let physical_eof = physical
             && !bytes.ends_with(b"\n")
@@ -315,12 +307,12 @@ pub(crate) fn input(args: &[String], csv: bool, physical: bool) -> Option<Input>
         } else if let Some(v) = parser.line(line, physical_eof)? {
             v
         } else {
-            return Some(Parsed::Skip);
+            return Some(Flow::Next);
         };
         if header {
             header = false;
             fields.extend(values);
-            return Some(Parsed::Skip);
+            return Some(Flow::Next);
         }
         let mut row = Row::new();
         for (i, v) in values.into_iter().enumerate() {
@@ -338,7 +330,7 @@ pub(crate) fn input(args: &[String], csv: bool, physical: bool) -> Option<Input>
                 .unwrap_or(name);
             if let Err(e) = crate::groups::check_index(&name, &row) {
                 eprintln!("{e}");
-                return Some(Parsed::Exit(255));
+                return Some(Flow::Exit(255));
             }
             *crate::expr::path_mut(&mut row, &name)? = if undefined.contains(&i) {
                 crate::value::Value::Null
@@ -346,7 +338,7 @@ pub(crate) fn input(args: &[String], csv: bool, physical: bool) -> Option<Input>
                 v.into()
             };
         }
-        Some(Parsed::Row(row))
+        json(out, &row)
     }))
 }
 
@@ -578,19 +570,10 @@ fn output(args: &[String]) -> Option<Operation> {
     }))
 }
 
-fn operation(args: &[String], csv: bool, physical: bool) -> Option<Operation> {
-    let mut read = input(args, csv, physical)?;
-    Some(Box::new(move |data, out| match read(data)? {
-        Parsed::Row(row) => json(out, &row),
-        Parsed::Skip => Some(Flow::Next),
-        Parsed::Exit(code) => Some(Flow::Exit(code)),
-    }))
-}
-
 pub fn parse(cmd: &str, args: &[String]) -> Option<Operation> {
     match cmd {
-        "fromcsv" => operation(args, true, true),
-        "fromsplit" => operation(args, false, false),
+        "fromcsv" => input(args, true, true),
+        "fromsplit" => input(args, false, false),
         "tocsv" => output(args),
         _ => None,
     }

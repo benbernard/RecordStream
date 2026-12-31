@@ -42,20 +42,23 @@ impl<W: Write> Output<'_, W> {
 
 impl Plan {
     pub(crate) fn pipe(&self, args: &[String], out: &mut impl Write) -> io::Result<Option<i32>> {
-        if !handoff::enabled()
-            || self.fast
-            || self.typescript
-            || !matches!(args[0].as_str(), "grep" | "xform" | "fromcsv" | "fromsplit")
-        {
+        if !handoff::enabled() || self.fast || self.typescript {
             return Ok(None);
         }
         #[cfg(feature = "handoff-bench")]
         if let Ok(config) = std::env::var("RECS_BENCH_RING") {
+            if config == "auto" {
+                return super::collapse::run(args, out);
+            }
             return self.shared_bench(&config, out);
+        }
+        if !matches!(args[0].as_str(), "grep" | "xform" | "fromcsv" | "fromsplit") {
+            return Ok(None);
         }
         let [action] = self.actions.as_slice() else {
             return Ok(None);
         };
+        let _source = json::named_input(self.file.is_some());
         let input = matches!(action, Action::Input { .. });
         let mut receiver = if !input && self.file.is_none() {
             Reader::open()
@@ -118,7 +121,7 @@ impl Plan {
         } else {
             File::from(io::stdin().as_fd().try_clone_to_owned()?)
         };
-        let regular = source.metadata()?.is_file();
+        let mut lines = 0;
         let mut reader = BufReader::with_capacity(128 * 1024, source);
         if reader.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
             reader.consume(3);
@@ -126,12 +129,13 @@ impl Plan {
         let mut line = Vec::new();
         loop {
             line.clear();
-            if !regular && !reader.buffer().contains(&b'\n') {
+            if !reader.buffer().ends_with(b"\n") && memchr::memchr(10, reader.buffer()).is_none() {
                 dest.flush()?;
             }
             if reader.read_until(10, &mut line)? == 0 {
                 break;
             }
+            lines += 1;
             let bytes = line.strip_suffix(b"\n").unwrap_or(&line);
             let mut row = if let Action::Input {
                 csv,
@@ -156,17 +160,20 @@ impl Plan {
                     let opts = &args[..args.len() - usize::from(self.file.is_some())];
                     let op = crate::ordered::parse(opts)
                         .ok_or_else(|| io::Error::other("invalid delimited input"))?;
-                    return crate::ordered::resume(
+                    return crate::ordered::resume_from(
                         op,
                         opts,
                         out,
                         io::Cursor::new(line).chain(reader),
+                        "NONE",
+                        lines - 1,
                     )
                     .map(Some);
                 };
                 row
             } else {
-                let Some(row) = json::decode(bytes.strip_suffix(b"\r").unwrap_or(bytes), false) else {
+                let Some(row) = json::decode(bytes.strip_suffix(b"\r").unwrap_or(bytes), false)
+                else {
                     dest.flush()?;
                     return Ok(Some(json::invalid(bytes, false)));
                 };

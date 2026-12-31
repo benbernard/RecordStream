@@ -30,30 +30,6 @@ fn quoted_len(s: &str) -> usize {
     bytes
 }
 
-// Match value::decimal's point placement. An original whole double
-// keeps its trailing ".0", but a fraction rounded to a whole number in
-// fixed notation becomes a bare integer. The sub-1e15 range excludes
-// wide integral literals, whose exact lexical tokens need the full parser.
-fn boundary(x: f64) -> Option<(f64, usize, bool)> {
-    let sign = usize::from(x.is_sign_negative());
-    if x.fract() == 0. {
-        return Some((x, sign + digits(x.abs() as u64) + 2, false));
-    }
-    let sci = format!("{x:.14e}");
-    let rounded = sci.parse::<f64>().ok()?;
-    let (mantissa, exponent) = sci[sign..].split_once('e')?;
-    let exp: i32 = exponent.parse().ok()?;
-    let m = mantissa.trim_end_matches('0').trim_end_matches('.');
-    let n = m.len().saturating_sub(1).max(1);
-    let width = match exp {
-        -4..=-1 => n + 1 + (-exp) as usize,
-        0..=14 if n <= exp as usize + 1 => return Some((rounded, sign + exp as usize + 1, true)),
-        0..=14 => n + 1,
-        _ => m.len() + 4 + usize::from(exp.unsigned_abs() >= 100),
-    };
-    Some((rounded, sign + width, false))
-}
-
 // Count public bytes while encoding. In particular, a one-digit integer
 // occupies one byte on stdout even though its private slot takes nine.
 fn encode(out: &mut Vec<u8>, v: &Value, depth: u8) -> Option<usize> {
@@ -82,19 +58,6 @@ fn encode(out: &mut Vec<u8>, v: &Value, depth: u8) -> Option<usize> {
             digits(n.unsigned_abs()) + usize::from(n < 0)
         }
         Value::Number(Number::Float(x)) if !x.is_finite() => return None,
-        Value::Number(Number::Float(x)) if !*crate::value::PURE && x.abs() < 1e15 => {
-            // Apply the public 15-digit rounding once. Share the resulting
-            // binary value and compute the width from the same digits.
-            let (rounded, width, integer) = boundary(*x)?;
-            if integer {
-                out.push(4);
-                out.extend((rounded as i64).to_le_bytes());
-            } else {
-                out.push(8);
-                out.extend(rounded.to_le_bytes());
-            }
-            width
-        }
         Value::Number(_) | Value::Literal(_) => {
             // Public shell boundaries round decimals and may change scalar
             // types. Use the existing public spelling even on the socket.
@@ -223,10 +186,6 @@ impl<'a> Cursor<'a> {
                     a.push(self.value::<REPLAY>(depth.checked_sub(1)?)?);
                 }
                 Value::Array(a)
-            }
-            8 => {
-                let x = f64::from_le_bytes(self.take(8)?.try_into().ok()?);
-                Value::Number(Number::Float(x))
             }
             7 => Value::Object(self.object::<REPLAY>(depth.checked_sub(1)?)?),
             _ => return None,
