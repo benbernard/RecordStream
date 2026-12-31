@@ -17,6 +17,12 @@ pub fn before_line(reader: &BufReader<impl Read>, out: &mut impl Write) -> io::R
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+mod pipe;
+#[cfg(all(target_os = "linux", feature = "handoff-bench"))]
+#[path = "../bench/shared.rs"]
+mod shared;
+
 enum Action {
     Grep(Expr, bool),
     Eval(Expr),
@@ -111,6 +117,7 @@ pub struct Plan {
     pub(crate) file: Option<String>,
     fast: bool,
     pub typescript: bool,
+    borrow_chain: bool,
 }
 
 pub fn keys(s: &str) -> Option<Vec<String>> {
@@ -244,20 +251,19 @@ fn json(out: &mut Vec<u8>, row: &Row) -> Option<()> {
 // Fast path for named, unquoted fields. Require the exact field count and
 // check all strings before writing anything. Otherwise the general importer
 // handles quoting, omitted names, whitespace, escapes and irregular rows.
-fn simple_input(
-    line: &[u8],
+fn simple_fields<'a>(
+    line: &'a [u8],
     fields: &[String],
     order: &[usize],
     sep: u8,
     csv: bool,
-    out: &mut Vec<u8>,
-) -> bool {
+) -> Option<[&'a [u8]; 32]> {
     if order.is_empty()
         || line.is_empty()
         || memchr::memchr2(b'"', b'\\', line).is_some()
         || (!line.is_ascii() && simdutf8::basic::from_utf8(line).is_err())
     {
-        return false;
+        return None;
     }
     let mut ranges = [&[][..]; 32];
     let mut start = 0;
@@ -268,15 +274,29 @@ fn simple_input(
             || v.iter().copied().min().is_some_and(|b| b < 32)
             || (csv && (v.first() == Some(&b' ') || v.last() == Some(&b' ')))
         {
-            return false;
+            return None;
         }
         ranges[n] = v;
         n += 1;
         start = end + 1;
     }
     if n != fields.len() {
-        return false;
+        return None;
     }
+    Some(ranges)
+}
+
+fn simple_input(
+    line: &[u8],
+    fields: &[String],
+    order: &[usize],
+    sep: u8,
+    csv: bool,
+    out: &mut Vec<u8>,
+) -> bool {
+    let Some(ranges) = simple_fields(line, fields, order, sep, csv) else {
+        return false;
+    };
     out.push(b'{');
     for (i, &j) in order.iter().enumerate() {
         if i != 0 {
@@ -375,11 +395,16 @@ impl Plan {
             file = Some(path.to_owned());
             vec![action(cmd, opts, fast)?]
         };
+        let borrow_chain = cmd == "chain"
+            && actions.len() > 1
+            && std::env::var("RECS_CHAIN_HANDOFF").as_deref() == Ok("1")
+            && std::env::var_os("RECS_NO_HANDOFF").is_none();
         Some(Self {
             actions,
             file,
             fast,
             typescript: false,
+            borrow_chain,
         })
     }
 
@@ -475,12 +500,59 @@ impl Plan {
             }
         }
     }
+    // Keep a validated layout over one input line. A single pending edit
+    // can shadow the original field throughout this chain. An unsupported
+    // operand, a second edited field, or a value requiring coercion falls
+    // back before any output has been committed.
+    fn borrowed_chain<S: crate::flat::layout::Slots>(
+        &self,
+        record: &crate::flat::layout::Record<'_, S>,
+        out: &mut Vec<u8>,
+    ) -> Option<()> {
+        let mut edit: Option<(&str, Value)> = None;
+        for step in &self.actions {
+            let (expr, invert) = match step {
+                Action::Grep(e, invert) => (e, Some(*invert)),
+                Action::Xform(e) => (e, None),
+                _ => return None,
+            };
+            let result = expr.evaluate(|key| match &edit {
+                Some((changed, value)) if *changed == key => Some(value.clone()),
+                _ => record.get(key),
+            })?;
+            if invert.is_some_and(|invert| truth(&result.value) == invert) {
+                return Some(());
+            }
+            if let Some((key, value)) = result.change(expr) {
+                if edit.as_ref().is_some_and(|(changed, _)| *changed != key)
+                    || !matches!(value, Value::String(_) | Value::Null | Value::Bool(_))
+                {
+                    return None;
+                }
+                edit = Some((expr.dest()?, value.clone()));
+            }
+        }
+        let start = out.len();
+        let result = record.write(out, edit.as_ref().map(|(key, value)| (*key, value)));
+        if result.is_none() {
+            out.truncate(start);
+        }
+        result
+    }
+
     fn record(&self, line: &[u8], out: &mut Vec<u8>, cache: &mut crate::flat::Cache) -> Option<()> {
         if self.typescript
             && line.iter().all(u8::is_ascii_whitespace)
             && !matches!(self.actions[0], Action::Input { .. })
         {
             return Some(());
+        }
+        if self.borrow_chain && !self.typescript {
+            if let Some(record) = cache.parse(line, self.fast) {
+                if self.borrowed_chain(&record, out).is_some() {
+                    return Some(());
+                }
+            }
         }
         if let [Action::Grep(expr, _) | Action::Eval(expr) | Action::Xform(expr)] =
             self.actions.as_slice()

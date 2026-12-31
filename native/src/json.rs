@@ -456,6 +456,19 @@ pub(crate) fn number_token(raw: &[u8], fast: bool) -> Option<Value> {
     let value = p.number()?;
     p.rest.is_empty().then_some(value)
 }
+#[cfg(target_os = "linux")]
+pub(crate) fn public_number(token: &[u8]) -> Option<Value> {
+    if token == b"null" {
+        return Some(Value::Null);
+    }
+    let mut parser = Parser {
+        rest: std::str::from_utf8(token).ok()?,
+        fast: false,
+    };
+    let value = parser.number()?;
+    parser.rest.is_empty().then_some(value)
+}
+
 pub fn decode(line: &[u8], fast: bool) -> Option<Row> {
     // Cpanel::JSON::XS accepts a BOM at the start of each independently
     // decoded record. PP and JSON::XS reject one after the first line.

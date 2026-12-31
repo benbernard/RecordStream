@@ -21,6 +21,8 @@ mod fromarchive;
 mod generate;
 mod graph;
 mod groups;
+#[cfg(target_os = "linux")]
+mod handoff;
 mod help;
 mod ipc;
 mod jobs;
@@ -53,6 +55,8 @@ use std::{
     io::{self, Write},
     path::Path,
 };
+
+const STDOUT_BUFFER: usize = 128 * 1024;
 
 fn run(mut args: Vec<String>) -> io::Result<i32> {
     let exe = args.remove(0);
@@ -262,9 +266,18 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
         command,
         "grep" | "eval" | "xform" | "annotate" | "generate" | "assert"
     );
+    if command != "chain" && env::var_os("RECS_TRACE_HANDOFF").is_some() {
+        let _ = io::stderr().write_all(
+            format!(
+                "recs-handoff pid={} command={command} default=stdio\n",
+                std::process::id()
+            )
+            .as_bytes(),
+        );
+    }
     let fast = snippets && arguments::fast_options(flags).is_some();
     {
-        let mut out = io::BufWriter::with_capacity(128 * 1024, io::stdout().lock());
+        let mut out = io::BufWriter::with_capacity(STDOUT_BUFFER, io::stdout().lock());
         if ts && command == "frommultire" {
             if let Some(op) = text::multi(flags, true) {
                 return ordered::run(op, &args, &mut out);
@@ -283,7 +296,15 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
             }
         }
         if let Some(mut plan) = stream::Plan::parse(&args, fast) {
+            if command == "chain" && env::var_os("RECS_TRACE_HANDOFF").is_some() {
+                eprintln!("recs-handoff=stream-plan");
+            }
             plan.typescript = ts;
+            #[cfg(target_os = "linux")]
+            if let Some(code) = plan.pipe(&args, &mut out)? {
+                out.flush()?;
+                return Ok(code);
+            }
             let code = plan.run(&args, &mut out)?;
             out.flush()?;
             return Ok(code);

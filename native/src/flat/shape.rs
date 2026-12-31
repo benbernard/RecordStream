@@ -515,3 +515,15 @@ impl Cache {
         })
     }
 }
+
+#[cfg(all(target_os = "linux", feature = "handoff-bench"))]
+impl Record<'_, Json<'_>> {
+    pub fn canonical_span(&self, key: &str) -> Option<(u32, u32)> {
+        self.slots.canonical()?;
+        let Node::Scalar(i) = self.slots.shape.fields[self.layout.index(key)?] else {
+            return None;
+        };
+        let span = self.slots.spans[i];
+        Some((span.start, span.end))
+    }
+}

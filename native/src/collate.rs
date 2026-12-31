@@ -2564,6 +2564,38 @@ impl Aggregate {
                 )
             })
     }
+    // Snippets and their children can read the same fd 0 as the aggregate.
+    // A multiplex factory can construct such a stage lazily on the first row.
+    #[cfg(target_os = "linux")]
+    pub fn shares_stdin(&self) -> bool {
+        fn scripted(f: &Function) -> bool {
+            f.script.is_some()
+                || matches!(f.x, Input::Snippet(_))
+                || matches!(f.y, Input::Snippet(_))
+                || f.inner.as_deref().is_some_and(|(wrapper, inner)| {
+                    matches!(
+                        wrapper,
+                        Composite::Subset(Input::Snippet(_))
+                            | Composite::Transform(Input::Snippet(_))
+                    ) || match inner {
+                        Child::Fixed(child) => scripted(child),
+                        Child::Factory(_) | Child::InvalidFactory(_) => true,
+                    }
+                })
+        }
+        self.plan.subcommand.is_some()
+            || self.plan.functions.iter().any(scripted)
+            || self.levels.iter().any(|level| {
+                matches!(
+                    level,
+                    Level::Key {
+                        source: Input::Snippet(_),
+                        ..
+                    }
+                )
+            })
+    }
+
     pub fn multiplex(opts: &[String]) -> Option<Self> {
         let mut i = 0;
         let mut clump = vec![];

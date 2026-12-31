@@ -353,6 +353,28 @@ impl Bulk {
     }
 
     pub fn run(mut self, _args: &[String], out: &mut impl Write) -> io::Result<i32> {
+        #[cfg(target_os = "linux")]
+        if self.file.is_none() && self.accepts_row() && crate::handoff::enabled() {
+            // A snippet could block reading stdin while its upstream waits
+            // for a socket ACK. Leave every record on the pipe in this case.
+            if matches!(&self.kind, Kind::Group(a) if a.shares_stdin()) {
+                crate::handoff::trace("stdin=json reason=shared-stdin");
+            } else if let Some(mut reader) = crate::handoff::Reader::open() {
+                while let Some(event) = reader.next() {
+                    let crate::handoff::Event::Rows(rows) = event else {
+                        out.flush()?;
+                        continue;
+                    };
+                    for row in rows {
+                        if !self.accept(row?, out)? {
+                            return Ok(crate::json::invalid(b"{}", false));
+                        }
+                    }
+                }
+                drop(reader);
+                out.flush()?;
+            }
+        }
         if let Some(path) = self.file.take() {
             return self.read_file(File::open(path)?, out);
         }
@@ -711,6 +733,10 @@ impl Bulk {
             .ok_or_else(|| crate::status_error(crate::json::invalid(line, false)))?;
         self.push_tagged(&row, crate::json::frame_id(line), out)
     }
+    pub fn accepts_row(&self) -> bool {
+        !matches!(self.kind, Kind::Sort(_))
+    }
+
     pub fn push_tagged(&mut self, row: &Row, id: Option<u64>, out: &mut Vec<u8>) -> io::Result<()> {
         if id.is_some_and(|id| id & crate::json::UNBLESSED != 0)
             && match &self.kind {

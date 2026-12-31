@@ -148,6 +148,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install --no-install-recommends -y libdbd-sqlite3-perl libdbd-pg-perl libdbd-mysql-perl libtie-ixhash-perl libxml-twig-perl liblist-moreutils-perl libwww-perl libtext-csv-xs-perl libcpanel-json-xs-perl libnet-pcap-perl libnetpacket-perl libnet-dns-perl libproc-processtable-perl libgd-graph-perl libmongodb-perl python3-mockupdb tmux
           python native/tests/toindex.py
+          RECS_TEST_TS="$PWD/bin/recs" python native/tests/handoff.py
           python native/tests/terminal.py --report terminal.json
           python native/log_drivers.py "$RUNNER_TEMP/perl"
           export PERL5LIB="$RUNNER_TEMP/perl"
