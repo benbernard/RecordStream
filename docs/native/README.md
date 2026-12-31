@@ -262,6 +262,13 @@ to user snippets as `Record.sdk`. Run only trusted snippets, generated commands 
 shell stages. Set `RECS_TRACE_BACKEND=1` to see `recs-backend=rust` plus a
 `recs-snippet` line whenever an interpreter is launched.
 
+A native `chain` of simple filters and transforms can borrow fields from
+the input line and carry one edited field across stages. For example,
+`recs chain -j 6 recs-xform '{{team}} = "checked"' '|' recs-grep '{{value}} > 0'`
+runs ordered batches in parallel. When a record needs another edited field,
+nested access or special numeric handling, the chain restarts that record
+with its ordinary evaluator before writing output.
+
 In a Perl `chain`, connected snippets share one interpreter, including
 callbacks in `collate`, `join`, `multiplex` and `substream`. Each script
 stage and multiplex group has its own package and line counter. Use a

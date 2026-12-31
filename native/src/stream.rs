@@ -475,12 +475,67 @@ impl Plan {
             }
         }
     }
+    // Keep a validated layout over one input line. A single pending edit
+    // can shadow the original field throughout this chain. An unsupported
+    // operand, a second edited field, or a value requiring coercion falls
+    // back before any output has been committed.
+    fn borrowed_chain<S: crate::flat::layout::Slots>(
+        &self,
+        record: &crate::flat::layout::Record<'_, S>,
+        out: &mut Vec<u8>,
+    ) -> Option<()> {
+        let mut edit: Option<(&str, Value)> = None;
+        for step in &self.actions {
+            let (expr, invert) = match step {
+                Action::Grep(e, invert) => (e, Some(*invert)),
+                Action::Xform(e) => (e, None),
+                _ => return None,
+            };
+            let result = expr.evaluate(|key| match &edit {
+                Some((changed, value)) if *changed == key => Some(value.clone()),
+                // Wide numbers and decimals have context-dependent numeric
+                // coercion and spelling in the owned evaluator.
+                _ => match record.get(key)? {
+                    Value::Number(Number::Int(i)) if i.unsigned_abs() < 1_000_000_000_000_000 => {
+                        Some(Value::Number(Number::Int(i)))
+                    }
+                    v @ (Value::String(_) | Value::Bool(_) | Value::Null) => Some(v),
+                    _ => None,
+                },
+            })?;
+            if invert.is_some_and(|invert| truth(&result.value) == invert) {
+                return Some(());
+            }
+            if let Some(key) = expr.dest() {
+                if edit.as_ref().is_some_and(|(changed, _)| *changed != key)
+                    || !matches!(result.value, Value::String(_) | Value::Null | Value::Bool(_))
+                {
+                    return None;
+                }
+                edit = Some((key, result.value));
+            }
+        }
+        let start = out.len();
+        let result = record.write(out, edit.as_ref().map(|(key, value)| (*key, value)));
+        if result.is_none() {
+            out.truncate(start);
+        }
+        result
+    }
+
     fn record(&self, line: &[u8], out: &mut Vec<u8>, cache: &mut crate::flat::Cache) -> Option<()> {
         if self.typescript
             && line.iter().all(u8::is_ascii_whitespace)
             && !matches!(self.actions[0], Action::Input { .. })
         {
             return Some(());
+        }
+        if self.actions.len() > 1 && self.piped() {
+            if let Some(record) = cache.parse(line, false) {
+                if self.borrowed_chain(&record, out).is_some() {
+                    return Some(());
+                }
+            }
         }
         if let [Action::Grep(expr, _) | Action::Eval(expr) | Action::Xform(expr)] =
             self.actions.as_slice()
@@ -524,6 +579,10 @@ impl Plan {
                 return Some(());
             }
         }
+        self.owned_record(line, out)
+    }
+
+    fn owned_record(&self, line: &[u8], out: &mut Vec<u8>) -> Option<()> {
         let mut row = if let Action::Input {
             csv,
             fields,
@@ -1048,4 +1107,61 @@ fn independent_chunks_keep_their_output_and_error_together() {
     assert_eq!(b.bytes, b"{\"v\":2,\"z\":4}\n{\"v\":3,\"z\":5}\n");
     assert_eq!(b.failure, Some((br#"{"z":6,"v":}"#.as_slice(), None)));
     assert!(crate::json::take_operand_error().is_none());
+}
+
+#[test]
+fn borrowed_chain_matches_owned_rows() {
+    let inputs = [
+        r#"{"v":2,"s":"first","nest":{"z":1,"a":[true,null]}}"#,
+        r#"{"v":0,"s":"escape\n","nest":{"z":1,"a":[true,null]}}"#,
+        r#"{"s":"café","v":1.50}"#,
+        r#"{"v":9007199254740993,"s":null}"#,
+        r#"{"v":true,"s":"0"}"#,
+        r#"{"v":"10","s":false}"#,
+        r#"{"v":-0,"s":"a"}"#,
+        r#"{"s":"missing"}"#,
+        r#"{"v":1,"v":2}"#,
+        r#"{"v":}"#,
+    ];
+    for command in [
+        r#"chain recs-xform {{s}}="ok" | recs-grep {{v}}>0 | recs-grep {{s}}"#,
+        r#"chain recs-xform {{s}}="0" | recs-grep -v {{s}}"#,
+        r#"chain recs-xform {{s}}="a" | recs-xform {{s}}="b""#,
+        r#"chain recs-xform {{s}}="a" | recs-xform {{t}}={{s}}"#,
+        "chain recs-xform {{x}}={{v}}/3 | recs-grep {{x}}*3==1",
+        "chain recs-grep 10/{{v}}>1 | recs-grep 1",
+        "chain recs-grep {{v}} | recs-grep {{s}}",
+    ] {
+        let args: Vec<_> = command.split_whitespace().map(String::from).collect();
+        let plan = Plan::parse(&args, false).unwrap();
+        let reference = Plan::parse(&args, false).unwrap();
+        let mut cache = crate::flat::Cache::default();
+        for input in inputs {
+            let line = input.as_bytes();
+            for _ in 0..3 {
+                let mut expected = vec![0];
+                let mut actual = vec![0];
+                let success = reference.owned_record(line, &mut expected);
+                let error = crate::json::take_operand_error();
+                assert_eq!(plan.record(line, &mut actual, &mut cache), success, "{command} {input}");
+                assert_eq!(crate::json::take_operand_error(), error, "{command} {input}");
+                assert_eq!(actual, expected, "{command} {input}");
+            }
+        }
+    }
+}
+
+#[test]
+fn repeated_chain_layout_uses_pending_edit() {
+    let args = r#"chain recs-xform {{s}}="ok" | recs-grep {{s}}"#;
+    let args: Vec<_> = args.split_whitespace().map(String::from).collect();
+    let plan = Plan::parse(&args, false).unwrap();
+    let line = br#"{"v":2,"s":"0"}"#;
+    plan.bind(line);
+    let mut cache = crate::flat::Cache::default();
+    let _ = cache.parse(line, false);
+    let record = cache.parse(line, false).unwrap();
+    let mut out = Vec::new();
+    plan.borrowed_chain(&record, &mut out).unwrap();
+    assert_eq!(out, b"{\"s\":\"ok\",\"v\":2}\n");
 }
