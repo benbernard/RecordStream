@@ -14,9 +14,8 @@ commit. No trace means the commands ran separately.
 )
 ```
 
-The first command runs the borrowed chain with its own thread budget.
-One validated record layout and a pending field edit suffice across all
-stages. The shell still owns each process. A filter returns 1 if no row
+The first command of each group runs the chain with its own thread budget.
+Simple predicates and a single pending edit share a borrowed record layout. The shell still owns each process. A filter returns 1 if no row
 passed it, even when a later transform returns 0. For these operations
 the furthest stage any row reached tells us which filters emitted a row.
 
@@ -26,31 +25,91 @@ the furthest stage any row reached tells us which filters emitted a row.
   up to 32 stages of simple scalar grep tests and literal string
   assignments. Referenced keys must exist exactly. The fast evaluator
   handles one distinct edited field per row.
-* The source needs seekable regular-file stdin. Both input and final
-  output must fit within 512 MiB each. The sink accepts an empty regular output at offset zero for which
-  space can be reserved. Unix also accepts a terminal or null device. The optimizable links must all be ordinary
-  anonymous pipes. An intermediate redirect, pipe shared with stderr,
-  tee, an old binary, another program or an unknown endpoint prevents
-  negotiation. No shell command text is executed on behalf of a peer.
-* The source reads by offset, leaving the shared cursor untouched.
-  Workers return batches in order. Only final stdout bytes are staged in
-  a sealed memory file on Linux, an unlinked file on macOS or a
-  read-only file mapping on Windows. Unix passes a descriptor and
-  Windows passes a fresh mapping name over the private channel. No intermediate record crosses a process boundary.
-  The sink reserves space before voting ready. Each ready process waits
-  for a commit or a closed channel. The source advances the cursor only
-  after all stages are ready.
-* Any unsupported expression, layout miss that cannot be learned, bad
-  record, handshake failure or resource limit detected before commit
-  leaves the ordinary processes to run. Each then writes its own output
-  and diagnostics, including multiple failures. A pipe to `head` never
-  qualifies, preserving SIGPIPE and any suffix for a later reader.
-  After commitment a broken connection is an error. Restarting could
-  duplicate visible output.
+* Linux also accepts arithmetic, multiple assignments, scalar functions
+  and inverted filters. Those groups use one owned record with the same
+  numeric rounding as a public JSON boundary. A short-circuit expression,
+  nested path or ambiguous binding can require the ordinary evaluator.
+* Other native operations keep their own process, state, diagnostics
+  and standard streams. A verified neighbour that needs JSON answers
+  with an empty plan. This ends the group immediately before it.
+  For example, `xform | grep | sort | grep | xform` can run as two
+  parallel pairs separated by a normal sort. The two links touching
+  sort carry real JSON. Each group discovers its neighbours independently.
+* On Linux the first stage reads stdin directly, including pipes and
+  files that grow while it reads. As in a normal command, EOF ends input.
+  The sink can write to a regular file, a terminal or the null device.
+  If stdout is another pipe, see the early-close behavior below.
+  The source uses a bounded window of ordered work and sends only final
+  stdout bytes over a private socket to the sink. Each complete batch is
+  flushed before waiting for more input. There is no whole-file staging,
+  seek or size limit. An individual record must fit in memory.
+* If a worker encounters an unfamiliar shape or bad input, it hands
+  the first unpublished piece and all read-ahead back to the first
+  process. Each stage resumes on its original descriptors with its
+  previous filter status and key binding. A bad line is diagnosed by
+  the stage that read it. Completed output is never replayed.
+* macOS still reads seekable stdin by offset and stages the final bytes
+  in an unlinked temporary file. Input and output are limited to 512 MiB
+  each. The sink accepts an empty regular file with reservable space, a
+  terminal or the null device. The source advances the shared offset
+  only after all stages are ready.
+* Windows also needs regular input and an empty regular output and
+  uses the same 512 MiB limits. The leader retains a read-only mapping
+  of final bytes until the sink finishes. Both Windows and macOS keep
+  ordinary streams for early consumers and stateful operations.
+* Only verified, exclusive anonymous pipes can be bypassed. A redirect,
+  shared pipe, non-native program or old binary keeps its ordinary byte
+  stream. No shell command text is executed on behalf of a peer.
 
-This trades memory and time to first output for lower total work.
-Prefer an explicit parallel `recs chain` when possible. It can stream,
-avoids the final staging copy and has the status of its last operation.
+On idle daro, five runs of six stages with 500,000 wide records at
+`-j 6` gave these medians and ranges in seconds. All output hashes matched.
+
+| Mode | Wall | CPU |
+| --- | --- | --- |
+| Ordinary JSON | 0.800 (0.798–0.817) | 3.041 (3.027–3.045) |
+| Linux streaming collapse | 0.223 (0.210–0.259) | 0.923 (0.910–0.938) |
+| Explicit chain | 0.130 (0.129–0.131) | 0.727 (0.724–0.733) |
+
+On 500,000 narrow rows, the benefit varies with the work. Five runs on
+the same machine at `-j 6` gave the following medians in seconds with
+matching hashes. The arithmetic group spends more CPU on owned values
+and public numeric conversions. Keep the switch opt-in.
+
+| Operations | Ordinary wall / CPU | Grouped wall / CPU |
+| --- | --- | --- |
+| Two pairs around sort | 0.357 / 0.691 | 0.398 / 0.653 |
+| Divide, multiply, filter | 0.217 / 0.604 | 0.226 / 1.284 |
+| Assign, filter, collate | 0.116 / 0.304 | 0.104 / 0.278 |
+
+## Early close on Linux
+
+The last command can be `head`, a child of a subshell, or a program
+that reads a prefix and closes stdout's read end. A private socket in
+place of the real pipes changed which writes fit before the close.
+With 9,000 rows one experiment changed the three producer statuses
+from 0, 141, 141 to 141, 141, 141. Even running the stock commands
+twice can yield different statuses around the last buffered write.
+
+When the downstream reader is unknown, the shell's original pipes and
+writers stay in place. The first process runs its ordinary parallel
+reader. For simple filters and repeated identical assignments it checks
+whether the remaining commands would pass a block unchanged. A length
+on the control channel lets each following process forward those bytes
+through its own stdout. The first block that would change ends this
+optimization. The ordinary readers run from that block onward. No
+control message is part of the public output. The kernel determines
+which writers receive SIGPIPE. Trace lines show `mode=pipe`.
+
+Small regular inputs below the normal two-stride parallel threshold
+(2 MiB), incompatible expressions and shared links use ordinary JSON.
+A subshell that retains the read end can therefore read the unread suffix.
+
+On idle daro, five trials each on 500,000 narrow rows with six stages
+at `-j 6` gave the same hashes and statuses in both modes. With
+`head -n1`, all six writers returned 141 and head returned 0. Median
+wall / CPU seconds were 0.037 / 0.143 on ordinary pipes and 0.096 / 0.226
+with the switch. With `cat` all returned 0, taking 0.146 / 0.499 and
+0.276 / 0.370 respectively. Keep this mode off by default.
 
 ## Can two shells have the same pipe ID?
 

@@ -20,6 +20,15 @@ pub fn before_line(reader: &BufReader<impl Read>, out: &mut impl Write) -> io::R
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod collapse;
 
+#[cfg(target_os = "linux")]
+pub(crate) fn boundary() {
+    if std::env::var("RECS_PIPE_HANDOFF").as_deref() == Ok("1")
+        && std::env::var_os("RECS_NO_HANDOFF").is_none()
+    {
+        collapse::boundary();
+    }
+}
+
 enum Action {
     Grep(Expr, bool),
     Eval(Expr),
@@ -909,17 +918,44 @@ impl Plan {
     }
 
     pub fn run(&self, args: &[String], out: &mut impl Write) -> io::Result<i32> {
+        #[cfg(target_os = "linux")]
+        let mut resume = collapse::Resume::default();
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-        if !self.fast && !self.typescript && self.file.is_none() && self.actions.len() == 1
+        if !self.fast
+            && !self.typescript
+            && self.file.is_none()
+            && self.actions.len() == 1
             && std::env::var("RECS_PIPE_HANDOFF").as_deref() == Ok("1")
             && std::env::var_os("RECS_NO_HANDOFF").is_none()
         {
-            if let Some(code) = collapse::run(args, out)? {
+            #[cfg(target_os = "linux")]
+            let result = collapse::run(self, args, out, &mut resume)?;
+            #[cfg(any(target_os = "macos", windows))]
+            let result = collapse::run(args, out)?;
+            if let Some(code) = result {
                 return Ok(code);
             }
         }
+        self.run_reader(
+            args,
+            out,
+            #[cfg(target_os = "linux")]
+            resume,
+        )
+    }
+
+    fn run_reader(
+        &self,
+        args: &[String],
+        out: &mut impl Write,
+        #[cfg(target_os = "linux")] mut resume: collapse::Resume,
+    ) -> io::Result<i32> {
         let _source = crate::json::named_input(self.file.is_some());
         let mut progress = Progress::default();
+        #[cfg(target_os = "linux")]
+        {
+            progress.emitted = resume.emitted;
+        }
         // A chain returns its final operation's status. An earlier grep
         // that drops every row leaves a final xform successful.
         let filter_status = matches!(self.actions.last(), Some(Action::Grep(..)));
@@ -931,7 +967,15 @@ impl Plan {
             } else {
                 File::from(io::stdin().as_fd().try_clone_to_owned()?)
             };
-            let (checked, status) = self.parallel_file(&mut f, out, &mut progress)?;
+            #[cfg(target_os = "linux")]
+            let resumed = resume.active.then_some(resume.started);
+            #[cfg(not(target_os = "linux"))]
+            let resumed = None;
+            let (checked, status) = if let Some(started) = resumed {
+                (started, None)
+            } else {
+                self.parallel_file(&mut f, out, &mut progress)?
+            };
             if let Some(status) = status {
                 return Ok(status);
             }
@@ -962,12 +1006,23 @@ impl Plan {
         // Small blocks keep the sequential loop in the cache. The pool
         // takes over the source itself and reads its own pieces.
         let capacity = 128 * 1024;
+        #[cfg(target_os = "linux")]
+        let (prefix, failure) = (resume.rest, resume.failure);
+        #[cfg(not(target_os = "linux"))]
+        let (prefix, failure) = (Vec::new(), None);
+        if failure.is_some() {
+            pooled = false;
+        }
+        #[cfg(target_os = "linux")]
+        if resume.relay.is_some() {
+            // The group leader already applied these operations in parallel.
+            pooled = false;
+        }
         let source = Source {
-            failure: None,
+            failure,
             inner: source,
         };
-        let mut reader =
-            BufReader::with_capacity(capacity, io::Cursor::new(Vec::new()).chain(source));
+        let mut reader = BufReader::with_capacity(capacity, io::Cursor::new(prefix).chain(source));
         let mut seen = 0_u64;
         if !checked_bom && reader.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
             reader.consume(3);
@@ -988,9 +1043,12 @@ impl Plan {
             }
             if pooled && self.bound() && (seen >= POOL_AFTER || crate::jobs::forced()) {
                 // Enough input to pay for threads. Workers take the rest.
-                let carry = reader.buffer().to_vec();
+                let mut carry = reader.buffer().to_vec();
                 reader.consume(carry.len());
-                let (_, source) = reader.get_mut().get_mut();
+                // A collapsed pipeline may have read several pieces ahead.
+                // Move the entire unconsumed cursor ahead of the live fd.
+                let (prefix, source) = reader.get_mut().get_mut();
+                prefix.read_to_end(&mut carry)?;
                 let ended =
                     self.parallel_stream(carry, &mut source.inner, &ready, out, &mut progress)?;
                 if let Some(status) = ended.status {
@@ -1030,6 +1088,17 @@ impl Plan {
                         break;
                     }
                 }
+            }
+            #[cfg(target_os = "linux")]
+            if let Some(relay) = &mut resume.relay {
+                if relay.permits(block_len)? {
+                    out.write_all(block)?;
+                    progress.emitted = true;
+                    reader.consume(consumed);
+                    continue;
+                }
+                resume.relay = None;
+                pooled = self.pooled() && ready().is_some();
             }
             // This loop is sequential. Parallel work goes through the pool.
             let chunk =

@@ -94,6 +94,12 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
         [name, flags @ ..] => (name.as_str(), flags),
         _ => ("", &[][..]),
     };
+    // An operation with state or external effects stays in this process.
+    // Its upstream neighbours may still run together up to this boundary.
+    #[cfg(target_os = "linux")]
+    if !matches!(name, "grep" | "xform") {
+        stream::boundary();
+    }
     if matches!(name, "toarrow" | "fromarrow") {
         if flags
             .iter()

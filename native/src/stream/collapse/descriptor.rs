@@ -32,7 +32,11 @@ pub(super) fn receive(prev: &UnixStream) -> Option<(File, usize)> {
         return None;
     };
     let f = File::from(fds.next()?);
-    if !super::platform::valid(&f) || f.metadata().ok()?.len() > super::MAX_BYTES {
+    if !super::platform::valid(&f) {
+        return None;
+    }
+    #[cfg(target_os = "macos")]
+    if f.metadata().ok()?.len() > super::MAX_BYTES {
         return None;
     }
     Some((f, passed[0] as usize))
