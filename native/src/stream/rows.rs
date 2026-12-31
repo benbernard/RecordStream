@@ -361,7 +361,11 @@ fn feed(
                     *seen = true;
                     crate::extensions::write(&value, out)?;
                 }
-                Some(Kind::Transform(_)) => return feed(tail, Input::Extension(value), out),
+                Some(Kind::Transform(_)) => {
+                    let mut value = value;
+                    crate::extensions::normalize(&mut value)?;
+                    return feed(tail, Input::Extension(value), out);
+                }
                 Some(_) => stage.rows.push(from_object(value, true)?),
             }
         }

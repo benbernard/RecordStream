@@ -64,6 +64,35 @@ fn index(s: &str) -> u32 {
     }
     s.parse().unwrap_or(u32::MAX)
 }
+// Match emit followed by json_value for another extension without
+// serialising the object or rounding integer identifiers.
+pub(crate) fn normalize(v: &mut Value) -> io::Result<()> {
+    match v {
+        Value::Object(m) => {
+            if !m.keys().map(|key| index(key)).is_sorted() {
+                let mut pairs: Vec<_> = std::mem::take(m).into_iter().collect();
+                pairs.sort_by_key(|(key, _)| index(key));
+                m.extend(pairs);
+            }
+            for item in m.values_mut() {
+                normalize(item)?;
+            }
+        }
+        Value::Array(a) => {
+            for item in a {
+                normalize(item)?;
+            }
+        }
+        Value::Number(n) if n.as_str().contains(['.', 'e', 'E']) => {
+            if let Some(value) = n.as_f64() {
+                *n = js(value).parse().map_err(error)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 fn emit(v: &Value, w: &mut dyn Write) -> io::Result<()> {
     match v {
         Value::Array(a) => {

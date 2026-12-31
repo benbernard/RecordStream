@@ -24,6 +24,10 @@ def cases(ref):
     yield unsorted, [["expandjson"], ["tojsonarray"]]
     yield unsorted, [["expandjson"], ["expandjson"]]
     yield unsorted, [["expandjson"], ["expandjson"], ["tojsonarray"]]
+    date = b'{"z":1,"a":9007199254740993,"d":20241231.0}\n'
+    dates = [["expandjson"], ["parsedate", "-k", "d", "-f", "%Y%m%d"]]
+    yield date, dates
+    yield date, dates + [["tojsonarray"]]
     for op in [
         "parsedate -k value --epoch",
         "expandjson -k team",
