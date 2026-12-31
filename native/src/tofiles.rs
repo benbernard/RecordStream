@@ -78,6 +78,20 @@ fn finite(value: &Value) -> bool {
 }
 
 pub fn run(args: &[String]) -> io::Result<i32> {
+    run_with(args, |emit| {
+        for line in io::stdin().lock().split(b'\n') {
+            let row = decode(&line?, true)
+                .ok_or_else(|| io::Error::other("tofiles: expected a JSON object"))?;
+            emit(row)?;
+        }
+        Ok(0)
+    })
+}
+
+pub(crate) fn run_with(
+    args: &[String],
+    produce: impl FnOnce(&mut dyn FnMut(crate::value::Row) -> io::Result<()>) -> io::Result<i32>,
+) -> io::Result<i32> {
     let usage = || {
         io::Error::other(
             "usage: recs tofiles --by KEY [--max-open N] [--replace-document] DIRECTORY",
@@ -116,9 +130,7 @@ pub fn run(args: &[String]) -> io::Result<i32> {
     let mut names = HashMap::new();
     let mut handles = LinkedHashMap::<PathBuf, File>::new();
     let mut bytes = Vec::new();
-    for line in io::stdin().lock().split(b'\n') {
-        let row = decode(&line?, true)
-            .ok_or_else(|| io::Error::other("tofiles: expected a JSON object"))?;
+    let status = produce(&mut |row| {
         if !row.values().all(finite) {
             return Err(io::Error::other("Number out of range"));
         }
@@ -161,6 +173,10 @@ pub fn run(args: &[String]) -> io::Result<i32> {
             }
             handles.get_refresh(&path).unwrap().write_all(&bytes)?;
         }
+        Ok(())
+    })?;
+    if status != 0 {
+        return Ok(status);
     }
     Ok(0)
 }

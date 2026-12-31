@@ -28,6 +28,10 @@ fn gather(names: &[String], get: impl Fn(&str) -> Option<Value>, values: &mut Ve
 }
 
 impl Projection {
+    pub(crate) fn counts_only(&self) -> bool {
+        self.arguments.iter().all(Option::is_none)
+    }
+
     pub(crate) fn append(
         &self,
         get: impl Fn(&str) -> Option<Value>,
@@ -111,6 +115,16 @@ impl Aggregate {
         projection: &Projection,
         values: &[Value],
     ) -> io::Result<()> {
+        self.push_run(projection, values, 1)
+    }
+
+    pub(crate) fn push_run(
+        &mut self,
+        projection: &Projection,
+        values: &[Value],
+        repeat: u64,
+    ) -> io::Result<()> {
+        debug_assert!(repeat == 1 || projection.counts_only());
         let mut bucket = &mut self.root;
         for (level, &i) in self.levels.iter().zip(&projection.groups) {
             let Level::Key { name, .. } = level else {
@@ -118,8 +132,8 @@ impl Aggregate {
             };
             bucket = bucket.child(&self.plan, name, &values[i], None, false);
         }
-        bucket.count += 1;
-        if bucket.count == 1 {
+        bucket.count += repeat;
+        if bucket.count == repeat {
             bucket
                 .state
                 .resize_with(self.plan.functions.len(), Cell::default);

@@ -165,7 +165,7 @@ impl Graph {
         }
         script
     }
-    fn available(&self) -> bool {
+    pub(crate) fn available(&self) -> bool {
         // The reference probes the renderer before opening input files.
         if !self.gd && !self.dump {
             match Command::new(&self.command).stdin(Stdio::null()).status() {
@@ -220,9 +220,27 @@ impl Graph {
         self.render(lines, out)
     }
     fn render(
-        mut self,
+        self,
         input: impl Iterator<Item = io::Result<Vec<u8>>>,
         out: &mut impl Write,
+    ) -> io::Result<i32> {
+        let gd = self.gd;
+        self.render_rows(out, |emit| {
+            for line in input {
+                let line = line?;
+                let Some(row) = crate::json::driver(&line) else {
+                    let code = crate::json::invalid(&line, false);
+                    return Ok(if gd || code == 2 { code } else { 25 });
+                };
+                emit(row)?;
+            }
+            Ok(0)
+        })
+    }
+    pub(crate) fn render_rows(
+        mut self,
+        out: &mut impl Write,
+        produce: impl FnOnce(&mut dyn FnMut(crate::value::Row) -> io::Result<()>) -> io::Result<i32>,
     ) -> io::Result<i32> {
         if self.gd && self.dump {
             if !self.supplied_title && (self.x.is_some() || self.y.is_some()) {
@@ -250,12 +268,7 @@ impl Graph {
             Some(NamedTempFile::new()?)
         };
         let mut first = true;
-        for line in input {
-            let line = line?;
-            let Some(row) = crate::json::driver(&line) else {
-                let code = crate::json::invalid(&line, false);
-                return Ok(if self.gd || code == 2 { code } else { 25 });
-            };
+        let result = produce(&mut |row| {
             if first && !self.fields.is_empty() {
                 self.fields = crate::groups::available(&self.fields.join(","), &row)?;
                 if !self.gd
@@ -265,7 +278,7 @@ impl Graph {
                     && self.using.is_empty()
                 {
                     eprintln!("Must specify using if more than 2 fields");
-                    return Ok(25);
+                    return Err(crate::status_error(25));
                 }
                 if self.gd {
                     let mut indices = std::collections::HashMap::new();
@@ -311,6 +324,13 @@ impl Graph {
             if let Some(f) = &mut file {
                 writeln!(f, "{}", values.join(" "))?;
             }
+            Ok(())
+        });
+        match result {
+            Err(e) if crate::exit_code(&e) == Some(25) => return Ok(25),
+            Err(e) => return Err(e),
+            Ok(0) => (),
+            Ok(code) => return Ok(code),
         }
         if self.gd {
             if series.len() == 1 {

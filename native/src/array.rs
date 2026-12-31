@@ -20,11 +20,24 @@ enum State {
 // while looking for the end of an object. Decode and validate every byte of
 // that object before making its fields available.
 fn arrays(
+    input: impl BufRead,
+    fields: &[String],
+    out: impl Write,
+    complete: &mut u64,
+) -> io::Result<bool> {
+    scan(input, fields, out, complete, None)
+}
+
+fn scan(
     mut input: impl BufRead,
     fields: &[String],
     mut out: impl Write,
     complete: &mut u64,
+    mut emit: Option<&mut dyn FnMut(Row) -> io::Result<()>>,
 ) -> io::Result<bool> {
+    // An unfinished final array is silently discarded, including any
+    // complete objects inside it. Publish only at the closing bracket.
+    let mut pending = Vec::new();
     use State::*;
     let mut state = Array;
     let mut written = 0;
@@ -55,6 +68,11 @@ fn arrays(
                         if let Some(error) = projection_error {
                             eprintln!("{error}");
                             return Err(crate::status_error(255));
+                        }
+                        if let Some(send) = &mut emit {
+                            for row in pending.drain(..) {
+                                send(row)?;
+                            }
                         }
                         Array
                     }
@@ -124,7 +142,8 @@ fn arrays(
                 continue;
             }
             encoded.clear();
-            let borrowed = fields.is_empty()
+            let borrowed = emit.is_none()
+                && fields.is_empty()
                 && Flat::parse(&raw)
                     .and_then(|flat| flat.write(&mut encoded, None))
                     .is_some();
@@ -152,8 +171,12 @@ fn arrays(
                     }
                     row = selected;
                 }
-                crate::value::write_row(&mut encoded, &row)?;
-                encoded.push(10);
+                if emit.is_some() {
+                    pending.push(row);
+                } else {
+                    crate::value::write_row(&mut encoded, &row)?;
+                    encoded.push(10);
+                }
             }
             // Wait for a complete array before reporting an invalid
             // projection. Perl ignores an unfinished final array.
@@ -180,6 +203,20 @@ pub struct Import {
     filename: Option<String>,
 }
 impl Import {
+    pub(crate) fn stdin_only(self) -> Option<Self> {
+        (self.files.is_empty() && self.filename.is_none()).then_some(self)
+    }
+    pub(crate) fn rows(self, emit: &mut dyn FnMut(Row) -> io::Result<()>) -> io::Result<()> {
+        let mut input = BufReader::with_capacity(128 * 1024, io::stdin().lock());
+        if input.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
+            input.consume(3)
+        }
+        if !scan(input, &self.fields, io::sink(), &mut 0, Some(emit))? {
+            return Err(io::Error::other("malformed JSON array input"));
+        }
+        Ok(())
+    }
+
     pub(crate) fn input_files(self) -> Vec<String> {
         self.files
     }

@@ -103,13 +103,17 @@ impl<S: Slots> Record<'_, S> {
 
     /// Edits have distinct names in ascending order. Unchanged slots
     /// still borrow the input, including their original number tokens.
-    pub fn write_edits(&self, out: &mut Vec<u8>, edits: &[(&str, Value)]) -> Option<()> {
+    pub fn write_edits<K: AsRef<str>>(
+        &self,
+        out: &mut Vec<u8>,
+        edits: &[(K, Value)],
+    ) -> Option<()> {
         if edits.len() <= 1 {
-            return self.write(out, edits.first().map(|(k, v)| (*k, v)));
+            return self.write(out, edits.first().map(|(k, v)| (k.as_ref(), v)));
         }
         out.push(b'{');
         let start = out.len();
-        let mut edits = edits.iter().peekable();
+        let mut edits = edits.iter().map(|(k, v)| (k.as_ref(), v)).peekable();
         let emit = |out: &mut Vec<u8>, name: &str| -> Option<()> {
             if out.len() != start {
                 out.push(b',');

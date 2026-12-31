@@ -16,6 +16,7 @@ base64 = "0.22"
 zip = { version = "=9.10.1", default-features = false, features = ["deflate-flate2-zlib"] }
 memchr = "2"
 itoa = "1"
+lexical-core = { version = "1", default-features = false, features = ["write-floats"] }
 num-bigint = "0.4"
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip", "raw_value", "arbitrary_precision"] }
 tempfile = "3"

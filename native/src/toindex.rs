@@ -84,6 +84,18 @@ fn identity(line: &str, spec: &str) -> io::Result<(&'static str, String)> {
 }
 
 pub fn run(args: &[String]) -> io::Result<i32> {
+    run_with(args, |emit| {
+        for line in io::stdin().lock().lines() {
+            emit(line?)?;
+        }
+        Ok(0)
+    })
+}
+
+pub(crate) fn run_with(
+    args: &[String],
+    produce: impl FnOnce(&mut dyn FnMut(String) -> io::Result<()>) -> io::Result<i32>,
+) -> io::Result<i32> {
     let usage = || invalid("expected -k KEY [--upsert] INDEX");
     let mut it = args.iter();
     let (mut spec, mut path, mut update) = (None, None, false);
@@ -181,10 +193,13 @@ pub fn run(args: &[String]) -> io::Result<i32> {
         let mut insert = tx.prepare(if update {
             "INSERT INTO records(kind,key,record) VALUES(?,?,?) ON CONFLICT(kind,key) DO UPDATE SET record=excluded.record"
         } else { "INSERT INTO records(kind,key,record) VALUES(?,?,?)" }).map_err(sql)?;
-        for line in io::stdin().lock().lines() {
-            let line = line?;
+        let status = produce(&mut |line| {
             let (kind, key) = identity(&line, spec)?;
             insert.execute(params![kind, key, line]).map_err(sql)?;
+            Ok(())
+        })?;
+        if status != 0 {
+            return Ok(status);
         }
     }
     tx.commit().map_err(sql)?;

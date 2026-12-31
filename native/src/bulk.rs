@@ -352,6 +352,10 @@ impl Bulk {
         Some(Self { kind, file })
     }
 
+    pub(crate) fn stdin_only(self) -> Option<Self> {
+        self.file.is_none().then_some(self)
+    }
+
     pub fn run(mut self, _args: &[String], out: &mut impl Write) -> io::Result<i32> {
         if let Some(path) = self.file.take() {
             return self.read_file(File::open(path)?, out);

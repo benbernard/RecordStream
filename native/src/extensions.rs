@@ -444,7 +444,7 @@ struct Options {
     epoch: bool,
     output_epoch: bool,
 }
-fn xls(o: &Options, out: &mut dyn Write) -> io::Result<()> {
+fn xls(o: &Options, mut send: impl FnMut(Value) -> io::Result<()>) -> io::Result<()> {
     if o.files.is_empty() {
         return Err(error("fromxls requires at least one file argument"));
     }
@@ -501,8 +501,7 @@ fn xls(o: &Options, out: &mut dyn Write) -> io::Result<()> {
                 if o.all {
                     row["sheet"] = json!(name);
                 }
-                emit(&row, out)?;
-                writeln!(out)?;
+                send(row)?;
             }
         }
     }
@@ -586,79 +585,115 @@ pub(crate) fn input_files(cmd: &str, flags: &[String]) -> io::Result<Vec<String>
     Ok(parse_options(cmd, flags)?.files)
 }
 
+pub(crate) fn spreadsheet(
+    flags: &[String],
+    send: impl FnMut(Value) -> io::Result<()>,
+) -> io::Result<()> {
+    xls(&parse_options("fromxls", flags)?, send)
+}
+
+pub(crate) struct Transform {
+    cmd: String,
+    options: Options,
+}
+impl Transform {
+    pub(crate) fn stdin_only(cmd: &str, flags: &[String]) -> Option<Self> {
+        let options = parse_options(cmd, flags).ok()?;
+        if !options.files.is_empty()
+            || cmd == "parsedate" && options.fields.last().is_none_or(String::is_empty)
+        {
+            return None;
+        }
+        Some(Self {
+            cmd: cmd.into(),
+            options,
+        })
+    }
+    pub(crate) fn apply(&self, row: Value) -> io::Result<Value> {
+        transform(&self.cmd, &self.options, row)
+    }
+}
+pub(crate) fn write(v: &Value, out: &mut dyn Write) -> io::Result<()> {
+    emit(v, out)?;
+    writeln!(out)
+}
+
+fn transform(cmd: &str, o: &Options, mut row: Value) -> io::Result<Value> {
+    if cmd == "expandjson" {
+        if o.fields.is_empty() {
+            for v in row
+                .as_object_mut()
+                .unwrap()
+                .values_mut()
+                .filter(|v| v.is_string())
+            {
+                expand(v, o.recursive, 0);
+            }
+        } else {
+            for key in &o.fields {
+                if let Some(mut v @ Value::String(_)) = get(&row, key).cloned() {
+                    expand(&mut v, o.recursive, 0);
+                    put(&mut row, key, v)?;
+                }
+            }
+        }
+    } else {
+        let k = o.fields.last().unwrap();
+        if let Some(v) = get(&row, k).filter(|v| !v.is_null() && v.as_str() != Some("")) {
+            let s = v
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| v.to_string());
+            // The TS CLI catches per-record errors and continues with the next record.
+            let dt = if o.epoch {
+                s.trim()
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|n| n.is_finite())
+                    .and_then(|n| DateTime::from_timestamp_millis((n * 1000.) as i64))
+            } else if let Some(f) = &o.input_format {
+                f.parse(&s)
+            } else {
+                parse_date(&s)
+            };
+            // TypeScript raises this error and its command loop then
+            // drops the record without a word. Keep the record, name
+            // the value, and report the failure in the exit status.
+            if let Some(dt) = dt {
+                let result = if o.output_epoch {
+                    json!(dt.timestamp())
+                } else if let Some(fmt) = &o.output_format {
+                    json!(format_date(dt, fmt, o.zone))
+                } else {
+                    json!(dt.to_rfc3339_opts(SecondsFormat::Millis, true))
+                };
+                put(
+                    &mut row,
+                    o.output
+                        .as_deref()
+                        .unwrap_or(&format!("parsed_{}", k.replace('/', "_"))),
+                    result,
+                )?;
+            } else {
+                eprintln!("Cannot parse date from key '{k}', value: {s}");
+                UNPARSED.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+    }
+    Ok(row)
+}
 pub fn run(cmd: &str, flags: &[String], out: &mut dyn Write) -> io::Result<i32> {
     let o = parse_options(cmd, flags)?;
     if cmd == "fromxls" {
-        xls(&o, out)?;
+        xls(&o, |row| write(&row, out))?;
         return Ok(0);
     }
     if cmd == "parsedate" && o.fields.last().is_none_or(String::is_empty) {
         return Err(error("Must specify --key"));
     }
-    records(&o.files, |mut row| {
-        if cmd == "expandjson" {
-            if o.fields.is_empty() {
-                for v in row
-                    .as_object_mut()
-                    .unwrap()
-                    .values_mut()
-                    .filter(|v| v.is_string())
-                {
-                    expand(v, o.recursive, 0);
-                }
-            } else {
-                for key in &o.fields {
-                    if let Some(mut v @ Value::String(_)) = get(&row, key).cloned() {
-                        expand(&mut v, o.recursive, 0);
-                        put(&mut row, key, v)?;
-                    }
-                }
-            }
-        } else {
-            let k = o.fields.last().unwrap();
-            if let Some(v) = get(&row, k).filter(|v| !v.is_null() && v.as_str() != Some("")) {
-                let s = v
-                    .as_str()
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| v.to_string());
-                // The TS CLI catches per-record errors and continues with the next record.
-                let dt = if o.epoch {
-                    s.trim()
-                        .parse::<f64>()
-                        .ok()
-                        .filter(|n| n.is_finite())
-                        .and_then(|n| DateTime::from_timestamp_millis((n * 1000.) as i64))
-                } else if let Some(f) = &o.input_format {
-                    f.parse(&s)
-                } else {
-                    parse_date(&s)
-                };
-                // TypeScript raises this error and its command loop then
-                // drops the record without a word. Keep the record, name
-                // the value, and report the failure in the exit status.
-                if let Some(dt) = dt {
-                    let result = if o.output_epoch {
-                        json!(dt.timestamp())
-                    } else if let Some(fmt) = &o.output_format {
-                        json!(format_date(dt, fmt, o.zone))
-                    } else {
-                        json!(dt.to_rfc3339_opts(SecondsFormat::Millis, true))
-                    };
-                    put(
-                        &mut row,
-                        o.output
-                            .as_deref()
-                            .unwrap_or(&format!("parsed_{}", k.replace('/', "_"))),
-                        result,
-                    )?;
-                } else {
-                    eprintln!("Cannot parse date from key '{k}', value: {s}");
-                    UNPARSED.store(true, std::sync::atomic::Ordering::Relaxed);
-                }
-            }
-        }
-        emit(&row, out)?;
-        writeln!(out)
-    })?;
-    Ok(i32::from(UNPARSED.load(std::sync::atomic::Ordering::Relaxed)))
+    records(&o.files, |row| write(&transform(cmd, &o, row)?, out))?;
+    Ok(exit())
+}
+pub(crate) fn exit() -> i32 {
+    i32::from(UNPARSED.load(std::sync::atomic::Ordering::Relaxed))
 }

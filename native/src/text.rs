@@ -196,7 +196,7 @@ pub fn multi(args: &[String], ts: bool) -> Option<Operation> {
         rules.push((re, fields, before, after));
     }
     let mut row = Row::new();
-    let flush = move |row: &mut Row, out: &mut Vec<u8>| {
+    let flush = move |row: &mut Row, out: &mut crate::ordered::Port| {
         json(out, row)?;
         row.retain(|k, _| keep_all || keep.contains(k));
         Some(())
@@ -408,7 +408,7 @@ fn table(args: &[String], format: TableFormat) -> Option<Operation> {
             }
             return Some(Flow::Next);
         };
-        let row = decode(data, literal)?;
+        let row = out.read_row(data, literal)?;
         if first {
             first = false;
             if !csv {
@@ -422,7 +422,9 @@ fn table(args: &[String], format: TableFormat) -> Option<Operation> {
             if fields.is_empty() {
                 fields.extend(row.keys().cloned())
             } else {
-                fields = match crate::groups::columns(&fields.join(","), || crate::groups::available(&fields.join(","), &row)) {
+                fields = match crate::groups::columns(&fields.join(","), || {
+                    crate::groups::available(&fields.join(","), &row)
+                }) {
                     Ok(fields) => fields,
                     Err(err) => {
                         eprintln!("{err}");
@@ -598,7 +600,7 @@ fn pretty(args: &[String], literal: bool) -> Option<Operation> {
             return Some(Flow::Next);
         };
         limit -= 1;
-        let mut row = decode(data, literal)?;
+        let mut row = out.read_row(data, literal)?;
 
         if crate::json::unblessed(data) && (!fields.is_empty() || !row.is_empty()) {
             if fields.is_empty() {

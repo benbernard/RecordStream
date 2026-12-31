@@ -62,6 +62,24 @@ fn read_manifest(path: &Path) -> io::Result<Value> {
 }
 
 pub fn run(args: &[String]) -> io::Result<i32> {
+    run_with(args, |emit| {
+        let mut input = io::stdin().lock();
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            if input.read_until(b'\n', &mut line)? == 0 {
+                break;
+            }
+            emit(std::mem::take(&mut line))?;
+        }
+        Ok(0)
+    })
+}
+
+pub(crate) fn run_with(
+    args: &[String],
+    produce: impl FnOnce(&mut dyn FnMut(Vec<u8>) -> io::Result<()>) -> io::Result<i32>,
+) -> io::Result<i32> {
     let usage =
         || io::Error::other("usage: recs tojsonl [--rows N] [--gzip] [--batch-id ID] DIRECTORY");
     if args.iter().any(|arg| arg.starts_with("--gzip=")) {
@@ -143,13 +161,7 @@ pub fn run(args: &[String]) -> io::Result<i32> {
     let mut hash = Sha256::new();
     let mut output: Option<Output> = None;
     let mut rows = 0u64;
-    let mut input = io::stdin().lock();
-    let mut line = Vec::new();
-    loop {
-        line.clear();
-        if input.read_until(b'\n', &mut line)? == 0 {
-            break;
-        }
+    let status = produce(&mut |mut line| {
         if line.last() == Some(&b'\n') {
             line.pop();
         }
@@ -194,6 +206,10 @@ pub fn run(args: &[String]) -> io::Result<i32> {
             shards.last_mut().unwrap()["rows"] = (rows % limit + 1).into();
         }
         rows += 1;
+        Ok(())
+    })?;
+    if status != 0 {
+        return Ok(status);
     }
     if let Some(file) = output {
         file.finish()?;

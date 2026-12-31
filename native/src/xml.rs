@@ -254,7 +254,16 @@ impl Xml {
         }
         Some(plan)
     }
-    pub fn run(mut self, _args: &[String], out: &mut impl Write) -> io::Result<i32> {
+    pub fn run(self, _args: &[String], out: &mut impl Write) -> io::Result<i32> {
+        self.records(&mut |row| {
+            serde_json::to_writer(&mut *out, &row)?;
+            out.write_all(b"\n")
+        })
+    }
+    pub(crate) fn records(
+        mut self,
+        out: &mut dyn FnMut(Value) -> io::Result<()>,
+    ) -> io::Result<i32> {
         let result = if self.sources.is_empty() && !self.atom {
             self.read(io::stdin().lock(), out).map(|_| 0)
         } else {
@@ -268,7 +277,7 @@ impl Xml {
             other => other,
         }
     }
-    fn files(&mut self, out: &mut impl Write) -> io::Result<i32> {
+    fn files(&mut self, out: &mut dyn FnMut(Value) -> io::Result<()>) -> io::Result<i32> {
         let mut status = 0;
         while self.remaining > 0 {
             let Some(path) = self.sources.pop_front() else {
@@ -311,7 +320,12 @@ impl Xml {
         }
         Ok(status)
     }
-    fn emit(&mut self, out: &mut impl Write, name: String, item: Value) -> io::Result<()> {
+    fn emit(
+        &mut self,
+        out: &mut dyn FnMut(Value) -> io::Result<()>,
+        name: String,
+        item: Value,
+    ) -> io::Result<()> {
         let mut row = match item {
             Value::Object(m) => m,
             v => Row::from_iter([("value".into(), v)]),
@@ -324,12 +338,15 @@ impl Xml {
             crate::extensions::put(&mut value, k, self.current.clone().into())?;
         }
         value.sort_all_objects();
-        serde_json::to_writer(&mut *out, &value)?;
-        out.write_all(b"\n")?;
+        out(value)?;
         self.remaining -= 1;
         Ok(())
     }
-    fn read(&mut self, source: impl BufRead, out: &mut impl Write) -> io::Result<()> {
+    fn read(
+        &mut self,
+        source: impl BufRead,
+        out: &mut dyn FnMut(Value) -> io::Result<()>,
+    ) -> io::Result<()> {
         let mut reader = Reader::from_reader(quick_xml::encoding::DecodingReader::new(source));
         let mut entities = std::collections::HashMap::<String, String>::new();
         reader.config_mut().expand_empty_elements = true;

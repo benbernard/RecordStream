@@ -2075,6 +2075,8 @@ impl Level {
 }
 #[derive(Default)]
 struct Plan {
+    // Present only when the next native stage accepts owned rows.
+    rows: Option<std::cell::RefCell<Vec<Row>>>,
     subcommand: Option<crate::pipeline::Factory>,
     functions: Vec<Function>,
     replaced: Vec<String>,
@@ -2218,6 +2220,10 @@ impl Bucket {
             // A no-bucket row is a fresh hash of the original fields
             // plus results. A previous callback may already have changed
             // its source through an aggregate such as recs.
+            if let Some(rows) = &plan.rows {
+                rows.borrow_mut().push(row);
+                return Ok(());
+            }
             crate::value::write_tagged(out, &row, source.map(|id| id | (1 << 49)))?;
             writeln!(out)
         };
@@ -2934,7 +2940,16 @@ impl Aggregate {
         };
         self.root.push(&self.plan, &self.levels, id, &record, out)
     }
+    pub(crate) fn collect_rows(&mut self) {
+        self.plan.rows = Some(Default::default());
+    }
+    pub(crate) fn take_rows(&self) -> Vec<Row> {
+        self.plan.rows.as_ref().map_or_else(Vec::new, |r| r.take())
+    }
     pub fn finish(self, out: &mut impl Write) -> io::Result<()> {
+        self.finish_rows(out).map(drop)
+    }
+    pub(crate) fn finish_rows(self, out: &mut impl Write) -> io::Result<Vec<Row>> {
         self.root.finish(
             &self.plan,
             if self.bound
@@ -2952,7 +2967,7 @@ impl Aggregate {
         if let Some(factory) = self.plan.subcommand {
             factory.flush()?;
         }
-        Ok(())
+        Ok(self.plan.rows.map_or_else(Vec::new, |r| r.into_inner()))
     }
 }
 

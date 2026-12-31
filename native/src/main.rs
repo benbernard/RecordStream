@@ -94,6 +94,15 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
         [name, flags @ ..] => (name.as_str(), flags),
         _ => ("", &[][..]),
     };
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    if !ts
+        && matches!(name, "toarrow" | "toparquet" | "fromarrow" | "fromparquet")
+        && !flags.iter().any(|s| matches!(s.as_str(), "--help" | "-h"))
+    {
+        if let Some(code) = stream::automatic(&args)? {
+            return Ok(code);
+        }
+    }
     if matches!(name, "toarrow" | "fromarrow") {
         if flags
             .iter()

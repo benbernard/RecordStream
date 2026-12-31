@@ -7,13 +7,13 @@ use crate::{
     sort::{Key, Keys, Sort},
 };
 
-struct Reduction {
+pub(super) struct Reduction {
     before: Plan,
     sorts: Vec<(Sort, Keys, Vec<Action>)>,
     group: Option<Aggregate>,
 }
 
-fn parse(args: &[String]) -> Option<Reduction> {
+pub(super) fn parse(args: &[String]) -> Option<Reduction> {
     let mut before = Vec::new();
     let mut sorts = Vec::new();
     let mut group = None;
@@ -83,7 +83,7 @@ pub(super) fn simple_group(flags: &[String]) -> bool {
 }
 
 enum Item {
-    Fields(usize),
+    Fields(usize, u64),
     Original(Key, usize, usize),
     Row(Row, usize, usize, Option<Vec<u8>>),
     Invalid(usize, usize, Option<&'static str>),
@@ -116,7 +116,7 @@ impl Plan {
                 return Some(None);
             }
             if e.dest().is_some() {
-                self.reread(&mut row, e.dest())?;
+                Self::reread(&mut row, e.dest())?;
             }
         }
         Some(Some(row))
@@ -137,14 +137,18 @@ fn invalid(line: &[u8]) -> i32 {
 }
 
 pub(crate) fn run(args: &[String], out: &mut impl Write) -> io::Result<Option<i32>> {
-    let Some(Reduction {
+    let Some(plan) = parse(args) else {
+        return Ok(None);
+    };
+    execute(plan, out)
+}
+
+pub(super) fn execute(plan: Reduction, out: &mut impl Write) -> io::Result<Option<i32>> {
+    let Reduction {
         mut before,
         sorts,
         group,
-    }) = parse(args)
-    else {
-        return Ok(None);
-    };
+    } = plan;
     let mut src =
         BufReader::with_capacity(128 * 1024, Box::new(io::stdin().lock()) as Box<dyn Read>);
     if src.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
@@ -181,7 +185,7 @@ pub(crate) fn run(args: &[String], out: &mut impl Write) -> io::Result<Option<i3
     let mut ordered = src;
     let mut line = Vec::new();
     let mut progress = Progress::default();
-    let mut cache = crate::flat::Cache::default();
+    let mut cache = Worker::default();
     while !before.bound() {
         line.clear();
         if ordered.read_until(10, &mut line)? == 0 {
@@ -284,7 +288,23 @@ fn project(
                         if !projection.as_ref()?.append(get, &mut batch.values) {
                             return None;
                         }
-                        batch.items.push(Item::Fields(mark));
+                        // Adjacent equal count keys have the same bucket.
+                        // No clumper, eviction, incremental output or
+                        // numeric accumulator is allowed in this shortcut.
+                        if projection.as_ref()?.counts_only() {
+                            if let Some(Item::Fields(prev, repeat)) = batch.items.last_mut() {
+                                let next = &batch.values[mark..];
+                                if next.iter().all(|v| {
+                                    matches!(v, Value::String(_) | Value::Number(Number::Int(_)))
+                                }) && batch.values[*prev..mark] == *next
+                                {
+                                    *repeat += 1;
+                                    batch.values.truncate(mark);
+                                    return Some(());
+                                }
+                            }
+                        }
+                        batch.items.push(Item::Fields(mark, 1));
                     }
                     Some(())
                 })
@@ -310,10 +330,11 @@ fn project(
     let sink = |batch: &mut Batch, data: &[u8]| {
         for item in batch.items.drain(..) {
             match item {
-                Item::Fields(i) => group
-                    .as_mut()
-                    .unwrap()
-                    .push_values(projection.as_ref().unwrap(), &batch.values[i..])?,
+                Item::Fields(i, repeat) => group.as_mut().unwrap().push_run(
+                    projection.as_ref().unwrap(),
+                    &batch.values[i..],
+                    repeat,
+                )?,
                 Item::Original(key, start, end) => {
                     original(store.as_deref_mut().unwrap(), key, None, &data[start..end])?
                 }

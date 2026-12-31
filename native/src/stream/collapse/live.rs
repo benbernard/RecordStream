@@ -2,6 +2,7 @@
 //! participant passes a duplicate of its *actual output* upstream. Only
 //! the leader runs the chain. Everyone else waits for its exit code.
 use super::*;
+use crate::stream::rows::{self, Execution};
 #[cfg(unix)]
 use std::os::fd::AsFd;
 #[cfg(windows)]
@@ -10,7 +11,7 @@ use std::os::windows::io::AsHandle;
 struct Group {
     prev: Option<Channel>,
     next: Option<Channel>,
-    args: Vec<String>,
+    execution: Option<Execution>,
     output: File,
 }
 
@@ -18,23 +19,22 @@ fn prepare(args: &[String]) -> Option<Group> {
     if !platform::eligible() {
         return None;
     }
-    let (mut prev, mut next) = if platform::sink()
-        || matches!(args[0].as_str(), "tocsv" | "eval") && platform::pipe_output()
-    {
-        (platform::incoming(), None)
-    } else if platform::pipe_output() {
-        // Listen and connect concurrently. A non-recs receiver only
-        // delays the last process, and never sees negotiation traffic.
-        std::thread::scope(|scope| {
-            let outgoing = std::thread::Builder::new()
-                .spawn_scoped(scope, platform::outgoing)
-                .ok()?;
-            let incoming = platform::incoming();
-            Some((incoming, outgoing.join().ok()?))
-        })?
-    } else {
-        return None;
-    };
+    let (mut prev, mut next) =
+        if platform::sink() || rows::terminal(args) && platform::pipe_output() {
+            (platform::incoming(), None)
+        } else if platform::pipe_output() {
+            // Listen and connect concurrently. A non-recs receiver only
+            // delays the last process, and never sees negotiation traffic.
+            std::thread::scope(|scope| {
+                let outgoing = std::thread::Builder::new()
+                    .spawn_scoped(scope, platform::outgoing)
+                    .ok()?;
+                let incoming = platform::incoming();
+                Some((incoming, outgoing.join().ok()?))
+            })?
+        } else {
+            return None;
+        };
     if prev.is_none() && next.is_none() {
         return None;
     }
@@ -68,14 +68,24 @@ fn prepare(args: &[String]) -> Option<Group> {
                 chain.push("|".into());
             }
             let (cmd, flags) = op.split_first()?;
-            chain.push(format!("recs-{cmd}"));
+            if cmd != "chain" {
+                chain.push(format!("recs-{cmd}"));
+            }
             chain.extend_from_slice(flags);
         }
     }
+    let execution = if prev.is_none() {
+        if chain.iter().filter(|arg| *arg == "|").count() >= MAX_STAGES {
+            return None;
+        }
+        Some(Execution::parse(chain)?)
+    } else {
+        None
+    };
     Some(Group {
         prev,
         next,
-        args: chain,
+        execution,
         output,
     })
 }
@@ -108,11 +118,7 @@ pub(in crate::stream) fn run(args: &[String]) -> io::Result<Option<i32>> {
     } else {
         let mut out = io::BufWriter::with_capacity(128 * 1024, g.output);
         (|| {
-            let code = if let Some(plan) = Plan::parse(&g.args, false) {
-                plan.run(&g.args, &mut out)?
-            } else {
-                crate::pipeline::chain(&g.args[1..], &mut out, false)?
-            };
+            let code = g.execution.unwrap().run(&mut out)?;
             out.flush()?;
             Ok(code)
         })()

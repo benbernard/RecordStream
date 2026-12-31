@@ -20,24 +20,18 @@ pub fn before_line(reader: &BufReader<impl Read>, out: &mut impl Write) -> io::R
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod collapse;
 pub(crate) mod reduce;
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+mod rows;
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub(crate) fn automatic(args: &[String]) -> io::Result<Option<i32>> {
     if std::env::var("RECS_PIPE_HANDOFF").as_deref() != Ok("1")
         || std::env::var_os("RECS_NO_HANDOFF").is_some()
-        || args.iter().any(|s| s == "|")
+        || args[0] != "chain" && args.iter().any(|s| s == "|")
     {
         return Ok(None);
     }
-    let flags = &args[1..];
-    let supported = match args[0].as_str() {
-        "grep" | "xform" | "eval" => snippet(&args[0], flags, false).is_some(),
-        "tocsv" => action("tocsv", flags, false).is_some(),
-        "sort" => crate::sort::Sort::parse(flags).is_some(),
-        "collate" => reduce::simple_group(flags),
-        _ => false,
-    };
-    if supported {
+    if rows::candidate(args) {
         collapse::run(args)
     } else {
         Ok(None)
@@ -133,6 +127,100 @@ fn lines(data: &[u8]) -> u64 {
 /// faster than starting threads. See docs/native/multicore.md.
 const POOL_AFTER: u64 = 1024 * 1024;
 
+#[derive(Default)]
+struct Worker {
+    flat: crate::flat::Cache,
+    memo: std::cell::OnceCell<Option<Projection>>,
+}
+
+/// Reuse only the edits, never an input row. A plan with a single
+/// integer dependency can repeat arithmetic on every occurrence of a
+/// category. Collisions and other scalar types use normal evaluation.
+struct Projection {
+    key: String,
+    slots: Vec<Option<(i128, Vec<(String, Value)>)>>,
+    misses: usize,
+    hits: usize,
+}
+impl Projection {
+    fn new(plan: &Plan) -> Option<Self> {
+        let mut key = None;
+        let mut written = Vec::new();
+        let mut reads = Vec::new();
+        for action in &plan.actions {
+            let (Action::Grep(e, _) | Action::Xform(e)) = action else {
+                return None;
+            };
+            e.numeric_inputs(&mut reads)?;
+            for name in reads.drain(..) {
+                if !written.contains(&name) && *key.get_or_insert(name) != name {
+                    return None;
+                }
+            }
+            if let Some(k) = e.dest() {
+                written.push(k);
+            }
+        }
+        if written.is_empty() || written.len() > 4 {
+            return None;
+        }
+        Some(Self {
+            key: key?.into(),
+            slots: (0..256).map(|_| None).collect(),
+            misses: 0,
+            hits: 0,
+        })
+    }
+    fn apply<S: crate::flat::layout::Slots>(
+        &mut self,
+        plan: &Plan,
+        record: &crate::flat::layout::Record<'_, S>,
+        out: &mut Vec<u8>,
+    ) -> Option<()> {
+        let Value::Number(Number::Int(i)) = record.get(&self.key)? else {
+            return None;
+        };
+        let slot = &mut self.slots[(i as u8) as usize];
+        if let Some((_, edits)) = slot.as_ref().filter(|(k, _)| *k == i) {
+            self.hits += 1;
+            let start = out.len();
+            if record.write_edits(out, edits).is_some() {
+                return Some(());
+            }
+            out.truncate(start);
+            return None;
+        }
+        self.misses += 1;
+        let start = out.len();
+        plan.visit(record, |edits| {
+            if record.write_edits(out, edits).is_none() {
+                out.truncate(start);
+                return None;
+            }
+            if slot.is_none() {
+                let mut saved = Vec::with_capacity(edits.len());
+                for (k, v) in edits {
+                    let mut bytes = Vec::new();
+                    if matches!(v,Value::String(s) if s.len()<=128) {
+                        saved.push((k.to_string(), v.clone()));
+                        continue;
+                    }
+                    if !matches!(v, Value::Number(_) | Value::Literal(_)) {
+                        return Some(());
+                    }
+                    v.write(&mut bytes).ok()?;
+                    saved.push((
+                        k.to_string(),
+                        Value::Literal(Box::new((v.num(), String::from_utf8(bytes).ok()?, None))),
+                    ));
+                }
+                *slot = Some((i, saved));
+            }
+            Some(())
+        })?;
+        Some(())
+    }
+}
 pub struct Plan {
     actions: Vec<Action>,
     pub(crate) file: Option<String>,
@@ -445,7 +533,7 @@ impl Plan {
     /// value is as it was read or as an earlier stage left it. Testing
     /// each of them for every record cost half as much again as the
     /// two stages themselves.
-    fn reread(&self, row: &mut Row, written: Option<&str>) -> Option<()> {
+    fn reread(row: &mut Row, written: Option<&str>) -> Option<()> {
         fn settled(value: &Value) -> bool {
             match value {
                 // Printed and read again these are what they were.
@@ -503,7 +591,9 @@ impl Plan {
             if matches!(step,Action::Grep(_,invert) if truth(&value)==*invert) {
                 return;
             }
-            if self.piped() && expr.dest().is_some() && self.reread(&mut row, expr.dest()).is_none()
+            if self.piped()
+                && expr.dest().is_some()
+                && Self::reread(&mut row, expr.dest()).is_none()
             {
                 return;
             }
@@ -571,13 +661,17 @@ impl Plan {
                         result.value
                     }
                     Value::Number(n @ Number::Float(x)) if x.is_finite() && x.abs() < 1e15 => {
-                        // Only a computed scalar needs public precision.
-                        // Keep the exact token for later output.
-                        let mut buf = [0; 64];
-                        let mut dst = &mut buf[..];
-                        n.write(&mut dst).ok()?;
-                        let n = 64 - dst.len();
-                        crate::json::number_token(&buf[..n], false)?
+                        if let Some(value) = crate::value::short::fractional(x) {
+                            Value::Number(Number::Float(value))
+                        } else {
+                            // Only a computed scalar needs public precision.
+                            // Keep the exact token for later output.
+                            let mut buf = [0; 64];
+                            let mut dst = &mut buf[..];
+                            n.write(&mut dst).ok()?;
+                            let n = 64 - dst.len();
+                            crate::json::number_token(&buf[..n], false)?
+                        }
                     }
                     _ => return None,
                 };
@@ -598,7 +692,7 @@ impl Plan {
         Some(self.actions.len())
     }
 
-    fn record(&self, line: &[u8], out: &mut Vec<u8>, cache: &mut crate::flat::Cache) -> Option<()> {
+    fn record(&self, line: &[u8], out: &mut Vec<u8>, cache: &mut Worker) -> Option<()> {
         if self.typescript
             && line.iter().all(u8::is_ascii_whitespace)
             && !matches!(self.actions[0], Action::Input { .. })
@@ -609,7 +703,17 @@ impl Plan {
             && self.piped()
             && !matches!(self.actions.last(), Some(Action::Eval(_) | Action::Csv(..)))
         {
-            if let Some(record) = cache.parse(line, false) {
+            if let Some(record) = cache.flat.parse(line, false) {
+                if cache.memo.get().is_none() && self.bound() {
+                    let _ = cache.memo.set(Projection::new(self));
+                }
+                if let Some(Some(projection)) = cache.memo.get_mut() {
+                    if (projection.misses < 1024 || projection.hits > projection.misses / 8)
+                        && projection.apply(self, &record, out).is_some()
+                    {
+                        return Some(());
+                    }
+                }
                 if self.borrowed_chain(&record, out).is_some() {
                     return Some(());
                 }
@@ -629,7 +733,7 @@ impl Plan {
                 }
                 Some(false)
             };
-            if let Some(record) = cache.parse(line, self.fast) {
+            if let Some(record) = cache.flat.parse(line, self.fast) {
                 if let Some(v) = record.eval(expr) {
                     if emit(&v.value)? {
                         record.write(out, v.change(expr))?;
@@ -637,6 +741,7 @@ impl Plan {
                     return Some(());
                 }
             } else if let Some((flat, v)) = cache
+                .flat
                 .compact(line, self.fast)
                 .and_then(|f| f.eval(expr).map(|v| (f, v)))
             {
@@ -646,10 +751,11 @@ impl Plan {
                 return Some(());
             }
         } else if let [Action::Csv(fields, sep, _)] = self.actions.as_slice() {
-            let complete = if let Some(record) = cache.parse(line, false) {
+            let complete = if let Some(record) = cache.flat.parse(line, false) {
                 borrowed_csv(out, fields, *sep, |name| record.text(name))
             } else {
                 cache
+                    .flat
                     .compact(line, false)
                     .is_some_and(|flat| borrowed_csv(out, fields, *sep, |name| flat.text(name)))
             };
@@ -683,13 +789,13 @@ impl Plan {
                         return Some(());
                     }
                     if index < last && e.dest().is_some() && self.piped() {
-                        self.reread(&mut row, e.dest())?;
+                        Self::reread(&mut row, e.dest())?;
                     }
                 }
                 Action::Xform(e) => {
                     self.run_expr(e, &mut row)?;
                     if index < last && self.piped() {
-                        self.reread(&mut row, e.dest())?;
+                        Self::reread(&mut row, e.dest())?;
                     }
                 }
                 Action::Eval(e) => {
@@ -713,7 +819,8 @@ impl Plan {
                     return Some(());
                 }
                 Action::Join(key, db) => {
-                    if let Some(matches) = db.get(&row.get(key).unwrap_or(&Value::Null).key_text()) {
+                    if let Some(matches) = db.get(&row.get(key).unwrap_or(&Value::Null).key_text())
+                    {
                         for r in matches {
                             let mut merged = row.clone();
                             merged.extend(r.clone());
@@ -734,7 +841,7 @@ impl Plan {
     fn chunk<'a>(&self, data: &'a [u8]) -> Chunk<'a> {
         self.chunk_into(
             data,
-            &mut crate::flat::Cache::default(),
+            &mut Worker::default(),
             Vec::with_capacity(data.len()),
             false,
         )
@@ -743,7 +850,7 @@ impl Plan {
     fn chunk_into<'a>(
         &self,
         data: &'a [u8],
-        cache: &mut crate::flat::Cache,
+        cache: &mut Worker,
         mut bytes: Vec<u8>,
         single: bool,
     ) -> Chunk<'a> {
@@ -807,7 +914,7 @@ impl Plan {
 
     /// A worker keeps its own predictions, never references to the
     /// previous piece. Only the coordinator may report an error.
-    fn work(&self, cache: &mut crate::flat::Cache, data: &[u8], piece: &mut Piece) {
+    fn work(&self, cache: &mut Worker, data: &[u8], piece: &mut Piece) {
         let chunk = self.chunk_into(data, cache, std::mem::take(&mut piece.bytes), false);
         piece.failure = chunk.failure.map(|(line, error)| {
             (
@@ -919,7 +1026,7 @@ impl Plan {
             // window (several MiB). A short reader may close as soon as
             // it sees the first burst, even with room in the pipe.
             let mut buf = [0; 8192];
-            let mut cache = crate::flat::Cache::default();
+            let mut cache = Worker::default();
             for _ in 0..16 {
                 let n = f.read(&mut buf)?;
                 if let Some(last) = memchr::memrchr(10, &buf[..n]) {
@@ -957,7 +1064,7 @@ impl Plan {
             crate::jobs::threads(),
             Some(file),
             stride,
-            crate::flat::Cache::default,
+            Worker::default,
             |cache, data, piece| self.work(cache, data, piece),
             |engine| {
                 let ended = engine.ranges(base, metadata.len(), sink)?;
@@ -1003,7 +1110,7 @@ impl Plan {
             crate::jobs::threads(),
             None,
             parallel::STRIDE,
-            crate::flat::Cache::default,
+            Worker::default,
             |cache, data, piece| self.work(cache, data, piece),
             |engine| {
                 engine.stream(
@@ -1087,7 +1194,7 @@ impl Plan {
         let mut extra = vec![];
         // A pipe often supplies only one line per read. Keep the layout
         // across those reads without retaining any input bytes.
-        let mut cache = crate::flat::Cache::default();
+        let mut cache = Worker::default();
         let mut spare = Vec::new();
 
         loop {
@@ -1258,7 +1365,7 @@ fn borrowed_chain_matches_owned_rows() {
         let args: Vec<_> = command.split_whitespace().map(String::from).collect();
         let plan = Plan::parse(&args, false).unwrap();
         let reference = Plan::parse(&args, false).unwrap();
-        let mut cache = crate::flat::Cache::default();
+        let mut cache = Worker::default();
         for input in inputs {
             let line = input.as_bytes();
             for _ in 0..3 {
@@ -1281,10 +1388,57 @@ fn repeated_chain_layout_uses_pending_edit() {
     let plan = Plan::parse(&args, false).unwrap();
     let line = br#"{"v":2,"s":"0"}"#;
     plan.bind(line);
-    let mut cache = crate::flat::Cache::default();
-    let _ = cache.parse(line, false);
-    let record = cache.parse(line, false).unwrap();
+    let mut cache = Worker::default();
+    let _ = cache.flat.parse(line, false);
+    let record = cache.flat.parse(line, false).unwrap();
     let mut out = Vec::new();
     plan.borrowed_chain(&record, &mut out).unwrap();
     assert_eq!(out, b"{\"s\":\"ok\",\"v\":2}\n");
+}
+
+#[test]
+fn fractional_handoff_matches_public_decode() {
+    for i in -1000..=1000 {
+        for power in -16..=16 {
+            let x = (i as f64 / 3.) * 10f64.powi(power);
+            if let Some(short) = crate::value::short::fractional(x) {
+                let mut buf = vec![];
+                Number::Float(x).write(&mut buf).unwrap();
+                assert!(
+                    matches!(crate::json::number_token(&buf, false),
+                     Some(Value::Number(Number::Float(y))) if y.to_bits()==short.to_bits()),
+                    "{x:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn cached_projection_preserves_other_fields_and_type_changes() {
+    let args: Vec<_> =
+        "chain recs-xform {{q}}={{v}}/3 | recs-xform {{r}}={{q}}*2 | recs-grep {{v}}>0"
+            .split_whitespace()
+            .map(String::from)
+            .collect();
+    let plan = Plan::parse(&args, false).unwrap();
+    let reference = Plan::parse(&args, false).unwrap();
+    let mut worker = Worker::default();
+    for v in [
+        "1", "1", "1", "257", "1", "0", "-1", "1", "\"1\"", "1.1", "1",
+    ] {
+        for s in ["x", "y"] {
+            let line = format!(r#"{{"s":"{s}","v":{v}}}"#);
+            plan.bind(line.as_bytes());
+            let mut actual = Vec::new();
+            let mut expected = Vec::new();
+            plan.record(line.as_bytes(), &mut actual, &mut worker)
+                .unwrap();
+            reference
+                .owned_record(line.as_bytes(), &mut expected)
+                .unwrap();
+            assert_eq!(actual, expected);
+        }
+    }
+    assert!(worker.memo.get().unwrap().as_ref().unwrap().hits > 0);
 }

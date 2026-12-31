@@ -13,15 +13,63 @@ pub enum Flow {
     Next,
     Exit(i32),
 }
-pub type Operation = Box<dyn FnMut(Option<&[u8]>, &mut Vec<u8>) -> Option<Flow>>;
-pub fn json(out: &mut Vec<u8>, row: &Row) -> Option<Flow> {
+pub type Operation = Box<dyn FnMut(Option<&[u8]>, &mut Port) -> Option<Flow>>;
+/// Standalone readers use bytes. Within a native group, transfer ownership
+/// through the same operation callback, without manufacturing a wire record.
+/// A byte source may emit rows and a renderer may consume rows and emit bytes.
+pub struct Port<'a> {
+    pub bytes: &'a mut Vec<u8>,
+    pub input: Option<Row>,
+    pub rows: Option<&'a mut Vec<Row>>,
+}
+
+impl<'a> Port<'a> {
+    pub fn bytes(bytes: &'a mut Vec<u8>) -> Self {
+        Self {
+            bytes,
+            input: None,
+            rows: None,
+        }
+    }
+    pub fn read_row(&mut self, line: &[u8], fast: bool) -> Option<Row> {
+        self.input.take().or_else(|| decode(line, fast))
+    }
+}
+impl std::ops::Deref for Port<'_> {
+    type Target = Vec<u8>;
+    fn deref(&self) -> &Self::Target {
+        self.bytes
+    }
+}
+impl std::ops::DerefMut for Port<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.bytes
+    }
+}
+impl Write for Port<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.bytes.write(buf)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+pub fn json(out: &mut Port, row: &Row) -> Option<Flow> {
+    if let Some(rows) = &mut out.rows {
+        rows.push(row.clone());
+        return Some(Flow::Next);
+    }
     crate::value::write_row(out, row).ok()?;
     out.push(10);
     Some(Flow::Next)
 }
 
 // Retain the record identity only on private in-process frames.
-fn forward(out: &mut Vec<u8>, row: Row, id: Option<u64>) -> Option<Flow> {
+fn forward(out: &mut Port, row: Row, id: Option<u64>) -> Option<Flow> {
+    if let Some(rows) = &mut out.rows {
+        rows.push(row);
+        return Some(Flow::Next);
+    }
     if let Some(id) = id.filter(|_| crate::value::is_intermediate()) {
         Value::Shared(id, Box::new(Value::Object(row)))
             .write_frame(out)
@@ -38,7 +86,7 @@ pub fn run(op: Operation, args: &[String], out: &mut impl Write) -> io::Result<i
 }
 
 pub fn resume(
-    op: impl FnMut(Option<&[u8]>, &mut Vec<u8>) -> Option<Flow>,
+    op: impl FnMut(Option<&[u8]>, &mut Port) -> Option<Flow>,
     args: &[String],
     out: &mut impl Write,
     source: impl Read + Send + 'static,
@@ -47,7 +95,7 @@ pub fn resume(
 }
 
 pub(crate) fn resume_named(
-    op: impl FnMut(Option<&[u8]>, &mut Vec<u8>) -> Option<Flow>,
+    op: impl FnMut(Option<&[u8]>, &mut Port) -> Option<Flow>,
     args: &[String],
     out: &mut impl Write,
     source: impl Read + Send + 'static,
@@ -59,7 +107,7 @@ pub(crate) fn resume_named(
 /// Continue an input of which `before` physical lines were consumed by
 /// another reader. Messages count lines from the start of the input.
 pub(crate) fn resume_from(
-    mut op: impl FnMut(Option<&[u8]>, &mut Vec<u8>) -> Option<Flow>,
+    mut op: impl FnMut(Option<&[u8]>, &mut Port) -> Option<Flow>,
     args: &[String],
     out: &mut impl Write,
     source: impl Read + Send + 'static,
@@ -96,7 +144,7 @@ pub(crate) fn resume_from(
                 line.strip_suffix(b"\n").unwrap_or(&line)
             }
         });
-        let Some(flow) = op(data, &mut bytes) else {
+        let Some(flow) = op(data, &mut Port::bytes(&mut bytes)) else {
             if matches!(
                 args[0].as_str(),
                 "fromcsv" | "fromsplit" | "fromre" | "frommultire" | "fromkv"
@@ -243,7 +291,7 @@ fn transform(args: &[String]) -> Option<Operation> {
         let Some(data) = line else {
             return Some(Flow::Next);
         };
-        let mut row = decode(data, false)?;
+        let mut row = out.read_row(data, false)?;
         let id = crate::json::row_id(data);
         let prior = id.map(|_| row.clone());
         // Each option owns a key group. Bind it to the first record as
@@ -323,9 +371,9 @@ fn transform(args: &[String]) -> Option<Operation> {
     }))
 }
 
-fn records(mut apply: impl FnMut(Row, &mut Vec<u8>) -> Option<Flow> + 'static) -> Operation {
+fn records(mut apply: impl FnMut(Row, &mut Port) -> Option<Flow> + 'static) -> Operation {
     Box::new(move |line, out| match line {
-        Some(data) => apply(decode(data, false)?, out),
+        Some(data) => apply(out.read_row(data, false)?, out),
         None => Some(Flow::Next),
     })
 }
@@ -353,7 +401,7 @@ fn top(args: &[String]) -> Option<Operation> {
         let Some(data) = line else {
             return Some(Flow::Next);
         };
-        let mut row = decode(data, false)?;
+        let mut row = out.read_row(data, false)?;
         if !bound {
             fields = if spec.is_empty() {
                 vec![]
@@ -426,7 +474,7 @@ fn delta(args: &[String]) -> Option<Operation> {
         let Some(data) = line else {
             return Some(Flow::Next);
         };
-        let mut row = decode(data, false)?;
+        let mut row = out.read_row(data, false)?;
         let current = crate::json::row_id(data);
         let mut repeated = false;
         if let Some((mut last, id, duplicate)) = previous.take() {
@@ -563,7 +611,7 @@ fn normalize(args: &[String]) -> Option<Operation> {
         let Some(data) = line else {
             return Some(Flow::Next);
         };
-        let mut row = decode(data, false)?;
+        let mut row = out.read_row(data, false)?;
         let id = crate::json::row_id(data);
         let name = resolve_key(&row, &k, &mut bound);
         let key = name.as_deref().unwrap_or(&k);
@@ -717,7 +765,7 @@ pub(crate) fn substream_stage(
         let id = crate::json::row_id(line);
         let mut row = match previous.take() {
             Some((tag, prior)) if id == Some(tag) => prior,
-            _ => decode(line, false)?,
+            _ => out.read_row(line, false)?,
         };
         line_no += 1;
         let tied = id.filter(|tag| Value::is_annotation(*tag));
@@ -834,7 +882,7 @@ fn annotate(args: &[String]) -> Option<Operation> {
         let Some(data) = input else {
             return Some(Flow::Next);
         };
-        let mut row = decode(data, false)?;
+        let mut row = out.read_row(data, false)?;
         let keys = groups.select(&fields, &mut row).ok()?;
         // Perl probes the literal before joining its path components.
         // A missing escaped leaf appears as null even when the regrouped
@@ -946,7 +994,7 @@ fn pivot(args: &[String]) -> Option<Operation> {
     let mut rows = vec![];
     Some(Box::new(move |line, out| {
         if let Some(data) = line {
-            let mut row = decode(data, false)?;
+            let mut row = out.read_row(data, false)?;
             let id = crate::json::row_id(data);
             // push_output can forward the same input twice. The second
             // access sees the key already removed by the first one.
@@ -1163,7 +1211,7 @@ fn decollate(args: &[String]) -> Option<Operation> {
             })
         }
     }
-    fn apply(steps: &mut [Step], row: &Row, out: &mut Vec<u8>, only: bool) -> Option<Flow> {
+    fn apply(steps: &mut [Step], row: &Row, out: &mut Port, only: bool) -> Option<Flow> {
         let Some((op, rest)) = steps.split_first_mut() else {
             return json(out, row);
         };
@@ -1423,7 +1471,7 @@ fn join(args: &[String]) -> Option<Operation> {
     let mut seen = std::collections::HashSet::new();
     Some(Box::new(move |line, out| {
         if let Some(line) = line {
-            let mut row = decode(line, false)?;
+            let mut row = out.read_row(line, false)?;
             let k = group(&mut row, &input)?;
             if let Some(matches) = lookup.get_mut(&k) {
                 if matches.len() > 1
@@ -1569,7 +1617,7 @@ fn ordered_snippet(cmd: &str, opts: &[String]) -> Option<Operation> {
             return Some(Flow::Exit(i32::from(cmd == "grep" && !seen)));
         };
         number += 1;
-        let mut row = decode(data, fast)?;
+        let mut row = out.read_row(data, fast)?;
         if crate::json::is_internal() && crate::snippets::has_revisions() {
             crate::snippets::refresh_row(&mut row, None);
         }

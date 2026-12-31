@@ -59,6 +59,36 @@ unsafe fn take(h: HANDLE) -> Option<OwnedHandle> {
 pub(super) fn eligible() -> bool {
     // STARTUPINFO can name the same handle for two streams without
     // increasing the object handle count. Do not bypass a shared pipe.
+    // cmd retains extra handles on longer pipelines. Joining the
+    // one eligible pair just shifts the bottleneck and adds startup.
+    // PowerShell's text adapters are separate readers and writers.
+    // This is a negative hint only. It never authorizes a connection.
+    let input = io::stdin().as_raw_handle();
+    let output = io::stdout().as_raw_handle();
+    let mut pid = 0;
+    // SAFETY: both standard handles stay open and pid is writable.
+    let both =
+        unsafe { GetFileType(input) == FILE_TYPE_PIPE && GetFileType(output) == FILE_TYPE_PIPE };
+    for (h, query) in [
+        (
+            input,
+            GetNamedPipeServerProcessId as unsafe extern "system" fn(HANDLE, *mut u32) -> i32,
+        ),
+        (output, GetNamedPipeClientProcessId),
+    ] {
+        // SAFETY: the system query only writes pid.
+        if unsafe { GetFileType(h) == FILE_TYPE_PIPE && query(h, &mut pid) != 0 } {
+            if let Some((_, path)) = process(pid, &mut [0; 128]) {
+                let path = String::from_utf16_lossy(&path).to_ascii_lowercase();
+                if path.ends_with(r"\powershell.exe")
+                    || path.ends_with(r"\pwsh.exe")
+                    || (both && path.ends_with(r"\cmd.exe"))
+                {
+                    return false;
+                }
+            }
+        }
+    }
     let err = io::stderr().as_raw_handle();
     err != io::stdout().as_raw_handle() && err != io::stdin().as_raw_handle()
 }
@@ -235,6 +265,15 @@ fn verify(pipe: OwnedHandle, server: bool) -> Option<Channel> {
     })
 }
 
+// Poll briefly during process startup. On Windows a millisecond
+// sleep can delay an already-ready chain by an entire timer tick.
+fn pause(start: Instant) {
+    if start.elapsed() < Duration::from_millis(2) {
+        std::thread::yield_now();
+    } else {
+        std::thread::sleep(Duration::from_micros(500));
+    }
+}
 pub(super) fn incoming() -> Option<Channel> {
     let stdin = io::stdin();
     let h = stdin.as_raw_handle();
@@ -259,7 +298,14 @@ pub(super) fn incoming() -> Option<Channel> {
     };
     attribute(h, Some(token)).ok()?;
     let start = Instant::now();
+    let ready = crate::parallel::readiness(&stdin);
     while start.elapsed() < Duration::from_millis(100) {
+        // A writer already sending JSON cannot switch. Don't hold up a
+        // normal pipeline for the remaining discovery timeout.
+        if ready()? {
+            return None;
+        }
+
         // SAFETY: the server is synchronous and in nonblocking mode.
         if unsafe {
             ConnectNamedPipe(pipe.as_raw_handle(), null_mut()) != 0
@@ -270,7 +316,7 @@ pub(super) fn incoming() -> Option<Channel> {
             }
             return verify(pipe, true);
         }
-        std::thread::sleep(Duration::from_millis(1));
+        pause(start);
     }
     None
 }
@@ -359,7 +405,7 @@ impl Read for Channel {
             if self.timeout.is_some_and(|limit| start.elapsed() > limit) {
                 return Err(io::ErrorKind::TimedOut.into());
             }
-            std::thread::sleep(Duration::from_millis(1));
+            pause(start);
         }
     }
 }

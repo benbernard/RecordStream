@@ -143,7 +143,7 @@ pub fn parse(args: &[String]) -> Option<Operation> {
         let Some(line) = data else {
             return Some(Flow::Next);
         };
-        let mut row = crate::json::decode(line, true)?;
+        let mut row = out.read_row(line, true)?;
         if !row.values().all(finite) {
             eprintln!("Number out of range");
             return Some(Flow::Exit(1));

@@ -16,7 +16,7 @@ pub(super) use live::run;
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
-use super::Plan;
+
 #[cfg(target_os = "linux")]
 use linux as platform;
 #[cfg(target_os = "macos")]
