@@ -116,8 +116,7 @@ for name, ops, data, suffix in linux_cases + [
                     "read-error", "middle", "dual", "sink", "rounding", "multiple-edits",
                     "array-warning", "inverted"):
             expected = len(ops)
-        elif name in ("stateful", "collate", "tocsv", "head", "pipe-pass",
-                      "pipe-reject", "pipe-early", "pipe-two", "pipe-long", "pipe-closed"):
+        elif name in ("stateful", "collate", "tocsv"):
             expected = len(ops) - 1
     for _ in range(4):
         result = probe(ops, data, 1, suffix, True)
