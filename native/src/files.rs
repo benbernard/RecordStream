@@ -36,8 +36,7 @@ pub fn can_read(path: &str) -> bool {
 /// probe it would take its writer's only reader away.
 #[cfg(unix)]
 fn readable(path: &str) -> bool {
-    std::ffi::CString::new(path)
-        .is_ok_and(|c| unsafe { libc::access(c.as_ptr(), libc::R_OK) } == 0)
+    std::ffi::CString::new(path).is_ok_and(|c| unsafe { libc::access(c.as_ptr(), libc::R_OK) } == 0)
 }
 
 #[cfg(not(unix))]
@@ -198,7 +197,13 @@ pub fn run(args: &[String], out: &mut impl Write) -> io::Result<Option<i32>> {
     Ok(Some(status))
 }
 
-pub fn delimited(args: &[String], out: &mut impl Write) -> io::Result<Option<i32>> {
+pub(crate) struct Delimited {
+    pub options: Vec<String>,
+    pub files: Vec<String>,
+    pub key: Option<String>,
+}
+
+pub(crate) fn delimited_args(args: &[String]) -> Option<Delimited> {
     let mut options = vec![];
     let mut files = vec![];
     let mut key = None;
@@ -217,7 +222,7 @@ pub fn delimited(args: &[String], out: &mut impl Write) -> io::Result<Option<i32
                         files.push(s.clone());
                         break;
                     }
-                    return Ok(None);
+                    return None;
                 };
                 options.push(s.clone());
                 options.push(arg.clone());
@@ -233,9 +238,25 @@ pub fn delimited(args: &[String], out: &mut impl Write) -> io::Result<Option<i32
                     break;
                 }
             }
-            _ => return Ok(None),
+            _ => return None,
         }
     }
+    Some(Delimited {
+        options,
+        files,
+        key,
+    })
+}
+
+pub fn delimited(args: &[String], out: &mut impl Write) -> io::Result<Option<i32>> {
+    let Some(Delimited {
+        options,
+        mut files,
+        key,
+    }) = delimited_args(args)
+    else {
+        return Ok(None);
+    };
     let stdin = files.is_empty();
     if stdin {
         if key.is_none() {

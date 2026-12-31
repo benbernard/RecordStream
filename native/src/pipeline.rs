@@ -280,6 +280,56 @@ pub enum Destination {
     Key(String),
     Template(String),
 }
+// An automatic group can run a record-producing child directly. Each
+// bucket keeps its own parser, sort keys and accumulator state.
+pub(crate) enum RowChild {
+    Ordered(Operation),
+    Sort(crate::sort::Sort, Vec<Row>),
+}
+impl RowChild {
+    fn parse(args: &[String]) -> Option<Self> {
+        match args[0].as_str() {
+            "sort" => Some(Self::Sort(
+                crate::sort::Sort::parse(&args[1..])?,
+                Vec::new(),
+            )),
+            "grep" | "xform" | "topn" | "flatten" | "normalizetime" | "decollate"
+            | "stream2table" => Some(Self::Ordered(ordered::parse(args)?)),
+            _ => None,
+        }
+    }
+    fn step(&mut self, row: Option<&Row>, rows: &mut Vec<Row>) -> io::Result<()> {
+        match self {
+            Self::Ordered(op) => {
+                let mut bytes = vec![];
+                let mut port = ordered::Port {
+                    bytes: &mut bytes,
+                    input: row.cloned(),
+                    rows: Some(rows),
+                };
+                let flow = op(row.map(|_| &b""[..]), &mut port).ok_or_else(invalid)?;
+                if port.input.is_some() || !bytes.is_empty() {
+                    return Err(invalid());
+                }
+                if let Flow::Exit(code) = flow {
+                    if code != 0 && row.is_some() {
+                        return Err(crate::status_error(code));
+                    }
+                }
+            }
+            Self::Sort(sort, items) => {
+                if let Some(r) = row {
+                    items.push(r.clone());
+                } else {
+                    sort.order_rows(items)?;
+                    rows.append(items);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 pub struct Factory {
     bindings: crate::groups::Bindings,
     args: Vec<String>,
@@ -321,6 +371,35 @@ impl Factory {
             perl: ChainPerl::current(),
         })
     }
+    pub(crate) fn row_child(&self) -> Option<RowChild> {
+        if self.line_key.is_some() || self.destination.is_some() || !self.record_output {
+            return None;
+        }
+        RowChild::parse(&self.args)
+    }
+    pub(crate) fn row_step(
+        &self,
+        state: &mut Option<Box<RowChild>>,
+        row: Option<&Row>,
+        keys: &Row,
+        output: &RefCell<Vec<Row>>,
+    ) -> io::Result<()> {
+        if state.is_none() {
+            *state = Some(Box::new(self.row_child().ok_or_else(invalid)?));
+        }
+        let mut rows = output.borrow_mut();
+        let start = rows.len();
+        self.bindings
+            .with(|| state.as_mut().unwrap().step(row, &mut rows))?;
+        for record in &mut rows[start..] {
+            record.extend(keys.clone());
+            if let Some(k) = &self.filename {
+                *crate::expr::path_mut(record, k).ok_or_else(invalid)? = "-".into();
+            }
+        }
+        Ok(())
+    }
+
     pub fn stage(&self) -> io::Result<Stage> {
         let mut first = self.first.borrow_mut();
         if let Some(Stage::Script(template)) = first.as_ref() {
@@ -512,10 +591,11 @@ fn feed_record(
         return Ok(Flow::Next);
     };
     let mut buf = vec![];
-    let internal = connected() && !matches!(
-        tail.first(),
-        None | Some(Stage::Program(..) | Stage::Sink(_, _, false))
-    );
+    let internal = connected()
+        && !matches!(
+            tail.first(),
+            None | Some(Stage::Program(..) | Stage::Sink(_, _, false))
+        );
     let flow = match head {
         Stage::Script(generator) if internal && generator.passes_source() => {
             let mut row = crate::json::internal_input(typed, || decode(line, false))
@@ -864,7 +944,10 @@ fn plan_chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32
             // mistyped stage left the data unfiltered with status 0.
             if !ts && !runnable(&command[0]) {
                 if command[0].starts_with("recs-") {
-                    eprintln!("recs chain: {} is not a recs command that chain can run", command[0]);
+                    eprintln!(
+                        "recs chain: {} is not a recs command that chain can run",
+                        command[0]
+                    );
                 } else {
                     eprintln!("recs chain: {}: command not found", command[0]);
                 }
@@ -892,7 +975,9 @@ fn plan_chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32
         }
         if i == 0 && cmd[0] == "fromarchive" {
             // Validate before any later shell stage can run.
-            record_source = Some(Source::Archive(crate::fromarchive::Source::from_args(&cmd[1..])?));
+            record_source = Some(Source::Archive(crate::fromarchive::Source::from_args(
+                &cmd[1..],
+            )?));
             continue;
         }
         if i == 0 && !ts {
@@ -1462,10 +1547,11 @@ fn finish_chain(
             crate::expr::reset_chain_keys();
         }
         parent &= typed;
-        let internal = connected() && !matches!(
-            stages.first(),
-            None | Some(Stage::Program(..) | Stage::Sink(_, _, false))
-        );
+        let internal = connected()
+            && !matches!(
+                stages.first(),
+                None | Some(Stage::Program(..) | Stage::Sink(_, _, false))
+            );
         let validate_tail = matches!(stage, Stage::AsofJoin(_));
         let closed = crate::value::intermediate(internal, || stage.close(&mut spool));
         if let Err(error) = &closed {

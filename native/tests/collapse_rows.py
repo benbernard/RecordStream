@@ -20,6 +20,27 @@ sample = b'{"id":1,"team":"x","value":3}\n{"id":2,"team":"x","value":5}\n'
 
 
 def cases(ref):
+    fast = ["grep", "--lang", "fast", "{{id}} > 0"]
+    yield b'{"id":1,"z":-0,"a":1.000e3,"n":18446744073709551617}\n', [fast, fast, fast]
+    yield sample, [["chain", "recs-sort", "-k", "id", "|", "recs-delta", "-k", "value"], ["grep", "1"]]
+
+    csv1, csv2 = ref.parent / "a.csv", ref.parent / "b.csv"
+    csv1.write_bytes(b'\xef\xbb\xbfid;name\n1;"A\nB"\n2;C\n')
+    csv2.write_bytes(b'name;id\nD;3\n')
+    yield b"", [["fromcsv", "--header", "--fk", "src", "-d", ";", str(csv1), str(csv2)], ["grep", "1"]]
+    yield b"", [["fromsplit", "--header", "-d", ";", str(csv2), str(csv2)], ["grep", "1"]]
+    log = ref.parent / "server.log"
+    log.write_bytes(b"u=one\nu=two\n")
+    yield b"", [["fromre", "--key", "user", "^u=(.*)$", str(log)], ["grep", "1"]]
+    yield b"", [["frommultire", "--re", "user=^u=(.*)$", str(log)], ["grep", "1"]]
+    yield b"", [["fromkv", "--fk", "file", str(log)], ["grep", "1"]]
+    yield b"", [["grep", "1", str(ref)], ["xform", "{{ok}}=1"]]
+    yield b"", [["xform", "{{ok}}=1", str(ref)], ["grep", "{{ok}}"]]
+    for child in [["recs-sort", "-k", "value=-n"],
+                  ["recs-grep", "{{value}}>0"], ["recs-xform", "{{new}}={{id}}/3"]]:
+        yield sample, [["multiplex", "-k", "team", *child], ["grep", "1"]]
+        yield sample, [["grep", "1"], ["multiplex", "-k", "team", *child]]
+
     unsorted = b'{"z":1,"a":2,"obj":{"z":1,"a":2},"d":1e-7}\n\n{"b":3,"a":4}\n'
     yield unsorted, [["expandjson"], ["tojsonarray"]]
     yield unsorted, [["expandjson"], ["expandjson"]]
@@ -183,3 +204,62 @@ with tempfile.TemporaryDirectory() as tmp:
         else:
             raise AssertionError((ops, trace))
         print("joined", ops)
+
+    src.write_bytes(sample)
+    parts = Path(tmp) / "parts"
+    import subprocess
+    with src.open("rb") as f:
+        subprocess.run([binary, "toparquet", "--partition", "id", "--replace-partitions", str(parts)],
+                       stdin=f, check=True)
+    for ops in [
+        [["fromparquet", str(parts)], ["grep", "1"]],
+        [["fromparquet", "-k", "team", "--where", "id > 1", str(parts)], ["grep", "1"]],
+        [["fromarrow", "--stream"], ["grep", "1"]],
+    ]:
+        if ops[0][0] == "fromarrow":
+            src.write_bytes(subprocess.check_output([binary, "toarrow", "--stream"], input=sample))
+        measure(binary, ops, [], "plain", src, dst)
+        expected = dst.read_bytes()
+        for _ in range(6):
+            _, _, trace = measure(binary, ops, [], "auto", src, dst)
+            assert expected and dst.read_bytes() == expected, ops
+            if trace == (2, 1):
+                break
+        else:
+            raise AssertionError((ops, trace))
+        print("joined", ops)
+
+    # Order-sensitive consumers must retain the exact public input.
+    src.write_bytes(subprocess.check_output(
+        [binary, "toarrow", "--stream"], input=b'{"z":1,"a":2}\n'
+    ))
+    for consumer in [["tojsonl"], ["toindex", "-k", "z"], ["toarrow"], ["toparquet"]]:
+        for mode in ("plain", "auto"):
+            target = Path(tmp) / ("order-" + consumer[0] + mode)
+            ops = [["fromarrow", "--stream"], [*consumer, str(target)]]
+            _, _, trace = measure(binary, ops, [], mode, src, dst)
+            assert trace == (0, 0), ops
+            if target.is_dir():
+                result = {p.name: p.read_bytes() for p in target.iterdir()}
+            elif consumer[0] == "toindex":
+                with sqlite3.connect(target) as conn:
+                    result = list(conn.iterdump())
+                conn.close()
+            else:
+                result = target.read_bytes()
+            if mode == "plain":
+                expected = result
+            assert expected and result == expected, ops
+
+    for consumer in [["expandjson"], ["tojsonarray"]]:
+        ops = [["fromarrow", "--stream"], consumer]
+        measure(binary, ops, [], "plain", src, dst)
+        expected = dst.read_bytes()
+        _, _, trace = measure(binary, ops, [], "auto", src, dst)
+        assert expected and expected == dst.read_bytes() and trace == (0, 0), ops
+    src.write_bytes(sample)
+    ops = [["multiplex", "-k", "team", "recs-collate", "-a", "ct"], ["grep", "1"]]
+    measure(binary, ops, [], "plain", src, dst)
+    expected = dst.read_bytes()
+    _, _, trace = measure(binary, ops, [], "auto", src, dst)
+    assert expected and expected == dst.read_bytes() and trace == (0, 0), ops

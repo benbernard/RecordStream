@@ -257,6 +257,19 @@ impl Predicate {
     }
 }
 
+pub(crate) fn parts(path: &Path) -> Result<Vec<PathBuf>> {
+    let manifest = load(&path.join("manifest.json"))?;
+    let mut parts = Vec::new();
+    for file in manifest.parts.values().flatten() {
+        let part = path.join(file);
+        if !part.symlink_metadata()?.is_file() {
+            return Err("expected a regular part".into());
+        }
+        parts.push(part);
+    }
+    Ok(parts)
+}
+
 fn read_file(file: &Path, opt: &Options, out: &mut impl Write) -> Result<()> {
     let builder = ParquetRecordBatchReaderBuilder::try_new(File::open(file)?)?;
     batches(builder, opt, |batch| emit(out, batch))
@@ -328,12 +341,7 @@ pub fn run(write: bool, args: &[String]) -> Result<()> {
     } else {
         let mut out = BufWriter::new(io::stdout().lock());
         if path.is_dir() {
-            let manifest = load(&path.join("manifest.json"))?;
-            for file in manifest.parts.values().flatten() {
-                let part = path.join(file);
-                if !part.symlink_metadata()?.is_file() {
-                    return Err("expected a regular part".into());
-                }
+            for part in parts(&path)? {
                 read_file(&part, &options, &mut out)?;
             }
         } else {

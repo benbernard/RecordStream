@@ -1713,16 +1713,14 @@ impl Cell {
             {
                 // A chain can mix ordinary samples with Perl objects. Undo
                 // the origin shift once when entering overloaded arithmetic.
-                let prior = self
-                    .overloaded_moments
-                    .take()
-                    .map(|s| *s)
-                    .unwrap_or_else(|| {
-                        match &self.moments {
+                let prior =
+                    self.overloaded_moments
+                        .take()
+                        .map(|s| *s)
+                        .unwrap_or_else(|| match &self.moments {
                             Some(moments) => moments.perl_sums(self.observations),
                             None => Value::Null,
-                        }
-                    });
+                        });
                 self.overloaded_moments = Some(Box::new(crate::snippets::ChainPerl::operand(
                     "moments", &prior, &x,
                 )?));
@@ -2094,6 +2092,7 @@ enum GroupKey {
 #[derive(Default)]
 struct Bucket {
     stage: Option<Box<crate::pipeline::Stage>>,
+    child: Option<Box<crate::pipeline::RowChild>>,
     keys: Row,
     conflicting_key: bool,
     count: u64,
@@ -2312,6 +2311,9 @@ impl Bucket {
     ) -> io::Result<()> {
         let Some((first, rest)) = levels.split_first() else {
             if let Some(factory) = &plan.subcommand {
+                if let Some(rows) = &plan.rows {
+                    return factory.row_step(&mut self.child, Some(row), &self.keys, rows);
+                }
                 if self.stage.is_none() {
                     self.stage = Some(Box::new(factory.stage()?))
                 }
@@ -2516,6 +2518,9 @@ impl Bucket {
             Ok(())
         } else {
             if let Some(factory) = &plan.subcommand {
+                if let Some(rows) = &plan.rows {
+                    return factory.row_step(&mut self.child, None, &self.keys, rows);
+                }
                 let stage = match self.stage {
                     Some(s) => *s,
                     None => factory.stage()?,
@@ -2570,6 +2575,13 @@ impl Aggregate {
                 )
             })
     }
+    pub(crate) fn multiplex_rows(opts: &[String]) -> Option<Self> {
+        let mut result = Self::multiplex(opts)?;
+        result.plan.subcommand.as_ref()?.row_child()?;
+        result.collect_rows();
+        Some(result)
+    }
+
     pub fn multiplex(opts: &[String]) -> Option<Self> {
         let mut i = 0;
         let mut clump = vec![];

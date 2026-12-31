@@ -8,6 +8,7 @@ publish = false
 sha2 = "0.10.9"
 arrow-ipc = { version = "60.3.0", default-features = false, features = ["lz4", "zstd"] }
 arrow-array = { version = "60.3.0", features = ["chrono-tz"] }
+arrow-cast = "60.3.0"
 arrow-schema = "60.3.0"
 arrow-json = { version = "60.3.0", default-features = false }
 parquet = { version = "60.3.0", default-features = false, features = ["arrow", "snap"] }
@@ -99,7 +100,7 @@ required-features = ["rustix/time"]
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = [
-    "Wdk_Foundation", "Wdk_Storage_FileSystem", "Win32_Foundation",
+    "Wdk_Foundation", "Wdk_Storage_FileSystem", "Wdk_System_Threading", "Win32_Foundation",
     "Win32_Security", "Win32_Security_Cryptography", "Win32_Storage_FileSystem",
     "Win32_System_IO", "Win32_System_Memory", "Win32_System_Pipes",
     "Win32_System_Threading", "Win32_System_WindowsProgramming",

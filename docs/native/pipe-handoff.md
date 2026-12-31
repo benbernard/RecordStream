@@ -38,7 +38,7 @@ channels. No record bytes pass through bypassed shell pipes.
   A projected sort checks the leading key for missing or nonnumeric
   values only when there are at least two records to compare.
 * A group can have up to 32 stages and an 8 KiB control plan. Unsupported
-  options, language runtimes, named inputs and incompatible JSON modes can divide
+  options, language runtimes, conflicting inputs and incompatible JSON modes can divide
   the pipeline into independent groups. Unverified links carry regular
   bytes. A non-recs receiver such as head or cat always sees public output.
 * Scalar chains borrow validated fields and can overlay four edited
@@ -74,9 +74,9 @@ rows in memory. Only the projected sort has the external spill path.
 | Role | Native commands |
 | --- | --- |
 | First stage | fromapache, fromarchive, fromarrow, fromparquet, fromatomfeed, fromcsv, fromdb (SQLite), fromfixed, fromjsonarray, fromkv, frommongo, frommultire, fromps, fromre, fromsplit, fromtcpdump, fromxferlog, fromxls, fromxml |
-| Records | annotate, asofjoin, assert, collate, decollate, delta, expandjson, flatten, grep, join, normalizetime, parsedate, sort, stream2table, substream, topn, toptable with --records, validate, xform |
+| Records | annotate, asofjoin, assert, collate, decollate, delta, expandjson, flatten, grep, join, multiplex, normalizetime, parsedate, sort, stream2table, substream, topn, toptable with --records, validate, xform |
 | Final rendering or storage | eval, toarrow, tochart, tocsv, todb (SQLite), tofiles, togdgraph, tognuplot, tohtml, toindex, tojsonarray, tojsonl, toparquet, toprettyprint, toptable, totable |
-| Explicit chain inside a pipe | Native scalar and projected sort or aggregate plans can be flattened into the outer group. |
+| Explicit chain inside a pipe | Built-in record stages can be flattened into the outer group, including a sort followed by delta. |
 
 This table describes command families. Options still have to compile.
 For example, the SQLite shorthand takes native rows in a transaction.
@@ -86,30 +86,58 @@ end marker before publication. An array importer retains the current
 array until its closing bracket because a truncated last array must be
 discarded even when it contains complete objects.
 
+### File, column and child inputs
+
+A group can start from a named scalar input or delimited and text files.
+CSV resets headers between inputs. An explicit fast grep joins other
+fast filters separately to preserve the spelling of untouched numbers.
+For multiplex, each bucket owns its child's state. Eligible children
+include native grep, xform, sort, topn, flatten, decollate, normalizetime
+and stream2table. The parent still annotates the emitted records.
+
+Arrow IPC streams open after commitment so discovery never consumes
+stdin. The leader reads file or stream batches and Parquet partitions
+directly. It compiles field accessors for each batch, including
+dictionaries, nested data, timestamps, decimals and binary fields.
+Scalar workers borrow batch slices and return final bytes in order.
+Ordered consumers such as delta flush at each batch boundary so a
+producer waiting for a response can send its next batch before EOF.
+
+Run `python3 native/bench/inputs.py native/target/release/recs /tmp/inputs --prepare 500000`
+with PyArrow, then repeat without `--prepare 500000`. The cases use
+a trailing grep. On daro (six cores), every pair matched SHA-256.
+The table shows complete joins out of five alternating trials and
+median wall / aggregate CPU seconds with ranges. Parallel column
+conversion saves wall time but consumes more CPU on these inputs.
+The small partition gain overlaps the ordinary range.
+
+| Case | Joins | Ordinary | Automatic |
+| --- | ---: | --- | --- |
+| csv | 5 | 0.3022 (0.3014-0.3023) / 0.4240 (0.4239-0.4249) | 0.2877 (0.2869-0.2899) / 0.2902 (0.2895-0.2926) |
+| split | 5 | 0.4799 (0.4735-0.4909) / 0.6048 (0.5945-0.6131) | 0.2677 (0.2654-0.2692) / 0.2703 (0.2682-0.2719) |
+| named | 5 | 0.1210 (0.1187-0.1232) / 0.1883 (0.1864-0.1923) | 0.0421 (0.0418-0.0422) / 0.1556 (0.1547-0.1564) |
+| fast | 5 | 0.1015 (0.0949-0.1178) / 0.1859 (0.1848-0.1911) | 0.0408 (0.0391-0.0423) / 0.1456 (0.1437-0.1483) |
+| multiplex | 5 | 0.8587 (0.8435-0.8602) / 1.3064 (1.2896-1.3100) | 0.6578 (0.6179-0.7488) / 0.9621 (0.9257-1.1876) |
+| muxsort | 5 | 1.0055 (0.9883-1.0267) / 1.4482 (1.4276-1.4756) | 0.8436 (0.8403-0.8524) / 1.3001 (1.2895-1.3064) |
+| muxgroup | 0 | 0.1602 (0.1563-0.1741) / 0.4812 (0.4763-0.4904) | 0.1603 (0.1588-0.1677) / 0.4800 (0.4753-0.4895) |
+| chain | 5 | 1.0686 (1.0498-1.0970) / 1.1549 (1.1243-1.1767) | 0.4979 (0.4928-0.5000) / 0.9010 (0.8931-0.9069) |
+| parts | 5 | 0.1308 (0.1292-0.1329) / 0.2470 (0.2429-0.2508) | 0.1270 (0.1262-0.1313) / 0.4042 (0.3954-0.4171) |
+| stream | 5 | 0.1276 (0.1272-0.1288) / 0.2521 (0.2491-0.2542) | 0.1181 (0.1164-0.1202) / 0.4000 (0.3945-0.4072) |
+| file | 5 | 0.1290 (0.1280-0.1364) / 0.2516 (0.2512-0.2833) | 0.0923 (0.0887-0.1135) / 0.4104 (0.4013-0.4122) |
+| parquet | 5 | 0.1416 (0.1414-0.1422) / 0.2629 (0.2619-0.2657) | 0.0981 (0.0924-0.0999) / 0.4222 (0.4178-0.4338) |
+| regex | 5 | 0.4012 (0.3974-0.4195) / 0.5161 (0.5106-0.5338) | 0.3550 (0.3453-0.3670) / 0.3576 (0.3480-0.3697) |
+| multi | 5 | 0.4811 (0.4792-0.4874) / 0.5957 (0.5943-0.6001) | 0.4516 (0.4432-0.4570) / 0.4543 (0.4458-0.4596) |
+
 ### Remaining boundaries
 
-* `generate` runs an arbitrary command per row, potentially inheriting
-  stdin. `multiplex` creates independent per-bucket subpipelines with
-  private identities and arbitrary programs. Their existing contracts
-  do not expose a native row callback for the whole operation.
-* Arbitrary Perl or JavaScript, explicit language modes, dynamic
-  aggregators and clumpers, join callbacks and general `chain` programs
-  can require interpreter state and object identity. They stay outside
-  the typed plan. A neighbouring pair of eligible stages can still join.
-* `fromarrow` and `fromparquet` accept single regular files with projected
-  Int64, Float64, Boolean or UTF-8 columns. The leader checks the schema
-  on an open file before commit. Probing a non-seekable Arrow stream
-  would consume its header. Partitioned inputs and arbitrary third-party
-  schemas, including dictionary, nested and temporal columns, still use
-  Arrow's JSON writer. Remote SQL drivers lack the SQLite row interface. These are
-  implementation gaps. There is no requirement that future versions
-  use intermediate JSON for these cases.
-* A source may only start a group. A renderer or storage command must
-  end one. Ordinary record commands with separate positional input files
-  and unsupported filename or driver options keep their own input scope.
-  The TypeScript CLI has different key and number semantics and does
-  not opt in. Help, examples, story, aliases, Explorer and database
-  driver help are not streaming record operations.
+* A multiplex collate child already reduces 500,000 rows to eight before
+  piping. The joined prototype took 0.597 s against 0.160 s, so it stays separate.
+* `generate` and arbitrary multiplex children can run external programs with their own stdin and side effects.
+* Dynamic aggregators, clumpers, join callbacks, interpreter code and general shell chains need runtime state outside these native callbacks.
+* Remote SQL drivers lack SQLite's typed row interface.
+* Arrow and Parquet directly feeding tojsonarray, expandjson, parsedate, tojsonl, toindex, tofiles, toarrow or toparquet retain the original pipe because these consumers can expose schema key order.
+* A source starts a group and a renderer or storage command ends it. Independent input scopes and unsupported driver options can split a group.
+* The TypeScript CLI has different key and number semantics. Help, examples, story, aliases, Explorer and driver help are outside streaming execution.
 
 Keep the switch opt-in. The timing matrix measures the parallel paths,
 not a speed guarantee for every callback. It uses a repeating 4,096-row
@@ -231,22 +259,29 @@ It checks hashes, counts participants and includes shell startup.
 The shell timings below are medians of three runs in seconds. The
 explicit-chain timing in the main table uses a different workload.
 
-| Shell | Stages | Ordinary | Opt-in | Joined stages |
-| --- | ---: | ---: | ---: | ---: |
-| cmd.exe | 2 | 0.0497 | 0.0538 | 2 |
-| cmd.exe | 3 | 0.0506 | 0.0626 | 0 |
-| cmd.exe | 6 | 0.0678 | 0.0701 | 0 |
-| powershell.exe | 2 | 1.061 | 1.0271 | 0 |
-| powershell.exe | 3 | 1.848 | 1.8158 | 0 |
-| powershell.exe | 6 | 4.1253 | 4.0085 | 0 |
+| Shell | Stages | Ordinary | Automatic | Joined stages per trial |
+| --- | ---: | ---: | ---: | --- |
+| cmd.exe | 2 | 0.0428 | 0.0479 | 2, 2, 2 |
+| cmd.exe | 3 | 0.0480 | 0.0503 | 3, 3, 3 |
+| cmd.exe | 6 | 0.0664 | 0.0721 | 6, 6, 6 |
+| Windows PowerShell | 2 | 1.1610 | 1.0269 | 0, 0, 0 |
+| Windows PowerShell | 3 | 1.8356 | 1.8305 | 0, 0, 0 |
+| Windows PowerShell | 6 | 3.9659 | 3.9384 | 0, 0, 0 |
 
-Before the guard, only one pair joined in longer cmd.exe pipelines.
-Three stages took 57.9 ms compared with 46.0 ms ordinary and six took
-75.6 ms compared with 69.4 ms. Intermediate cmd.exe processes now
-decline discovery. Endpoints can still spend time looking for a peer.
-Windows PowerShell inserted text adapters. No stages joined. PowerShell
-7 was unavailable on this runner. Two-stage cmd.exe remains eligible
-but this small workload has no dependable gain.
+Repeating cmd.exe with `RECS_BENCH_ROWS=500000` and
+`RECS_BENCH_SHELLS=cmd.exe` showed where launch and discovery costs
+paid off. All results matched the ordinary hashes. A missed six-stage
+handshake left the original pipeline intact on one trial.
+
+| Stages | Ordinary | Automatic | Joined stages per trial |
+| ---: | ---: | ---: | --- |
+| 2 | 0.0716 | 0.0626 | 2, 2, 2 |
+| 3 | 0.0842 | 0.0741 | 3, 3, 3 |
+| 6 | 0.1331 | 0.0845 | 0, 6, 6 |
+
+Windows PowerShell inserted text adapters. No stages joined, so the
+timing differences there are run-to-run variation. PowerShell 7 was
+unavailable on this runner.
 
 ## Can two shells have the same pipe ID?
 
@@ -286,12 +321,13 @@ on the original kernel connection using `FSCTL_PIPE_SET_CONNECTION_ATTRIBUTE`.
 Only the live client end can obtain that hint for the handshake.
 An existing attribute causes fallback. The peers check server and client
 roles, process IDs from the control pipe, user SID, session and executable
-path. Both ends need a single kernel handle. An unsupported query, a
-PowerShell text adapter or an inherited extra handle keeps ordinary IO.
-In particular, cmd.exe can leave extra read handles in later children.
-Two-stage cmd.exe pipelines and longer native pipelines launched with
-single-owner handles can switch. Intermediate cmd.exe and PowerShell
-links are deliberately excluded as described above.
+path. Writers must be unique. In a longer cmd.exe pipeline later
+children can inherit extra copies of earlier readers. Each participant
+reports its own inherited handles. For each extra reader the owner
+checks the downstream process and compares a duplicate against stdin
+with CompareObjectHandles. An unaccounted reader, a failed query or a
+PowerShell text adapter keeps ordinary IO. The versioned discovery
+attribute keeps older executables outside this protocol.
 
 The upstream client holds a process handle for its verified downstream
 peer while duplicating the destination. The peer keeps that destination

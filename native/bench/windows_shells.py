@@ -15,8 +15,8 @@ binary = str(Path(sys.argv[1]).resolve())
 env = dict(os.environ, HARNESS_ACTIVE="1", RECS_TRACE_HANDOFF="1", RECS=binary)
 with tempfile.TemporaryDirectory() as tmp:
     src, dst = (Path(tmp) / name for name in ("in", "out"))
-    fixture(src, 0, 50000)
-    for shell in ["cmd.exe", "powershell.exe", "pwsh.exe"]:
+    fixture(src, 0, int(os.getenv("RECS_BENCH_ROWS", "50000")))
+    for shell in os.getenv("RECS_BENCH_SHELLS", "cmd.exe powershell.exe pwsh.exe").split():
         if not shutil.which(shell):
             print(shell, "unavailable")
             continue

@@ -206,6 +206,15 @@ fn input(args: &[String], csv: bool, physical: bool) -> Option<Operation> {
             _ => return None,
         }
     }
+    // In an in-memory group ordinary fields need no intermediate
+    // vector of strings or keyspec traversal. Keep multiline CSV,
+    // escaped text and nonliteral split patterns on the full parser.
+    let simple_sep = match delim.as_bytes() {
+        [sep] if csv && parser.quote == Some('"') && parser.escape == Some('"') => Some(*sep),
+        [sep @ (b',' | b':' | b';' | b'\t')] if !csv => Some(*sep),
+        _ => None,
+    };
+    let mut plain = fields.iter().all(|k| crate::expr::key(k));
     let pattern = if csv {
         parser.sep = one(&delim)?;
         if parser.quote.is_none() && !escape_given {
@@ -277,6 +286,20 @@ fn input(args: &[String], csv: bool, physical: bool) -> Option<Operation> {
         if physical_eof && bytes.ends_with(b"\r") {
             return None;
         }
+        if let (Some(rows), Some(sep)) = (&mut out.rows, simple_sep) {
+            if !header
+                && plain
+                && parser.state == State::Start
+                && parser.fields.is_empty()
+                && !bytes.is_empty()
+                && !bytes.contains(&0)
+            {
+                if let Some(row) = crate::stream::input(bytes, &fields, sep, csv) {
+                    rows.push(row);
+                    return Some(Flow::Next);
+                }
+            }
+        }
         let line = std::str::from_utf8(bytes).ok()?;
         let mut undefined = vec![];
         let values = if let Some(re) = &pattern {
@@ -311,6 +334,7 @@ fn input(args: &[String], csv: bool, physical: bool) -> Option<Operation> {
         if header {
             header = false;
             fields.extend(values);
+            plain = fields.iter().all(|k| crate::expr::key(k));
             return Some(Flow::Next);
         }
         let mut row = Row::new();

@@ -273,7 +273,7 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
     );
     let fast = snippets && arguments::fast_options(flags).is_some();
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-    if !ts && !fast {
+    if !ts {
         if let Some(code) = stream::automatic(&args)? {
             return Ok(code);
         }

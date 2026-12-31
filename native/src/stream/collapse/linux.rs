@@ -62,14 +62,16 @@ impl Pipe {
         })
     }
 
-    fn name(&self) -> String {
+    fn name(&self, fast: bool) -> String {
         format!(
             "recs-collapse-{}-{}-{}-{}-{}",
             self.uid,
             self.dev,
             self.ino,
             u8::from(*crate::value::PURE),
-            u8::from(*crate::value::JSON_XS) | (u8::from(*crate::value::LEGACY_XS) << 1)
+            u8::from(*crate::value::JSON_XS)
+                | (u8::from(*crate::value::LEGACY_XS) << 1)
+                | (u8::from(fast) << 2)
         )
     }
 
@@ -134,12 +136,12 @@ impl Pipe {
         Some(cred.pid)
     }
 
-    fn connect(&self) -> Option<UnixStream> {
+    fn connect(&self, fast: bool) -> Option<UnixStream> {
         // A full listen queue must not block an unrelated stdout writer.
         // SAFETY: initialized sockaddr_un with a bounded, abstract sun_path.
         let mut addr: libc::sockaddr_un = unsafe { mem::zeroed() };
         addr.sun_family = libc::AF_UNIX as _;
-        let name = self.name();
+        let name = self.name(fast);
         for (dst, byte) in addr
             .sun_path
             .get_mut(1..=name.len())?
@@ -199,11 +201,11 @@ fn foreign_reader(pipe: &Pipe) -> Option<bool> {
     None
 }
 
-pub(super) fn outgoing() -> Option<UnixStream> {
+pub(super) fn outgoing(fast: bool) -> Option<UnixStream> {
     let pipe = Pipe::get(1)?;
     let start = std::time::Instant::now();
     loop {
-        if let Some(s) = pipe.connect() {
+        if let Some(s) = pipe.connect(fast) {
             pipe.verify(&s, 0)?;
             return Some(s);
         }
@@ -214,9 +216,9 @@ pub(super) fn outgoing() -> Option<UnixStream> {
     }
 }
 
-pub(super) fn incoming() -> Option<UnixStream> {
+pub(super) fn incoming(fast: bool) -> Option<UnixStream> {
     let pipe = Pipe::get(0)?;
-    let addr = SocketAddr::from_abstract_name(pipe.name().as_bytes()).ok()?;
+    let addr = SocketAddr::from_abstract_name(pipe.name(fast).as_bytes()).ok()?;
     let listener = UnixListener::bind_addr(&addr).ok()?;
     listener.set_nonblocking(true).ok()?;
     let mut fds = [0, listener.as_raw_fd()].map(|fd| libc::pollfd {
