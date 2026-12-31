@@ -35,7 +35,8 @@ channels. No record bytes pass through bypassed shell pipes.
   differ from ordinary pipes. A failure stops the group. Its diagnostic
   goes to the leader's stderr. A broken pipe stops output and the exact
   signals and input read-ahead can differ from separate processes.
-  A projected sort can omit a comparison warning for a missing key.
+  A projected sort checks the leading key for missing or nonnumeric
+  values only when there are at least two records to compare.
 * Participating commands include native scalar grep and xform, terminal
   eval and tocsv, sort, and simple collate aggregations. A group can have
   up to 32 stages and an 8 KiB control plan. Other operations, explicit

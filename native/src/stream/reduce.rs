@@ -123,7 +123,8 @@ impl Plan {
     }
 }
 
-fn original(sort: &mut Sort, key: Key, line: &[u8]) -> io::Result<()> {
+fn original(sort: &mut Sort, key: Key, row: Option<Row>, line: &[u8]) -> io::Result<()> {
+    sort.check_projected(row)?;
     let mut record = Vec::with_capacity(line.len() + 1);
     record.extend_from_slice(line);
     record.push(10);
@@ -242,7 +243,7 @@ fn project(
                 let k = keys
                     .project(|name| row.get(name).cloned())
                     .ok_or(io::ErrorKind::InvalidData)?;
-                original(sort, k, stable.as_deref().unwrap_or(input))?;
+                original(sort, k, Some(row), stable.as_deref().unwrap_or(input))?;
             } else if let Some(group) = &mut group {
                 group.push(&row, out)?;
             }
@@ -314,7 +315,7 @@ fn project(
                     .unwrap()
                     .push_values(projection.as_ref().unwrap(), &batch.values[i..])?,
                 Item::Original(key, start, end) => {
-                    original(store.as_deref_mut().unwrap(), key, &data[start..end])?
+                    original(store.as_deref_mut().unwrap(), key, None, &data[start..end])?
                 }
                 Item::Row(row, start, end, stable) => {
                     if let Some(keys) = keys {
@@ -324,6 +325,7 @@ fn project(
                         original(
                             store.as_deref_mut().unwrap(),
                             k,
+                            Some(row),
                             stable.as_deref().unwrap_or(&data[start..end]),
                         )?;
                     } else {

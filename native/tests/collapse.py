@@ -449,3 +449,19 @@ if sys.platform in ("linux", "darwin"):
             plain = probe(ops, data, 0)
             assert stable_keys(result["output"]) == stable_keys(plain["output"]), (plain,result)
     print("one comparator error and stable non-object sort keys")
+
+    # The first record only participates in a comparison once a second
+    # record arrives. A borrowed second key must still trigger that check.
+    for data in (b'{}\n', b'{}\n{"v":1}\n', b'{"v":1}\n{}\n', b'{"v":"bad"}\n{"v":2}\n'):
+        ops = ['"$RECS" grep 1', '"$RECS" sort -k v=n']
+        plain = probe(ops, data, 0)
+        for _ in range(4):
+            result = probe(ops, data, 1, trace=True)
+            log = result["err0"] + result["err1"]
+            if log.count(b"recs-collapse pid=") == 2:
+                break
+        assert log.count(b"recs-collapse pid=") == 2, log
+        messages = [s for s in log.splitlines() if not s.startswith(b"recs-collapse pid=")]
+        assert messages == plain["err1"].splitlines(), (data, messages, plain)
+        assert result["output"] == plain["output"] and result["status"] == plain["status"]
+    print("projected sort delays missing and nonnumeric key warnings until comparison")

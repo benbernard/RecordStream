@@ -225,20 +225,42 @@ impl Sort {
         {
             self.lazy_columns = true;
         }
+        self.check_first_key(&row, id)?;
+        self.push(&row, id)
+    }
+
+    // The projected sorter retains the input line, not the edited row.
+    // A borrowed key already passed the no-warning checks. Even when the
+    // second key is borrowed it starts comparison of a deferred first row.
+    pub(crate) fn check_projected(&mut self, row: Option<Row>) -> io::Result<()> {
+        if self.seq == 0 {
+            self.first = row.map(|row| (row, None));
+        } else {
+            if let Some((first, id)) = self.first.take() {
+                self.check_first_key(&first, id)?;
+            }
+            if let Some(row) = row {
+                self.check_first_key(&row, None)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn check_first_key(&self, row: &Row, id: Option<u64>) -> io::Result<()> {
         for field in self.fields.iter().take(1) {
             let name = field
                 .name
                 .strip_prefix('@')
-                .map(|s| crate::expr::fuzzy(&row, s))
+                .map(|s| crate::expr::fuzzy(row, s))
                 .or_else(|| crate::expr::chain_alias(&field.name));
             let name = name.as_deref().unwrap_or(&field.name);
             crate::expr::bind_chain_key(field.name.trim_start_matches('@'), name);
-            crate::groups::container_exists(&row, name)?;
-            if crate::groups::missing_tied(&row, name, id) {
+            crate::groups::container_exists(row, name)?;
+            if crate::groups::missing_tied(row, name, id) {
                 eprintln!("Use of uninitialized value in comparison");
                 continue;
             }
-            let Some(v) = crate::expr::read(&row, name) else {
+            let Some(v) = crate::expr::read(row, name) else {
                 continue;
             };
             if v.is_null() {
@@ -251,7 +273,7 @@ impl Sort {
                 }
             }
         }
-        self.push(&row, id)
+        Ok(())
     }
 
     // The first comparison may warn about malformed numbers or undef.
