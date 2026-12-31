@@ -6,24 +6,20 @@ mod descriptor;
 mod windows;
 #[cfg(windows)]
 use windows::{self as platform, self as descriptor, Channel, Output};
-#[cfg(target_os = "macos")]
-type Output = File;
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
 #[cfg(unix)]
 type Channel = UnixStream;
-#[cfg(target_os = "macos")]
-use std::os::{fd::AsFd, unix::fs::FileExt};
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 mod live;
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 pub(super) use live::run;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 use super::Plan;
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(windows)]
 use super::{parallel, Action, Verdict};
 #[cfg(target_os = "linux")]
 use linux as platform;
@@ -34,19 +30,19 @@ use std::{
     io::{self, Read, Write},
 };
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(windows)]
 use std::{
     io::{Seek, SeekFrom},
     time::Duration,
 };
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(windows)]
 const MAX_BYTES: u64 = 512 << 20;
 const MAX_STAGES: usize = 32;
 const MAX_PLAN: usize = 8192;
 
 // Admit only literal string assignments and simple numeric tests. No
 // callbacks, dynamic paths, per-stage state or diagnostic side effects.
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(windows)]
 fn field(args: &[String]) -> Option<&str> {
     let [cmd, expr] = args else { return None };
     if expr.len() > 200 {
@@ -90,7 +86,7 @@ fn field(args: &[String]) -> Option<&str> {
     Some(key)
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(windows)]
 #[derive(Default)]
 struct Batch {
     bytes: Vec<u8>,
@@ -98,7 +94,7 @@ struct Batch {
     valid: bool,
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(windows)]
 fn compile(stages: &[Vec<String>]) -> Option<(Plan, Vec<&str>)> {
     let mut keys = Vec::new();
     let mut actions = Vec::new();
@@ -129,7 +125,7 @@ fn compile(stages: &[Vec<String>]) -> Option<(Plan, Vec<&str>)> {
     };
     Some((plan, keys))
 }
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(windows)]
 fn process(
     plan: &Plan,
     keys: &[&str],
@@ -166,7 +162,7 @@ fn process(
     }
     batch.valid = true;
 }
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(windows)]
 fn evaluate(
     stages: &[Vec<String>],
     input: &File,
@@ -202,16 +198,11 @@ fn evaluate(
                 return Ok(false);
             }
             let mut tail = vec![0; (len - ended.offset) as usize];
-            #[cfg(unix)]
-            input.read_exact_at(&mut tail, ended.offset)?;
-            #[cfg(windows)]
-            {
-                // Windows offset reads move the file pointer. Only this
-                // independent description has been used by the workers.
-                let mut reader = input;
-                reader.seek(SeekFrom::Start(ended.offset))?;
-                reader.read_exact(&mut tail)?;
-            }
+            // Windows offset reads move the file pointer. Only this
+            // independent description has been used by the workers.
+            let mut reader = input;
+            reader.seek(SeekFrom::Start(ended.offset))?;
+            reader.read_exact(&mut tail)?;
             let mut batch = Batch::default();
             work(&mut crate::flat::Cache::default(), &tail, &mut batch);
             Ok(matches!(sink(&mut batch, &tail)?, Verdict::Next))
@@ -242,7 +233,7 @@ fn collect(s: &mut Channel) -> Option<Vec<Vec<String>>> {
     Some(stages)
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(windows)]
 struct Prepared {
     before: Option<Channel>,
     after: Option<Channel>,
@@ -250,27 +241,13 @@ struct Prepared {
     code: i32,
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(windows)]
 fn prepare(args: &[String]) -> Option<Prepared> {
     field(args)?;
     if !platform::eligible() {
         return None;
     }
-    #[cfg(windows)]
     let mut file = platform::input()?;
-    #[cfg(unix)]
-    let mut file = {
-        let input = File::from(io::stdin().as_fd().try_clone_to_owned().ok()?);
-        let meta = input.metadata().ok()?;
-        let source = meta.is_file();
-        // Duplicating a pipe descriptor would itself violate exclusivity.
-        if source {
-            Some(input)
-        } else {
-            drop(input);
-            None
-        }
-    };
     let mut before = if file.is_some() {
         None
     } else {
@@ -308,13 +285,8 @@ fn prepare(args: &[String]) -> Option<Prepared> {
             return None;
         }
         let mut output = platform::create()?;
-        #[cfg(windows)]
         let independent = platform::independent(f)?;
-        #[cfg(windows)]
-        let reader = &independent;
-        #[cfg(unix)]
-        let reader = &*f;
-        let passed = evaluate(&ops, reader, pos, end, &mut output)?;
+        let passed = evaluate(&ops, &independent, pos, end, &mut output)?;
         let current = f.metadata().ok()?;
         if current.len() != end
             || meta.modified().ok()? != current.modified().ok()?
@@ -323,9 +295,6 @@ fn prepare(args: &[String]) -> Option<Prepared> {
             return None;
         }
         output.rewind().ok()?;
-        #[cfg(unix)]
-        platform::seal(&output)?;
-        #[cfg(windows)]
         let output = Output::publish(output)?;
         (output, passed)
     };
@@ -356,7 +325,7 @@ fn prepare(args: &[String]) -> Option<Prepared> {
     })
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(windows)]
 pub(super) fn run(args: &[String], out: &mut impl Write) -> io::Result<Option<i32>> {
     let Some(mut p) = prepare(args) else {
         return Ok(None);
@@ -376,9 +345,6 @@ pub(super) fn run(args: &[String], out: &mut impl Write) -> io::Result<Option<i3
         next.set_read_timeout(None)?;
         expect(next, b'D').ok_or(io::ErrorKind::BrokenPipe)?;
     } else {
-        #[cfg(unix)]
-        io::copy(&mut p.output, out)?;
-        #[cfg(windows)]
         p.output.emit(out)?;
         out.flush()?;
     }

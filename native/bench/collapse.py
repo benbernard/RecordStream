@@ -1,4 +1,4 @@
-"""Compare shell pipes, opt-in collapse and one explicit chain on Linux."""
+"""Compare shell pipes, opt-in collapse and one explicit chain on Linux and macOS."""
 
 import argparse
 import hashlib
@@ -55,14 +55,17 @@ def measure(binary, ops, end, mode, src, dst):
     with src.open("rb") as f, dst.open("wb") as g:
         u = resource.getrusage(resource.RUSAGE_CHILDREN)
         t = time.monotonic()
-        q = subprocess.run(["bash", "-o", "pipefail", "-c", text], stdin=f,
+        q = subprocess.run(["/bin/bash", "-o", "pipefail", "-c", text], stdin=f,
                            stdout=g, stderr=subprocess.PIPE, env=env, check=True,
                            timeout=180)
         wall = time.monotonic() - t
         v = resource.getrusage(resource.RUSAGE_CHILDREN)
     cpu = v.ru_stime + v.ru_utime - u.ru_stime - u.ru_utime
     with dst.open("rb") as f:
-        digest = hashlib.file_digest(f, "sha256").hexdigest()
+        hasher = hashlib.sha256()
+        for block in iter(lambda: f.read(1024 * 1024), b""):
+            hasher.update(block)
+        digest = hasher.hexdigest()
     *trace, codes = q.stderr.splitlines()
     expected = [b"141" if end[:1] == ["head"] else b"0"] * len(commands)
     assert codes.split() == expected + ([b"0"] if end else []), q.stderr

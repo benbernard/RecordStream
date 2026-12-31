@@ -15,7 +15,7 @@ use std::{
     time::Duration,
 };
 
-fn identity(pid: i32, fd: i32) -> Option<(u64, u64)> {
+fn identity(pid: i32, fd: i32, exclusive: bool) -> Option<(u64, u64)> {
     // Darwin sys/proc_info.h, PROC_PIDFDPIPEINFO = 6. The 64-bit ABI
     // starts with proc_fileinfo followed by pipe_info (vinfo_stat, two
     // handles, two ints). Reject a changed layout or shared description.
@@ -23,7 +23,10 @@ fn identity(pid: i32, fd: i32) -> Option<(u64, u64)> {
     let size = mem::size_of_val(&data) as i32;
     // SAFETY: aligned initialized storage of the advertised size.
     let n = unsafe { libc::proc_pidfdinfo(pid, fd, 6, data.as_mut_ptr().cast(), size) };
-    if n != size || data[0] >> 32 & 1 != 0 || data[0] & 3 != if fd == 1 { 2 } else { 1 } {
+    if n != size
+        || (exclusive && data[0] >> 32 & 1 != 0)
+        || data[0] & 3 != if fd == 1 { 2 } else { 1 }
+    {
         return None;
     }
     let (a, b) = (data[20], data[21]);
@@ -78,7 +81,7 @@ pub(super) fn eligible() -> bool {
 fn name(fd: i32) -> Option<PathBuf> {
     // SAFETY: geteuid is infallible.
     let uid = unsafe { libc::geteuid() };
-    let (a, b) = identity(std::process::id() as i32, fd)?;
+    let (a, b) = identity(std::process::id() as i32, fd, false)?;
     let dir = PathBuf::from(format!("/tmp/recs-pipe-{uid}"));
     let _ = fs::DirBuilder::new().mode(0o700).create(&dir);
     let m = dir.symlink_metadata().ok()?;
@@ -88,7 +91,7 @@ fn name(fd: i32) -> Option<PathBuf> {
     Some(dir.join(format!(
         "{a:x}-{b:x}-{}{}",
         *crate::value::PURE as u8,
-        *crate::value::JSON_XS as u8
+        *crate::value::JSON_XS as u8 | ((*crate::value::LEGACY_XS as u8) << 1)
     )))
 }
 
@@ -114,7 +117,7 @@ fn verify(s: UnixStream, fd: i32) -> Option<UnixStream> {
         }
     }
     let me = std::process::id() as i32;
-    if process(me)? != process(pid)? || identity(me, fd)? != identity(pid, 1 - fd)? {
+    if process(me)? != process(pid)? || identity(me, fd, true)? != identity(pid, 1 - fd, true)? {
         return None;
     }
     s.set_nonblocking(false).ok()?;
@@ -135,7 +138,7 @@ pub(super) fn incoming() -> Option<UnixStream> {
             revents: 0,
         });
         // SAFETY: both entries are initialized and live through poll.
-        if unsafe { libc::poll(fds.as_mut_ptr(), 2, 200) } <= 0 || fds[0].revents != 0 {
+        if unsafe { libc::poll(fds.as_mut_ptr(), 2, 35) } <= 0 || fds[0].revents != 0 {
             return None;
         }
         verify(listener.accept().ok()?.0, 0)
@@ -144,9 +147,34 @@ pub(super) fn incoming() -> Option<UnixStream> {
     accepted
 }
 
+// Do not spend the peer retry interval on an external program. This
+// lookup can only decline discovery. Both parties still check exclusive
+// handles at verification, once the launching shell has closed its copies.
+fn foreign_reader() -> Option<bool> {
+    let me = std::process::id() as i32;
+    let pipe = identity(me, 1, false)?;
+    let (parent, exe) = process(me)?;
+    let mut children = [0i32; 64];
+    // SAFETY: the size in bytes describes this entire writable array.
+    let n = unsafe {
+        libc::proc_listchildpids(
+            parent,
+            children.as_mut_ptr().cast(),
+            mem::size_of_val(&children) as i32,
+        )
+    };
+    for &pid in children.get(..usize::try_from(n).ok()?)? {
+        if pid != me && identity(pid, 0, false) == Some(pipe) {
+            let (_, path) = process(pid)?;
+            return Some(path != exe && path != process(parent)?.1);
+        }
+    }
+    None
+}
+
 pub(super) fn outgoing() -> Option<UnixStream> {
-    for ms in [0, 1, 2, 4, 8, 16, 32] {
-        std::thread::sleep(Duration::from_millis(ms));
+    let start = std::time::Instant::now();
+    loop {
         if let Some(path) = name(1) {
             use rustix::net::{connect, socket, AddressFamily, SocketAddrUnix, SocketType};
             let fd = socket(AddressFamily::UNIX, SocketType::STREAM, None).ok()?;
@@ -156,53 +184,33 @@ pub(super) fn outgoing() -> Option<UnixStream> {
                 return verify(s, 1);
             }
         }
+        if start.elapsed() >= Duration::from_millis(12) || foreign_reader() == Some(true) {
+            return None;
+        }
+        std::thread::sleep(Duration::from_micros(200));
     }
-    None
 }
 pub(super) fn sink() -> bool {
-    let Ok(m) = fs::metadata("/dev/fd/1") else {
+    let Ok(m) = rustix::fs::fstat(std::io::stdout()) else {
         return false;
     };
-    m.is_file()
-        || (m.file_type().is_char_device()
+    let kind = rustix::fs::FileType::from_raw_mode(m.st_mode);
+    kind == rustix::fs::FileType::RegularFile
+        || (kind == rustix::fs::FileType::CharacterDevice
             && (std::io::stdout().is_terminal()
-                || fs::metadata("/dev/null").is_ok_and(|null| m.rdev() == null.rdev())))
+                || fs::metadata("/dev/null").is_ok_and(|null| m.st_rdev as u64 == null.rdev())))
 }
-pub(super) fn create() -> Option<File> {
-    tempfile::tempfile().ok()
+pub(super) fn pipe_output() -> bool {
+    // A reader can exit before discovery. Its output pipe remains a
+    // valid destination even if no reciprocal handle remains to query.
+    rustix::fs::fstat(std::io::stdout()).is_ok_and(|stat| {
+        rustix::fs::FileType::from_raw_mode(stat.st_mode) == rustix::fs::FileType::Fifo
+    })
 }
+
 pub(super) fn valid(f: &File) -> bool {
-    f.metadata().is_ok_and(|m| m.is_file() && m.nlink() == 0)
-}
-pub(super) fn seal(f: &File) -> Option<()> {
-    valid(f).then_some(())
-}
-pub(super) fn reserve(f: &File) -> Option<()> {
-    let m = fs::metadata("/dev/fd/1").ok()?;
-    if !m.is_file() {
-        return Some(());
-    }
-    let stdout = std::io::stdout();
-    if m.len() != 0
-        || rustix::fs::tell(&stdout).ok()? != 0
-        || rustix::fs::fcntl_getfl(&stdout)
-            .ok()?
-            .intersects(rustix::fs::OFlags::APPEND | rustix::fs::OFlags::NONBLOCK)
-    {
-        return None;
-    }
-    let n = f.metadata().ok()?.len();
-    if n > 0 {
-        // SAFETY: fstore_t fields are initialized for the duration of the call.
-        unsafe {
-            let mut req: libc::fstore_t = mem::zeroed();
-            req.fst_flags = libc::F_ALLOCATEALL;
-            req.fst_posmode = libc::F_PEOFPOSMODE;
-            req.fst_length = n as _;
-            if libc::fcntl(1, libc::F_PREALLOCATE, &mut req) != 0 {
-                return None;
-            }
-        }
-    }
-    Some(())
+    use rustix::fs::{fcntl_getfl, OFlags};
+    fcntl_getfl(f).is_ok_and(|flags| flags & OFlags::ACCMODE != OFlags::RDONLY)
+        && f.metadata()
+            .is_ok_and(|m| m.is_file() || m.file_type().is_fifo() || m.file_type().is_char_device())
 }

@@ -21,7 +21,7 @@ pub fn before_line(reader: &BufReader<impl Read>, out: &mut impl Write) -> io::R
 mod collapse;
 pub(crate) mod reduce;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn automatic(args: &[String]) -> io::Result<Option<i32>> {
     if std::env::var("RECS_PIPE_HANDOFF").as_deref() != Ok("1")
         || std::env::var_os("RECS_NO_HANDOFF").is_some()
@@ -909,11 +909,10 @@ impl Plan {
         // Give a pipe reader a chance to close before starting a
         // whole pool of long file ranges. This is also the first flush
         // for interactive consumers of a long chain.
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         if self.actions.len() > 1
-            && std::fs::metadata("/proc/self/fd/1").is_ok_and(|m| {
-                use std::os::unix::fs::FileTypeExt;
-                m.file_type().is_fifo()
+            && rustix::fs::fstat(io::stdout()).is_ok_and(|stat| {
+                rustix::fs::FileType::from_raw_mode(stat.st_mode) == rustix::fs::FileType::Fifo
             })
         {
             // Stream up to one reader buffer before committing a pool
@@ -1028,7 +1027,7 @@ impl Plan {
     }
 
     pub fn run(&self, args: &[String], out: &mut impl Write) -> io::Result<i32> {
-        #[cfg(any(target_os = "macos", windows))]
+        #[cfg(windows)]
         if !self.fast
             && !self.typescript
             && self.file.is_none()

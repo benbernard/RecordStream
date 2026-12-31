@@ -14,7 +14,7 @@ commit. No trace means the commands ran separately.
 )
 ```
 
-The first process of each Linux group runs one parallel chain with its
+The first process of each Linux or macOS group runs one parallel chain with its
 own thread budget. The shell still starts all the processes. They
 negotiate over separate control sockets before reading any input. The
 last participant passes a duplicate of its actual stdout upstream with
@@ -22,7 +22,7 @@ SCM_RIGHTS. Once the leader commits, it writes directly to that descriptor.
 Only the plans, descriptors, commit and final status use the control
 sockets. No record bytes pass through bypassed shell pipes.
 
-## Linux behavior
+## Linux and macOS behavior
 
 * Input may be stdin, a pipe or a file that grows before EOF. The reader
   flushes completed work before a blocking read. A short reader can close
@@ -57,11 +57,9 @@ sockets. No record bytes pass through bypassed shell pipes.
   collate can project grouping and aggregate operands directly from the
   edited layout and update buckets in input order. More complex groups
   can use the general chain engine, which still has internal frames.
-* macOS and Windows currently have the earlier implementation. It accepts
-  simple predicates and literal assignments with one pending edit, uses
-  seekable input and stages up to 512 MiB of output in an unlinked file
-  or a mapping. It retains per-stage statuses. Both platforms use ordinary
-  streams for early consumers and stateful operations.
+* Windows currently uses the earlier implementation with simple
+  predicates, literal assignments and one pending edit. It needs
+  seekable input and stages up to 512 MiB of output in a mapping.
 
 ## Why the transport matters
 
@@ -81,7 +79,7 @@ engine would have slowed down both workloads.
 ## Linux measurements
 
 Run `python3 native/bench/collapse.py native/target/release/recs` with
-Python 3.11 or newer. On idle daro (Core i5-9500, six cores), five runs
+Python 3.9 or newer. On idle daro (Core i5-9500, six cores), five runs
 per mode with alternating order, 500,000 rows and `-j 6` gave the wall
 and total child CPU seconds below. Entries show median (min–max).
 Narrow records have id, value and team. Wide records add 20 strings.
@@ -127,6 +125,30 @@ a 20% margin for a roughly 4.5 ms explicit chain. The one-line case
 benefits from direct output but cannot amortize the extra launches and
 peer checks. Keep automatic mode opt-in. For a known chain with a very
 short reader, invoke it explicitly.
+
+## Apple Silicon measurements
+
+The same benchmark on an idle M4 Mac mini under /bin/bash produced
+matching hashes in all five rounds. Of 60 automatic runs, 57 formed one
+complete group. One wide run each of arithmetic, cat and file split into
+smaller groups. The medians below include those runs. Wide file ranged
+from 0.1033 to 0.8427 seconds in automatic mode. Narrow arithmetic used
+0.2748 CPU seconds versus 0.3745 for ordinary pipes, with no wall time gain.
+
+| Median wall seconds | Ordinary | Automatic | Explicit |
+| --- | ---: | ---: | ---: |
+| Narrow sort | 0.1317 | 0.0982 | 0.0950 |
+| Narrow collate | 0.0417 | 0.0284 | 0.0268 |
+| Narrow math | 0.0624 | 0.0640 | 0.0625 |
+| Narrow head | 0.0180 | 0.0104 | 0.0067 |
+| Narrow cat | 0.0621 | 0.0482 | 0.0448 |
+| Narrow file | 0.0606 | 0.0463 | 0.0435 |
+| Wide sort | 0.5142 | 0.2784 | 0.2825 |
+| Wide collate | 0.1759 | 0.0534 | 0.0530 |
+| Wide math | 0.2495 | 0.1260 | 0.1277 |
+| Wide head | 0.0142 | 0.0097 | 0.0068 |
+| Wide cat | 0.4332 | 0.1299 | 0.1262 |
+| Wide file | 0.3788 | 0.1071 | 0.1117 |
 
 ## Can two shells have the same pipe ID?
 
@@ -184,7 +206,7 @@ recs grep 1 <rows.jsonl | recs grep 1 >result.jsonl
 
 Run `python3 native/tests/collapse.py native/target/release/recs` on Linux or macOS.
 It checks output, stderr, Bash PIPESTATUS, pipefail and the unread suffix.
-On Linux it also checks chain status and a single diagnostic on errors. Cases include competing
+On both systems it checks chain status and a single diagnostic on errors. Cases include competing
 shells, a squatted discovery address, retained and reparented writers,
 redirection, limited output, malformed input and short and long consumers.
 

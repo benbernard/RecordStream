@@ -58,7 +58,7 @@ sort = '"$RECS" sort -k value'
 legacy = """RECS_JSON_BACKEND=XS37 "$RECS" xform '{{z}}={{value}}==2' """
 fast = """"$RECS" grep --lang fast '{{value}}>0' """
 slow = """"$RECS" xform '{{team}}="x"; {{value}}=2' """
-linux_cases = [
+direct_cases = [
     ("language-no-match", [edit, keep, fast.replace(">0", ">2"), keep, edit], one*20, False),
     ("language-boundary", [edit, keep, fast, keep, edit], (one+zero)*5000, False),
     ("interpreter-boundary", [edit, keep, slow, keep, edit], one*200, False),
@@ -84,9 +84,9 @@ linux_cases = [
     ("inverted", [edit, """"$RECS" grep -v '{{value}}==0' """, edit], one+zero, False),
     ("read-error", normal, b"<directory>", False),
     ("large-handback", normal, b'{"value":1}\n' + one*400000, False),
-] if sys.platform == "linux" else []
+] if sys.platform in ("linux", "darwin") else []
 
-for name, ops, data, suffix in linux_cases + [
+for name, ops, data, suffix in direct_cases + [
     ("all", normal, one * 150000, False),
     ("six", normal + normal, (one + zero) * 2000, False),
     ("two-filters", [keep, keep, edit], zero * 5000, False),
@@ -117,12 +117,12 @@ for name, ops, data, suffix in linux_cases + [
             rest = trial.pop("suffix")
             assert rest and len(rest) < len(stream) and stream.endswith(rest)
     failures = {"middle", "dual", "first", "sink", "late-malformed", "read-error"}
-    # Linux runs one explicit chain. A no-match grep controls the
+    # Both platforms run one explicit chain. A no-match grep controls the
     # status only if it ends that chain. A failure stops the chain.
-    if sys.platform == "linux" and name in failures:
+    if sys.platform in ("linux", "darwin") and name in failures:
         assert b["status"].split()[0] != b"0", name
         assert any(v for k,v in b.items() if k.startswith("err")), name
-    elif sys.platform == "linux" and name in (
+    elif sys.platform in ("linux", "darwin") and name in (
         "two-filters", "none", "last-filter", "empty", "rounding", "array-warning", "csv-empty",
         "language-no-match", "pipe-closed", "pipe-early", "pipe-two", "pipe-long", "head",
     ):
@@ -135,7 +135,7 @@ for name, ops, data, suffix in linux_cases + [
     expected = (
         len(ops) if name in ("all", "six", "two-filters", "last-filter", "none") else 0
     )
-    if sys.platform == "linux":
+    if sys.platform in ("linux", "darwin"):
         if name in ("late-malformed", "changed-shape", "first", "empty", "large-handback",
                     "read-error", "middle", "dual", "sink", "rounding", "multiple-edits",
                     "array-warning", "inverted", "stateful", "collate", "short-circuit-boundary",
@@ -154,14 +154,14 @@ for name, ops, data, suffix in linux_cases + [
             for k, v in result.items()
             if k.startswith("err")
         )
-        if count == expected and sys.platform == "linux" and expected:
+        if count == expected and sys.platform in ("linux", "darwin") and expected:
             wanted = 2 if name in ("language-no-match", "language-boundary", "interpreter-boundary", "two-boundaries") else 1
             if sum(v.count(b"leader=true") for k,v in result.items() if k.startswith("err")) != wanted:
                 continue
         if count == expected or not expected:
             break
     assert count == expected, (name, count, expected)
-    if sys.platform == "linux" and expected:
+    if sys.platform in ("linux", "darwin") and expected:
         leaders = sum(v.count(b"leader=true") for k,v in result.items() if k.startswith("err"))
         assert leaders == (2 if name in ("language-no-match", "language-boundary",
                                         "interpreter-boundary", "two-boundaries") else 1), name
@@ -316,7 +316,7 @@ data=(ctypes.c_uint64*23)()
 assert ctypes.CDLL(None).proc_pidfdinfo(os.getpid(),1,6,ctypes.byref(data),184)==184
 base=f'/tmp/recs-pipe-{os.getuid()}'
 os.makedirs(base,mode=0o700,exist_ok=True)
-for suffix in ['00','01','10','11']:
+for suffix in ['00','01','02','10','11','12']:
     path=f'{base}/{data[20]:x}-{data[21]:x}-{suffix}'
     sock=socket.socket(socket.AF_UNIX)
     sock.bind(path)
@@ -328,7 +328,7 @@ os.execv(sys.argv[1],sys.argv[1:])
     late = "/bin/bash -c " + shlex.quote("sleep 0.15; exec " + keep)
     actual = probe([wrapped, late], one, 1, trace=True)
     paths = actual["err0"].decode().splitlines()
-    assert len(paths) == 4, paths
+    assert len(paths) == 6, paths
     for path in paths:
         marker = Path(path)
         assert (
@@ -339,7 +339,7 @@ os.execv(sys.argv[1],sys.argv[1:])
     actual["err0"] = b""
     assert actual == probe([edit, keep], one, 0)
 
-if sys.platform == "linux":
+if sys.platform in ("linux", "darwin"):
     # The producer waits for a response before supplying its second
     # record. A whole-input implementation would deadlock here.
     import time
@@ -383,6 +383,7 @@ if sys.platform == "linux":
         raise AssertionError(trial)
     print("streaming response before EOF and late error passed")
 
+if sys.platform == "linux":
     import fcntl
 
     def failed_output(opt, sealed):
@@ -413,7 +414,7 @@ if sys.platform == "linux":
             assert actual == baseline
     print("sealed output preserves per-stage failures")
 
-if sys.platform == "linux":
+if sys.platform in ("linux", "darwin"):
     import re
 
     # A custom comparator error has an explicit status. Participants
