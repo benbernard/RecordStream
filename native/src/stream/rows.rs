@@ -312,6 +312,7 @@ pub(super) struct Stage {
 enum Input<'a> {
     Line(&'a [u8]),
     Record(Row),
+    Extension(serde_json::Value),
     End,
 }
 
@@ -332,6 +333,14 @@ fn feed(
     input: Input<'_>,
     out: &mut Output<'_, impl Write>,
 ) -> io::Result<Flow> {
+    let input = match input {
+        Input::Record(row)
+            if matches!(stages.first().map(|s| &s.kind), Some(Kind::Transform(_))) =>
+        {
+            Input::Extension(object(Value::Object(row))?)
+        }
+        other => other,
+    };
     let Some((stage, tail)) = stages.split_first_mut() else {
         if let Input::Record(row) = input {
             crate::value::write_row(out, &row)?;
@@ -342,12 +351,18 @@ fn feed(
     let mut flow = Flow::Next;
     stage.bytes.clear();
     match (&mut stage.kind, input) {
-        (Kind::Transform(transform), Input::Record(row)) => {
-            let v = transform.apply(object(Value::Object(row))?)?;
-            if tail.is_empty() {
-                crate::extensions::write(&v, out)?;
-            } else {
-                stage.rows.push(from_object(v, true)?);
+        (Kind::Transform(transform), Input::Extension(value)) => {
+            let value = transform.apply(value)?;
+            match tail.first_mut().map(|stage| &mut stage.kind) {
+                None => crate::extensions::write(&value, out)?,
+                // tojsonarray copies the preceding command's lines verbatim.
+                Some(Kind::Array(seen)) => {
+                    out.write_all(if *seen { b"," } else { b"[" })?;
+                    *seen = true;
+                    crate::extensions::write(&value, out)?;
+                }
+                Some(Kind::Transform(_)) => return feed(tail, Input::Extension(value), out),
+                Some(_) => stage.rows.push(from_object(value, true)?),
             }
         }
         (Kind::Transform(_), Input::End) => {
@@ -362,6 +377,7 @@ fn feed(
                 Input::Line(line) => (Some(line), None),
                 Input::Record(row) => (Some(&b""[..]), Some(row)),
                 Input::End => (None, None),
+                Input::Extension(_) => unreachable!(),
             };
             let mut port = Port {
                 bytes: &mut stage.bytes,
@@ -649,18 +665,28 @@ fn read(mut stages: &mut [Stage], out: &mut Output<'_, impl Write>) -> io::Resul
             }
         }
     } else {
+        // Extension commands use insertion-ordered objects, unlike the
+        // sorted Row used by ordinary native record operations.
+        let extension = matches!(stages[0].kind, Kind::Transform(_));
         let output = std::cell::RefCell::new(&mut *out);
         let result = parallel::scope(
             crate::jobs::threads(),
             None,
             parallel::STRIDE,
             || (),
-            |_, data, batch: &mut Vec<Option<Row>>| {
+            |_, data, batch: &mut Vec<Option<Input<'static>>>| {
                 batch.clear();
-                batch.extend(
-                    data.split_inclusive(|b| *b == 10)
-                        .map(|s| crate::bulk::quiet(s.strip_suffix(b"\n").unwrap_or(s))),
-                );
+                batch.extend(data.split_inclusive(|b| *b == 10).map(|s| {
+                    let line = s.strip_suffix(b"\n").unwrap_or(s);
+                    if extension {
+                        crate::extensions::json_value(line)
+                            .ok()
+                            .filter(|v| v.is_object())
+                            .map(Input::Extension)
+                    } else {
+                        crate::bulk::quiet(line).map(Input::Record)
+                    }
+                }));
             },
             |pool| {
                 pool.stream(
@@ -672,12 +698,17 @@ fn read(mut stages: &mut [Stage], out: &mut Output<'_, impl Write>) -> io::Resul
                         let mut writer = output.borrow_mut();
                         for (row, line) in batch.drain(..).zip(data.split_inclusive(|b| *b == 10)) {
                             let line = line.strip_suffix(b"\n").unwrap_or(line);
-                            let Some(row) = row.or_else(|| decode(line, false)) else {
+                            if extension && row.is_none() {
+                                if std::str::from_utf8(line).is_ok_and(|s| s.trim().is_empty()) {
+                                    continue;
+                                }
+                                return Err(io::Error::other("malformed JSON record"));
+                            }
+                            let Some(row) = row.or_else(|| decode(line, false).map(Input::Record))
+                            else {
                                 return Ok(Verdict::Stop(crate::json::invalid(line, false)));
                             };
-                            if let Flow::Exit(code) =
-                                feed(&mut stages, Input::Record(row), &mut **writer)?
-                            {
+                            if let Flow::Exit(code) = feed(&mut stages, row, &mut **writer)? {
                                 return Ok(Verdict::Stop(code));
                             }
                         }

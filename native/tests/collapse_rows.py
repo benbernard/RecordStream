@@ -20,6 +20,10 @@ sample = b'{"id":1,"team":"x","value":3}\n{"id":2,"team":"x","value":5}\n'
 
 
 def cases(ref):
+    unsorted = b'{"z":1,"a":2,"obj":{"z":1,"a":2},"d":1e-7}\n\n{"b":3,"a":4}\n'
+    yield unsorted, [["expandjson"], ["tojsonarray"]]
+    yield unsorted, [["expandjson"], ["expandjson"]]
+    yield unsorted, [["expandjson"], ["expandjson"], ["tojsonarray"]]
     for op in [
         "parsedate -k value --epoch",
         "expandjson -k team",
