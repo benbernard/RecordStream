@@ -936,20 +936,6 @@ impl Plan {
                 return Ok(code);
             }
         }
-        self.run_reader(
-            args,
-            out,
-            #[cfg(target_os = "linux")]
-            resume,
-        )
-    }
-
-    fn run_reader(
-        &self,
-        args: &[String],
-        out: &mut impl Write,
-        #[cfg(target_os = "linux")] mut resume: collapse::Resume,
-    ) -> io::Result<i32> {
         let _source = crate::json::named_input(self.file.is_some());
         let mut progress = Progress::default();
         #[cfg(target_os = "linux")]
@@ -1011,11 +997,6 @@ impl Plan {
         #[cfg(not(target_os = "linux"))]
         let (prefix, failure) = (Vec::new(), None);
         if failure.is_some() {
-            pooled = false;
-        }
-        #[cfg(target_os = "linux")]
-        if resume.relay.is_some() {
-            // The group leader already applied these operations in parallel.
             pooled = false;
         }
         let source = Source {
@@ -1088,17 +1069,6 @@ impl Plan {
                         break;
                     }
                 }
-            }
-            #[cfg(target_os = "linux")]
-            if let Some(relay) = &mut resume.relay {
-                if relay.permits(block_len)? {
-                    out.write_all(block)?;
-                    progress.emitted = true;
-                    reader.consume(consumed);
-                    continue;
-                }
-                resume.relay = None;
-                pooled = self.pooled() && ready().is_some();
             }
             // This loop is sequential. Parallel work goes through the pool.
             let chunk =

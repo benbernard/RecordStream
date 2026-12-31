@@ -166,16 +166,24 @@ impl Pipe {
     }
 }
 
-pub(super) fn outgoing() -> Option<UnixStream> {
+// Work backwards from an eligible sink. No participant opens a listener
+// until its downstream socket exists. Thus an unknown consumer costs
+// one overlapping discovery interval, without a series of /proc scans.
+pub(super) fn outgoing() -> Option<impl FnOnce() -> Option<UnixStream>> {
     let pipe = Pipe::get(1)?;
-    for ms in [0, 1, 2, 4, 8, 16] {
-        std::thread::sleep(Duration::from_millis(ms));
+    let start = std::time::Instant::now();
+    loop {
         if let Some(s) = pipe.connect() {
-            pipe.verify(&s, 0)?;
-            return Some(s);
+            return Some(move || {
+                pipe.verify(&s, 0)?;
+                Some(s)
+            });
         }
+        if start.elapsed() >= Duration::from_millis(4) {
+            return None;
+        }
+        std::thread::sleep(Duration::from_micros(100));
     }
-    None
 }
 
 pub(super) fn incoming() -> Option<UnixStream> {
@@ -223,19 +231,6 @@ pub(super) fn sink() -> bool {
     }
     m.file_type().is_char_device()
         && (std::io::IsTerminal::is_terminal(&std::io::stdout()) || m.rdev() == libc::makedev(1, 3))
-}
-// The real stdout stays with its owner. A consumer of any kind can
-// read it, fork, stop reading or close it. We bypass only internal links.
-pub(super) fn output_pipe() -> bool {
-    let Some(pipe) = Pipe::get(1) else {
-        return false;
-    };
-    if fs::metadata("/proc/self/fd/2").is_ok_and(|m| (m.dev(), m.ino()) == (pipe.dev, pipe.ino)) {
-        return false;
-    }
-    use rustix::fs::{fcntl_getfl, OFlags};
-    fcntl_getfl(std::io::stdout())
-        .is_ok_and(|flags| !flags.intersects(OFlags::NONBLOCK | OFlags::DIRECT | OFlags::ASYNC))
 }
 pub(super) fn valid(f: &File) -> bool {
     f.metadata().is_ok_and(|m| m.file_type().is_socket())

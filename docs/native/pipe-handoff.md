@@ -38,7 +38,7 @@ the furthest stage any row reached tells us which filters emitted a row.
 * On Linux the first stage reads stdin directly, including pipes and
   files that grow while it reads. As in a normal command, EOF ends input.
   The sink can write to a regular file, a terminal or the null device.
-  If stdout is another pipe, see the early-close behavior below.
+  Unknown downstream consumers such as `head` still use ordinary pipes.
   The source uses a bounded window of ordered work and sends only final
   stdout bytes over a private socket to the sink. Each complete batch is
   flushed before waiting for more input. There is no whole-file staging,
@@ -81,35 +81,34 @@ and public numeric conversions. Keep the switch opt-in.
 | Divide, multiply, filter | 0.217 / 0.604 | 0.226 / 1.284 |
 | Assign, filter, collate | 0.116 / 0.304 | 0.104 / 0.278 |
 
-## Early close on Linux
+## Why unknown consumers stay on JSON
 
-The last command can be `head`, a child of a subshell, or a program
-that reads a prefix and closes stdout's read end. A private socket in
-place of the real pipes changed which writes fit before the close.
-With 9,000 rows one experiment changed the three producer statuses
-from 0, 141, 141 to 141, 141, 141. Even running the stock commands
-twice can yield different statuses around the last buffered write.
+A reader can exit after any byte. Changing the available buffer space
+changed which writers got SIGPIPE. The relay in v0.1.25 kept the pipes
+but evaluated blocks again and copied them through every process. With
+six narrow stages and `head -n1` that took 0.096 seconds versus 0.037
+ordinarily. With `cat` it took 0.276 versus 0.146.
 
-When the downstream reader is unknown, the shell's original pipes and
-writers stay in place. The first process runs its ordinary parallel
-reader. For simple filters and repeated identical assignments it checks
-whether the remaining commands would pass a block unchanged. A length
-on the control channel lets each following process forward those bytes
-through its own stdout. The first block that would change ends this
-optimization. The ordinary readers run from that block onward. No
-control message is part of the public output. The kernel determines
-which writers receive SIGPIPE. Trace lines show `mode=pipe`.
+Linux now starts discovery from the sink. A stage opens its input
+listener only after locating its downstream socket or identifying an
+eligible output. An unknown consumer leaves the processes on ordinary
+pipes, including their original buffering and exit handling. The 4 ms
+retry intervals overlap. That startup cost is visible for short jobs.
 
-Small regular inputs below the normal two-stride parallel threshold
-(2 MiB), incompatible expressions and shared links use ordinary JSON.
-A subshell that retains the read end can therefore read the unread suffix.
+Five alternating trials on idle daro, 500,000 records, six commands
+at `-j 6`. The commands assign team, filter positive values and repeat
+the assignment four times. Each cell gives median wall / CPU seconds.
+All three modes matched hashes. The two shell modes also matched
+every exit status. Only regular output triggered automatic collapse.
 
-On idle daro, five trials each on 500,000 narrow rows with six stages
-at `-j 6` gave the same hashes and statuses in both modes. With
-`head -n1`, all six writers returned 141 and head returned 0. Median
-wall / CPU seconds were 0.037 / 0.143 on ordinary pipes and 0.096 / 0.226
-with the switch. With `cat` all returned 0, taking 0.146 / 0.499 and
-0.276 / 0.370 respectively. Keep this mode off by default.
+| Records and reader | Ordinary | Automatic | Explicit chain |
+| --- | --- | --- | --- |
+| Narrow, head | 0.0245 / 0.1030 | 0.0275 / 0.1029 | 0.0325 / 0.1580 |
+| Narrow, cat | 0.1660 / 0.6139 | 0.1736 / 0.6141 | 0.0669 / 0.2698 |
+| Narrow, file | 0.1681 / 0.6155 | 0.0572 / 0.2986 | 0.0622 / 0.2608 |
+| Wide, head | 0.0169 / 0.0594 | 0.0208 / 0.0618 | 0.0125 / 0.0486 |
+| Wide, cat | 0.8383 / 3.1188 | 0.8300 / 3.1366 | 0.1788 / 0.8078 |
+| Wide, file | 0.7995 / 3.0473 | 0.2148 / 0.9094 | 0.1288 / 0.7195 |
 
 ## Can two shells have the same pipe ID?
 
