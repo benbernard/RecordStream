@@ -35,6 +35,11 @@ the furthest stage any row reached tells us which filters emitted a row.
   For example, `xform | grep | sort | grep | xform` can run as two
   parallel pairs separated by a normal sort. The two links touching
   sort carry real JSON. Each group discovers its neighbours independently.
+  Explicit language selection, short-circuit predicates and interpreted
+  transforms also keep their own JSON boundaries. Multiple such commands
+  can separate independent groups within a single shell pipeline.
+  A named input stays with its owner. Nothing attempts to consume a
+  shell pipe on behalf of a command that opens a different file.
 * On Linux the first stage reads stdin directly, including pipes and
   files that grow while it reads. As in a normal command, EOF ends input.
   The sink can write to a regular file, a terminal or the null device.

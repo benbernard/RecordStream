@@ -56,7 +56,14 @@ multiply = """"$RECS" xform '{{out}}={{score}}*3' """
 rounded = """"$RECS" grep '{{score}}*3==1' """
 sort = '"$RECS" sort -k value'
 legacy = """RECS_JSON_BACKEND=XS37 "$RECS" xform '{{z}}={{value}}==2' """
+fast = """"$RECS" grep --lang fast '{{value}}>0' """
+slow = """"$RECS" xform '{{team}}="x"; {{value}}=2' """
 linux_cases = [
+    ("language-no-match", [edit, keep, fast.replace(">0", ">2"), keep, edit], one*20, False),
+    ("language-boundary", [edit, keep, fast, keep, edit], (one+zero)*5000, False),
+    ("interpreter-boundary", [edit, keep, slow, keep, edit], one*200, False),
+    ("two-boundaries", [edit, keep, sort, keep, edit, fast, edit, keep], one*1000, False),
+    ("short-circuit-boundary", [edit, keep, """"$RECS" grep '{{value}} && {{team}}' """, keep, edit], one*500, False),
     ("pipe-pass", normal + ["cat"], one*100000, False),
     ("pipe-reject", normal + ["cat"], one*100000 + zero*4000, False),
     ("pipe-closed", normal + ["head -c 0"], one*100000, False),
@@ -116,8 +123,11 @@ for name, ops, data, suffix in linux_cases + [
                     "read-error", "middle", "dual", "sink", "rounding", "multiple-edits",
                     "array-warning", "inverted"):
             expected = len(ops)
-        elif name in ("stateful", "collate", "tocsv"):
+        elif name in ("stateful", "collate", "tocsv", "language-boundary",
+                      "interpreter-boundary", "short-circuit-boundary", "language-no-match"):
             expected = len(ops) - 1
+        elif name == "two-boundaries":
+            expected = len(ops) - 2
     for _ in range(4):
         result = probe(ops, data, 1, suffix, True)
         count = sum(
@@ -130,6 +140,9 @@ for name, ops, data, suffix in linux_cases + [
     assert count == expected, (name, count, expected)
     if name in ("multiple-edits", "rounding", "inverted", "stateful"):
         assert not any(b"resume=true" in v for v in result.values())
+    if name == "two-boundaries":
+        assert all((b"recs-collapse pid=" in result[f"err{i}"]) == (i not in (2, 5))
+                   for i in range(len(ops)))
     print(name, a["status"].decode().strip(), count)
 
 

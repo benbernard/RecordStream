@@ -97,7 +97,13 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
     // An operation with state or external effects stays in this process.
     // Its upstream neighbours may still run together up to this boundary.
     #[cfg(target_os = "linux")]
-    if !matches!(name, "grep" | "xform") {
+    let deferred_boundary = !ts
+        && matches!(name, "grep" | "xform")
+        && !flags.iter().take_while(|s| s.as_str() != "--").any(|s| {
+            matches!(s.as_str(), "--lang" | "-l") || s.starts_with("--lang=")
+        });
+    #[cfg(target_os = "linux")]
+    if !deferred_boundary {
         stream::boundary();
     }
     if matches!(name, "toarrow" | "fromarrow") {
@@ -293,6 +299,12 @@ fn run(mut args: Vec<String>) -> io::Result<i32> {
             let code = plan.run(&args, &mut out)?;
             out.flush()?;
             return Ok(code);
+        }
+        // The native scalar parser declined this invocation. Announce a
+        // JSON boundary here too, before entering the general interpreter.
+        #[cfg(target_os = "linux")]
+        if deferred_boundary {
+            stream::boundary();
         }
         if !fast {
             let mut out = CommandOutput;
