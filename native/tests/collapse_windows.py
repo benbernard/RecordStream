@@ -40,7 +40,7 @@ def env(opt, trace=False):
     return e
 
 
-def probe(ops, data, opt, trace=False, suffix=False, extra=False):
+def probe(ops, data, opt, trace=False, suffix=False, extra=False, hold_reader=False):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         src = root / "input"
@@ -66,7 +66,7 @@ def probe(ops, data, opt, trace=False, suffix=False, extra=False):
                             env=env(opt, trace),
                         )
                     procs.append(proc)
-                    if i and not (i == 1 and suffix):
+                    if i and not (i == 1 and (suffix or hold_reader)):
                         close(pipes[i - 1][0])
                     if i < len(pipes) and not (i == 0 and extra):
                         close(pipes[i][1])
@@ -162,11 +162,14 @@ for name, ops, data, expected in [
     print(name, plain[:2], count, flush=True)
 
 
-def shell(n):
+def shell(n, stages=2, extra=False):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         (root / "input").write_bytes(('{"team":"x","value":%d}\n' % n).encode() * 1000)
-        command = f'"{exe}" grep 1 <input | "{exe}" grep 1 >output'
+        command = f'"{exe}" grep 1 <input' + f' | "{exe}" grep 1' * (stages - 1) + " >output"
+
+        if extra:
+            command += " 3<&0"
 
         def trial(opt, trace=False):
             result = subprocess.run(
@@ -181,7 +184,12 @@ def shell(n):
 
         plain = trial(0)
         assert plain[0] == 0 and plain[1] and trial(1) == plain, plain[-1]
-        return trial(1, True)[-1].count(b"recs-collapse pid=")
+        traced = trial(1, True)
+        assert traced[:2] == plain[:2], traced[-1]
+        count = traced[-1].count(b"recs-collapse pid=")
+        if count == stages:
+            assert traced[-1].count(b"leader=true") == 1, traced[-1]
+        return count
 
 
 with ThreadPoolExecutor(4) as pool:
@@ -189,6 +197,19 @@ with ThreadPoolExecutor(4) as pool:
     assert 2 in counts and set(counts) <= {0, 2}, counts
     print("cmd", counts)
 
+
+for length in (3, 6):
+    assert any(shell(2, length) == length for _ in range(6)), length
+    print("cmd full join", length)
+
+# cmd.exe duplicates the final input onto descriptor 3. The duplicate
+# belongs to the reader itself and cannot be vouched for by a later peer.
+assert shell(2, extra=True) == 0
+
+# A retained reader outside the authenticated chain must prevent handoff.
+assert probe([edit, keep], one, 1, True, hold_reader=True) == probe(
+    [edit, keep], one, 0, hold_reader=True
+)
 
 # A prior owner of this live kernel connection left a discovery hint.
 # Both processes must ignore it. No plan bytes may leak into stdout.
@@ -198,7 +219,7 @@ def stale():
 
     read, write = os.pipe()
     try:
-        key = b"recs-collapse-v1\x00" + b"a" * 16
+        key = b"recs-collapse-v2\x00" + b"a" * 16
         status = (c.c_void_p * 2)()
         set_attr = c.WinDLL("ntdll").NtFsControlFile
         result = set_attr(

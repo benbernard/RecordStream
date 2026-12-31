@@ -31,7 +31,7 @@ use windows_sys::{
     },
 };
 const LIMIT: Duration = Duration::from_millis(500);
-const ATTR: &[u8] = b"recs-collapse-v1\0";
+const ATTR: &[u8] = b"recs-collapse-v2\0";
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
@@ -59,16 +59,11 @@ unsafe fn take(h: HANDLE) -> Option<OwnedHandle> {
 pub(super) fn eligible() -> bool {
     // STARTUPINFO can name the same handle for two streams without
     // increasing the object handle count. Do not bypass a shared pipe.
-    // cmd retains extra handles on longer pipelines. Joining the
-    // one eligible pair just shifts the bottleneck and adds startup.
     // PowerShell's text adapters are separate readers and writers.
     // This is a negative hint only. It never authorizes a connection.
     let input = io::stdin().as_raw_handle();
     let output = io::stdout().as_raw_handle();
     let mut pid = 0;
-    // SAFETY: both standard handles stay open and pid is writable.
-    let both =
-        unsafe { GetFileType(input) == FILE_TYPE_PIPE && GetFileType(output) == FILE_TYPE_PIPE };
     for (h, query) in [
         (
             input,
@@ -80,10 +75,7 @@ pub(super) fn eligible() -> bool {
         if unsafe { GetFileType(h) == FILE_TYPE_PIPE && query(h, &mut pid) != 0 } {
             if let Some((_, path)) = process(pid, &mut [0; 128]) {
                 let path = String::from_utf16_lossy(&path).to_ascii_lowercase();
-                if path.ends_with(r"\powershell.exe")
-                    || path.ends_with(r"\pwsh.exe")
-                    || (both && path.ends_with(r"\cmd.exe"))
-                {
+                if path.ends_with(r"\powershell.exe") || path.ends_with(r"\pwsh.exe") {
                     return false;
                 }
             }
@@ -102,6 +94,191 @@ pub(super) fn pipe_output() -> bool {
     unsafe { GetFileType(io::stdout().as_raw_handle()) == FILE_TYPE_PIPE }
 }
 
+fn handles(h: HANDLE) -> Option<u32> {
+    // SAFETY: the handle is borrowed and the result buffer is fully sized.
+    unsafe {
+        let mut info: PUBLIC_OBJECT_BASIC_INFORMATION = mem::zeroed();
+        (NtQueryObject(
+            h,
+            ObjectBasicInformation,
+            (&raw mut info).cast(),
+            mem::size_of_val(&info) as _,
+            null_mut(),
+        ) == 0)
+            .then_some(info.HandleCount)
+    }
+}
+
+fn cmd_reader(h: HANDLE) -> bool {
+    let mut pid = 0;
+    // SAFETY: the output pointer is live and this is the reader handle.
+    if unsafe { GetNamedPipeServerProcessId(h, &mut pid) } == 0 {
+        return false;
+    }
+    process(pid, &mut [0; 128]).is_some_and(|(_, path)| {
+        String::from_utf16_lossy(&path)
+            .to_ascii_lowercase()
+            .ends_with(r"\cmd.exe")
+    })
+}
+
+// cmd.exe can leave a copy of each earlier reader in every later
+// child. It gives the copy a different handle number from stdin. Only
+// advertise inherited, non-standard pipe readers in our own process.
+// The count is an index into this list, never proof of ownership.
+const STRIDE: usize = 4 + mem::size_of::<usize>() * super::MAX_STAGES;
+fn inherited(packet: &mut [u8]) -> Option<()> {
+    use windows_sys::Wdk::System::Threading::{
+        NtQueryInformationProcess, ProcessHandleInformation,
+    };
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct Entry {
+        handle: usize,
+        references: usize,
+        pointers: usize,
+        access: u32,
+        kind: u32,
+        attributes: u32,
+        reserved: u32,
+    }
+    #[repr(C)]
+    struct Snapshot {
+        count: usize,
+        reserved: usize,
+        entries: [Entry; 512],
+    }
+    let input = io::stdin().as_raw_handle();
+    if !cmd_reader(input) {
+        return Some(());
+    }
+    let standard = [
+        input,
+        io::stdout().as_raw_handle(),
+        io::stderr().as_raw_handle(),
+    ];
+    let mut list = Snapshot {
+        count: 0,
+        reserved: 0,
+        entries: [Entry::default(); 512],
+    };
+    // SAFETY: the buffer has the native snapshot layout. Reject an
+    // incomplete or oversized snapshot. No handle ownership is taken.
+    unsafe {
+        if NtQueryInformationProcess(
+            GetCurrentProcess(),
+            ProcessHandleInformation,
+            (&raw mut list).cast(),
+            mem::size_of_val(&list) as _,
+            null_mut(),
+        ) != 0
+        {
+            return None;
+        }
+        let entries = list.entries.get(..list.count)?;
+        let kind = entries.iter().find(|e| e.handle == input as usize)?.kind;
+        for e in entries {
+            let h = e.handle as HANDLE;
+            if e.kind != kind || standard.contains(&h) {
+                continue;
+            }
+            let mut flags = 0;
+            if GetHandleInformation(h, &mut flags) == 0
+                || flags & HANDLE_FLAG_INHERIT == 0
+                || GetFileType(h) != FILE_TYPE_PIPE
+                || GetNamedPipeInfo(h, &mut flags, null_mut(), null_mut(), null_mut()) == 0
+                || flags & PIPE_SERVER_END == 0
+            {
+                continue;
+            }
+            let n = handles(h)? as usize;
+            if (2..=super::MAX_STAGES).contains(&n) {
+                let offset = 4 + (n - 1) * mem::size_of::<usize>();
+                let slot = &mut packet[offset..offset + mem::size_of::<usize>()];
+                if slot.iter().any(|x| *x != 0) {
+                    return None;
+                }
+                slot.copy_from_slice(&e.handle.to_le_bytes());
+            }
+        }
+    }
+    Some(())
+}
+
+pub(super) fn readers(next: Option<&mut Channel>, count: usize, incoming: bool) -> Option<Vec<u8>> {
+    let mut ids = vec![0u8; STRIDE * count];
+    ids[..4].copy_from_slice(&std::process::id().to_le_bytes());
+    if let Some(channel) = next {
+        channel.read_exact(&mut ids[STRIDE..]).ok()?;
+        // SAFETY: source holds the process authenticated by verify.
+        let pid = unsafe { GetProcessId(channel.source.as_ref()?.as_raw_handle()) };
+        if pid == 0 || ids[STRIDE..STRIDE + 4] != pid.to_le_bytes() {
+            return None;
+        }
+    }
+    if !incoming {
+        return Some(ids);
+    }
+    let input = io::stdin().as_raw_handle();
+    inherited(&mut ids[..STRIDE])?;
+    let n = handles(input)? as usize;
+    if n == 1 {
+        return Some(ids);
+    }
+    if n != count || !cmd_reader(input) {
+        return None;
+    }
+    let mut me = [0; 128];
+    let identity = process(std::process::id(), &mut me)?;
+    let mut seen = std::collections::HashSet::from([std::process::id()]);
+    for chunk in ids[STRIDE..].chunks_exact(STRIDE) {
+        let pid = u32::from_le_bytes(chunk[..4].try_into().ok()?);
+        let offset = 4 + (n - 1) * mem::size_of::<usize>();
+        let other = usize::from_le_bytes(
+            chunk[offset..offset + mem::size_of::<usize>()]
+                .try_into()
+                .ok()?,
+        );
+        if other == 0 {
+            return None;
+        }
+        let mut peer = [0; 128];
+        if !seen.insert(pid) || process(pid, &mut peer)? != identity {
+            return None;
+        }
+        // SAFETY: both token buffers remain live. Request a zero-access
+        // duplicate for comparison only. Do not read or close the original.
+        unsafe {
+            if EqualSid(
+                (*peer.as_ptr().cast::<TOKEN_USER>()).User.Sid,
+                (*me.as_ptr().cast::<TOKEN_USER>()).User.Sid,
+            ) == 0
+            {
+                return None;
+            }
+            let child = take(OpenProcess(PROCESS_DUP_HANDLE, 0, pid))?;
+            let mut raw = null_mut();
+            if DuplicateHandle(
+                child.as_raw_handle(),
+                other as HANDLE,
+                GetCurrentProcess(),
+                &mut raw,
+                0,
+                0,
+                0,
+            ) == 0
+            {
+                return None;
+            }
+            let copy = take(raw)?;
+            if CompareObjectHandles(input, copy.as_raw_handle()) == 0 {
+                return None;
+            }
+        }
+    }
+    (handles(input)? as usize == n).then_some(ids)
+}
+
 fn index(h: HANDLE, server: bool) -> Option<i64> {
     // SAFETY: all the synchronous query buffers are sized for the named
     // information classes. No handle is consumed by these queries.
@@ -115,16 +292,7 @@ fn index(h: HANDLE, server: bool) -> Option<i64> {
         {
             return None;
         }
-        let mut info: PUBLIC_OBJECT_BASIC_INFORMATION = mem::zeroed();
-        if NtQueryObject(
-            h,
-            ObjectBasicInformation,
-            (&raw mut info).cast(),
-            mem::size_of_val(&info) as _,
-            null_mut(),
-        ) != 0
-            || info.HandleCount != 1
-        {
+        if handles(h)? != 1 && !(server && cmd_reader(h)) {
             return None;
         }
         let mut status: IO_STATUS_BLOCK = mem::zeroed();
@@ -183,12 +351,14 @@ fn attribute(h: HANDLE, set: Option<[u8; 16]>) -> Result<[u8; 16], i32> {
     Ok(data)
 }
 
-fn name(id: i64, token: [u8; 16]) -> Vec<u16> {
+fn name(id: i64, token: [u8; 16], fast: bool) -> Vec<u16> {
     wide(&format!(
         r"\\.\pipe\recs-{id:x}-{:x}-{}{}",
         u128::from_le_bytes(token),
         *crate::value::PURE as u8,
-        *crate::value::JSON_XS as u8 | ((*crate::value::LEGACY_XS as u8) << 1)
+        *crate::value::JSON_XS as u8
+            | ((*crate::value::LEGACY_XS as u8) << 1)
+            | (u8::from(fast) << 2)
     ))
 }
 fn process(pid: u32, user: &mut [usize; 128]) -> Option<(u32, Vec<u16>)> {
@@ -256,7 +426,13 @@ fn verify(pipe: OwnedHandle, server: bool) -> Option<Channel> {
     } else {
         // SAFETY: this is the kernel-reported server PID of the live
         // local control connection, validated above.
-        Some(unsafe { take(OpenProcess(PROCESS_DUP_HANDLE, 0, pid))? })
+        Some(unsafe {
+            take(OpenProcess(
+                PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION,
+                0,
+                pid,
+            ))?
+        })
     };
     Some(Channel {
         source,
@@ -274,7 +450,7 @@ fn pause(start: Instant) {
         std::thread::sleep(Duration::from_micros(500));
     }
 }
-pub(super) fn incoming() -> Option<Channel> {
+pub(super) fn incoming(fast: bool) -> Option<Channel> {
     let stdin = io::stdin();
     let h = stdin.as_raw_handle();
     let id = index(h, true)?;
@@ -282,7 +458,7 @@ pub(super) fn incoming() -> Option<Channel> {
         return None;
     }
     let token = nonce()?;
-    let path = name(id, token);
+    let path = name(id, token, fast);
     // SAFETY: the first local instance owns its name before publishing it.
     let pipe = unsafe {
         take(CreateNamedPipeW(
@@ -321,7 +497,7 @@ pub(super) fn incoming() -> Option<Channel> {
     None
 }
 
-pub(super) fn outgoing() -> Option<Channel> {
+pub(super) fn outgoing(fast: bool) -> Option<Channel> {
     let stdout = io::stdout();
     let h = stdout.as_raw_handle();
     let id = index(h, false)?;
@@ -331,7 +507,7 @@ pub(super) fn outgoing() -> Option<Channel> {
             Err(STATUS_NOT_FOUND) => continue,
             Err(_) => return None,
             Ok(token) => {
-                let path = name(id, token);
+                let path = name(id, token, fast);
                 // SAFETY: NUL-terminated local pipe name, anonymous QoS,
                 // no inherited handles and no outstanding asynchronous IO.
                 unsafe {

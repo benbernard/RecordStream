@@ -19,17 +19,18 @@ fn prepare(args: &[String]) -> Option<Group> {
     if !platform::eligible() {
         return None;
     }
+    let fast = rows::fast_action(args).is_some();
     let (mut prev, mut next) =
         if platform::sink() || rows::terminal(args) && platform::pipe_output() {
-            (platform::incoming(), None)
+            (platform::incoming(fast), None)
         } else if platform::pipe_output() {
             // Listen and connect concurrently. A non-recs receiver only
             // delays the last process, and never sees negotiation traffic.
             std::thread::scope(|scope| {
                 let outgoing = std::thread::Builder::new()
-                    .spawn_scoped(scope, platform::outgoing)
+                    .spawn_scoped(scope, || platform::outgoing(fast))
                     .ok()?;
-                let incoming = platform::incoming();
+                let incoming = platform::incoming(fast);
                 Some((incoming, outgoing.join().ok()?))
             })?
         } else {
@@ -38,7 +39,14 @@ fn prepare(args: &[String]) -> Option<Group> {
     if prev.is_none() && next.is_none() {
         return None;
     }
+    let named = rows::named_scalar(args);
+    if named.is_some() && prev.is_some() {
+        return None;
+    }
     let mut ops = vec![args.to_vec()];
+    if named.is_some() {
+        ops[0].pop();
+    }
     let output = if let Some(n) = &mut next {
         ops.extend(collect(n)?);
         descriptor::receive(n)?.0
@@ -49,6 +57,9 @@ fn prepare(args: &[String]) -> Option<Group> {
         let output = File::from(io::stdout().as_handle().try_clone_to_owned().ok()?);
         output
     };
+    #[cfg(windows)]
+    let participants = platform::readers(next.as_mut(), ops.len(), prev.is_some())?;
+    let mut filters = Vec::new();
     let mut chain = vec!["chain".to_owned()];
     if let Some(p) = &mut prev {
         let buf = serde_json::to_vec(&ops).ok()?;
@@ -59,11 +70,17 @@ fn prepare(args: &[String]) -> Option<Group> {
         p.write_all(&(buf.len() as u32).to_le_bytes()).ok()?;
         p.write_all(&buf).ok()?;
         descriptor::send(p, &output, 0)?;
+        #[cfg(windows)]
+        p.write_all(&participants).ok()?;
         // Once ready we may only fall back if the leader disconnects
         // before committing. There is no time limit on executing a chain.
         expect(p, b'C')?;
     } else {
         for op in ops {
+            if fast {
+                filters.push(rows::fast_action(&op)?);
+                continue;
+            }
             if chain.len() > 1 {
                 chain.push("|".into());
             }
@@ -78,7 +95,26 @@ fn prepare(args: &[String]) -> Option<Group> {
         if chain.iter().filter(|arg| *arg == "|").count() >= MAX_STAGES {
             return None;
         }
-        Some(Execution::parse(chain)?)
+        let mut plan = if fast {
+            Execution::Scalar(
+                crate::stream::Plan {
+                    actions: filters,
+                    file: None,
+                    fast: true,
+                    typescript: false,
+                },
+                chain,
+            )
+        } else {
+            Execution::parse(chain)?
+        };
+        if let Some(path) = named {
+            let Execution::Scalar(scalar, _) = &mut plan else {
+                return None;
+            };
+            scalar.file = Some(path);
+        }
+        Some(plan)
     } else {
         None
     };

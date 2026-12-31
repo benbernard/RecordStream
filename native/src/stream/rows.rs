@@ -55,6 +55,27 @@ fn source(name: &str) -> bool {
     )
 }
 
+// Fast mode preserves the original numeric tokens, including -0 and
+// exponent spelling. Only join other non-mutating fast filters.
+pub(super) fn fast_action(args: &[String]) -> Option<Action> {
+    if args.first()?.as_str() != "grep" {
+        return None;
+    }
+    let opts = crate::arguments::fast_options(&args[1..])?;
+    match snippet("grep", &opts, true)? {
+        Action::Grep(expr, invert) if expr.dest().is_none() => Some(Action::Grep(expr, invert)),
+        _ => None,
+    }
+}
+
+pub(super) fn named_scalar(args: &[String]) -> Option<String> {
+    if !matches!(args[0].as_str(), "grep" | "xform") || args.len() < 3 {
+        return None;
+    }
+    let file = Plan::parse(args, false)?.file?;
+    std::path::Path::new(&file).is_file().then_some(file)
+}
+
 pub(super) fn candidate(args: &[String]) -> bool {
     let flags = &args[1..];
     match args[0].as_str() {
@@ -62,11 +83,65 @@ pub(super) fn candidate(args: &[String]) -> bool {
             !flags
                 .iter()
                 .any(|s| matches!(s.as_str(), "-l" | "--lang") || s.starts_with("--lang="))
-                && (snippet(&args[0], flags, false).is_some() || ordered::parse(args).is_some())
+                && (snippet(&args[0], flags, false).is_some()
+                    || ordered::parse(args).is_some()
+                    || named_scalar(args).is_some())
         }
-        "chain" => Plan::parse(args, false).is_some() || reduce::parse(flags).is_some(),
+        "chain" => {
+            Plan::parse(args, false).is_some()
+                || reduce::parse(flags).is_some()
+                || flags.split(|s| s == "|").all(|segment| {
+                    let Some(cmd) = segment.first().and_then(|s| s.strip_prefix("recs-")) else {
+                        return false;
+                    };
+                    if !matches!(
+                        cmd,
+                        "grep"
+                            | "xform"
+                            | "delta"
+                            | "topn"
+                            | "flatten"
+                            | "decollate"
+                            | "sort"
+                            | "collate"
+                            | "normalizetime"
+                    ) {
+                        return false;
+                    }
+                    let mut op = segment.to_vec();
+                    op[0] = cmd.to_owned();
+                    candidate(&op)
+                })
+        }
         "expandjson" | "parsedate" => true,
         "sort" => Sort::parse(flags).is_some(),
+        "multiplex" => {
+            flags.iter().any(|arg| {
+                matches!(
+                    arg.as_str(),
+                    "recs-sort"
+                        | "recs-grep"
+                        | "recs-xform"
+                        | "recs-topn"
+                        | "recs-flatten"
+                        | "recs-normalizetime"
+                        | "recs-decollate"
+                        | "recs-stream2table"
+                )
+            }) && !flags.iter().any(|s| {
+                matches!(
+                    s.as_str(),
+                    "-K" | "-A"
+                        | "-C"
+                        | "--dlclumper"
+                        | "--mr-agg"
+                        | "--ii-agg"
+                        | "--lang"
+                        | "--dlkey"
+                        | "--dlaggregator"
+                )
+            })
+        }
         "collate" => !flags.iter().any(|s| {
             matches!(
                 s.as_str(),
@@ -163,6 +238,7 @@ pub(super) enum Execution {
     Scalar(Plan, Vec<String>),
     Project(Box<reduce::Reduction>),
     Ordered(Vec<Stage>),
+    Columns(columns::Reader, Plan, bool),
 }
 
 impl Execution {
@@ -172,6 +248,38 @@ impl Execution {
         }
         if let Some(plan) = reduce::parse(&args[1..]) {
             return Some(Self::Project(Box::new(plan)));
+        }
+        if matches!(args.get(1)?.as_str(), "recs-fromarrow" | "recs-fromparquet") {
+            let split = args.iter().position(|a| a == "|")?;
+            // These consumers preserve the schema's insertion order and
+            // original number tokens. An ordinary Row would sort the keys.
+            if matches!(
+                args.get(split + 1)?.as_str(),
+                "recs-tojsonarray"
+                    | "recs-expandjson"
+                    | "recs-parsedate"
+                    | "recs-tojsonl"
+                    | "recs-toindex"
+                    | "recs-toarrow"
+                    | "recs-toparquet"
+                    | "recs-tofiles"
+            ) {
+                return None;
+            }
+            let mut suffix = vec!["chain".to_owned()];
+            suffix.extend_from_slice(&args[split + 1..]);
+            if let Some(plan) = Plan::parse(&suffix, false) {
+                if !plan.actions.is_empty() && !matches!(plan.actions.last(), Some(Action::Csv(..)))
+                {
+                    let mut op = args[1..split].to_vec();
+                    op[0] = op[0].trim_start_matches("recs-").into();
+                    return Some(Self::Columns(
+                        columns::reader(&op)?,
+                        plan,
+                        op.iter().any(|arg| arg == "--stream"),
+                    ));
+                }
+            }
         }
         let segments: Vec<_> = args[1..].split(|s| s == "|").collect();
         let mut stages = Vec::new();
@@ -186,7 +294,29 @@ impl Execution {
                 "expandjson" | "parsedate" => Kind::Transform(Box::new(
                     crate::extensions::Transform::stdin_only(&op[0], &op[1..])?,
                 )),
-                "fromarrow" | "fromparquet" => Kind::Source(Some(columns::source(&op)?)),
+                "fromcsv" | "fromsplit" => {
+                    let input = crate::files::delimited_args(&op)?;
+                    if input.files.is_empty() {
+                        Kind::Callback(ordered::parse(&op)?)
+                    } else {
+                        let parser = crate::delimited::parse(&op[0], &input.options)?;
+                        Kind::Source(Some(named_input(
+                            parser,
+                            input.files,
+                            input.key,
+                            (op[0] == "fromcsv").then_some(input.options),
+                        )?))
+                    }
+                }
+                "frommultire" | "fromre" | "fromfixed" | "fromkv" | "fromapache"
+                | "fromxferlog" => {
+                    if let Some((opts, paths, key)) = crate::arguments::sources(&op) {
+                        Kind::Source(Some(named_input(ordered::parse(&opts)?, paths, key, None)?))
+                    } else {
+                        Kind::Callback(ordered::parse(&op)?)
+                    }
+                }
+                "fromarrow" | "fromparquet" => Kind::Columns(Some(columns::reader(&op)?)),
                 "fromxls" => {
                     let flags = op[1..].to_vec();
                     Kind::Source(Some(Box::new(move |send| {
@@ -260,6 +390,7 @@ impl Execution {
                     Kind::Deferred(op.clone())
                 }
                 "sort" => Kind::Sort(Sort::parse(&op[1..])?, Vec::new()),
+                "multiplex" => Kind::Group(Box::new(Aggregate::multiplex_rows(&op[1..])?)),
                 "collate" => {
                     let mut agg = Aggregate::parse(&op[1..])?;
                     if !last {
@@ -283,6 +414,7 @@ impl Execution {
     }
     pub(super) fn run(self, out: &mut (impl Write + Send)) -> io::Result<i32> {
         match self {
+            Self::Columns(reader, plan, live) => columns::parallel(reader, plan, live, out),
             Self::Scalar(plan, args) => plan.run(&args, out),
             Self::Project(plan) => Ok(reduce::execute(*plan, out)?.unwrap_or_default()),
             Self::Ordered(stages) => run(stages, out),
@@ -291,8 +423,83 @@ impl Execution {
 }
 
 type Producer = Box<dyn FnOnce(&mut dyn FnMut(Row) -> io::Result<()>) -> io::Result<()>>;
+// Only CSV resets the header and quote state between files. The other
+// text readers see one continuous stream, including buffered EOF records.
+fn named_input(
+    mut parser: Operation,
+    paths: Vec<String>,
+    key: Option<String>,
+    csv_options: Option<Vec<String>>,
+) -> Option<Producer> {
+    let count = paths.len();
+    if count == 0 {
+        return None;
+    }
+    let csv = csv_options.is_some();
+    let mut files = Vec::new();
+    for name in paths {
+        if name == "-" || !std::path::Path::new(&name).is_file() {
+            return None;
+        }
+        files.push((File::open(&name).ok()?, name));
+    }
+    Some(Box::new(move |send| {
+        let mut line = Vec::new();
+        let mut bytes = Vec::new();
+        let mut rows = Vec::new();
+        let mut label = String::from("NONE");
+        for (index, (file, name)) in files.into_iter().enumerate() {
+            if csv && index != 0 {
+                parser = crate::delimited::parse("fromcsv", csv_options.as_ref().unwrap()).unwrap();
+            }
+            let mut reader = BufReader::with_capacity(128 * 1024, file);
+            if reader.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
+                reader.consume(3);
+            }
+            loop {
+                line.clear();
+                let eof = reader.read_until(10, &mut line)? == 0;
+                if eof && !csv && index + 1 < count {
+                    break;
+                }
+                if !eof && key.is_some() && label != name {
+                    label.clone_from(&name);
+                }
+                let data = if csv {
+                    &line[..]
+                } else {
+                    line.strip_suffix(b"\n").unwrap_or(&line)
+                };
+                let mut port = Port {
+                    bytes: &mut bytes,
+                    input: None,
+                    rows: Some(&mut rows),
+                };
+                let flow = parser((!eof).then_some(data), &mut port)
+                    .ok_or_else(|| io::Error::other(format!("invalid input in {name}")))?;
+                for mut row in rows.drain(..) {
+                    if let Some(key) = &key {
+                        crate::files::set_filename(&mut row, key, &label)
+                            .ok_or_else(|| io::Error::other("invalid filename key"))?;
+                    }
+                    send(row)?;
+                }
+                if let Flow::Exit(code) = flow {
+                    status(code)?;
+                    break;
+                }
+                if eof {
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }))
+}
+
 enum Kind {
     Source(Option<Producer>),
+    Columns(Option<columns::Reader>),
     Files(Vec<String>),
     Transform(Box<crate::extensions::Transform>),
     Deferred(Vec<String>),
@@ -375,7 +582,7 @@ fn feed(
             }
         }
         (Kind::Files(_), Input::Record(row)) => out.file.as_mut().unwrap()(row)?,
-        (Kind::Files(_) | Kind::Source(_), Input::End) => (),
+        (Kind::Files(_) | Kind::Source(_) | Kind::Columns(_), Input::End) => (),
         (Kind::Callback(op), input) => {
             let (line, row) = match input {
                 Input::Line(line) => (Some(line), None),
@@ -600,28 +807,39 @@ fn binary_sink(
     })
 }
 fn drive(mut stages: Vec<Stage>, out: &mut Output<'_, impl Write>) -> io::Result<i32> {
-    if let Kind::Source(src) = &mut stages[0].kind {
-        let src = src.take().unwrap();
-        let mut exit = None;
-        let result = src(&mut |mut row| {
+    let (head, tail) = stages.split_first_mut().unwrap();
+    let mut exit = None;
+    let mut deliver = |row, out: &mut Output<'_, _>| {
+        if let Flow::Exit(code) = feed(tail, Input::Record(row), out)? {
+            exit = Some(code);
+            return Err(crate::status_error(code));
+        }
+        Ok(())
+    };
+    let result = match &mut head.kind {
+        Kind::Columns(src) => src.take().unwrap()(&mut |batch| {
+            columns::rows(batch, &mut |row| deliver(row, out))?;
+            // StreamReader may block for the next batch while the
+            // producer is waiting for this batch's output.
+            out.flush()
+        }),
+        Kind::Source(src) => src.take().unwrap()(&mut |mut row| {
             Plan::reread(&mut row, None)
                 .ok_or_else(|| io::Error::other("invalid source record"))?;
-            if let Flow::Exit(code) = feed(&mut stages[1..], Input::Record(row), out)? {
-                exit = Some(code);
-                return Err(crate::status_error(code));
+            deliver(row, out)
+        }),
+        _ => {
+            let code = read(&mut stages, out)?;
+            if code != 0 {
+                return Ok(code);
             }
             Ok(())
-        });
-        match exit {
-            Some(0) => (),
-            Some(code) => return Ok(code),
-            None => result?,
         }
-    } else {
-        let code = read(&mut stages, out)?;
-        if code != 0 {
-            return Ok(code);
-        }
+    };
+    match exit {
+        Some(0) => (),
+        Some(code) => return Ok(code),
+        None => result?,
     }
     while !stages.is_empty() {
         if let Flow::Exit(code) = feed(&mut stages, Input::End, out)? {

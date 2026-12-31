@@ -78,7 +78,7 @@ pub(super) fn eligible() -> bool {
     }
 }
 
-fn name(fd: i32) -> Option<PathBuf> {
+fn name(fd: i32, fast: bool) -> Option<PathBuf> {
     // SAFETY: geteuid is infallible.
     let uid = unsafe { libc::geteuid() };
     let (a, b) = identity(std::process::id() as i32, fd, false)?;
@@ -91,7 +91,9 @@ fn name(fd: i32) -> Option<PathBuf> {
     Some(dir.join(format!(
         "{a:x}-{b:x}-{}{}",
         *crate::value::PURE as u8,
-        *crate::value::JSON_XS as u8 | ((*crate::value::LEGACY_XS as u8) << 1)
+        *crate::value::JSON_XS as u8
+            | ((*crate::value::LEGACY_XS as u8) << 1)
+            | (u8::from(fast) << 2)
     )))
 }
 
@@ -127,8 +129,8 @@ fn verify(s: UnixStream, fd: i32) -> Option<UnixStream> {
     Some(s)
 }
 
-pub(super) fn incoming() -> Option<UnixStream> {
-    let path = name(0)?;
+pub(super) fn incoming(fast: bool) -> Option<UnixStream> {
+    let path = name(0, fast)?;
     let listener = UnixListener::bind(&path).ok()?;
     let accepted = (|| {
         listener.set_nonblocking(true).ok()?;
@@ -172,10 +174,10 @@ fn foreign_reader() -> Option<bool> {
     None
 }
 
-pub(super) fn outgoing() -> Option<UnixStream> {
+pub(super) fn outgoing(fast: bool) -> Option<UnixStream> {
     let start = std::time::Instant::now();
     loop {
-        if let Some(path) = name(1) {
+        if let Some(path) = name(1, fast) {
             use rustix::net::{connect, socket, AddressFamily, SocketAddrUnix, SocketType};
             let fd = socket(AddressFamily::UNIX, SocketType::STREAM, None).ok()?;
             let s = UnixStream::from(fd);

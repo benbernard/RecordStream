@@ -31,7 +31,7 @@ pub(crate) fn automatic(args: &[String]) -> io::Result<Option<i32>> {
     {
         return Ok(None);
     }
-    if rows::candidate(args) {
+    if rows::candidate(args) || rows::fast_action(args).is_some() {
         collapse::run(args)
     } else {
         Ok(None)
@@ -407,7 +407,7 @@ fn simple_input(
     true
 }
 
-fn input(line: &[u8], fields: &[String], sep: u8, csv: bool) -> Option<Row> {
+pub(crate) fn input(line: &[u8], fields: &[String], sep: u8, csv: bool) -> Option<Row> {
     if line.contains(&b'\r') || (csv && (line.contains(&b'"') || line.contains(&b'\\'))) {
         return None;
     }
@@ -699,6 +699,16 @@ impl Plan {
         {
             return Some(());
         }
+        if self.fast && self.actions.len()>1 {
+            if let Some(record)=cache.flat.parse(line,true) {
+                for step in &self.actions {
+                    let Action::Grep(expr,invert)=step else {return self.owned_record(line,out)};
+                    let Some(result)=record.eval(expr) else {return self.owned_record(line,out)};
+                    if truth(&result.value)==*invert {return Some(());}
+                }
+                return record.write(out,None);
+            }
+        }
         if self.actions.len() > 1
             && self.piped()
             && !matches!(self.actions.last(), Some(Action::Eval(_) | Action::Csv(..)))
@@ -767,7 +777,7 @@ impl Plan {
     }
 
     fn owned_record(&self, line: &[u8], out: &mut Vec<u8>) -> Option<()> {
-        let mut row = if let Action::Input {
+        let row = if let Action::Input {
             csv,
             fields,
             delimiter,
@@ -781,6 +791,10 @@ impl Plan {
         } else {
             decode(line, self.fast)?
         };
+        self.apply_row(row, out)
+    }
+
+    fn apply_row(&self, mut row: Row, out: &mut Vec<u8>) -> Option<()> {
         let last = self.actions.len() - 1;
         for (index, step) in self.actions.iter().enumerate() {
             match step {

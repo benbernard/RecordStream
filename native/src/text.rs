@@ -135,12 +135,36 @@ fn fromre(args: &[String]) -> Option<Operation> {
             }
         }));
     };
+    let flat = !fields.is_empty()
+        && re.fields.len() == fields.len() + 1
+        && fields.iter().all(|name| crate::expr::key(name))
+        && re.fields.iter().all(|(_, parents)| parents.is_empty());
+    let mut locations = None;
     Some(Box::new(move |data, out| {
         if let Some(line) = data {
+            // PCRE2 match offsets live until the next match. Copy only
+            // the selected fields directly into the downstream record.
+            if let (true, Some(rows)) = (flat, &mut out.rows) {
+                let text = std::str::from_utf8(line).ok()?;
+                let loc = locations.get_or_insert_with(|| re.regex.capture_locations());
+                if re.regex.captures_read(loc, line).ok()?.is_some() {
+                    let mut row = Row::new();
+                    for (key, (id, _)) in fields.iter().zip(&re.fields[1..]) {
+                        let value = loc.get(*id).map(|(start, end)| &text[start..end]);
+                        row.insert(key.clone(), Value::from(value));
+                    }
+                    rows.push(row);
+                }
+                return Some(Flow::Next);
+            }
             if let Some(found) = re.captures(std::str::from_utf8(line).ok()?) {
                 let mut row = Row::new();
                 for (i, v) in found.into_iter().skip(1).enumerate() {
                     let name = fields.get(i).cloned().unwrap_or_else(|| i.to_string());
+                    if out.rows.is_some() && crate::expr::key(&name) {
+                        row.insert(name, v);
+                        continue;
+                    }
                     let name = name
                         .strip_prefix('@')
                         .map(|k| crate::expr::fuzzy(&row, k))
@@ -151,7 +175,11 @@ fn fromre(args: &[String]) -> Option<Operation> {
                     }
                     *crate::expr::path_mut(&mut row, &name)? = v;
                 }
-                json(out, &row)?;
+                if let Some(rows) = &mut out.rows {
+                    rows.push(row);
+                } else {
+                    json(out, &row)?;
+                }
             }
         }
         Some(Flow::Next)
@@ -197,6 +225,12 @@ pub fn multi(args: &[String], ts: bool) -> Option<Operation> {
     }
     let mut row = Row::new();
     let flush = move |row: &mut Row, out: &mut crate::ordered::Port| {
+        if !keep_all && keep.is_empty() {
+            if let Some(rows) = &mut out.rows {
+                rows.push(std::mem::take(row));
+                return Some(());
+            }
+        }
         json(out, row)?;
         row.retain(|k, _| keep_all || keep.contains(k));
         Some(())
@@ -219,6 +253,24 @@ pub fn multi(args: &[String], ts: bool) -> Option<Operation> {
             let Some(caps) = re.captures(line) else {
                 continue;
             };
+            if out.rows.is_some()
+                && names.len() + 1 == caps.len()
+                && names.iter().all(|k| crate::expr::key(k))
+            {
+                if *before
+                    || !clobber
+                        && names
+                            .iter()
+                            .any(|k| row.get(k).is_some_and(|v| !v.is_null()))
+                {
+                    flush(&mut row, out)?;
+                }
+                row.extend(names.iter().cloned().zip(caps.into_iter().skip(1)));
+                if *after {
+                    flush(&mut row, out)?;
+                }
+                continue;
+            }
             let mut used = vec![false; caps.len()];
             let mut fields = vec![];
             for name in names {
