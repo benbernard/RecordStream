@@ -26,7 +26,7 @@ def probe(ops, data, opt, suffix=False, trace=False):
         stages = [
             f"{op} 2>err{i}" if "2>&1" not in op else op for i, op in enumerate(ops)
         ]
-        stages[0] += " <input"
+        stages[0] += " <." if data == b"<directory>" else " <input"
         if suffix:
             stages[-1] = (
                 "("
@@ -51,7 +51,12 @@ def probe(ops, data, opt, suffix=False, trace=False):
         }
 
 
-for name, ops, data, suffix in [
+linux_cases = [
+    ("read-error", normal, b"<directory>", False),
+    ("large-handback", normal, b'{"value":1}\n' + one*400000, False),
+] if sys.platform == "linux" else []
+
+for name, ops, data, suffix in linux_cases + [
     ("all", normal, one * 150000, False),
     ("six", normal + normal, (one + zero) * 2000, False),
     ("two-filters", [keep, keep, edit], zero * 5000, False),
@@ -87,6 +92,8 @@ for name, ops, data, suffix in [
     expected = (
         len(ops) if name in ("all", "six", "two-filters", "last-filter", "none") else 0
     )
+    if sys.platform=="linux" and name in ("late-malformed", "changed-shape", "first", "empty", "large-handback", "read-error"):
+        expected=len(ops)
     for _ in range(4):
         result = probe(ops, data, 1, suffix, True)
         count = sum(
@@ -94,7 +101,7 @@ for name, ops, data, suffix in [
             for k, v in result.items()
             if k.startswith("err")
         )
-        if count or not expected:
+        if count == expected or not expected:
             break
     assert count == expected, (name, count, expected)
     print(name, a["status"].decode().strip(), count)
@@ -256,3 +263,68 @@ os.execv(sys.argv[1],sys.argv[1:])
         marker.unlink()
     actual["err0"] = b""
     assert actual == probe([edit, keep], one, 0)
+
+if sys.platform == "linux":
+    # The producer waits for a response before supplying its second
+    # record. A whole-input implementation would deadlock here.
+    import time
+
+    def live(opt, tail, trace=False):
+        env = dict(os.environ, RECS_PIPE_HANDOFF=str(opt), HARNESS_ACTIVE="1")
+        if trace:
+            env["RECS_TRACE_HANDOFF"] = "1"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cmd = "set -o pipefail\n" + " | ".join(
+                f"{op} 2>err{i}" for i,op in enumerate(normal)
+            ) + ' >output\necho "$?" "${PIPESTATUS[@]}" >status'
+            with subprocess.Popen(
+                ["/bin/bash", "-c", cmd], env=dict(env, RECS=str(exe)),
+                stdin=subprocess.PIPE, cwd=tmp,
+            ) as proc:
+                proc.stdin.write(one)
+                proc.stdin.flush()
+                output = root / "output"
+                for _ in range(500):
+                    if output.exists() and output.read_bytes():
+                        break
+                    time.sleep(.01)
+                assert output.read_bytes() == b'{"team":"checked","value":1}\n'
+                proc.communicate(tail, timeout=10)
+            return {p.name: p.read_bytes() for p in root.iterdir()}
+
+    for tail in [zero, b"bad\n", b'{"team":"x","val":1}\n', one*12000 + b"bad\n"]:
+        assert live(0,tail)==live(1,tail)
+    for _ in range(4):
+        trial = live(1, b"bad\n", True)
+        if all(b"resume=true" in trial[f"err{i}"] for i in range(3)):
+            break
+    else:
+        raise AssertionError(trial)
+    print("streaming response before EOF and handback passed")
+
+    import fcntl
+
+    def failed_output(opt, sealed):
+        fd = os.memfd_create("sink", os.MFD_ALLOW_SEALING)
+        try:
+            if sealed:
+                fcntl.fcntl(fd, fcntl.F_ADD_SEALS, fcntl.F_SEAL_WRITE)
+            else:
+                os.lseek(fd, 2**63 - 1, 0)
+            commands = ' | '.join(['"$RECS" grep -j 2 1'] * 3)
+            r = subprocess.run(
+                ["/bin/bash", "-c",
+                 'set -o pipefail\n' + commands + '\necho "$?" "${PIPESTATUS[@]}" >&2'],
+                input=one if sealed else one*300000, stdout=fd, stderr=subprocess.PIPE, timeout=10, check=True,
+                env=dict(os.environ, HARNESS_ACTIVE="1", RECS=str(exe),
+                         RECS_PIPE_HANDOFF=str(opt)),
+            )
+            return r.stderr
+        finally:
+            os.close(fd)
+
+    for sealed, status in [(True, b"1 0 0 1\n"), (False, b"1 141 141 1\n")]:
+        baseline = failed_output(0, sealed)
+        assert baseline.endswith(status) and baseline == failed_output(1, sealed), baseline
+    print("sealed output preserves per-stage failures")

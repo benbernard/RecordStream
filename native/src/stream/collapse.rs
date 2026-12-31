@@ -1,6 +1,10 @@
-//! Speculate on seekable input only. No participant consumes stdin,
+//! No participant consumes stdin,
 //! writes stdout or reports a speculative error before commitment.
 mod descriptor;
+#[cfg(target_os = "linux")]
+mod live;
+#[cfg(target_os = "linux")]
+pub(super) use live::{run, Resume};
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
@@ -12,14 +16,17 @@ use linux as platform;
 use macos as platform;
 use std::{
     fs::File,
-    io::{self, Read, Seek, SeekFrom, Write},
-    os::{
-        fd::AsFd,
-        unix::{fs::FileExt, net::UnixStream},
-    },
-    time::Duration,
+    io::{self, Read, Write},
+    os::unix::net::UnixStream,
 };
 
+#[cfg(target_os = "macos")]
+use std::{
+    io::{Seek, SeekFrom},
+    os::{fd::AsFd, unix::fs::FileExt},
+    time::Duration,
+};
+#[cfg(target_os = "macos")]
 const MAX_BYTES: u64 = 512 << 20;
 const MAX_STAGES: usize = 32;
 const MAX_PLAN: usize = 8192;
@@ -76,13 +83,7 @@ struct Batch {
     valid: bool,
 }
 
-fn evaluate(
-    stages: &[Vec<String>],
-    input: &File,
-    base: u64,
-    len: u64,
-    output: &mut File,
-) -> Option<usize> {
+fn compile(stages: &[Vec<String>]) -> Option<(Plan, Vec<&str>)> {
     let mut keys = Vec::new();
     let mut actions = Vec::new();
     for args in stages {
@@ -110,38 +111,58 @@ fn evaluate(
         fast: false,
         typescript: false,
     };
+    Some((plan, keys))
+}
+fn process(
+    plan: &Plan,
+    keys: &[&str],
+    cache: &mut crate::flat::Cache,
+    data: &[u8],
+    batch: &mut Batch,
+) {
+    batch.bytes.clear();
+    batch.passed = 0;
+    batch.valid = false;
+    for line in data.split_inclusive(|&b| b == b'\n') {
+        let line = line.strip_suffix(b"\n").unwrap_or(line);
+        // A miss may teach a layout. Retry once before handing the
+        // entire job back to the ordinary independent processes.
+        let record = match cache.parse(line, false) {
+            Some(r) => r,
+            None => match cache.parse(line, false) {
+                Some(r) => r,
+                None => return,
+            },
+        };
+        if keys.iter().any(|k| record.layout.index(k).is_none()) {
+            return;
+        }
+        let Some(n) = plan.borrowed_chain(&record, &mut batch.bytes) else {
+            return;
+        };
+        // Grep/xform never introduce a row after a filter. Thus
+        // every stage before this high-water mark emitted a row.
+        batch.passed = batch.passed.max(n);
+        if batch.bytes.len() > 4 * parallel::STRIDE {
+            return;
+        }
+    }
+    batch.valid = true;
+}
+#[cfg(target_os = "macos")]
+fn evaluate(
+    stages: &[Vec<String>],
+    input: &File,
+    base: u64,
+    len: u64,
+    output: &mut File,
+) -> Option<usize> {
+    let (plan, keys) = compile(stages)?;
     let mut passed = 0;
     let mut size = 0;
     let stride = parallel::STRIDE;
     let work = |cache: &mut crate::flat::Cache, data: &[u8], batch: &mut Batch| {
-        batch.bytes.clear();
-        batch.passed = 0;
-        batch.valid = false;
-        for line in data.split_inclusive(|&b| b == b'\n') {
-            let line = line.strip_suffix(b"\n").unwrap_or(line);
-            // A miss may teach a layout. Retry once before handing the
-            // entire job back to the ordinary independent processes.
-            let record = match cache.parse(line, false) {
-                Some(r) => r,
-                None => match cache.parse(line, false) {
-                    Some(r) => r,
-                    None => return,
-                },
-            };
-            if keys.iter().any(|k| record.layout.index(k).is_none()) {
-                return;
-            }
-            let Some(n) = plan.borrowed_chain(&record, &mut batch.bytes) else {
-                return;
-            };
-            // Grep/xform never introduce a row after a filter. Thus
-            // every stage before this high-water mark emitted a row.
-            batch.passed = batch.passed.max(n);
-            if batch.bytes.len() > 4 * parallel::STRIDE {
-                return;
-            }
-        }
-        batch.valid = true;
+        process(&plan, &keys, cache, data, batch)
     };
     let mut sink = |batch: &mut Batch, _: &[u8]| {
         size += batch.bytes.len() as u64;
@@ -195,6 +216,7 @@ fn collect(s: &mut UnixStream) -> Option<Vec<Vec<String>>> {
     Some(stages)
 }
 
+#[cfg(target_os = "macos")]
 struct Prepared {
     before: Option<UnixStream>,
     after: Option<UnixStream>,
@@ -202,6 +224,7 @@ struct Prepared {
     code: i32,
 }
 
+#[cfg(target_os = "macos")]
 fn prepare(args: &[String]) -> Option<Prepared> {
     field(args)?;
     if !platform::eligible() {
@@ -290,6 +313,7 @@ fn prepare(args: &[String]) -> Option<Prepared> {
     })
 }
 
+#[cfg(target_os = "macos")]
 pub(super) fn run(args: &[String], out: &mut impl Write) -> io::Result<Option<i32>> {
     let Some(mut p) = prepare(args) else {
         return Ok(None);

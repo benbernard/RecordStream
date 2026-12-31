@@ -168,7 +168,7 @@ impl Pipe {
 
 pub(super) fn outgoing() -> Option<UnixStream> {
     let pipe = Pipe::get(1)?;
-    for ms in [0, 1, 2, 4, 8, 16] {
+    for ms in [0, 1, 2, 4, 8, 16, 32, 48, 32] {
         std::thread::sleep(Duration::from_millis(ms));
         if let Some(s) = pipe.connect() {
             pipe.verify(&s, 0)?;
@@ -197,34 +197,35 @@ pub(super) fn incoming() -> Option<UnixStream> {
     Some(s)
 }
 
-use rustix::fs::{fcntl_add_seals, fcntl_get_seals, memfd_create, MemfdFlags, SealFlags};
 use std::fs::File;
 pub(super) fn sink() -> bool {
     let Ok(m) = fs::metadata("/proc/self/fd/1") else {
         return false;
     };
-    m.is_file()
-        || (m.file_type().is_char_device()
-            && (std::io::IsTerminal::is_terminal(&std::io::stdout())
-                || m.rdev() == libc::makedev(1, 3)))
-}
-pub(super) fn create() -> Option<File> {
-    Some(File::from(
-        memfd_create(
-            "recs-output",
-            MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING,
-        )
-        .ok()?,
-    ))
-}
-fn seals() -> SealFlags {
-    SealFlags::SHRINK | SealFlags::GROW | SealFlags::WRITE | SealFlags::SEAL
-}
-pub(super) fn seal(f: &File) -> Option<()> {
-    fcntl_add_seals(f, seals()).ok()
+    if m.is_file() {
+        use rustix::fs::{fcntl_get_seals, fcntl_getfl, OFlags, SealFlags};
+        let out = std::io::stdout();
+        let Ok(flags) = fcntl_getfl(&out) else {
+            return false;
+        };
+        if flags.intersects(OFlags::DIRECT | OFlags::NONBLOCK | OFlags::PATH)
+            || flags & OFlags::ACCMODE == OFlags::RDONLY
+        {
+            return false;
+        }
+        // A sealed memory file can be opened for writing and still
+        // reject every write. Leave the kernel pipe between processes.
+        return match fcntl_get_seals(&out) {
+            Ok(seals) => seals.is_empty() || seals == SealFlags::SEAL,
+            Err(rustix::io::Errno::INVAL) => true,
+            Err(_) => false,
+        };
+    }
+    m.file_type().is_char_device()
+        && (std::io::IsTerminal::is_terminal(&std::io::stdout()) || m.rdev() == libc::makedev(1, 3))
 }
 pub(super) fn valid(f: &File) -> bool {
-    fcntl_get_seals(f).is_ok_and(|s| s.contains(seals()))
+    f.metadata().is_ok_and(|m| m.file_type().is_socket())
 }
 
 // A programmatic launcher can retain an endpoint, feed a second writer
@@ -248,26 +249,6 @@ pub(super) fn eligible() -> bool {
     ["/bin/bash", "/bin/dash", "/bin/zsh"].iter().any(|name| {
         fs::metadata(name).is_ok_and(|shell| (shell.dev(), shell.ino()) == (exe.dev(), exe.ino()))
     })
-}
-
-pub(super) fn reserve(output: &File) -> Option<()> {
-    use rustix::fs::{fallocate, fcntl_getfl, FallocateFlags, OFlags};
-    let stdout = std::io::stdout();
-    let m = fs::metadata("/proc/self/fd/1").ok()?;
-    if m.is_file() {
-        let flags = fcntl_getfl(&stdout).ok()?;
-        if flags.intersects(OFlags::APPEND | OFlags::DIRECT | OFlags::NONBLOCK)
-            || m.len() != 0
-            || rustix::fs::tell(&stdout).ok()? != 0
-        {
-            return None;
-        }
-        let n = output.metadata().ok()?.len();
-        if n > 0 {
-            fallocate(&stdout, FallocateFlags::KEEP_SIZE, 0, n).ok()?;
-        }
-    }
-    Some(())
 }
 
 // Check the shell's process tree, including other pipeline members.
