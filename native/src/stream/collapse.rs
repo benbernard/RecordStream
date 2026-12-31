@@ -1,6 +1,19 @@
 //! No participant consumes stdin,
 //! writes stdout or reports a speculative error before commitment.
+#[cfg(unix)]
 mod descriptor;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows::{self as platform, self as descriptor, Channel, Output};
+#[cfg(target_os = "macos")]
+type Output = File;
+#[cfg(unix)]
+use std::os::unix::net::UnixStream;
+#[cfg(unix)]
+type Channel = UnixStream;
+#[cfg(target_os = "macos")]
+use std::os::{fd::AsFd, unix::fs::FileExt};
 #[cfg(target_os = "linux")]
 mod live;
 #[cfg(target_os = "linux")]
@@ -17,16 +30,14 @@ use macos as platform;
 use std::{
     fs::File,
     io::{self, Read, Write},
-    os::unix::net::UnixStream,
 };
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 use std::{
     io::{Seek, SeekFrom},
-    os::{fd::AsFd, unix::fs::FileExt},
     time::Duration,
 };
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 const MAX_BYTES: u64 = 512 << 20;
 const MAX_STAGES: usize = 32;
 const MAX_PLAN: usize = 8192;
@@ -149,7 +160,7 @@ fn process(
     }
     batch.valid = true;
 }
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn evaluate(
     stages: &[Vec<String>],
     input: &File,
@@ -185,7 +196,16 @@ fn evaluate(
                 return Ok(false);
             }
             let mut tail = vec![0; (len - ended.offset) as usize];
+            #[cfg(unix)]
             input.read_exact_at(&mut tail, ended.offset)?;
+            #[cfg(windows)]
+            {
+                // Windows offset reads move the file pointer. Only this
+                // independent description has been used by the workers.
+                let mut reader = input;
+                reader.seek(SeekFrom::Start(ended.offset))?;
+                reader.read_exact(&mut tail)?;
+            }
             let mut batch = Batch::default();
             work(&mut crate::flat::Cache::default(), &tail, &mut batch);
             Ok(matches!(sink(&mut batch, &tail)?, Verdict::Next))
@@ -195,12 +215,12 @@ fn evaluate(
     .then_some(passed)
 }
 
-fn expect(s: &mut UnixStream, b: u8) -> Option<()> {
+fn expect(s: &mut Channel, b: u8) -> Option<()> {
     let mut tag = [0];
     s.read_exact(&mut tag).ok()?;
     (tag[0] == b).then_some(())
 }
-fn collect(s: &mut UnixStream) -> Option<Vec<Vec<String>>> {
+fn collect(s: &mut Channel) -> Option<Vec<Vec<String>>> {
     let mut header = [0; 4];
     s.read_exact(&mut header).ok()?;
     let n = u32::from_le_bytes(header) as usize;
@@ -220,31 +240,36 @@ fn collect(s: &mut UnixStream) -> Option<Vec<Vec<String>>> {
     Some(stages)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 struct Prepared {
-    before: Option<UnixStream>,
-    after: Option<UnixStream>,
-    output: File,
+    before: Option<Channel>,
+    after: Option<Channel>,
+    output: Output,
     code: i32,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn prepare(args: &[String]) -> Option<Prepared> {
     field(args)?;
     if !platform::eligible() {
         return None;
     }
-    let input = File::from(io::stdin().as_fd().try_clone_to_owned().ok()?);
-    let meta = input.metadata().ok()?;
-    let source = meta.is_file();
-    // Duplicating a pipe descriptor would itself violate exclusivity.
-    let mut file = if source {
-        Some(input)
-    } else {
-        drop(input);
-        None
+    #[cfg(windows)]
+    let mut file = platform::input()?;
+    #[cfg(unix)]
+    let mut file = {
+        let input = File::from(io::stdin().as_fd().try_clone_to_owned().ok()?);
+        let meta = input.metadata().ok()?;
+        let source = meta.is_file();
+        // Duplicating a pipe descriptor would itself violate exclusivity.
+        if source {
+            Some(input)
+        } else {
+            drop(input);
+            None
+        }
     };
-    let mut before = if source {
+    let mut before = if file.is_some() {
         None
     } else {
         Some(platform::incoming()?)
@@ -261,6 +286,7 @@ fn prepare(args: &[String]) -> Option<Prepared> {
     if let Some(next) = &mut after {
         ops.extend(collect(next)?)
     }
+    let mut final_offset = 0;
     let (output, passed) = if let Some(prev) = &mut before {
         let buf = serde_json::to_vec(&ops).ok()?;
         if buf.len() > MAX_PLAN {
@@ -272,13 +298,21 @@ fn prepare(args: &[String]) -> Option<Prepared> {
         descriptor::receive(prev)?
     } else {
         let f = file.as_mut()?;
+        let meta = f.metadata().ok()?;
         let pos = f.stream_position().ok()?;
         let end = meta.len();
+        final_offset = end;
         if pos >= end || end - pos > MAX_BYTES {
             return None;
         }
         let mut output = platform::create()?;
-        let passed = evaluate(&ops, f, pos, end, &mut output)?;
+        #[cfg(windows)]
+        let independent = platform::independent(f)?;
+        #[cfg(windows)]
+        let reader = &independent;
+        #[cfg(unix)]
+        let reader = &*f;
+        let passed = evaluate(&ops, reader, pos, end, &mut output)?;
         let current = f.metadata().ok()?;
         if current.len() != end
             || meta.modified().ok()? != current.modified().ok()?
@@ -287,7 +321,10 @@ fn prepare(args: &[String]) -> Option<Prepared> {
             return None;
         }
         output.rewind().ok()?;
+        #[cfg(unix)]
         platform::seal(&output)?;
+        #[cfg(windows)]
+        let output = Output::publish(output)?;
         (output, passed)
     };
     if passed > ops.len() {
@@ -307,7 +344,7 @@ fn prepare(args: &[String]) -> Option<Prepared> {
         prev.write_all(b"R").ok()?;
         expect(prev, b'C')?;
     } else {
-        file.as_mut()?.seek(SeekFrom::Start(meta.len())).ok()?;
+        file.as_mut()?.seek(SeekFrom::Start(final_offset)).ok()?;
     }
     Some(Prepared {
         before,
@@ -317,7 +354,7 @@ fn prepare(args: &[String]) -> Option<Prepared> {
     })
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 pub(super) fn run(args: &[String], out: &mut impl Write) -> io::Result<Option<i32>> {
     let Some(mut p) = prepare(args) else {
         return Ok(None);
@@ -337,7 +374,10 @@ pub(super) fn run(args: &[String], out: &mut impl Write) -> io::Result<Option<i3
         next.set_read_timeout(None)?;
         expect(next, b'D').ok_or(io::ErrorKind::BrokenPipe)?;
     } else {
+        #[cfg(unix)]
         io::copy(&mut p.output, out)?;
+        #[cfg(windows)]
+        p.output.emit(out)?;
         out.flush()?;
     }
     if let Some(prev) = &mut p.before {

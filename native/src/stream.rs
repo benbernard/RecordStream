@@ -17,7 +17,7 @@ pub fn before_line(reader: &BufReader<impl Read>, out: &mut impl Write) -> io::R
     Ok(())
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod collapse;
 
 #[cfg(target_os = "linux")]
@@ -920,7 +920,7 @@ impl Plan {
     pub fn run(&self, args: &[String], out: &mut impl Write) -> io::Result<i32> {
         #[cfg(target_os = "linux")]
         let mut resume = collapse::Resume::default();
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if !self.fast
             && !self.typescript
             && self.file.is_none()
@@ -930,7 +930,7 @@ impl Plan {
         {
             #[cfg(target_os = "linux")]
             let result = collapse::run(self, args, out, &mut resume)?;
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             let result = collapse::run(args, out)?;
             if let Some(code) = result {
                 return Ok(code);

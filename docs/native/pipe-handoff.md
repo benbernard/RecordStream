@@ -1,6 +1,6 @@
 # Opt-in collapse of native shell pipelines
 
-On Linux and macOS, set `RECS_PIPE_HANDOFF=1` for the **whole** pipeline. The default
+On Linux, macOS and Windows, set `RECS_PIPE_HANDOFF=1` for the **whole** pipeline. The default
 remains ordinary JSON. Use `RECS_TRACE_HANDOFF=1` to see one
 `recs-collapse` line per participating process on its own stderr after
 commit. No trace means the commands ran separately.
@@ -53,6 +53,10 @@ the furthest stage any row reached tells us which filters emitted a row.
   each. The sink accepts an empty regular file with reservable space, a
   terminal or the null device. The source advances the shared offset
   only after all stages are ready.
+* Windows also needs regular input and an empty regular output and
+  uses the same 512 MiB limits. The leader retains a read-only mapping
+  of final bytes until the sink finishes. Both Windows and macOS keep
+  ordinary streams for early consumers and stateful operations.
 * Only verified, exclusive anonymous pipes can be bypassed. A redirect,
   shared pipe, non-native program or old binary keeps its ordinary byte
   stream. No shell command text is executed on behalf of a peer.
@@ -138,11 +142,26 @@ verify the reciprocal handles, executable, credentials and common shell
 parent before accepting a connection. A socket in the private per-user
 directory that already exists is left untouched and causes JSON fallback.
 
-**Windows.** Anonymous pipes can have an empty file name. A matching
-`FileInternalInformation` index on the session-zero runner is a lookup
-hint only. The probe established a separate named control pipe and a
-mapping. It did not establish that another process holds the unique
-opposite end. This build therefore keeps standard streams on Windows.
+**Windows.** The anonymous pipe can have an empty name. Its
+`FileInternalInformation` index is a lookup hint only. The reader creates
+a local-only named control pipe and publishes a fresh random name component
+on the original kernel connection using `FSCTL_PIPE_SET_CONNECTION_ATTRIBUTE`.
+Only the live client end can obtain that hint for the handshake.
+An existing attribute causes fallback. The peers check server and client
+roles, process IDs from the control pipe, user SID, session and executable
+path. Both ends need a single kernel handle. An unsupported query, a
+PowerShell text adapter or an inherited extra handle keeps ordinary IO.
+In particular, cmd.exe can leave extra read handles in later children.
+Two-stage cmd.exe pipelines and longer pipelines with one owner per end
+can switch. Do not assume a longer cmd.exe pipeline will switch.
+
+To try it from cmd.exe with a regular input and an empty output, run
+
+```bat
+set RECS_PIPE_HANDOFF=1
+set RECS_TRACE_HANDOFF=1
+recs grep 1 <rows.jsonl | recs grep 1 >result.jsonl
+```
 
 ## Verification
 
@@ -151,3 +170,10 @@ It compares output, per-stage stderr, Bash PIPESTATUS, pipefail and the
 unread suffix, then checks commitment separately. Cases include competing
 shells, a squatted discovery address, retained and reparented writers,
 redirection, limited output, malformed input and short and long consumers.
+
+On Windows run `python native/tests/collapse_windows.py`. The suite uses
+cmd.exe for concurrent shell runs. Since cmd.exe lacks PIPESTATUS, the
+harness also launches native children with dedicated pipes and records
+each exit code and the rightmost nonzero code. It checks stale attributes,
+retained handles, output bytes, stderr and the remaining input after a
+short reader exits.
