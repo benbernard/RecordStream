@@ -14,15 +14,15 @@ commit. No trace means the commands ran separately.
 )
 ```
 
-The first process of each Linux or macOS group runs one parallel chain with its
+The first process of each group runs one parallel chain with its
 own thread budget. The shell still starts all the processes. They
-negotiate over separate control sockets before reading any input. The
-last participant passes a duplicate of its actual stdout upstream with
-SCM_RIGHTS. Once the leader commits, it writes directly to that descriptor.
+negotiate over separate control channels before reading any input. The
+last participant passes a duplicate of its actual stdout upstream using
+SCM_RIGHTS on Unix or DuplicateHandle on Windows. Once the leader commits, it writes directly to that descriptor.
 Only the plans, descriptors, commit and final status use the control
-sockets. No record bytes pass through bypassed shell pipes.
+channels. No record bytes pass through bypassed shell pipes.
 
-## Linux and macOS behavior
+## Behavior
 
 * Input may be stdin, a pipe or a file that grows before EOF. The reader
   flushes completed work before a blocking read. A short reader can close
@@ -57,9 +57,6 @@ sockets. No record bytes pass through bypassed shell pipes.
   collate can project grouping and aggregate operands directly from the
   edited layout and update buckets in input order. More complex groups
   can use the general chain engine, which still has internal frames.
-* Windows currently uses the earlier implementation with simple
-  predicates, literal assignments and one pending edit. It needs
-  seekable input and stages up to 512 MiB of output in a mapping.
 
 ## Why the transport matters
 
@@ -194,7 +191,13 @@ In particular, cmd.exe can leave extra read handles in later children.
 Two-stage cmd.exe pipelines and longer pipelines with one owner per end
 can switch. Do not assume a longer cmd.exe pipeline will switch.
 
-To try it from cmd.exe with a regular input and an empty output, run
+The upstream client holds a process handle for its verified downstream
+peer while duplicating the destination. The peer keeps that destination
+open until commitment. Only disk and pipe handles can be transferred.
+This avoids the old temporary file, memory mapping and 512 MiB staging
+limit. Each participant blocks on the control channel for completion.
+
+To try it from cmd.exe, run
 
 ```bat
 set RECS_PIPE_HANDOFF=1
@@ -215,4 +218,10 @@ cmd.exe for concurrent shell runs. Since cmd.exe lacks PIPESTATUS, the
 harness also launches native children with dedicated pipes and records
 each exit code and the rightmost nonzero code. It checks stale attributes,
 retained handles, output bytes, stderr and the remaining input after a
-short reader exits.
+short reader exits. A live input test requires the first row to reach
+the output before the writer sends its second row.
+
+For Windows timings, run `py -3 native/bench/collapse.py native/target/release/recs.exe`.
+The launcher gives each child its own end of a native pipe. Python readers
+stand in for head and cat, so their startup cost is part of all three
+modes. CPU time sums the children's kernel and user time via GetProcessTimes.

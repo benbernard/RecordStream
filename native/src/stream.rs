@@ -21,7 +21,7 @@ pub fn before_line(reader: &BufReader<impl Read>, out: &mut impl Write) -> io::R
 mod collapse;
 pub(crate) mod reduce;
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub(crate) fn automatic(args: &[String]) -> io::Result<Option<i32>> {
     if std::env::var("RECS_PIPE_HANDOFF").as_deref() != Ok("1")
         || std::env::var_os("RECS_NO_HANDOFF").is_some()
@@ -1027,19 +1027,6 @@ impl Plan {
     }
 
     pub fn run(&self, args: &[String], out: &mut impl Write) -> io::Result<i32> {
-        #[cfg(windows)]
-        if !self.fast
-            && !self.typescript
-            && self.file.is_none()
-            && self.actions.len() == 1
-            && std::env::var("RECS_PIPE_HANDOFF").as_deref() == Ok("1")
-            && std::env::var_os("RECS_NO_HANDOFF").is_none()
-        {
-            let result = collapse::run(args, out)?;
-            if let Some(code) = result {
-                return Ok(code);
-            }
-        }
         let _source = crate::json::named_input(self.file.is_some());
         let mut progress = Progress::default();
         // A chain returns its final operation's status. An earlier grep

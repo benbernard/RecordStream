@@ -2,9 +2,9 @@
 //! original pipe can disclose the rendezvous name to its other end.
 use std::{
     fs::File,
-    io::{self, Read, Seek, Write},
+    io::{self, Read, Write},
     mem,
-    os::windows::io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle},
+    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     ptr::{null, null_mut},
     time::{Duration, Instant},
 };
@@ -25,7 +25,7 @@ use windows_sys::{
         },
         Storage::FileSystem::*,
         System::{
-            Memory::*, Pipes::*, RemoteDesktop::ProcessIdToSessionId, Threading::*,
+            Pipes::*, RemoteDesktop::ProcessIdToSessionId, Threading::*,
             WindowsProgramming::PUBLIC_OBJECT_BASIC_INFORMATION, IO::IO_STATUS_BLOCK,
         },
     },
@@ -62,62 +62,16 @@ pub(super) fn eligible() -> bool {
     let err = io::stderr().as_raw_handle();
     err != io::stdout().as_raw_handle() && err != io::stdin().as_raw_handle()
 }
-pub(super) fn input() -> Option<Option<File>> {
-    let stdin = io::stdin();
-    // SAFETY: the standard handle is borrowed only for this query.
-    match unsafe { GetFileType(stdin.as_raw_handle()) } {
-        FILE_TYPE_PIPE => Some(None),
-        FILE_TYPE_DISK => Some(Some(File::from(
-            stdin.as_handle().try_clone_to_owned().ok()?,
-        ))),
-        _ => None,
-    }
-}
-pub(super) fn independent(f: &File) -> Option<File> {
-    // SAFETY: ReOpenFile returns a fresh description with its own cursor.
-    unsafe {
-        take(ReOpenFile(
-            f.as_raw_handle(),
-            GENERIC_READ,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-            0,
-        ))
-        .map(File::from)
-    }
-}
 pub(super) fn sink() -> bool {
-    // SAFETY: borrowing a live standard handle.
+    // SAFETY: the standard handle stays live for this query.
     unsafe { GetFileType(io::stdout().as_raw_handle()) == FILE_TYPE_DISK }
 }
-pub(super) fn create() -> Option<File> {
-    tempfile::tempfile().ok()
+
+pub(super) fn pipe_output() -> bool {
+    // SAFETY: the standard handle stays live for this query.
+    unsafe { GetFileType(io::stdout().as_raw_handle()) == FILE_TYPE_PIPE }
 }
 
-pub(super) fn reserve(output: &Output) -> Option<()> {
-    let mut out = File::from(io::stdout().as_handle().try_clone_to_owned().ok()?);
-    if out.metadata().ok()?.len() != 0 || out.stream_position().ok()? != 0 {
-        return None;
-    }
-    if output.size == 0 {
-        return Some(());
-    }
-    let req = FILE_ALLOCATION_INFO {
-        AllocationSize: output.size as i64,
-    };
-    // SAFETY: this does not change EOF, just the allocation size.
-    (unsafe {
-        SetFileInformationByHandle(
-            out.as_raw_handle(),
-            FileAllocationInfo,
-            (&raw const req).cast(),
-            mem::size_of_val(&req) as u32,
-        )
-    } != 0)
-        .then_some(())
-}
-
-// Check the kernel handle count for both endpoints. In particular cmd
-// can leave copies of an intermediate read handle in later children.
 fn index(h: HANDLE, server: bool) -> Option<i64> {
     // SAFETY: all the synchronous query buffers are sized for the named
     // information classes. No handle is consumed by these queries.
@@ -204,7 +158,7 @@ fn name(id: i64, token: [u8; 16]) -> Vec<u16> {
         r"\\.\pipe\recs-{id:x}-{:x}-{}{}",
         u128::from_le_bytes(token),
         *crate::value::PURE as u8,
-        *crate::value::JSON_XS as u8
+        *crate::value::JSON_XS as u8 | ((*crate::value::LEGACY_XS as u8) << 1)
     ))
 }
 fn process(pid: u32, user: &mut [usize; 128]) -> Option<(u32, Vec<u16>)> {
@@ -265,7 +219,17 @@ fn verify(pipe: OwnedHandle, server: bool) -> Option<Channel> {
             return None;
         }
     }
+    // Hold the verified server process through descriptor transfer.
+    // The server does not need to open the client process.
+    let source = if server {
+        None
+    } else {
+        // SAFETY: this is the kernel-reported server PID of the live
+        // local control connection, validated above.
+        Some(unsafe { take(OpenProcess(PROCESS_DUP_HANDLE, 0, pid))? })
+    };
     Some(Channel {
+        source,
         file: File::from(pipe),
         timeout: Some(LIMIT),
     })
@@ -295,7 +259,7 @@ pub(super) fn incoming() -> Option<Channel> {
     };
     attribute(h, Some(token)).ok()?;
     let start = Instant::now();
-    while start.elapsed() < LIMIT {
+    while start.elapsed() < Duration::from_millis(100) {
         // SAFETY: the server is synchronous and in nonblocking mode.
         if unsafe {
             ConnectNamedPipe(pipe.as_raw_handle(), null_mut()) != 0
@@ -315,7 +279,7 @@ pub(super) fn outgoing() -> Option<Channel> {
     let stdout = io::stdout();
     let h = stdout.as_raw_handle();
     let id = index(h, false)?;
-    for ms in [0, 1, 2, 4, 8, 16, 32, 64] {
+    for ms in [0, 1, 2, 4, 8] {
         std::thread::sleep(Duration::from_millis(ms));
         match attribute(h, None) {
             Err(STATUS_NOT_FOUND) => continue,
@@ -349,17 +313,29 @@ pub(super) fn outgoing() -> Option<Channel> {
 }
 
 pub(super) struct Channel {
+    source: Option<OwnedHandle>,
     file: File,
     timeout: Option<Duration>,
 }
 impl Channel {
     pub(super) fn set_read_timeout(&mut self, d: Option<Duration>) -> io::Result<()> {
+        // Once a participant offers its plan, wait on the kernel for
+        // commitment and status instead of waking every millisecond.
+        let mode = if d.is_none() { PIPE_WAIT } else { PIPE_NOWAIT };
+        // SAFETY: this channel owns a duplex handle and mode is live.
+        if unsafe { SetNamedPipeHandleState(self.file.as_raw_handle(), &mode, null(), null()) } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
         self.timeout = d;
         Ok(())
     }
 }
 impl Read for Channel {
     fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
+        if self.timeout.is_none() {
+            return self.file.read(b);
+        }
         let start = Instant::now();
         loop {
             let mut n = 0;
@@ -396,112 +372,40 @@ impl Write for Channel {
     }
 }
 
-pub(super) struct Output {
-    size: usize,
-    name: [u8; 16],
-    _mapping: Option<OwnedHandle>,
-    _backing: Option<File>,
-    view: MEMORY_MAPPED_VIEW_ADDRESS,
+// Send a borrowed handle value across the verified control connection.
+// The sender holds it until the receiver has committed or disconnected.
+pub(super) fn send(s: &mut Channel, file: &File, _: usize) -> Option<()> {
+    let raw = file.as_raw_handle() as usize;
+    s.write_all(&raw.to_le_bytes()).ok()
 }
-fn mapping_name(id: [u8; 16]) -> Vec<u16> {
-    wide(&format!(r"Local\recs-{:x}", u128::from_le_bytes(id)))
-}
-impl Output {
-    fn empty() -> Self {
-        Self {
-            size: 0,
-            name: [0; 16],
-            _mapping: None,
-            _backing: None,
-            view: MEMORY_MAPPED_VIEW_ADDRESS { Value: null_mut() },
-        }
-    }
-    pub(super) fn publish(file: File) -> Option<Self> {
-        let size = file.metadata().ok()?.len() as usize;
-        if size == 0 {
-            return Some(Self::empty());
-        }
-        let name = nonce()?;
-        // SAFETY: the completed temporary file backs the read-only mapping.
-        let mapping = unsafe {
-            let h = take(CreateFileMappingW(
-                file.as_raw_handle(),
-                null(),
-                PAGE_READONLY,
-                0,
-                0,
-                mapping_name(name).as_ptr(),
-            ))?;
-            if GetLastError() == ERROR_ALREADY_EXISTS {
-                return None;
-            }
-            h
-        };
-        Some(Self {
-            size,
-            name,
-            _mapping: Some(mapping),
-            _backing: Some(file),
-            ..Self::empty()
-        })
-    }
-    pub(super) fn emit(&self, out: &mut impl Write) -> io::Result<()> {
-        if self.size == 0 {
-            return Ok(());
-        }
-        assert!(!self.view.Value.is_null());
-        // SAFETY: the receiver maps exactly size bytes read-only. The only
-        // writable file handle is retained unchanged until all readers finish.
-        out.write_all(unsafe { std::slice::from_raw_parts(self.view.Value.cast(), self.size) })
-    }
-}
-impl Drop for Output {
-    fn drop(&mut self) {
-        if !self.view.Value.is_null() {
-            // SAFETY: a successful MapViewOfFile has one owner.
-            unsafe {
-                UnmapViewOfFile(self.view);
-            }
-        }
-    }
-}
-pub(super) fn send(s: &mut Channel, f: &Output, passed: usize) -> Option<()> {
-    s.write_all(&[passed as u8]).ok()?;
-    s.write_all(&(f.size as u32).to_le_bytes()).ok()?;
-    s.write_all(&f.name).ok()
-}
-pub(super) fn receive(s: &mut Channel) -> Option<(Output, usize)> {
-    let mut data = [0; 21];
-    s.read_exact(&mut data).ok()?;
-    let passed = data[0] as usize;
-    let size = u32::from_le_bytes(data[1..5].try_into().ok()?) as usize;
-    if size == 0 {
-        return Some((Output::empty(), passed));
-    }
-    if size > super::MAX_BYTES as usize {
-        return None;
-    }
-    let name = data[5..].try_into().ok()?;
-    // SAFETY: map only the checked range and hold the mapping through use.
+
+pub(super) fn receive(s: &mut Channel) -> Option<(File, usize)> {
+    let mut raw = [0; mem::size_of::<usize>()];
+    s.read_exact(&mut raw).ok()?;
+    let source = s.source.as_ref()?;
+    let mut handle = null_mut();
+    // SAFETY: request a private duplicate in this process without changing
+    // the source. Transfer ownership of the returned handle exactly once.
     unsafe {
-        let mapping = take(OpenFileMappingW(
-            FILE_MAP_READ,
+        if DuplicateHandle(
+            source.as_raw_handle(),
+            usize::from_le_bytes(raw) as HANDLE,
+            GetCurrentProcess(),
+            &mut handle,
             0,
-            mapping_name(name).as_ptr(),
-        ))?;
-        let view = MapViewOfFile(mapping.as_raw_handle(), FILE_MAP_READ, 0, 0, size);
-        if view.Value.is_null() {
+            0,
+            DUPLICATE_SAME_ACCESS,
+        ) == 0
+        {
             return None;
         }
-        Some((
-            Output {
-                size,
-                name,
-                _mapping: Some(mapping),
-                _backing: None,
-                view,
-            },
-            passed,
-        ))
+        let output = take(handle)?;
+        if !matches!(
+            GetFileType(output.as_raw_handle()),
+            FILE_TYPE_DISK | FILE_TYPE_PIPE
+        ) {
+            return None;
+        }
+        Some((File::from(output), 0))
     }
 }

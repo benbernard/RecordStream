@@ -2,11 +2,14 @@
 //! participant passes a duplicate of its *actual output* upstream. Only
 //! the leader runs the chain. Everyone else waits for its exit code.
 use super::*;
+#[cfg(unix)]
 use std::os::fd::AsFd;
+#[cfg(windows)]
+use std::os::windows::io::AsHandle;
 
 struct Group {
-    prev: Option<UnixStream>,
-    next: Option<UnixStream>,
+    prev: Option<Channel>,
+    next: Option<Channel>,
     args: Vec<String>,
     output: File,
 }
@@ -40,7 +43,11 @@ fn prepare(args: &[String]) -> Option<Group> {
         ops.extend(collect(n)?);
         descriptor::receive(n)?.0
     } else {
-        File::from(io::stdout().as_fd().try_clone_to_owned().ok()?)
+        #[cfg(unix)]
+        let output = File::from(io::stdout().as_fd().try_clone_to_owned().ok()?);
+        #[cfg(windows)]
+        let output = File::from(io::stdout().as_handle().try_clone_to_owned().ok()?);
+        output
     };
     let mut chain = vec!["chain".to_owned()];
     if let Some(p) = &mut prev {
@@ -48,12 +55,12 @@ fn prepare(args: &[String]) -> Option<Group> {
         if buf.len() > MAX_PLAN {
             return None;
         }
+        p.set_read_timeout(None).ok()?;
         p.write_all(&(buf.len() as u32).to_le_bytes()).ok()?;
         p.write_all(&buf).ok()?;
         descriptor::send(p, &output, 0)?;
         // Once ready we may only fall back if the leader disconnects
         // before committing. There is no time limit on executing a chain.
-        p.set_read_timeout(None).ok()?;
         expect(p, b'C')?;
     } else {
         for op in ops {

@@ -1,11 +1,10 @@
-"""Compare shell pipes, opt-in collapse and one explicit chain on Linux and macOS."""
+"""Compare shell pipes, opt-in collapse and one explicit chain on Linux, macOS and Windows."""
 
 import argparse
 import hashlib
 import json
 import os
 from pathlib import Path
-import resource
 import shlex
 import statistics
 import subprocess
@@ -52,6 +51,11 @@ def measure(binary, ops, end, mode, src, dst):
     env = {k: v for k, v in os.environ.items() if not k.startswith("RECS_")}
     env.update(HARNESS_ACTIVE="1", RECS_PIPE_HANDOFF=str(int(mode == "auto")),
                RECS_TRACE_HANDOFF="1")
+    if os.name == "nt":
+        from collapse_windows import run
+        sample, trace = run(commands, end, env, src, dst)
+        return digest_of(dst), sample, trace
+    import resource
     with src.open("rb") as f, dst.open("wb") as g:
         u = resource.getrusage(resource.RUSAGE_CHILDREN)
         t = time.monotonic()
@@ -61,16 +65,20 @@ def measure(binary, ops, end, mode, src, dst):
         wall = time.monotonic() - t
         v = resource.getrusage(resource.RUSAGE_CHILDREN)
     cpu = v.ru_stime + v.ru_utime - u.ru_stime - u.ru_utime
-    with dst.open("rb") as f:
-        hasher = hashlib.sha256()
-        for block in iter(lambda: f.read(1024 * 1024), b""):
-            hasher.update(block)
-        digest = hasher.hexdigest()
+    digest = digest_of(dst)
     *trace, codes = q.stderr.splitlines()
     expected = [b"141" if end[:1] == ["head"] else b"0"] * len(commands)
     assert codes.split() == expected + ([b"0"] if end else []), q.stderr
     assert all(line.startswith(b"recs-collapse pid=") for line in trace), trace
     return digest, (wall, cpu), (len(trace), q.stderr.count(b"leader=true"))
+
+
+def digest_of(dst):
+    with dst.open("rb") as f:
+        hasher = hashlib.sha256()
+        for block in iter(lambda: f.read(1024 * 1024), b""):
+            hasher.update(block)
+        return hasher.hexdigest()
 
 
 def stats(times):
