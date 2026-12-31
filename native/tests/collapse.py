@@ -1,0 +1,221 @@
+"""Compare bash's PIPESTATUS, pipefail, each stderr and the unread input."""
+
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+exe = Path(sys.argv[1] if len(sys.argv) > 1 else "native/target/release/recs").resolve()
+one = b'{"value":1,"team":"x"}\n'
+zero = b'{"value":0,"team":"x"}\n'
+edit = """"$RECS" xform -j 6 '{{team}}="checked"' """
+keep = """"$RECS" grep -j 6 '{{value}}>0' """
+fail = """"$RECS" xform -j 6 '{{x}}=1/{{value}}' """
+normal = [edit, keep, edit]
+
+
+def probe(ops, data, opt, suffix=False, trace=False):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("RECS_")}
+    env.update(RECS=str(exe), HARNESS_ACTIVE="1", RECS_PIPE_HANDOFF=str(opt))
+    if trace:
+        env["RECS_TRACE_HANDOFF"] = "1"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "input").write_bytes(data)
+        stages = [
+            f"{op} 2>err{i}" if "2>&1" not in op else op for i, op in enumerate(ops)
+        ]
+        stages[0] += " <input"
+        if suffix:
+            stages[-1] = (
+                "("
+                + stages[-1]
+                + ' | head -n1; echo "$?" "${PIPESTATUS[@]}" >inner; cat >suffix)'
+            )
+        command = (
+            "set -o pipefail\n"
+            + " | ".join(stages)
+            + ' >output\necho "$?" "${PIPESTATUS[@]}" >status'
+        )
+        result = subprocess.run(
+            ["bash", "-c", command], cwd=tmp, env=env, capture_output=True, timeout=20
+        )
+        result.check_returncode()
+        return {p.name: p.read_bytes() for p in root.iterdir() if p.name != "input"} | {
+            "stderr": result.stderr
+        }
+
+
+for name, ops, data, suffix in [
+    ("all", normal, one * 150000, False),
+    ("six", normal + normal, (one + zero) * 2000, False),
+    ("two-filters", [keep, keep, edit], zero * 5000, False),
+    ("last-filter", [edit, keep], zero * 5000, False),
+    ("late-malformed", normal, one * 150000 + b"bad\n", False),
+    ("changed-shape", normal, one + b'{"team":"x","val":0}\n', False),
+    ("pipe-stderr", [edit + " 2>&1", keep], one * 20, False),
+    ("redirect", [edit + " >side", keep], one * 20, False),
+    ("unaware", [edit, "env RECS_PIPE_HANDOFF=0 " + keep, edit], one * 20, False),
+    ("short-head", normal + ["head -n1"], one, False),
+    ("empty", normal, b"", False),
+    ("none", normal, zero * 5000, False),
+    ("middle", [edit, fail, edit], one + zero, False),
+    ("dual", [edit, fail, edit], zero + b"bad\n", False),
+    ("first", normal, b"bad\n", False),
+    ("sink", [edit, edit, fail], zero, False),
+    ("mixed", [edit, "cat", keep], one * 5000, False),
+    ("tee", [edit, "tee teeout", keep], one * 5000, False),
+    ("head", normal + ["head -n1"], one * 100000, False),
+    ("suffix", [edit, keep], one * 50000, True),
+]:
+    a, b = (probe(ops, data, opt, suffix) for opt in (0, 1))
+    if suffix:
+        # Even two stock pipelines read ahead by different amounts. Check
+        # the actual unread bytes against the tail of the upstream output.
+        stream = b'{"team":"checked","value":1}\n' * 50000
+        for trial in (a, b):
+            rest = trial.pop("suffix")
+            assert rest and len(rest) < len(stream) and stream.endswith(rest)
+    assert a == b, (name, [(k, a[k][:100], b[k][:100]) for k in a if a[k] != b[k]])
+    # Check the optimization separately so tracing never masks a real
+    # difference in per-stage diagnostics. A late exec may miss discovery.
+    expected = (
+        len(ops) if name in ("all", "six", "two-filters", "last-filter", "none") else 0
+    )
+    for _ in range(4):
+        result = probe(ops, data, 1, suffix, True)
+        count = sum(
+            v.count(b"recs-collapse pid=")
+            for k, v in result.items()
+            if k.startswith("err")
+        )
+        if count or not expected:
+            break
+    assert count == expected, (name, count, expected)
+    print(name, a["status"].decode().strip(), count)
+
+
+# A launcher that keeps a write end can send a second row after the
+# producer has exited. It must never see EPIPE before that second write.
+def retained_writer(opt):
+    env = dict(os.environ, RECS_PIPE_HANDOFF=str(opt), HARNESS_ACTIVE="1")
+    cmd = [str(exe), "grep", "1"]
+    with tempfile.TemporaryFile() as src, tempfile.TemporaryFile() as dst:
+        src.write(one)
+        src.seek(0)
+        read, write = os.pipe()
+        sink = subprocess.Popen(cmd, stdin=read, stdout=dst, env=env)
+        os.close(read)
+        try:
+            prod = subprocess.run(cmd, stdin=src, stdout=write, env=env, timeout=10)
+            os.write(write, zero)
+        finally:
+            os.close(write)
+        code = sink.wait(timeout=10)
+        dst.seek(0)
+        return prod.returncode, code, dst.read()
+
+
+assert (
+    retained_writer(0)
+    == retained_writer(1)
+    == (0, 0, b'{"team":"x","value":1}\n{"team":"x","value":0}\n')
+)
+
+
+# A limited sink can die with SIGXFSZ and cause SIGPIPE upstream.
+# Keep both statuses and the position of the shared input description.
+def limited(opt):
+    env = dict(
+        os.environ, RECS=str(exe), RECS_PIPE_HANDOFF=str(opt), HARNESS_ACTIVE="1"
+    )
+    with tempfile.TemporaryFile() as src, tempfile.TemporaryFile() as dst:
+        src.write(one * 300000)
+        src.seek(0)
+        command = '''set -o pipefail
+"$RECS" grep 1 | (ulimit -f 4; exec "$RECS" grep 1) >&3
+echo "$?" "${PIPESTATUS[@]}"'''
+        command = command.replace(">&3", f">&{dst.fileno()}")
+        r = subprocess.run(
+            ["bash", "-c", command],
+            env=env,
+            stdin=src,
+            pass_fds=(dst.fileno(),),
+            capture_output=True,
+            timeout=20,
+            check=True,
+        )
+        pos = src.tell()
+        dst.seek(0)
+        return r.stdout, pos, dst.read()
+
+
+if sys.platform == "linux":
+    baseline = limited(0)
+    assert baseline[0].split()[1:] == [b"141", b"153"], baseline[:2]
+    assert limited(1) == baseline
+
+# Concurrent shells must never share an operation list or output file.
+from concurrent.futures import ThreadPoolExecutor
+
+
+def concurrent(n):
+    row = ('{"team":"x","value":%d}\n' % n).encode()
+    actual = probe(normal, row * 1000, 1)
+    assert actual == probe(normal, row * 1000, 0), n
+
+
+with ThreadPoolExecutor(4) as pool:
+    list(pool.map(concurrent, range(1, 17)))
+
+# A subshell retaining a writer and a background writer must both stay
+# in the byte stream. Delay the second row until the first writer exits.
+for group in ["(" + edit + "; cat extra)", "(" + edit + " <input & wait; cat extra)"]:
+    group = group.replace(
+        "cat extra", """printf '%s\\n' '{"value":2,"team":"later"}' """
+    )
+    plain = probe([group, keep], one, 0)
+    enabled = probe([group, keep], one, 1, trace=True)
+    assert enabled == plain and b"later" in enabled["output"]
+
+if sys.platform == "linux":
+    # Occupy the live pipe's rendezvous name before exec, just as if a
+    # listener from an earlier pipe with that inode survived. A listener
+    # with no valid peer must receive neither the plan nor the output.
+    squat = """
+import os,socket,sys
+fd=os.fstat(1)
+sockets=[]
+for pure in [0,1]:
+    for xs in [0,1]:
+        sock=socket.socket(socket.AF_UNIX)
+        sock.bind(chr(0)+f"recs-collapse-{os.getuid()}-{fd.st_dev}-{fd.st_ino}-{pure}-{xs}")
+        sock.listen()
+        sock.set_inheritable(True)
+        sockets.append(sock)
+os.execv(sys.argv[1],sys.argv[1:])
+"""
+    import shlex
+
+    wrapped = shlex.quote(sys.executable) + " -c " + shlex.quote(squat) + " " + edit
+    late = "bash -c " + shlex.quote("sleep 0.08; exec " + keep)
+    actual = probe([wrapped, late], one, 1, trace=True)
+    assert actual == probe([edit, keep], one, 0)
+
+if sys.platform == "linux":
+    # This writer outlives its parent. Walking only the foreground
+    # shell's process tree cannot see its copy of the write descriptor.
+    escaped = (
+        """( ( (sleep 0.25; printf '%s\\n' '{"value":2,"team":"later"}') & ); exec """
+        + edit
+        + ")"
+    )
+    plain = probe([escaped, keep], one, 0)
+    assert b"later" in plain["output"]
+    assert probe([escaped, keep], one, 1, trace=True) == plain
+
+    reopened = escaped.replace(
+        ") & ); exec", ") >/proc/self/fd/1 & ); sleep 0.02; exec"
+    )
+    assert probe([reopened, keep], one, 1, trace=True) == plain

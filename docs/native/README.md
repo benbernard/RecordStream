@@ -5,6 +5,7 @@ single Rust executable. Neither the Perl nor the TypeScript recs CLI is
 bundled or invoked. There is no input replay. The reference implementations
 are required for the differential tests.
 
+* [Opt-in shell pipeline collapse](pipe-handoff.md) explains discovery, fallback and per-stage status.
 * [Intentional differences from Perl](intentional-differences.md) explain
   numeric accuracy, join keys, Unicode and process-dependent behavior.
 * [Database commands](databases.md) include SQLite creation with

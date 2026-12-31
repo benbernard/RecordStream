@@ -82,7 +82,7 @@ optional = true
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
-rustix = { version = "1", features = ["event"] }
+rustix = { version = "1", features = ["event", "net", "fs", "stdio"] }
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 sysinfo = { version = "0.40.5", default-features = false, features = ["system", "user"] }

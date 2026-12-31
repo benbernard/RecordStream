@@ -132,6 +132,7 @@ jobs:
           bun native/tests/js_api.ts js-api.json
           python native/tests/ts.py --verify-units --report ts-replay.json
           python native/tests/pipes.py
+          python native/tests/collapse.py
           python native/tests/threads.py --report threads.json
           python native/tests/exports.py
           python native/tests/literals.py --report literals.json
