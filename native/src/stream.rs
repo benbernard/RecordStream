@@ -20,6 +20,15 @@ pub fn before_line(reader: &BufReader<impl Read>, out: &mut impl Write) -> io::R
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod collapse;
 
+#[cfg(target_os = "linux")]
+pub(crate) fn boundary() {
+    if std::env::var("RECS_PIPE_HANDOFF").as_deref() == Ok("1")
+        && std::env::var_os("RECS_NO_HANDOFF").is_none()
+    {
+        collapse::boundary();
+    }
+}
+
 enum Action {
     Grep(Expr, bool),
     Eval(Expr),

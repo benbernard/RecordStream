@@ -4,7 +4,7 @@ mod descriptor;
 #[cfg(target_os = "linux")]
 mod live;
 #[cfg(target_os = "linux")]
-pub(super) use live::{run, Resume};
+pub(super) use live::{boundary, run, Resume};
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
@@ -204,6 +204,10 @@ fn collect(s: &mut UnixStream) -> Option<Vec<Vec<String>>> {
     let mut header = [0; 4];
     s.read_exact(&mut header).ok()?;
     let n = u32::from_le_bytes(header) as usize;
+    #[cfg(target_os = "linux")]
+    if n == 0 {
+        return Some(vec![]);
+    }
     if n > MAX_PLAN {
         return None;
     }

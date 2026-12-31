@@ -69,7 +69,7 @@ impl Pipe {
             self.dev,
             self.ino,
             u8::from(*crate::value::PURE),
-            u8::from(*crate::value::JSON_XS)
+            u8::from(*crate::value::JSON_XS) | (u8::from(*crate::value::LEGACY_XS) << 1)
         )
     }
 
@@ -168,7 +168,7 @@ impl Pipe {
 
 pub(super) fn outgoing() -> Option<UnixStream> {
     let pipe = Pipe::get(1)?;
-    for ms in [0, 1, 2, 4, 8, 16, 32, 48, 32] {
+    for ms in [0, 1, 2, 4, 8, 16] {
         std::thread::sleep(Duration::from_millis(ms));
         if let Some(s) = pipe.connect() {
             pipe.verify(&s, 0)?;

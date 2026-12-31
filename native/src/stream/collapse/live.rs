@@ -19,23 +19,61 @@ struct Group {
     data: Option<File>,
 }
 
-fn prepare(args: &[String]) -> Option<Group> {
-    field(args)?;
+// A zero-length plan identifies a verified native neighbour that wants
+// plain JSON. No operation string or descriptor is needed at this edge.
+pub(in crate::stream) fn boundary() {
+    if platform::eligible() {
+        if let Some(mut prev) = platform::incoming() {
+            let _ = prev.write_all(&0_u32.to_le_bytes());
+        }
+    }
+}
+
+fn expression(step: &Action) -> Option<&crate::expr::Expr> {
+    match step {
+        Action::Xform(e) | Action::Grep(e, _) if e.direct_keys() => Some(e),
+        _ => None,
+    }
+}
+
+fn prepare(original: &Plan, args: &[String]) -> Option<Group> {
+    if !matches!(args[0].as_str(), "grep" | "xform") {
+        return None;
+    }
+    if expression(&original.actions[0]).is_none() {
+        boundary();
+        return None;
+    }
     if !platform::eligible() {
         return None;
     }
-    let mut prev = platform::incoming();
-    let mut next = if platform::sink() {
-        None
+    // An upstream sort may spend minutes reading before it writes.
+    // Start discovery on both links together so an idle input cannot
+    // exhaust the downstream listener's deadline.
+    let (mut prev, mut next) = if platform::sink() {
+        (platform::incoming(), None)
     } else {
-        Some(platform::outgoing()?)
+        std::thread::scope(|scope| {
+            let outgoing = std::thread::Builder::new()
+                .spawn_scoped(scope, platform::outgoing)
+                .ok()?;
+            let incoming = platform::incoming();
+            Some((incoming, Some(outgoing.join().ok()??)))
+        })?
     };
+    let mut ops = vec![args.to_vec()];
+    if let Some(n) = &mut next {
+        let following = collect(n)?;
+        if following.is_empty() {
+            next = None;
+        } else {
+            ops.extend(following);
+        }
+    }
     if prev.is_none() && next.is_none() {
         return None;
     }
-    let mut ops = vec![args.to_vec()];
     let (writer, reader) = if let Some(n) = &mut next {
-        ops.extend(collect(n)?);
         (descriptor::receive(n)?.0, None)
     } else {
         let (w, r) = UnixStream::pair().ok()?;
@@ -56,7 +94,7 @@ fn prepare(args: &[String]) -> Option<Group> {
         expect(p, b'C')?;
         reader
     } else {
-        compile(&ops)?;
+        group_plan(&ops)?;
         Some(writer)
     };
     Some(Group {
@@ -73,7 +111,7 @@ pub(in crate::stream) fn run(
     out: &mut impl Write,
     resume: &mut Resume,
 ) -> io::Result<Option<i32>> {
-    let Some(mut g) = prepare(args) else {
+    let Some(mut g) = prepare(original, args) else {
         return Ok(None);
     };
     if let Some(n) = &mut g.next {
@@ -100,7 +138,7 @@ pub(in crate::stream) fn run(
         prev.read_exact(&mut result)?;
         (result[0], result[1])
     } else {
-        let (plan, keys) = compile(&g.ops).ok_or(io::ErrorKind::InvalidData)?;
+        let (plan, keys) = group_plan(&g.ops).ok_or(io::ErrorKind::InvalidData)?;
         let mut input = File::from(io::stdin().as_fd().try_clone_to_owned()?);
         let watcher = input.try_clone()?;
         let ready = parallel::readiness(&watcher);
@@ -112,7 +150,13 @@ pub(in crate::stream) fn run(
             None,
             parallel::STRIDE,
             crate::flat::Cache::default,
-            |cache, data, batch| process(&plan, &keys, cache, data, batch),
+            |cache, data, batch| {
+                if let Some(keys) = &keys {
+                    process(&plan, keys, cache, data, batch);
+                } else {
+                    general(&plan, data, batch);
+                }
+            },
             |engine| {
                 engine.stream(
                     &mut input,
@@ -193,12 +237,77 @@ pub(in crate::stream) fn run(
     // Earlier pieces only used exact keys. Preserve that first binding
     // when later input would otherwise make a fuzzy match.
     if resume.started {
-        let key = field(args).unwrap();
-        let mut row = crate::expr::Row::default();
-        row.insert(key.to_owned(), 1.into());
-        if let Action::Xform(expr) | Action::Grep(expr, _) = &original.actions[0] {
-            expr.run(&mut row);
-        }
+        expression(&original.actions[0]).unwrap().bind_exact();
     }
     Ok(None)
+}
+
+fn group_plan(ops: &[Vec<String>]) -> Option<(Plan, Option<Vec<&str>>)> {
+    if let Some((plan, keys)) = compile(ops) {
+        return Some((plan, Some(keys)));
+    }
+    let mut actions = Vec::new();
+    for args in ops {
+        let (cmd, flags) = args.split_first()?;
+        let action = super::super::snippet(cmd, flags, false)?;
+        expression(&action)?.bind_exact();
+        actions.push(action);
+    }
+    Some((
+        Plan {
+            actions,
+            file: None,
+            fast: false,
+            typescript: false,
+        },
+        None,
+    ))
+}
+
+// Keep one owned record across arbitrary scalar assignments. Preserve
+// public number spelling at each logical pipe just as explicit chain does.
+fn general(plan: &Plan, data: &[u8], batch: &mut Batch) {
+    batch.valid = false;
+    batch.bytes.clear();
+    batch.passed = 0;
+    for line in data.split_inclusive(|&b| b == b'\n') {
+        // Scalar and array inputs can print warnings while decoding.
+        // Their owner must be the only process to evaluate them.
+        if line.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
+            return;
+        }
+        let Some(mut row) = crate::json::decode(line, false) else {
+            return;
+        };
+        if row.values().any(|v| {
+            matches!(
+                v,
+                crate::value::Value::Array(_) | crate::value::Value::Object(_)
+            )
+        }) {
+            return;
+        }
+        for (index, step) in plan.actions.iter().enumerate() {
+            let expr = match step {
+                Action::Grep(e, _) | Action::Xform(e) => e,
+                _ => return,
+            };
+            if !expr.exact(&row) {
+                return;
+            }
+            let Some(v) = expr.run(&mut row) else { return };
+            if matches!(step,Action::Grep(_,inv) if crate::expr::truth(&v)==*inv) {
+                break;
+            }
+            batch.passed = batch.passed.max(index + 1);
+            if index + 1 == plan.actions.len() {
+                if super::super::json(&mut batch.bytes, &row).is_none() {
+                    return;
+                }
+            } else if plan.reread(&mut row, None).is_none() {
+                return;
+            }
+        }
+    }
+    batch.valid = true;
 }
