@@ -17,12 +17,14 @@ use std::os::{fd::AsFd, unix::fs::FileExt};
 #[cfg(target_os = "linux")]
 mod live;
 #[cfg(target_os = "linux")]
-pub(super) use live::{boundary, run, Resume};
+pub(super) use live::run;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
-use super::{parallel, Action, Plan, Verdict};
+use super::Plan;
+#[cfg(any(target_os = "macos", windows))]
+use super::{parallel, Action, Verdict};
 #[cfg(target_os = "linux")]
 use linux as platform;
 #[cfg(target_os = "macos")]
@@ -44,6 +46,7 @@ const MAX_PLAN: usize = 8192;
 
 // Admit only literal string assignments and simple numeric tests. No
 // callbacks, dynamic paths, per-stage state or diagnostic side effects.
+#[cfg(any(target_os = "macos", windows))]
 fn field(args: &[String]) -> Option<&str> {
     let [cmd, expr] = args else { return None };
     if expr.len() > 200 {
@@ -87,6 +90,7 @@ fn field(args: &[String]) -> Option<&str> {
     Some(key)
 }
 
+#[cfg(any(target_os = "macos", windows))]
 #[derive(Default)]
 struct Batch {
     bytes: Vec<u8>,
@@ -94,6 +98,7 @@ struct Batch {
     valid: bool,
 }
 
+#[cfg(any(target_os = "macos", windows))]
 fn compile(stages: &[Vec<String>]) -> Option<(Plan, Vec<&str>)> {
     let mut keys = Vec::new();
     let mut actions = Vec::new();
@@ -124,6 +129,7 @@ fn compile(stages: &[Vec<String>]) -> Option<(Plan, Vec<&str>)> {
     };
     Some((plan, keys))
 }
+#[cfg(any(target_os = "macos", windows))]
 fn process(
     plan: &Plan,
     keys: &[&str],
@@ -224,10 +230,6 @@ fn collect(s: &mut Channel) -> Option<Vec<Vec<String>>> {
     let mut header = [0; 4];
     s.read_exact(&mut header).ok()?;
     let n = u32::from_le_bytes(header) as usize;
-    #[cfg(target_os = "linux")]
-    if n == 0 {
-        return Some(vec![]);
-    }
     if n > MAX_PLAN {
         return None;
     }

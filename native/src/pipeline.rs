@@ -646,6 +646,11 @@ impl<W: Write> Write for ChainInput<'_, W> {
 pub fn chain(args: &[String], out: &mut impl Write, ts: bool) -> io::Result<i32> {
     // Each stage binds its own keys, as the same commands joined by
     // pipes do. Perl 4.0.25 shared one key cache between the stages.
+    if !ts {
+        if let Some(status) = crate::stream::reduce::run(args, out)? {
+            return Ok(status);
+        }
+    }
     plan_chain(args, out, ts)
 }
 

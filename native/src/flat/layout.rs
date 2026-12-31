@@ -101,6 +101,47 @@ impl<S: Slots> Record<'_, S> {
         expr.evaluate(|name| self.get(name))
     }
 
+    /// Edits have distinct names in ascending order. Unchanged slots
+    /// still borrow the input, including their original number tokens.
+    pub fn write_edits(&self, out: &mut Vec<u8>, edits: &[(&str, Value)]) -> Option<()> {
+        if edits.len() <= 1 {
+            return self.write(out, edits.first().map(|(k, v)| (*k, v)));
+        }
+        out.push(b'{');
+        let start = out.len();
+        let mut edits = edits.iter().peekable();
+        let emit = |out: &mut Vec<u8>, name: &str| -> Option<()> {
+            if out.len() != start {
+                out.push(b',');
+            }
+            if self.layout.escaped {
+                serde_json::to_writer(&mut *out, name).ok()?;
+                out.push(b':');
+            } else {
+                write_key(out, name);
+            }
+            Some(())
+        };
+        for (i, name) in self.layout.sorted() {
+            while let Some((key, v)) = edits.next_if(|(k, _)| *k < name) {
+                emit(out, key)?;
+                v.write(out).ok()?;
+            }
+            emit(out, name)?;
+            if let Some((_, v)) = edits.next_if(|(k, _)| *k == name) {
+                v.write(out).ok()?;
+            } else {
+                self.slots.write(i, out)?;
+            }
+        }
+        for (key, v) in edits {
+            emit(out, key)?;
+            v.write(out).ok()?;
+        }
+        out.extend_from_slice(b"}\n");
+        Some(())
+    }
+
     pub fn write(&self, out: &mut Vec<u8>, mut change: Option<(&str, &Value)>) -> Option<()> {
         if change.is_none() {
             if let Some(line) = self.slots.canonical() {

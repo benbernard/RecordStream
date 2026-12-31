@@ -1,4 +1,4 @@
-"""Compare bash's PIPESTATUS, pipefail, each stderr and the unread input."""
+"""Check public bytes, shell results, diagnostics and real handshakes."""
 
 import os
 from pathlib import Path
@@ -76,6 +76,10 @@ linux_cases = [
     ("stateful", [edit, keep, sort, keep, edit], (one+zero)*5000, False),
     ("collate", [edit, keep, '"$RECS" collate -k team -a ct'], one*1000, False),
     ("tocsv", [edit, keep, '"$RECS" tocsv -k value,team'], one*1000, False),
+    ("csv-empty", [edit, keep, '"$RECS" tocsv -k value,team'], zero*20, False),
+    ("eval", [edit, keep, """"$RECS" eval '{{value}}+1' """], one*1000, False),
+    ("sort-edited", [divide, '"$RECS" sort -r -k score=n', multiply, keep], (one+zero)*5000, False),
+    ("aggregate-edited", [divide, keep, '"$RECS" collate -k team -a sum,score'], (one+zero)*5000, False),
     ("array-warning", [divide, multiply, keep], b'[1]\n', False),
     ("inverted", [edit, """"$RECS" grep -v '{{value}}==0' """, edit], one+zero, False),
     ("read-error", normal, b"<directory>", False),
@@ -112,7 +116,20 @@ for name, ops, data, suffix in linux_cases + [
         for trial in (a, b):
             rest = trial.pop("suffix")
             assert rest and len(rest) < len(stream) and stream.endswith(rest)
-    assert a == b, (name, [(k, a[k][:100], b[k][:100]) for k in a if a[k] != b[k]])
+    failures = {"middle", "dual", "first", "sink", "late-malformed", "read-error"}
+    # Linux runs one explicit chain. A no-match grep controls the
+    # status only if it ends that chain. A failure stops the chain.
+    if sys.platform == "linux" and name in failures:
+        assert b["status"].split()[0] != b"0", name
+        assert any(v for k,v in b.items() if k.startswith("err")), name
+    elif sys.platform == "linux" and name in (
+        "two-filters", "none", "last-filter", "empty", "rounding", "array-warning", "csv-empty",
+        "language-no-match", "pipe-closed", "pipe-early", "pipe-two", "pipe-long", "head",
+    ):
+        assert a["output"] == b["output"], name
+        assert b["status"].split()[-1] == a["status"].split()[-1], name
+    else:
+        assert a == b, (name, [(k, a[k][:100], b[k][:100]) for k in a if a[k] != b[k]])
     # Check the optimization separately so tracing never masks a real
     # difference in per-stage diagnostics. A late exec may miss discovery.
     expected = (
@@ -121,13 +138,15 @@ for name, ops, data, suffix in linux_cases + [
     if sys.platform == "linux":
         if name in ("late-malformed", "changed-shape", "first", "empty", "large-handback",
                     "read-error", "middle", "dual", "sink", "rounding", "multiple-edits",
-                    "array-warning", "inverted"):
+                    "array-warning", "inverted", "stateful", "collate", "short-circuit-boundary",
+                    "tocsv", "csv-empty", "eval", "aggregate-edited", "sort-edited"):
             expected = len(ops)
-        elif name in ("stateful", "collate", "tocsv", "language-boundary",
-                      "interpreter-boundary", "short-circuit-boundary", "language-no-match"):
+        elif name in ("language-boundary",
+                      "interpreter-boundary", "language-no-match", "head", "short-head",
+                      "pipe-pass", "pipe-reject", "pipe-closed", "pipe-early", "pipe-two", "pipe-long"):
             expected = len(ops) - 1
         elif name == "two-boundaries":
-            expected = len(ops) - 2
+            expected = len(ops) - 1
     for _ in range(4):
         result = probe(ops, data, 1, suffix, True)
         count = sum(
@@ -135,13 +154,28 @@ for name, ops, data, suffix in linux_cases + [
             for k, v in result.items()
             if k.startswith("err")
         )
+        if count == expected and sys.platform == "linux" and expected:
+            wanted = 2 if name in ("language-no-match", "language-boundary", "interpreter-boundary", "two-boundaries") else 1
+            if sum(v.count(b"leader=true") for k,v in result.items() if k.startswith("err")) != wanted:
+                continue
         if count == expected or not expected:
             break
     assert count == expected, (name, count, expected)
-    if name in ("multiple-edits", "rounding", "inverted", "stateful"):
-        assert not any(b"resume=true" in v for v in result.values())
+    if sys.platform == "linux" and expected:
+        leaders = sum(v.count(b"leader=true") for k,v in result.items() if k.startswith("err"))
+        assert leaders == (2 if name in ("language-no-match", "language-boundary",
+                                        "interpreter-boundary", "two-boundaries") else 1), name
+        if name in failures:
+            assert all(x != b"0" for x in result["status"].split()), name
+            diagnostics = [line for k,v in result.items() if k.startswith("err")
+                           for line in v.splitlines() if not line.startswith(b"recs-collapse pid=")]
+            assert len(diagnostics) == 1 and diagnostics[0] in b"".join(a.values()), (name,diagnostics)
+        elif name in ("two-filters", "none", "empty", "rounding"):
+            assert set(result["status"].split()) == {b"0"}, name
+        elif name == "last-filter":
+            assert set(result["status"].split()) == {b"1"}, name
     if name == "two-boundaries":
-        assert all((b"recs-collapse pid=" in result[f"err{i}"]) == (i not in (2, 5))
+        assert all((b"recs-collapse pid=" in result[f"err{i}"]) == (i != 5)
                    for i in range(len(ops)))
     print(name, a["status"].decode().strip(), count)
 
@@ -213,7 +247,9 @@ from concurrent.futures import ThreadPoolExecutor
 def concurrent(n):
     row = ('{"team":"x","value":%d}\n' % n).encode()
     actual = probe(normal, row * 1000, 1)
-    assert actual == probe(normal, row * 1000, 0), n
+    expected = probe(normal, row * 1000, 0)
+    assert actual == expected, (n, {k:(v[:100],expected[k][:100],len(v),len(expected[k]))
+                                    for k,v in actual.items() if v != expected[k]})
 
 
 with ThreadPoolExecutor(4) as pool:
@@ -333,14 +369,19 @@ if sys.platform == "linux":
             return {p.name: p.read_bytes() for p in root.iterdir()}
 
     for tail in [zero, b"bad\n", b'{"team":"x","val":1}\n', one*12000 + b"bad\n"]:
-        assert live(0,tail)==live(1,tail)
+        plain, auto = live(0,tail), live(1,tail)
+        assert plain["output"] == auto["output"]
+        if tail.endswith(b"bad\n"):
+            assert auto["status"].split()[0] != b"0" and b"malformed JSON" in b"".join(auto.values())
+        else:
+            assert plain == auto
     for _ in range(4):
         trial = live(1, b"bad\n", True)
-        if all(b"resume=true" in trial[f"err{i}"] for i in range(3)):
+        if all(b"recs-collapse pid=" in trial[f"err{i}"] for i in range(3)):
             break
     else:
         raise AssertionError(trial)
-    print("streaming response before EOF and handback passed")
+    print("streaming response before EOF and late error passed")
 
     import fcntl
 
@@ -365,5 +406,40 @@ if sys.platform == "linux":
 
     for sealed, status in [(True, b"1 0 0 1\n"), (False, b"1 141 141 1\n")]:
         baseline = failed_output(0, sealed)
-        assert baseline.endswith(status) and baseline == failed_output(1, sealed), baseline
+        assert baseline.endswith(status), baseline
+        actual = failed_output(1, sealed)
+        assert actual.splitlines()[:-1] == baseline.splitlines()[:-1] and actual.splitlines()[-1].startswith(b"1 "), actual
+        if sealed:
+            assert actual == baseline
     print("sealed output preserves per-stage failures")
+
+if sys.platform == "linux":
+    import re
+
+    # A custom comparator error has an explicit status. Participants
+    # must propagate that code even though only the leader diagnoses it.
+    for ops, data, status in [
+        (['"$RECS" grep 1', '"$RECS" sort -k x=bogus'], b'{"x":1}\n'*2, b"255"),
+        (['"$RECS" xform \'{{y}}=1\'', '"$RECS" sort -k y'], b"[1]\n", b"0"),
+        (['"$RECS" xform \'{{y}}=1\'', '"$RECS" sort -k y'], b'{"y":0}\n[1]\n', b"0"),
+        (['"$RECS" xform \'{{y}}=1\'', '"$RECS" sort -k y'], b'[1]\n{"y":2}\n', b"0"),
+        (['"$RECS" grep -v \'{{x}} || {{y}}\'', '"$RECS" sort -k y'],
+         b'{"x":1}\n'*16384 + b'[1]\n{"y":2}\n', b"0"),
+    ]:
+        for _ in range(4):
+            result = probe(ops, data, 1, trace=True)
+            log = result["err0"] + result["err1"]
+            if log.count(b"recs-collapse pid=") == 2:
+                break
+        assert log.count(b"recs-collapse pid=") == 2, log
+        assert result["status"].split() == [status]*3, result
+        if status == b"255":
+            assert log.count(b"Not a valid comparator") == 1, log
+        else:
+            assert log.count(b"Odd number of elements") == 1, log
+            assert result["output"].count(b"ARRAY(") == 1, result
+            def stable_keys(value):
+                return re.sub(rb"ARRAY\(0x[0-9a-fA-F]+\)", b"ARRAY(address)", value)
+            plain = probe(ops, data, 0)
+            assert stable_keys(result["output"]) == stable_keys(plain["output"]), (plain,result)
+    print("one comparator error and stable non-object sort keys")

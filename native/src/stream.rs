@@ -19,13 +19,28 @@ pub fn before_line(reader: &BufReader<impl Read>, out: &mut impl Write) -> io::R
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod collapse;
+pub(crate) mod reduce;
 
 #[cfg(target_os = "linux")]
-pub(crate) fn boundary() {
-    if std::env::var("RECS_PIPE_HANDOFF").as_deref() == Ok("1")
-        && std::env::var_os("RECS_NO_HANDOFF").is_none()
+pub(crate) fn automatic(args: &[String]) -> io::Result<Option<i32>> {
+    if std::env::var("RECS_PIPE_HANDOFF").as_deref() != Ok("1")
+        || std::env::var_os("RECS_NO_HANDOFF").is_some()
+        || args.iter().any(|s| s == "|")
     {
-        collapse::boundary();
+        return Ok(None);
+    }
+    let flags = &args[1..];
+    let supported = match args[0].as_str() {
+        "grep" | "xform" | "eval" => snippet(&args[0], flags, false).is_some(),
+        "tocsv" => action("tocsv", flags, false).is_some(),
+        "sort" => crate::sort::Sort::parse(flags).is_some(),
+        "collate" => reduce::simple_group(flags),
+        _ => false,
+    };
+    if supported {
+        collapse::run(args)
+    } else {
+        Ok(None)
     }
 }
 
@@ -370,11 +385,14 @@ impl Plan {
             let mut actions = vec![];
             for segment in flags.split(|a| a == "|") {
                 let (op, opts) = segment.split_first()?;
-                let a = snippet(op.strip_prefix("recs-")?, opts, false)?;
-                if matches!(a, Action::Eval(_)) {
+                if matches!(actions.last(), Some(Action::Csv(..) | Action::Eval(_))) {
                     return None;
                 }
-                actions.push(a);
+                let cmd = op.strip_prefix("recs-")?;
+                actions.push(match cmd {
+                    "tocsv" => action(cmd, opts, false)?,
+                    _ => snippet(cmd, opts, false)?,
+                });
             }
             actions
         } else if let Some(a) = action(cmd, flags, fast) {
@@ -485,54 +503,99 @@ impl Plan {
             if matches!(step,Action::Grep(_,invert) if truth(&value)==*invert) {
                 return;
             }
+            if self.piped() && expr.dest().is_some() && self.reread(&mut row, expr.dest()).is_none()
+            {
+                return;
+            }
         }
     }
-    // Keep a validated layout over one input line. A single pending edit
-    // can shadow the original field throughout this chain. An unsupported
-    // operand, a second edited field, or a value requiring coercion falls
-    // back before any output has been committed.
+    // Keep a validated layout over one input line. Only assignments
+    // need storage. The common one-field case fits on the stack.
     fn borrowed_chain<S: crate::flat::layout::Slots>(
         &self,
         record: &crate::flat::layout::Record<'_, S>,
         out: &mut Vec<u8>,
     ) -> Option<usize> {
-        let mut edit: Option<(&str, Value)> = None;
+        self.visit(record, |edits| {
+            let start = out.len();
+            let result = record.write_edits(out, edits);
+            if result.is_none() {
+                out.truncate(start);
+            }
+            result
+        })
+    }
+
+    fn visit<S: crate::flat::layout::Slots>(
+        &self,
+        record: &crate::flat::layout::Record<'_, S>,
+        emit: impl FnOnce(&[(&str, Value)]) -> Option<()>,
+    ) -> Option<usize> {
+        let mut edits = [
+            ("", Value::Null),
+            ("", Value::Null),
+            ("", Value::Null),
+            ("", Value::Null),
+        ];
+        let mut len = 0;
         for (index, step) in self.actions.iter().enumerate() {
             let (expr, invert) = match step {
                 Action::Grep(e, invert) => (e, Some(*invert)),
                 Action::Xform(e) => (e, None),
                 _ => return None,
             };
-            let result = expr.evaluate(|key| match &edit {
-                Some((changed, value)) if *changed == key => Some(value.clone()),
-                // Wide numbers and decimals have context-dependent numeric
-                // coercion and spelling in the owned evaluator.
-                _ => match record.get(key)? {
-                    Value::Number(Number::Int(i)) if i.unsigned_abs() < 1_000_000_000_000_000 => {
-                        Some(Value::Number(Number::Int(i)))
-                    }
-                    v @ (Value::String(_) | Value::Bool(_) | Value::Null) => Some(v),
-                    _ => None,
-                },
-            })?;
+            let result =
+                expr.evaluate(
+                    |key| match edits[..len].iter().find(|(name, _)| *name == key) {
+                        Some((_, value)) => Some(value.clone()),
+                        // Wide numbers and decimals have context-dependent numeric
+                        // coercion and spelling in the owned evaluator.
+                        _ => match record.get(key)? {
+                            Value::Number(Number::Int(i))
+                                if i.unsigned_abs() < 1_000_000_000_000_000 =>
+                            {
+                                Some(Value::Number(Number::Int(i)))
+                            }
+                            v @ (Value::String(_) | Value::Bool(_) | Value::Null) => Some(v),
+                            _ => None,
+                        },
+                    },
+                )?;
             if invert.is_some_and(|invert| truth(&result.value) == invert) {
                 return Some(index);
             }
             if let Some(key) = expr.dest() {
-                if edit.as_ref().is_some_and(|(changed, _)| *changed != key)
-                    || !matches!(result.value, Value::String(_) | Value::Null | Value::Bool(_))
-                {
-                    return None;
+                let value = match result.value {
+                    v @ (Value::String(_) | Value::Null | Value::Bool(_)) => v,
+                    Value::Number(Number::Int(i)) if i.unsigned_abs() < 1_000_000_000_000_000 => {
+                        result.value
+                    }
+                    Value::Number(n @ Number::Float(x)) if x.is_finite() && x.abs() < 1e15 => {
+                        // Only a computed scalar needs public precision.
+                        // Keep the exact token for later output.
+                        let mut buf = [0; 64];
+                        let mut dst = &mut buf[..];
+                        n.write(&mut dst).ok()?;
+                        let n = 64 - dst.len();
+                        crate::json::number_token(&buf[..n], false)?
+                    }
+                    _ => return None,
+                };
+                match edits[..len].binary_search_by_key(&key, |(k, _)| *k) {
+                    Ok(pos) => edits[pos].1 = value,
+                    Err(pos) => {
+                        if len == edits.len() {
+                            return None;
+                        }
+                        edits[pos..=len].rotate_right(1);
+                        edits[pos] = (key, value);
+                        len += 1;
+                    }
                 }
-                edit = Some((key, result.value));
             }
         }
-        let start = out.len();
-        let result = record.write(out, edit.as_ref().map(|(key, value)| (*key, value)));
-        if result.is_none() {
-            out.truncate(start);
-        }
-        result.map(|()| self.actions.len())
+        emit(&edits[..len])?;
+        Some(self.actions.len())
     }
 
     fn record(&self, line: &[u8], out: &mut Vec<u8>, cache: &mut crate::flat::Cache) -> Option<()> {
@@ -542,7 +605,10 @@ impl Plan {
         {
             return Some(());
         }
-        if self.actions.len() > 1 && self.piped() {
+        if self.actions.len() > 1
+            && self.piped()
+            && !matches!(self.actions.last(), Some(Action::Eval(_) | Action::Csv(..)))
+        {
             if let Some(record) = cache.parse(line, false) {
                 if self.borrowed_chain(&record, out).is_some() {
                     return Some(());
@@ -723,7 +789,7 @@ impl Plan {
     }
 
     fn header(&self, out: &mut impl Write, progress: &mut Progress) -> io::Result<()> {
-        if let Action::Csv(keys, sep, true) = &self.actions[0] {
+        if let Some(Action::Csv(keys, sep, true)) = self.actions.last() {
             if !std::mem::replace(&mut progress.header, true) {
                 let mut header = Vec::new();
                 for (i, name) in keys.iter().enumerate() {
@@ -771,7 +837,9 @@ impl Plan {
             // stateful scanner takes over from the start of this piece.
             return Ok(Verdict::Handback);
         }
-        self.header(out, progress)?;
+        if self.actions.len() == 1 || !piece.bytes.is_empty() {
+            self.header(out, progress)?;
+        }
         progress.lines += piece.lines;
         let chunk = Chunk {
             bytes: std::mem::take(&mut piece.bytes),
@@ -838,11 +906,53 @@ impl Plan {
         if !self.bound() {
             return Ok((true, None));
         }
+        // Give a pipe reader a chance to close before starting a
+        // whole pool of long file ranges. This is also the first flush
+        // for interactive consumers of a long chain.
+        #[cfg(target_os = "linux")]
+        if self.actions.len() > 1
+            && std::fs::metadata("/proc/self/fd/1").is_ok_and(|m| {
+                use std::os::unix::fs::FileTypeExt;
+                m.file_type().is_fifo()
+            })
+        {
+            // Stream up to one reader buffer before committing a pool
+            // window (several MiB). A short reader may close as soon as
+            // it sees the first burst, even with room in the pipe.
+            let mut buf = [0; 8192];
+            let mut cache = crate::flat::Cache::default();
+            for _ in 0..16 {
+                let n = f.read(&mut buf)?;
+                if let Some(last) = memchr::memrchr(10, &buf[..n]) {
+                    let prefix = self.chunk_into(&buf[..=last], &mut cache, vec![], false);
+                    if !prefix.bytes.is_empty() {
+                        self.header(out, progress)?;
+                    }
+                    let code = prefix.emit(out, &mut progress.emitted, self.fast)?;
+                    out.flush()?;
+                    if code.is_some() {
+                        return Ok((true, code));
+                    }
+                    base += last as u64 + 1;
+                } else {
+                    break;
+                }
+                f.seek(SeekFrom::Start(base))?;
+                if n < buf.len() {
+                    break;
+                }
+            }
+        }
         let file: &File = f;
         let out = std::cell::RefCell::new(out);
         let progress = std::cell::RefCell::new(progress);
         let sink = |piece: &mut Piece, data: &[u8]| {
-            self.emit_piece(piece, data, &mut *out.borrow_mut(), &mut progress.borrow_mut())
+            self.emit_piece(
+                piece,
+                data,
+                &mut *out.borrow_mut(),
+                &mut progress.borrow_mut(),
+            )
         };
         let ended = parallel::scope(
             crate::jobs::threads(),
@@ -918,9 +1028,7 @@ impl Plan {
     }
 
     pub fn run(&self, args: &[String], out: &mut impl Write) -> io::Result<i32> {
-        #[cfg(target_os = "linux")]
-        let mut resume = collapse::Resume::default();
-        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        #[cfg(any(target_os = "macos", windows))]
         if !self.fast
             && !self.typescript
             && self.file.is_none()
@@ -928,9 +1036,6 @@ impl Plan {
             && std::env::var("RECS_PIPE_HANDOFF").as_deref() == Ok("1")
             && std::env::var_os("RECS_NO_HANDOFF").is_none()
         {
-            #[cfg(target_os = "linux")]
-            let result = collapse::run(self, args, out, &mut resume)?;
-            #[cfg(any(target_os = "macos", windows))]
             let result = collapse::run(args, out)?;
             if let Some(code) = result {
                 return Ok(code);
@@ -938,10 +1043,6 @@ impl Plan {
         }
         let _source = crate::json::named_input(self.file.is_some());
         let mut progress = Progress::default();
-        #[cfg(target_os = "linux")]
-        {
-            progress.emitted = resume.emitted;
-        }
         // A chain returns its final operation's status. An earlier grep
         // that drops every row leaves a final xform successful.
         let filter_status = matches!(self.actions.last(), Some(Action::Grep(..)));
@@ -953,15 +1054,7 @@ impl Plan {
             } else {
                 File::from(io::stdin().as_fd().try_clone_to_owned()?)
             };
-            #[cfg(target_os = "linux")]
-            let resumed = resume.active.then_some(resume.started);
-            #[cfg(not(target_os = "linux"))]
-            let resumed = None;
-            let (checked, status) = if let Some(started) = resumed {
-                (started, None)
-            } else {
-                self.parallel_file(&mut f, out, &mut progress)?
-            };
+            let (checked, status) = self.parallel_file(&mut f, out, &mut progress)?;
             if let Some(status) = status {
                 return Ok(status);
             }
@@ -992,18 +1085,12 @@ impl Plan {
         // Small blocks keep the sequential loop in the cache. The pool
         // takes over the source itself and reads its own pieces.
         let capacity = 128 * 1024;
-        #[cfg(target_os = "linux")]
-        let (prefix, failure) = (resume.rest, resume.failure);
-        #[cfg(not(target_os = "linux"))]
-        let (prefix, failure) = (Vec::new(), None);
-        if failure.is_some() {
-            pooled = false;
-        }
         let source = Source {
-            failure,
+            failure: None,
             inner: source,
         };
-        let mut reader = BufReader::with_capacity(capacity, io::Cursor::new(prefix).chain(source));
+        let mut reader =
+            BufReader::with_capacity(capacity, io::Cursor::new(Vec::new()).chain(source));
         let mut seen = 0_u64;
         if !checked_bom && reader.fill_buf()?.starts_with(b"\xef\xbb\xbf") {
             reader.consume(3);
@@ -1024,12 +1111,9 @@ impl Plan {
             }
             if pooled && self.bound() && (seen >= POOL_AFTER || crate::jobs::forced()) {
                 // Enough input to pay for threads. Workers take the rest.
-                let mut carry = reader.buffer().to_vec();
+                let carry = reader.buffer().to_vec();
                 reader.consume(carry.len());
-                // A collapsed pipeline may have read several pieces ahead.
-                // Move the entire unconsumed cursor ahead of the live fd.
-                let (prefix, source) = reader.get_mut().get_mut();
-                prefix.read_to_end(&mut carry)?;
+                let (_, source) = reader.get_mut().get_mut();
                 let ended =
                     self.parallel_stream(carry, &mut source.inner, &ready, out, &mut progress)?;
                 if let Some(status) = ended.status {
@@ -1091,7 +1175,9 @@ impl Plan {
                     );
                 }
             }
-            self.header(out, &mut progress)?;
+            if self.actions.len() == 1 || !chunk.bytes.is_empty() {
+                self.header(out, &mut progress)?;
+            }
             if matches!(self.actions[0], Action::Input { .. }) {
                 progress.lines += lines(block);
             }

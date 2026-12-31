@@ -14,106 +14,119 @@ commit. No trace means the commands ran separately.
 )
 ```
 
-The first command of each group runs the chain with its own thread budget.
-Simple predicates and a single pending edit share a borrowed record layout. The shell still owns each process. A filter returns 1 if no row
-passed it, even when a later transform returns 0. For these operations
-the furthest stage any row reached tells us which filters emitted a row.
+The first process of each Linux group runs one parallel chain with its
+own thread budget. The shell still starts all the processes. They
+negotiate over separate control sockets before reading any input. The
+last participant passes a duplicate of its actual stdout upstream with
+SCM_RIGHTS. Once the leader commits, it writes directly to that descriptor.
+Only the plans, descriptors, commit and final status use the control
+sockets. No record bytes pass through bypassed shell pipes.
 
-## When it switches
+## Linux behavior
 
-* Direct shell siblings using the same native executable can negotiate
-  up to 32 stages of simple scalar grep tests and literal string
-  assignments. Referenced keys must exist exactly. The fast evaluator
-  handles one distinct edited field per row.
-* Linux also accepts arithmetic, multiple assignments, scalar functions
-  and inverted filters. Those groups use one owned record with the same
-  numeric rounding as a public JSON boundary. A short-circuit expression,
-  nested path or ambiguous binding can require the ordinary evaluator.
-* Other native operations keep their own process, state, diagnostics
-  and standard streams. A verified neighbour that needs JSON answers
-  with an empty plan. This ends the group immediately before it.
-  For example, `xform | grep | sort | grep | xform` can run as two
-  parallel pairs separated by a normal sort. The two links touching
-  sort carry real JSON. Each group discovers its neighbours independently.
-  Explicit language selection, short-circuit predicates and interpreted
-  transforms also keep their own JSON boundaries. Multiple such commands
-  can separate independent groups within a single shell pipeline.
-  A named input stays with its owner. Nothing attempts to consume a
-  shell pipe on behalf of a command that opens a different file.
-* On Linux the first stage reads stdin directly, including pipes and
-  files that grow while it reads. As in a normal command, EOF ends input.
-  The sink can write to a regular file, a terminal or the null device.
-  Unknown downstream consumers such as `head` still use ordinary pipes.
-  The source uses a bounded window of ordered work and sends only final
-  stdout bytes over a private socket to the sink. Each complete batch is
-  flushed before waiting for more input. There is no whole-file staging,
-  seek or size limit. An individual record must fit in memory.
-* If a worker encounters an unfamiliar shape or bad input, it hands
-  the first unpublished piece and all read-ahead back to the first
-  process. Each stage resumes on its original descriptors with its
-  previous filter status and key binding. A bad line is diagnosed by
-  the stage that read it. Completed output is never replayed.
-* macOS still reads seekable stdin by offset and stages the final bytes
-  in an unlinked temporary file. Input and output are limited to 512 MiB
-  each. The sink accepts an empty regular file with reservable space, a
-  terminal or the null device. The source advances the shared offset
-  only after all stages are ready.
-* Windows also needs regular input and an empty regular output and
-  uses the same 512 MiB limits. The leader retains a read-only mapping
-  of final bytes until the sink finishes. Both Windows and macOS keep
-  ordinary streams for early consumers and stateful operations.
-* Only verified, exclusive anonymous pipes can be bypassed. A redirect,
-  shared pipe, non-native program or old binary keeps its ordinary byte
-  stream. No shell command text is executed on behalf of a peer.
+* Input may be stdin, a pipe or a file that grows before EOF. The reader
+  flushes completed work before a blocking read. A short reader can close
+  the final pipe at any time. For long file inputs a chain starts with
+  small writes so a broken pipe can stop work before a full window of
+  parallel reads. There is no whole-output staging or size cap.
+* The leader returns the chain result to all participants. A final grep
+  with no matches returns 1. An earlier grep that drops every row can be
+  followed by a successful transform, so the result under pipefail can
+  differ from ordinary pipes. A failure stops the group. Its diagnostic
+  goes to the leader's stderr. A broken pipe stops output and the exact
+  signals and input read-ahead can differ from separate processes.
+  A projected sort can omit a comparison warning for a missing key.
+* Participating commands include native scalar grep and xform, terminal
+  eval and tocsv, sort, and simple collate aggregations. A group can have
+  up to 32 stages and an 8 KiB control plan. Other operations, explicit
+  language runtimes, named inputs and incompatible JSON modes can divide
+  the pipeline into independent groups. Unverified links carry regular
+  bytes. A non-recs receiver such as head or cat always sees public output.
+* Scalar chains borrow validated fields and can overlay four edited
+  fields before using the owned evaluator. A computed fractional value
+  retains the same precision as its public spelling. In particular,
+  dividing 1 by 3 then multiplying by 3 in another stage still gives the
+  ordinary comparison result. No rounding change was necessary.
+* For a single flat sort among scalar stages, workers calculate keys
+  from edited records. The stable sorter keeps the original input with
+  the key, spilling ordered runs at its usual 64 MiB threshold. The
+  final parallel pass reapplies the pure prefix to the sorted input
+  and binds later expressions in sorted order. This trades some repeated
+  evaluation for avoiding an intermediate encoding. Non-object inputs
+  that acquire generated field names are normalized once. Terminal
+  collate can project grouping and aggregate operands directly from the
+  edited layout and update buckets in input order. More complex groups
+  can use the general chain engine, which still has internal frames.
+* macOS and Windows currently have the earlier implementation. It accepts
+  simple predicates and literal assignments with one pending edit, uses
+  seekable input and stages up to 512 MiB of output in an unlinked file
+  or a mapping. It retains per-stage statuses. Both platforms use ordinary
+  streams for early consumers and stateful operations.
 
-On idle daro, five runs of six stages with 500,000 wide records at
-`-j 6` gave these medians and ranges in seconds. All output hashes matched.
+## Why the transport matters
 
-| Mode | Wall | CPU |
-| --- | --- | --- |
-| Ordinary JSON | 0.800 (0.798–0.817) | 3.041 (3.027–3.045) |
-| Linux streaming collapse | 0.223 (0.210–0.259) | 0.923 (0.910–0.938) |
-| Explicit chain | 0.130 (0.129–0.131) | 0.727 (0.724–0.733) |
+The socket prototype still encoded and decoded typed frames. It saved
+some JSON work but kept per-stage copies and wakeups. The later Linux
+relay preserved the exact buffering of every original pipe by passing
+blocks through every participant. On six narrow stages that took 96 ms
+versus 37 ms ordinarily with head, and 276 ms versus 146 ms with cat.
+Moving the final descriptor removes that relay. A six-stage wide file
+run previously took 0.223 s with the private output socket.
 
-On 500,000 narrow rows, the benefit varies with the work. Five runs on
-the same machine at `-j 6` gave the following medians in seconds with
-matching hashes. The arithmetic group spends more CPU on owned values
-and public numeric conversions. Keep the switch opt-in.
+Stateful stages also needed changes inside the explicit chain. On the
+same 500,000 wide rows, the earlier general chain took 12.724 s for
+sort and 6.688 s for collate. Moving just the shell processes into that
+engine would have slowed down both workloads.
 
-| Operations | Ordinary wall / CPU | Grouped wall / CPU |
-| --- | --- | --- |
-| Two pairs around sort | 0.357 / 0.691 | 0.398 / 0.653 |
-| Divide, multiply, filter | 0.217 / 0.604 | 0.226 / 1.284 |
-| Assign, filter, collate | 0.116 / 0.304 | 0.104 / 0.278 |
+## Linux measurements
 
-## Why unknown consumers stay on JSON
+Run `python3 native/bench/collapse.py native/target/release/recs` with
+Python 3.11 or newer. On idle daro (Core i5-9500, six cores), five runs
+per mode with alternating order, 500,000 rows and `-j 6` gave the wall
+and total child CPU seconds below. Entries show median (min–max).
+Narrow records have id, value and team. Wide records add 20 strings.
+Head, cat and file use the same six assignments and filters. Sort sits
+between two pairs, collate follows an assignment and filter, and math
+assigns value divided by three, doubles that result and filters.
+SHA-256 output hashes matched in all three modes.
 
-A reader can exit after any byte. Changing the available buffer space
-changed which writers got SIGPIPE. The relay in v0.1.25 kept the pipes
-but evaluated blocks again and copied them through every process. With
-six narrow stages and `head -n1` that took 0.096 seconds versus 0.037
-ordinarily. With `cat` it took 0.276 versus 0.146.
+| Rows | Wall (s) | Ordinary | Automatic | Explicit chain |
+| --- | --- | --- | --- | --- |
+| Narrow | sort | 0.3583 (0.3532–0.3622) | 0.2233 (0.2211–0.2325) | 0.2202 (0.2167–0.2236) |
+| Narrow | collate | 0.1220 (0.1180–0.1278) | 0.0495 (0.0465–0.0501) | 0.0458 (0.0443–0.0463) |
+| Narrow | math | 0.1870 (0.1827–0.2624) | 0.1092 (0.1091–0.1268) | 0.1070 (0.1058–0.1183) |
+| Narrow | head | 0.0230 (0.0218–0.0239) | 0.0098 (0.0092–0.0112) | 0.0046 (0.0046–0.0047) |
+| Narrow | cat | 0.1652 (0.1642–0.1753) | 0.0764 (0.0745–0.0797) | 0.0705 (0.0696–0.0732) |
+| Narrow | file | 0.1598 (0.1590–0.1641) | 0.0708 (0.0702–0.0721) | 0.0663 (0.0660–0.0664) |
+| Wide | sort | 1.0110 (0.9984–1.0336) | 0.5319 (0.5275–0.5496) | 0.5258 (0.5144–0.5435) |
+| Wide | collate | 0.3242 (0.3223–0.3378) | 0.0717 (0.0708–0.0721) | 0.0677 (0.0675–0.0683) |
+| Wide | math | 0.5503 (0.5455–0.5641) | 0.1658 (0.1652–0.1670) | 0.1643 (0.1636–0.1675) |
+| Wide | head | 0.0162 (0.0160–0.0173) | 0.0103 (0.0088–0.0110) | 0.0045 (0.0045–0.0046) |
+| Wide | cat | 0.8313 (0.8128–0.9406) | 0.1745 (0.1575–0.1968) | 0.1693 (0.1594–0.1863) |
+| Wide | file | 0.8058 (0.7954–0.8191) | 0.1349 (0.1333–0.1389) | 0.1324 (0.1307–0.1811) |
 
-Linux now starts discovery from the sink. A stage opens its input
-listener only after locating its downstream socket or identifying an
-eligible output. An unknown consumer leaves the processes on ordinary
-pipes, including their original buffering and exit handling. The 4 ms
-retry intervals overlap. That startup cost is visible for short jobs.
+| Rows | CPU (s) | Ordinary | Automatic | Explicit chain |
+| --- | --- | --- | --- | --- |
+| Narrow | sort | 0.6835 (0.6725–0.6867) | 0.6425 (0.6403–0.6508) | 0.6286 (0.6193–0.6294) |
+| Narrow | collate | 0.2980 (0.2932–0.3145) | 0.2070 (0.1993–0.2099) | 0.1886 (0.1879–0.1981) |
+| Narrow | math | 0.5868 (0.5770–0.6005) | 0.4658 (0.4646–0.4697) | 0.4592 (0.4536–0.4638) |
+| Narrow | head | 0.1007 (0.0950–0.1022) | 0.0364 (0.0353–0.0373) | 0.0068 (0.0067–0.0069) |
+| Narrow | cat | 0.5951 (0.5867–0.6205) | 0.3171 (0.3164–0.3209) | 0.2875 (0.2866–0.2989) |
+| Narrow | file | 0.5977 (0.5828–0.6090) | 0.3107 (0.3102–0.3114) | 0.2817 (0.2798–0.2822) |
+| Wide | sort | 2.6114 (2.5894–2.6227) | 1.4369 (1.4264–1.4556) | 1.4119 (1.4008–1.4631) |
+| Wide | collate | 1.2192 (1.2067–1.2216) | 0.3550 (0.3547–0.3575) | 0.3449 (0.3441–0.3496) |
+| Wide | math | 1.9192 (1.9137–1.9425) | 0.9279 (0.9269–0.9290) | 0.9305 (0.9262–0.9332) |
+| Wide | head | 0.0614 (0.0589–0.0621) | 0.0352 (0.0350–0.0368) | 0.0066 (0.0065–0.0067) |
+| Wide | cat | 3.1633 (3.1374–3.1809) | 0.8424 (0.8321–0.8455) | 0.8111 (0.8061–0.8225) |
+| Wide | file | 3.0818 (3.0671–3.0965) | 0.7576 (0.7550–0.7621) | 0.7328 (0.7312–0.7527) |
 
-Five alternating trials on idle daro, 500,000 records, six commands
-at `-j 6`. The commands assign team, filter positive values and repeat
-the assignment four times. Each cell gives median wall / CPU seconds.
-All three modes matched hashes. The two shell modes also matched
-every exit status. Only regular output triggered automatic collapse.
-
-| Records and reader | Ordinary | Automatic | Explicit chain |
-| --- | --- | --- | --- |
-| Narrow, head | 0.0245 / 0.1030 | 0.0275 / 0.1029 | 0.0325 / 0.1580 |
-| Narrow, cat | 0.1660 / 0.6139 | 0.1736 / 0.6141 | 0.0669 / 0.2698 |
-| Narrow, file | 0.1681 / 0.6155 | 0.0572 / 0.2986 | 0.0622 / 0.2608 |
-| Wide, head | 0.0169 / 0.0594 | 0.0208 / 0.0618 | 0.0125 / 0.0486 |
-| Wide, cat | 0.8383 / 3.1188 | 0.8300 / 3.1366 | 0.1788 / 0.8078 |
-| Wide, file | 0.7995 / 3.0473 | 0.2148 / 0.9094 | 0.1288 / 0.7195 |
+A shell must launch every command before the participants can negotiate.
+In 31 empty-input trials ending in head, one ordinary recs process took
+4.3 ms and six took 6.6 ms before enabling discovery. That alone exceeds
+a 20% margin for a roughly 4.5 ms explicit chain. The one-line case
+benefits from direct output but cannot amortize the extra launches and
+peer checks. Keep automatic mode opt-in. For a known chain with a very
+short reader, invoke it explicitly.
 
 ## Can two shells have the same pipe ID?
 
@@ -130,7 +143,7 @@ visible via stdin at the exact chosen offset. This tests the live inode
 without sending a probe byte through the pipeline. A stale or occupied
 socket name cannot authorize a switch.
 
-The peers check the parent and every visible same-user process new enough to have inherited the pipe, including writers that reopened it through procfs. Only the two expected descriptors may be present.
+The reader checks the parent and every visible same-user process new enough to have inherited the pipe, including writers that reopened it through procfs. Only the two expected descriptors may be present.
 A grandchild can outlive that tree. Each participant watches its original
 end with epoll and opens a second description of the same pipe before
 replacing the first. The watch disappears only on the final close of
@@ -170,8 +183,8 @@ recs grep 1 <rows.jsonl | recs grep 1 >result.jsonl
 ## Verification
 
 Run `python3 native/tests/collapse.py native/target/release/recs` on Linux or macOS.
-It compares output, per-stage stderr, Bash PIPESTATUS, pipefail and the
-unread suffix, then checks commitment separately. Cases include competing
+It checks output, stderr, Bash PIPESTATUS, pipefail and the unread suffix.
+On Linux it also checks chain status and a single diagnostic on errors. Cases include competing
 shells, a squatted discovery address, retained and reparented writers,
 redirection, limited output, malformed input and short and long consumers.
 
